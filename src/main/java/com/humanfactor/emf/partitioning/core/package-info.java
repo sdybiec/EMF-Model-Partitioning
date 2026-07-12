@@ -1,0 +1,11 @@
+/**
+ * Core partitioning model and façade (spec §3, §5).
+ *
+ * <p>{@link com.humanfactor.emf.partitioning.core.Partition} represents one
+ * partition — an EMF {@code Resource} holding a disjoint, complete subset of the
+ * model. {@link com.humanfactor.emf.partitioning.core.PartitionManager} is the
+ * façade: it owns the shared {@code ResourceSet}, applies the partitioning
+ * strategy, performs initial migration (§5), resolves inter-partition proxies
+ * (§7), and enforces/persists partitioning at the commit boundary (§6.3, §13.5).
+ */
+package com.humanfactor.emf.partitioning.core;
