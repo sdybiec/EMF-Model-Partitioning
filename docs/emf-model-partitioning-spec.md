@@ -502,7 +502,7 @@ sequenceDiagram
     W2->>P: request write lock → blocks
     W1->>P: save (version n→n+1), release
     W2->>P: lock granted, re-read
-    Note over W2: OPTIMISTIC alt —<br/>no lock; save checks version<br/>and rejects on mismatch
+    Note over W2: OPTIMISTIC alt: no lock<br/>save checks version and rejects on mismatch
 ```
 
 ### 10.4 Thread-safety within a process
