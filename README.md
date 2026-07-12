@@ -52,6 +52,36 @@ from Maven Central. The optional **EMF Transaction** strategy (spec §11) lives 
 the `emf-transaction` Maven profile — EMF Transaction is an Eclipse p2 bundle not
 published on Maven Central, so the default build uses the plain-EMF strategy only.
 
+## Benchmark
+
+A harness (`benchmark` package, spec §12) compares monolithic XMI against Tessera on a
+cold random-access read. The headline metric is resident heap: the monolith must load the
+whole model to touch any part of it, so its footprint grows with size; the partitioned
+model loads only touched partitions and evicts to a budget, so it stays bounded.
+
+Indicative run (`-Xmx1g`, 4 shelves/branch, 10 books/shelf, 50 reads, eviction budget 4):
+
+| mode | objects | peak heap | files |
+|---|--:|--:|--:|
+| monolith | 2,251 | 0.57 MB | 1 |
+| partitioned | 2,251 | 0.62 MB | 51 |
+| monolith | 9,001 | 1.43 MB | 1 |
+| partitioned | 9,001 | 0.86 MB | 201 |
+| monolith | 36,001 | **5.72 MB** | 1 |
+| partitioned | 36,001 | **1.03 MB** | 801 |
+
+Monolith heap grows ~linearly with model size; partitioned heap stays bounded — a ~5.5×
+smaller footprint at 36k objects, widening with scale. Run it:
+
+```bash
+mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
+java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
+  com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
+```
+
+(Lightweight in-process harness — forced GC + used-heap sampling — so treat the numbers as
+indicative, not JMH-grade.)
+
 ## Status
 
 Early implementation against the [specification](docs/emf-model-partitioning-spec.md)
