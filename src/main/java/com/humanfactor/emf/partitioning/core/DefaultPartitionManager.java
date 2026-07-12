@@ -14,9 +14,11 @@ import java.util.UUID;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.util.ECrossReferenceAdapter;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
@@ -53,6 +55,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final Map<EObject, DefaultPartition> partitionsByRoot = new LinkedHashMap<>();
 
     private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
+    private final ECrossReferenceAdapter crossReferences = new ECrossReferenceAdapter();
     private final DefaultMaintenanceCore maintenanceCore;
     private final PlainModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
@@ -121,6 +124,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void startMaintenance() {
         if (!maintenanceStarted) {
             resourceSet.eAdapters().add(changeSource);
+            resourceSet.eAdapters().add(crossReferences); // inverse-reference index (§9.4)
             maintenanceStarted = true;
         }
     }
@@ -200,6 +204,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         DefaultPartition partition = register(id, resource, object);
         fragmentChildren(object, resource);
+        markInboundReferencesDirty(object); // partitions that reference the moved subtree (§9.4)
         return partition;
     }
 
@@ -217,7 +222,36 @@ public final class DefaultPartitionManager implements PartitionManager {
         Resource parentResource = container.eResource();
         partition.resource().getContents().remove(root); // reverts to parent's resource
         parentResource.setModified(true);
+        markInboundReferencesDirty(root); // partitions that reference the moved subtree (§9.4)
         deletePartition((DefaultPartition) partition);
+    }
+
+    /**
+     * Mark every partition that cross-references an object in {@code moved}'s
+     * subtree as dirty, so on save its proxy href is rewritten to the object's new
+     * partition (spec §9.4). Without this, a re-homed object leaves dangling
+     * proxies in the partitions that referenced its old location.
+     */
+    private void markInboundReferencesDirty(EObject moved) {
+        if (!maintenanceStarted) {
+            return; // no inverse-reference index yet
+        }
+        markReferrersDirty(moved);
+        for (var it = moved.eAllContents(); it.hasNext(); ) {
+            markReferrersDirty(it.next());
+        }
+    }
+
+    private void markReferrersDirty(EObject target) {
+        for (EStructuralFeature.Setting setting : crossReferences.getInverseReferences(target)) {
+            EStructuralFeature feature = setting.getEStructuralFeature();
+            if (feature instanceof EReference ref && !ref.isContainment()) {
+                Resource referrer = setting.getEObject().eResource();
+                if (referrer != null) {
+                    referrer.setModified(true);
+                }
+            }
+        }
     }
 
     @Override
