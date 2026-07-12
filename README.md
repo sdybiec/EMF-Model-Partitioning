@@ -128,6 +128,44 @@ java -cp "target/classes:$(cat cp-tx.txt)" \
 (Lightweight in-process harness — forced GC + used-heap sampling — so treat the numbers as
 indicative, not JMH-grade.)
 
+## Experiments
+
+A series of focused experiments (in the `benchmark` package, each a runnable `*Harness`
+main with a smoke test) answers specific questions.
+
+**#4 — Small-update save cost** (edit one object + save; µs). A monolith re-serializes the
+whole document; a partitioned model re-saves only the one dirty partition:
+
+| objects | monolith | partitioned |
+|--:|--:|--:|
+| 2,251 | 2,875 | 822 |
+| 9,001 | 10,994 | 1,101 |
+| 36,001 | 12,662 | **1,080** |
+
+Partitioned small-update stays **flat (~1 ms)** while the monolith grows with model size
+(~12× faster at 36k) — the transactional-update win (§1.1).
+
+**#5 — Cold-start to first access** (open a saved model, touch one object). A monolith loads
+the whole document; a partitioned model loads only the root + one partition:
+
+| objects | monolith heap | partitioned heap |
+|--:|--:|--:|
+| 2,251 | 0.56 MB | 0.04 MB |
+| 9,001 | 1.43 MB | 0.09 MB |
+| 36,001 | 5.72 MB | **0.30 MB** |
+
+~19× less resident heap at 36k, and faster to first access — the partial-load win (§1.1).
+
+**#3 — Soak / leak** (2000 add-branch → save → remove-branch → save cycles). Partition count
+returns to baseline (6 → 6) and resident heap stays flat (5.36 → 5.57 MB across 2000 cycles):
+no leak in the partition maps, change adapter, or reverse-reference index.
+
+```bash
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SmallUpdateHarness
+java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ColdStartHarness
+java -Xmx256m -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SoakHarness
+```
+
 ## Status
 
 Early implementation against the [specification](docs/emf-model-partitioning-spec.md)
