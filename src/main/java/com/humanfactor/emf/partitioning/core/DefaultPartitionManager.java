@@ -177,6 +177,49 @@ public final class DefaultPartitionManager implements PartitionManager {
         return partitionsByResource.get(object.eResource());
     }
 
+    /**
+     * Promote a contained object to its own partition — an instance-level dynamic
+     * root (spec §14.1). Reuses the migration mechanics: the object is moved into a
+     * new resource via cross-document containment, so its parent keeps the link and
+     * re-serializes it as an href. Call {@link #save()} to persist.
+     */
+    public Partition promoteToPartition(EObject object) {
+        DefaultPartition existing = partitionsByRoot.get(object);
+        if (existing != null) {
+            return existing; // already its own partition
+        }
+        EObject container = object.eContainer();
+        Resource parentResource = container != null ? container.eResource() : object.eResource();
+
+        String id = newId();
+        Resource resource = createPartitionResource(id);
+        resource.getContents().add(object); // cross-document containment (§7.2)
+        setId(resource, object, id);
+        if (parentResource != null) {
+            parentResource.setModified(true); // parent now references via href
+        }
+        DefaultPartition partition = register(id, resource, object);
+        fragmentChildren(object, resource);
+        return partition;
+    }
+
+    /**
+     * Inline a partition back into its parent (spec §14.3 merge): the root reverts
+     * to its container's resource and the partition file is deleted. Call
+     * {@link #save()} to persist the parent's now-inline content.
+     */
+    public void inlinePartition(Partition partition) {
+        EObject root = partition.root();
+        EObject container = root.eContainer();
+        if (container == null) {
+            throw new IllegalStateException("cannot inline the top-level root partition");
+        }
+        Resource parentResource = container.eResource();
+        partition.resource().getContents().remove(root); // reverts to parent's resource
+        parentResource.setModified(true);
+        deletePartition((DefaultPartition) partition);
+    }
+
     @Override
     public EObject resolve(URI proxyUri) {
         return resourceSet.getEObject(proxyUri, true);

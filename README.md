@@ -64,13 +64,15 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   feeding a `MaintenanceCore` so edits re-partition incrementally at save — `eviction`
   (§7.3): LRU unloading to a resident budget with a configurable dirty policy — and
   `concurrency` (§10): per-partition read/write locks and optimistic version stamps, so
-  `save()` persists only dirty partitions and bumps their version — and `store` (§13): a
+  `save()` persists only dirty partitions and bumps their version — `store` (§13): a
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
-  commit for atomic multi-partition writes.
-- **Verified end-to-end:** a round-trip test partitions a model into files and resolves a
-  reference across a partition boundary after reload; a maintenance test adds a branch and
-  sees a new partition materialize on save; an eviction test bounds resident partitions and
-  transparently reloads an evicted one on access; a concurrency test rejects a stale save and
-  runs writers on distinct partitions in parallel; store tests prove compare-and-set writes
-  and an atomic multi-partition manifest commit.
-- **Next:** the EMF Transaction `access` strategy (§11) and `granularity` (§14).
+  commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
+  cohesion-gated controller that splits a hot partition or merges a small one at runtime.
+- **Every component package now has a working, tested implementation** (8 of 9 interfaces;
+  29 tests). The only scaffold-only piece is the EMF Transaction `access` strategy, which
+  needs the opt-in `emf-transaction` Maven profile (a p2 dependency not on Maven Central).
+- **Verified end-to-end:** partition to files and resolve across a boundary after reload;
+  edit a model and see a new partition materialize on save; bound resident partitions and
+  transparently reload an evicted one; reject a stale save and run parallel writers;
+  compare-and-set writes and an atomic manifest commit; split a hot partition and merge a
+  small one at runtime.
