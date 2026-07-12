@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -31,7 +32,6 @@ import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
 import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
 import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
-import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
@@ -57,15 +57,24 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final Map<String, DefaultPartition> partitionsById = new LinkedHashMap<>();
     private final Map<EObject, DefaultPartition> partitionsByRoot = new LinkedHashMap<>();
 
-    private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
     private final DefaultMaintenanceCore maintenanceCore;
-    private final PlainModelAccessStrategy access;
+    private final ModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
 
     private final ReverseReferenceIndex referenceIndex;
 
+    /** Uses the plain-EMF access strategy (spec §11). */
     public DefaultPartitionManager(URI baseUri) {
+        this(baseUri, resourceSet -> new PlainModelAccessStrategy());
+    }
+
+    /**
+     * @param accessStrategyFactory builds the transaction-support strategy over the
+     *        manager's resource set (§11) — e.g. {@code rs -> new PlainModelAccessStrategy()}
+     *        or {@code EmfTransactionModelAccessStrategy::over}
+     */
+    public DefaultPartitionManager(URI baseUri, Function<ResourceSet, ModelAccessStrategy> accessStrategyFactory) {
         this.resourceSet = new ResourceSetImpl();
         installUuidXmiFactory(this.resourceSet);
         this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
@@ -73,8 +82,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         this.referenceIndex = new ReverseReferenceIndex(
                 baseFile != null ? java.nio.file.Path.of(baseFile).resolve("xref-index.properties") : null);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
-        this.access = new PlainModelAccessStrategy(changeSource);
-        this.changeSource.subscribe(this.maintenanceCore);
+        this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.onCommitBoundary(this::reconcile);
     }
 
@@ -106,14 +114,17 @@ public final class DefaultPartitionManager implements PartitionManager {
     @Override
     public Partition partition(Resource monolithic) {
         Objects.requireNonNull(strategy, "strategy not set (call setStrategy first)");
-        if (monolithic.getContents().isEmpty()) {
-            throw new IllegalArgumentException("monolithic resource has no root object");
-        }
-        EObject root = monolithic.getContents().get(0);
-        DefaultPartition rootPartition = materializePartition(root, captureIds(root));
-        saveAll();
+        DefaultPartition[] holder = new DefaultPartition[1];
+        access.write(() -> {
+            if (monolithic.getContents().isEmpty()) {
+                throw new IllegalArgumentException("monolithic resource has no root object");
+            }
+            EObject root = monolithic.getContents().get(0);
+            holder[0] = materializePartition(root, captureIds(root));
+            saveAll();
+        });
         startMaintenance();
-        return rootPartition;
+        return holder[0];
     }
 
     /**
@@ -160,7 +171,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private void startMaintenance() {
         if (!maintenanceStarted) {
-            resourceSet.eAdapters().add(changeSource);
+            access.startObserving(resourceSet);
+            access.changeSource().subscribe(maintenanceCore); // observe edits, not the migration
             maintenanceStarted = true;
         }
     }
@@ -225,13 +237,16 @@ public final class DefaultPartitionManager implements PartitionManager {
         EObject container = object.eContainer();
         Resource parentResource = container != null ? container.eResource() : object.eResource();
 
-        Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
-        DefaultPartition partition = materializePartition(object, capturedIds);
-        if (parentResource != null) {
-            parentResource.setModified(true); // parent now references via href
-        }
-        updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-        return partition;
+        DefaultPartition[] holder = new DefaultPartition[1];
+        access.write(() -> {
+            Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
+            holder[0] = materializePartition(object, capturedIds);
+            if (parentResource != null) {
+                parentResource.setModified(true); // parent now references via href
+            }
+            updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+        });
+        return holder[0];
     }
 
     /**
@@ -246,12 +261,14 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
         Resource parentResource = container.eResource();
-        Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
-        partition.resource().getContents().remove(root); // reverts to parent's resource
-        reapplyIds(root, capturedIds);
-        parentResource.setModified(true);
-        updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-        deletePartition((DefaultPartition) partition);
+        access.write(() -> {
+            Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
+            partition.resource().getContents().remove(root); // reverts to parent's resource
+            reapplyIds(root, capturedIds);
+            parentResource.setModified(true);
+            updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+            deletePartition((DefaultPartition) partition);
+        });
     }
 
     /** Re-set preserved ids on {@code root}'s subtree in whatever resource it now lives (§9.3). */
@@ -402,7 +419,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (maintenanceStarted) {
             access.fireCommitBoundary(); // enforcement phase (§6.3)
         }
-        saveAll();
+        access.write(this::saveAll);
     }
 
     /** The partition with the given fragment-root id, if known to this manager. */

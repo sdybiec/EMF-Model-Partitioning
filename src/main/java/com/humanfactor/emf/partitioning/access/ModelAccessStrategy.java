@@ -2,6 +2,8 @@ package com.humanfactor.emf.partitioning.access;
 
 import java.util.function.Supplier;
 
+import org.eclipse.emf.ecore.resource.ResourceSet;
+
 import com.humanfactor.emf.partitioning.maintenance.DeltaSource;
 
 /**
@@ -44,9 +46,20 @@ public interface ModelAccessStrategy {
     DeltaSource changeSource();
 
     /**
-     * Register work to run at the commit boundary (§6.3): explicit {@code save()}
-     * for plain, write-transaction commit for EMF Transaction. This is where
-     * enforcement (phase 2) is triggered.
+     * Register the enforcement work to run at the commit boundary (§6.3).
      */
     void onCommitBoundary(Runnable enforcement);
+
+    /**
+     * Begin delivering deltas from the model. Plain attaches its {@code EContentAdapter}
+     * to the resource set; EMF Transaction already listens on its editing domain (no-op).
+     * Called by the manager after initial migration so migration is not observed.
+     */
+    void startObserving(ResourceSet resourceSet);
+
+    /**
+     * Run the registered enforcement now, at the manager's {@code save()} boundary —
+     * directly for plain, inside a write transaction for EMF Transaction.
+     */
+    void fireCommitBoundary();
 }

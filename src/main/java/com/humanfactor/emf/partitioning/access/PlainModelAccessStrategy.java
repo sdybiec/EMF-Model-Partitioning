@@ -3,6 +3,8 @@ package com.humanfactor.emf.partitioning.access;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import org.eclipse.emf.ecore.resource.ResourceSet;
+
 import com.humanfactor.emf.partitioning.maintenance.DeltaSource;
 import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
 
@@ -10,16 +12,12 @@ import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
  * Plain-EMF {@link ModelAccessStrategy} (spec §11.3). Access wrapping is a
  * near-no-op pass-through — no transaction tax (§11.4) — and the change source is
  * the eager {@link NotificationDeltaSource}. The commit boundary is the explicit
- * {@code PartitionManager.save()}, driven here via {@link #fireCommitBoundary()}.
+ * {@code PartitionManager.save()}.
  */
 public final class PlainModelAccessStrategy implements ModelAccessStrategy {
 
-    private final NotificationDeltaSource changeSource;
+    private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
     private Runnable enforcement = () -> { };
-
-    public PlainModelAccessStrategy(NotificationDeltaSource changeSource) {
-        this.changeSource = Objects.requireNonNull(changeSource, "changeSource");
-    }
 
     @Override
     public AccessMode mode() {
@@ -46,7 +44,12 @@ public final class PlainModelAccessStrategy implements ModelAccessStrategy {
         this.enforcement = Objects.requireNonNull(enforcement, "enforcement");
     }
 
-    /** Run the registered enforcement — invoked by the manager at {@code save()}. */
+    @Override
+    public void startObserving(ResourceSet resourceSet) {
+        resourceSet.eAdapters().add(changeSource); // eager per-notification delivery
+    }
+
+    @Override
     public void fireCommitBoundary() {
         enforcement.run();
     }

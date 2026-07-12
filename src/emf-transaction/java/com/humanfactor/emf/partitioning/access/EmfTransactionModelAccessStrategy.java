@@ -85,7 +85,6 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         } catch (RollbackException e) {
             throw new IllegalStateException("write transaction rolled back", e);
         }
-        enforcement.run(); // commit boundary → enforce (§6.3)
     }
 
     @Override
@@ -96,5 +95,15 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     @Override
     public void onCommitBoundary(Runnable enforcement) {
         this.enforcement = Objects.requireNonNull(enforcement, "enforcement");
+    }
+
+    @Override
+    public void startObserving(org.eclipse.emf.ecore.resource.ResourceSet resourceSet) {
+        // The change source is already registered on the editing domain; nothing to do.
+    }
+
+    @Override
+    public void fireCommitBoundary() {
+        write(enforcement); // run enforcement inside a write transaction (§6.3)
     }
 }

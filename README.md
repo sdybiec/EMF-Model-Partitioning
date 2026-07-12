@@ -127,11 +127,12 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (36 tests default; 37 with the
-  transaction profile). The EMF Transaction `access` strategy is implemented, and
-  `mvn -Pemf-transaction test` **runs** it end-to-end (write in a transaction, batched deltas
-  at commit) against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the
-  plain strategy and never touches the profile.
+- **All 9 component interfaces now have implementations** (36 tests default; 38 with the
+  transaction profile). The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+  runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
+  test` partitions, edits through a write transaction, and re-partitions from batched commit
+  deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain
+  strategy and never touches the profile.
 - **Stable ids + a persisted reverse-reference index** keep cross-partition references valid
   when an object is re-homed by a split/merge — even fixing referrers in *unloaded*
   partitions, without loading the rest of the model.
