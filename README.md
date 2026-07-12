@@ -64,10 +64,13 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   feeding a `MaintenanceCore` so edits re-partition incrementally at save — `eviction`
   (§7.3): LRU unloading to a resident budget with a configurable dirty policy — and
   `concurrency` (§10): per-partition read/write locks and optimistic version stamps, so
-  `save()` persists only dirty partitions and bumps their version.
+  `save()` persists only dirty partitions and bumps their version — and `store` (§13): a
+  local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
+  commit for atomic multi-partition writes.
 - **Verified end-to-end:** a round-trip test partitions a model into files and resolves a
   reference across a partition boundary after reload; a maintenance test adds a branch and
   sees a new partition materialize on save; an eviction test bounds resident partitions and
   transparently reloads an evicted one on access; a concurrency test rejects a stale save and
-  runs writers on distinct partitions in parallel.
-- **Next:** the EMF Transaction `access` strategy (§11), then `store` and `granularity`.
+  runs writers on distinct partitions in parallel; store tests prove compare-and-set writes
+  and an atomic multi-partition manifest commit.
+- **Next:** the EMF Transaction `access` strategy (§11) and `granularity` (§14).
