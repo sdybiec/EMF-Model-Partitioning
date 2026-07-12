@@ -128,8 +128,11 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
 - **Every component package now has a working, tested implementation** (8 of 9 interfaces;
-  35 tests). The only scaffold-only piece is the EMF Transaction `access` strategy, which
+  36 tests). The only scaffold-only piece is the EMF Transaction `access` strategy, which
   needs the opt-in `emf-transaction` Maven profile (a p2 dependency not on Maven Central).
+- **Stable ids + a persisted reverse-reference index** keep cross-partition references valid
+  when an object is re-homed by a split/merge — even fixing referrers in *unloaded*
+  partitions, without loading the rest of the model.
 - **Verified end-to-end:** partition to files and resolve across a boundary after reload;
   edit a model and see a new partition materialize on save; bound resident partitions and
   transparently reload an evicted one; reject a stale save and run parallel writers;

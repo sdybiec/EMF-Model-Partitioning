@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,9 +17,11 @@ import java.util.UUID;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
@@ -60,10 +63,15 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
 
+    private final ReverseReferenceIndex referenceIndex;
+
     public DefaultPartitionManager(URI baseUri) {
         this.resourceSet = new ResourceSetImpl();
         installUuidXmiFactory(this.resourceSet);
         this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
+        String baseFile = baseUri.toFileString();
+        this.referenceIndex = new ReverseReferenceIndex(
+                baseFile != null ? java.nio.file.Path.of(baseFile).resolve("xref-index.properties") : null);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = new PlainModelAccessStrategy(changeSource);
         this.changeSource.subscribe(this.maintenanceCore);
@@ -102,17 +110,47 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalArgumentException("monolithic resource has no root object");
         }
         EObject root = monolithic.getContents().get(0);
-
-        String rootId = newId();
-        Resource rootResource = createPartitionResource(rootId);
-        rootResource.getContents().add(root);          // move root out of the monolith
-        setId(rootResource, root, rootId);
-        DefaultPartition rootPartition = register(rootId, rootResource, root);
-
-        fragmentChildren(root, rootResource);
+        DefaultPartition rootPartition = materializePartition(root, captureIds(root));
         saveAll();
         startMaintenance();
         return rootPartition;
+    }
+
+    /**
+     * Create a partition rooted at {@code root} and recurse into its containment
+     * children (spec §5). Object ids are preserved from {@code capturedIds} where
+     * present (so re-homing keeps ids stable, §9.3) and generated otherwise.
+     */
+    private DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds) {
+        String id = idFor(root, capturedIds);
+        Resource resource = createPartitionResource(id);
+        resource.getContents().add(root); // cross-document containment (§7.2)
+        setId(resource, root, id);
+        DefaultPartition partition = register(id, resource, root);
+        fragmentChildren(root, resource, capturedIds);
+        return partition;
+    }
+
+    /** Snapshot the stable ids of {@code root}'s subtree before it is moved (§9.3). */
+    private Map<EObject, String> captureIds(EObject root) {
+        Map<EObject, String> ids = new IdentityHashMap<>();
+        captureId(ids, root);
+        for (var it = root.eAllContents(); it.hasNext(); ) {
+            captureId(ids, it.next());
+        }
+        return ids;
+    }
+
+    private static void captureId(Map<EObject, String> ids, EObject object) {
+        String id = idOf(object);
+        if (id != null) {
+            ids.put(object, id);
+        }
+    }
+
+    private static String idFor(EObject object, Map<EObject, String> capturedIds) {
+        String id = capturedIds.get(object);
+        return id != null ? id : newId();
     }
 
     /**
@@ -137,12 +175,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (partitionsByRoot.containsKey(newRoot)) {
                 continue; // already its own partition
             }
-            String id = newId();
-            Resource resource = createPartitionResource(id);
-            resource.getContents().add(newRoot); // cross-document containment (§7.2)
-            setId(resource, newRoot, id);
-            register(id, resource, newRoot);
-            fragmentChildren(newRoot, resource); // handle nested fragmenting edges
+            materializePartition(newRoot, captureIds(newRoot));
         }
         for (EObject removed : maintenanceCore.drainRemovals()) {
             DefaultPartition orphan = partitionsByRoot.get(removed);
@@ -160,19 +193,14 @@ public final class DefaultPartitionManager implements PartitionManager {
      * Recursively walk containment children, moving fragmenting children into new
      * partitions and keeping the rest in the current partition (spec §5).
      */
-    private void fragmentChildren(EObject object, Resource currentResource) {
+    private void fragmentChildren(EObject object, Resource currentResource, Map<EObject, String> capturedIds) {
         for (EReference containment : object.eClass().getEAllContainments()) {
             for (EObject child : childrenOf(object, containment)) {
-                String childId = newId();
                 if (strategy.isFragmenting(containment)) {
-                    Resource childResource = createPartitionResource(childId);
-                    childResource.getContents().add(child); // cross-document containment (§7.2)
-                    setId(childResource, child, childId);
-                    register(childId, childResource, child);
-                    fragmentChildren(child, childResource);
+                    materializePartition(child, capturedIds);
                 } else {
-                    setId(currentResource, child, childId);
-                    fragmentChildren(child, currentResource);
+                    setId(currentResource, child, idFor(child, capturedIds));
+                    fragmentChildren(child, currentResource, capturedIds);
                 }
             }
         }
@@ -197,16 +225,12 @@ public final class DefaultPartitionManager implements PartitionManager {
         EObject container = object.eContainer();
         Resource parentResource = container != null ? container.eResource() : object.eResource();
 
-        String id = newId();
-        Resource resource = createPartitionResource(id);
-        resource.getContents().add(object); // cross-document containment (§7.2)
-        setId(resource, object, id);
+        Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
+        DefaultPartition partition = materializePartition(object, capturedIds);
         if (parentResource != null) {
             parentResource.setModified(true); // parent now references via href
         }
-        DefaultPartition partition = register(id, resource, object);
-        fragmentChildren(object, resource);
-        markInboundReferencesDirty(object); // partitions that reference the moved subtree (§9.4)
+        updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
         return partition;
     }
 
@@ -222,10 +246,31 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
         Resource parentResource = container.eResource();
+        Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
         partition.resource().getContents().remove(root); // reverts to parent's resource
+        reapplyIds(root, capturedIds);
         parentResource.setModified(true);
-        markInboundReferencesDirty(root); // partitions that reference the moved subtree (§9.4)
+        updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
         deletePartition((DefaultPartition) partition);
+    }
+
+    /** Re-set preserved ids on {@code root}'s subtree in whatever resource it now lives (§9.3). */
+    private void reapplyIds(EObject root, Map<EObject, String> capturedIds) {
+        reapplyId(root, capturedIds);
+        for (var it = root.eAllContents(); it.hasNext(); ) {
+            reapplyId(it.next(), capturedIds);
+        }
+    }
+
+    private static void reapplyId(EObject object, Map<EObject, String> capturedIds) {
+        String id = capturedIds.get(object);
+        if (id != null && object.eResource() instanceof XMLResource xml) {
+            xml.setID(object, id);
+        }
+    }
+
+    private static String idOf(EObject object) {
+        return object.eResource() instanceof XMLResource xml ? xml.getID(object) : null;
     }
 
     /**
@@ -239,6 +284,79 @@ public final class DefaultPartitionManager implements PartitionManager {
      * updated here; full coverage across an unloaded model would require a
      * persisted reverse-reference index (future work).
      */
+    /**
+     * After a re-home, rewrite the proxies in every partition that references an
+     * object in {@code moved}'s subtree — including <em>unloaded</em> partitions,
+     * located via the persisted reverse-reference index (spec §9.4). Only actual
+     * referrers are loaded, so lazy loading is preserved for everything else.
+     */
+    private void updateReferrers(EObject moved) {
+        rewriteReferrersTo(moved);
+        for (var it = moved.eAllContents(); it.hasNext(); ) {
+            rewriteReferrersTo(it.next());
+        }
+    }
+
+    private void rewriteReferrersTo(EObject target) {
+        String targetId = idOf(target);
+        if (targetId == null) {
+            return;
+        }
+        DefaultPartition targetPartition = partitionsByResource.get(target.eResource());
+        if (targetPartition == null) {
+            return;
+        }
+        URI newUri = resolver.proxyUri(targetPartition.id(), targetId);
+        for (String referrerId : referenceIndex.referrers(targetId)) {
+            DefaultPartition referrer = partitionsById.get(referrerId);
+            if (referrer == null || referrer.id().equals(targetPartition.id())) {
+                continue;
+            }
+            Resource resource = referrer.resource();
+            ensureLoaded(resource);
+            rewriteProxies(resource, targetId, newUri);
+            resource.setModified(true); // referrer must be re-saved with the corrected href
+        }
+    }
+
+    private void rewriteProxies(Resource resource, String targetId, URI newUri) {
+        for (var it = resource.getAllContents(); it.hasNext(); ) {
+            EObject source = it.next();
+            for (EReference ref : source.eClass().getEAllReferences()) {
+                if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
+                    continue;
+                }
+                Object value = source.eGet(ref, false);
+                if (ref.isMany()) {
+                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
+                        rewriteIfProxy(vit.next(), targetId, newUri);
+                    }
+                } else {
+                    rewriteIfProxy(value, targetId, newUri);
+                }
+            }
+        }
+    }
+
+    private static void rewriteIfProxy(Object value, String targetId, URI newUri) {
+        if (value instanceof InternalEObject e && e.eIsProxy()) {
+            URI proxyUri = e.eProxyURI();
+            if (proxyUri != null && targetId.equals(proxyUri.fragment())) {
+                e.eSetProxyURI(newUri);
+            }
+        }
+    }
+
+    private void ensureLoaded(Resource resource) {
+        if (!resource.isLoaded()) {
+            try {
+                resource.load(Collections.emptyMap());
+            } catch (IOException e) {
+                throw new UncheckedIOException("failed to load referrer partition", e);
+            }
+        }
+    }
+
     private void markInboundReferencesDirty(EObject moved) {
         Set<EObject> subtree = new HashSet<>();
         subtree.add(moved);
@@ -322,6 +440,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsByResource.remove(partition.resource());
         partitionsById.remove(partition.id());
         partitionsByRoot.remove(partition.root());
+        referenceIndex.removePartition(partition.id());
     }
 
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2). */
@@ -335,9 +454,50 @@ public final class DefaultPartitionManager implements PartitionManager {
                 DefaultPartition partition = entry.getValue();
                 resource.save(Collections.emptyMap()); // tracking resets isModified to false
                 partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
+                referenceIndex.setPartitionTargets(partition.id(), interPartitionTargets(resource));
             }
+            referenceIndex.save();
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
+        }
+    }
+
+    /** The stable ids of objects this partition references across a boundary (§9.4). */
+    private Set<String> interPartitionTargets(Resource resource) {
+        Set<String> targets = new HashSet<>();
+        for (var it = resource.getAllContents(); it.hasNext(); ) {
+            EObject source = it.next();
+            for (EReference ref : source.eClass().getEAllReferences()) {
+                if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
+                    continue;
+                }
+                Object value = source.eGet(ref, false); // do not resolve proxies
+                if (ref.isMany()) {
+                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
+                        addTarget(vit.next(), resource, targets);
+                    }
+                } else {
+                    addTarget(value, resource, targets);
+                }
+            }
+        }
+        return targets;
+    }
+
+    private static void addTarget(Object value, Resource owner, Set<String> targets) {
+        if (!(value instanceof EObject e)) {
+            return;
+        }
+        if (e.eIsProxy()) {
+            URI proxyUri = ((InternalEObject) e).eProxyURI();
+            if (proxyUri != null && proxyUri.fragment() != null) {
+                targets.add(proxyUri.fragment());
+            }
+        } else if (e.eResource() != owner) {
+            String id = idOf(e);
+            if (id != null) {
+                targets.add(id);
+            }
         }
     }
 

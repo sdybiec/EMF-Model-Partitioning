@@ -35,7 +35,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 |---|---|---|
 | `strategy` | §4 | `PartitioningStrategy` (+`Builder`), `PartitioningAnnotations` |
 | `uri` | §9 | `PartitionUriResolver`, `PartitionUriProvider` |
-| `core` | §3, §5 | `Partition`, `PartitionManager` (the façade + migration walk) |
+| `core` | §3, §5, §9.4 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex` |
 | `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
 | `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy` |
@@ -112,9 +112,12 @@ behind the `emf-transaction` Maven profile. The default build uses `PlainModelAc
 
 ## Known limitations / future work
 
-- **Cross-partition reference integrity for *unloaded* referrers.** `markInboundReferencesDirty`
-  updates only loaded referrers (to preserve lazy loading). Full coverage needs a persisted
-  reverse-reference index (analogous to the §13.5 manifest).
+- **Cross-partition reference integrity on re-home** is handled for the granularity
+  split/merge path (`promoteToPartition` / `inlinePartition`) by a persisted
+  `ReverseReferenceIndex` (§9.4): it locates and fixes even *unloaded* referrers, with object
+  ids preserved across the move (§9.3). Reparenting through a non-fragmenting reference (a user
+  edit EMF performs directly) remains best-effort — only loaded referrers are updated — because
+  EMF reassigns the object's id when it lands in a new resource.
 - **EMF Transaction strategy** is not yet implemented (see above).
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
 
