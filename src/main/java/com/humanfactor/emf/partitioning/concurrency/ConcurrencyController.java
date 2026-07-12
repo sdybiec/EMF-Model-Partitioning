@@ -22,18 +22,16 @@ public interface ConcurrencyController {
     LockHandle acquireWrite(Partition partition);
 
     /**
-     * Optimistic check at save (§10.2).
+     * Optimistic check-and-set at save (§10.2): if the current version equals
+     * {@code expectedVersion}, bump it and return the new value; otherwise reject.
      *
-     * <p>Pseudo-code:
-     * <pre>
-     *   current = store.versionToken(partition)
-     *   if (current != expectedVersion) throw new ConflictException(...)
-     *   store.bumpVersion(partition)                 // n → n+1
-     * </pre>
-     *
-     * @throws ConflictException if the on-disk version differs from {@code expectedVersion}
+     * @return the new (bumped) version
+     * @throws ConflictException if the current version differs from {@code expectedVersion}
      */
-    void verifyAndBump(Partition partition, long expectedVersion);
+    long verifyAndBump(Partition partition, long expectedVersion);
+
+    /** The current version stamp for {@code partition} (0 if never bumped). */
+    long currentVersion(Partition partition);
 
     /** A held lock; {@link #release()} frees it. */
     interface LockHandle {

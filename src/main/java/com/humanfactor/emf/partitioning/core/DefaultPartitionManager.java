@@ -23,6 +23,8 @@ import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
 import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
 import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
+import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
+import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
 import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
@@ -53,6 +55,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
     private final DefaultMaintenanceCore maintenanceCore;
     private final PlainModelAccessStrategy access;
+    private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
 
     public DefaultPartitionManager(URI baseUri) {
@@ -68,6 +71,11 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** The transaction-support strategy in use (spec §11); plain-EMF by default. */
     public ModelAccessStrategy accessStrategy() {
         return access;
+    }
+
+    /** The concurrency controller (spec §10) — per-partition locks + version stamps. */
+    public ConcurrencyController concurrencyController() {
+        return concurrency;
     }
 
     /** Whether edits since the last save await reconciliation (spec §6). */
@@ -195,7 +203,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     // --- helpers ------------------------------------------------------------
 
     private Resource createPartitionResource(String fragmentRootId) {
-        return resourceSet.createResource(resolver.partitionResourceUri(fragmentRootId));
+        Resource resource = resourceSet.createResource(resolver.partitionResourceUri(fragmentRootId));
+        resource.setTrackingModification(true); // so isModified reflects edits (§6.3, §10.2)
+        return resource;
     }
 
     private DefaultPartition register(String id, Resource resource, EObject root) {
@@ -217,10 +227,17 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsByRoot.remove(partition.root());
     }
 
+    /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2). */
     private void saveAll() {
         try {
-            for (Resource resource : partitionsByResource.keySet()) {
-                resource.save(Collections.emptyMap());
+            for (Map.Entry<Resource, DefaultPartition> entry : partitionsByResource.entrySet()) {
+                Resource resource = entry.getKey();
+                if (!resource.isModified()) {
+                    continue; // not dirty — nothing to persist (§6.3)
+                }
+                DefaultPartition partition = entry.getValue();
+                resource.save(Collections.emptyMap()); // tracking resets isModified to false
+                partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
             }
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);

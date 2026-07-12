@@ -1,6 +1,7 @@
 package com.humanfactor.emf.partitioning.core;
 
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -16,6 +17,7 @@ final class DefaultPartition implements Partition {
     private final String id;
     private final Resource resource;
     private final EObject root;
+    private final AtomicLong version = new AtomicLong();
 
     DefaultPartition(String id, Resource resource, EObject root) {
         this.id = Objects.requireNonNull(id, "id");
@@ -50,6 +52,11 @@ final class DefaultPartition implements Partition {
 
     @Override
     public long version() {
-        return 0L; // §10.2 version stamp — pending the concurrency component
+        return version.get();
+    }
+
+    /** Update the optimistic version stamp after a successful save (§10.2). */
+    void setVersion(long value) {
+        version.set(value);
     }
 }
