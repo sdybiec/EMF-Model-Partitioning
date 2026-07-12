@@ -16,7 +16,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -69,6 +71,17 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private final ReverseReferenceIndex referenceIndex;
 
+    /**
+     * Serializes structural operations (partitioning, split/merge, save, proxy
+     * resolution that may load) and snapshot reads. Both the bookkeeping maps and
+     * EMF's {@link ResourceSet} are not thread-safe, so a server hosting many
+     * models on many threads must not mutate this manager's structure concurrently
+     * (spec §10.1). Per-partition <em>content</em> parallelism is unaffected — it is
+     * governed by {@link #concurrency} on already-resident partitions. The lock is
+     * reentrant so nested helper calls compose.
+     */
+    private final ReentrantLock structuralLock = new ReentrantLock();
+
     // Cheap, load-safe statistics counters (spec §12).
     private final LongAdder statResolves = new LongAdder();
     private final LongAdder statResolveMisses = new LongAdder();
@@ -111,7 +124,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** Whether edits since the last save await reconciliation (spec §6). */
     public boolean hasPendingMaintenance() {
-        return maintenanceCore.hasPendingReconciliation();
+        return locked(() -> maintenanceCore.hasPendingReconciliation());
     }
 
     @Override
@@ -124,20 +137,42 @@ public final class DefaultPartitionManager implements PartitionManager {
         return resourceSet;
     }
 
+    /** Run {@code body} while holding the structural lock (spec §10.1). */
+    private void locked(Runnable body) {
+        structuralLock.lock();
+        try {
+            body.run();
+        } finally {
+            structuralLock.unlock();
+        }
+    }
+
+    /** Evaluate {@code body} while holding the structural lock (spec §10.1). */
+    private <T> T locked(Supplier<T> body) {
+        structuralLock.lock();
+        try {
+            return body.get();
+        } finally {
+            structuralLock.unlock();
+        }
+    }
+
     @Override
     public Partition partition(Resource monolithic) {
         Objects.requireNonNull(strategy, "strategy not set (call setStrategy first)");
-        DefaultPartition[] holder = new DefaultPartition[1];
-        access.write(() -> {
-            if (monolithic.getContents().isEmpty()) {
-                throw new IllegalArgumentException("monolithic resource has no root object");
-            }
-            EObject root = monolithic.getContents().get(0);
-            holder[0] = materializePartition(root, captureIds(root));
-            saveAll();
+        return locked(() -> {
+            DefaultPartition[] holder = new DefaultPartition[1];
+            access.write(() -> {
+                if (monolithic.getContents().isEmpty()) {
+                    throw new IllegalArgumentException("monolithic resource has no root object");
+                }
+                EObject root = monolithic.getContents().get(0);
+                holder[0] = materializePartition(root, captureIds(root));
+                saveAll();
+            });
+            startMaintenance();
+            return holder[0];
         });
-        startMaintenance();
-        return holder[0];
     }
 
     /**
@@ -147,6 +182,13 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds) {
         String id = idFor(root, capturedIds);
+        if (partitionsById.containsKey(id)) {
+            // Two fragment roots sharing an id would map to the same partition file
+            // (§9.2) and silently overwrite each other — fatal for many models in one
+            // store. Fail fast instead (§9.3 requires globally unique ids).
+            throw new IllegalStateException("duplicate fragment-root id '" + id
+                    + "': partition files would collide — fragment-root ids must be globally unique");
+        }
         Resource resource = createPartitionResource(id);
         resource.getContents().add(root); // cross-document containment (§7.2)
         setId(resource, root, id);
@@ -233,7 +275,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public Partition partitionOf(EObject object) {
-        return partitionsByResource.get(object.eResource());
+        return locked(() -> partitionsByResource.get(object.eResource()));
     }
 
     /**
@@ -243,23 +285,25 @@ public final class DefaultPartitionManager implements PartitionManager {
      * re-serializes it as an href. Call {@link #save()} to persist.
      */
     public Partition promoteToPartition(EObject object) {
-        DefaultPartition existing = partitionsByRoot.get(object);
-        if (existing != null) {
-            return existing; // already its own partition
-        }
-        EObject container = object.eContainer();
-        Resource parentResource = container != null ? container.eResource() : object.eResource();
-
-        DefaultPartition[] holder = new DefaultPartition[1];
-        access.write(() -> {
-            Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
-            holder[0] = materializePartition(object, capturedIds);
-            if (parentResource != null) {
-                parentResource.setModified(true); // parent now references via href
+        return locked(() -> {
+            DefaultPartition existing = partitionsByRoot.get(object);
+            if (existing != null) {
+                return existing; // already its own partition
             }
-            updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+            EObject container = object.eContainer();
+            Resource parentResource = container != null ? container.eResource() : object.eResource();
+
+            DefaultPartition[] holder = new DefaultPartition[1];
+            access.write(() -> {
+                Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
+                holder[0] = materializePartition(object, capturedIds);
+                if (parentResource != null) {
+                    parentResource.setModified(true); // parent now references via href
+                }
+                updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+            });
+            return holder[0];
         });
-        return holder[0];
     }
 
     /**
@@ -274,14 +318,14 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
         Resource parentResource = container.eResource();
-        access.write(() -> {
+        locked(() -> access.write(() -> {
             Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
             partition.resource().getContents().remove(root); // reverts to parent's resource
             reapplyIds(root, capturedIds);
             parentResource.setModified(true);
             updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
             deletePartition((DefaultPartition) partition);
-        });
+        }));
     }
 
     /** Re-set preserved ids on {@code root}'s subtree in whatever resource it now lives (§9.3). */
@@ -425,17 +469,25 @@ public final class DefaultPartitionManager implements PartitionManager {
     @Override
     public EObject resolve(URI proxyUri) {
         String targetId = resolver.fragmentRootIdOf(proxyUri);
-        DefaultPartition target = partitionsById.get(targetId);
-        statResolves.increment();
-        if (target == null || !target.resource().isLoaded()) {
-            statResolveMisses.increment(); // will trigger a load
-        }
-        statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
-        return resourceSet.getEObject(proxyUri, true);
+        // Load into the shared ResourceSet under the structural lock — a lazy load
+        // mutates EMF state, so concurrent resolves would otherwise race (§10.1).
+        return locked(() -> {
+            DefaultPartition target = partitionsById.get(targetId);
+            statResolves.increment();
+            if (target == null || !target.resource().isLoaded()) {
+                statResolveMisses.increment(); // will trigger a load
+            }
+            statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
+            return resourceSet.getEObject(proxyUri, true);
+        });
     }
 
     /** A cheap, load-safe snapshot of operational statistics for tuning (spec §12). */
     public PartitioningStatistics statistics() {
+        return locked(this::snapshot);
+    }
+
+    private PartitioningStatistics snapshot() {
         List<PartitionStat> rows = new ArrayList<>();
         int resident = 0;
         long totalBytes = 0;
@@ -468,20 +520,22 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public void save() {
-        if (maintenanceStarted) {
-            access.fireCommitBoundary(); // enforcement phase (§6.3)
-        }
-        access.write(this::saveAll);
+        locked(() -> {
+            if (maintenanceStarted) {
+                access.fireCommitBoundary(); // enforcement phase (§6.3)
+            }
+            access.write(this::saveAll);
+        });
     }
 
     /** The partition with the given fragment-root id, if known to this manager. */
     public Partition partitionById(String id) {
-        return partitionsById.get(id);
+        return locked(() -> partitionsById.get(id));
     }
 
     /** All partitions currently known to this manager (a snapshot). */
     public Collection<Partition> partitions() {
-        return List.copyOf(partitionsByResource.values());
+        return locked(() -> List.copyOf(partitionsByResource.values()));
     }
 
     // --- helpers ------------------------------------------------------------

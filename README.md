@@ -227,8 +227,14 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (43 tests default; 46 with the
-  transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12). The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+- **All 9 component interfaces now have implementations** (52 tests default; 55 with the
+  transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
+- **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
+  `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
+  touches another), namespace separation (distinct files; a colliding fragment-root id is
+  rejected fail-fast, not silently overwritten), and manager thread-safety — a re-entrant
+  structural lock serializes partitioning, split/merge, save, and proxy-resolving loads, so
+  many request threads can share one manager without external coordination. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
   runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain

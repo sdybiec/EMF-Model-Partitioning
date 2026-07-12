@@ -89,6 +89,12 @@ Two properties that are easy to break and worth guarding:
 - **Load-safe statistics** — `statistics()` must stay cheap and force no loads: read file
   sizes off disk, residency/version from resource state, and counters — never walk objects
   or resolve proxies. It has to be safe to call on a cold model.
+- **Manager thread-safety** — the manager may host many models in one `ResourceSet` and be
+  called from many threads (§10.5). Any method that touches the bookkeeping maps or the shared
+  `ResourceSet` (partition, split/merge, `save`, `resolve`, snapshots) must run under the
+  re-entrant structural lock; a new fragment-root id must be globally unique (fail-fast on a
+  duplicate). See the `multitenant` suite (`ModelIsolationTest`, `NamespaceIdentityTest`,
+  `ThreadSafetyTest`).
 
 ## Testing conventions
 

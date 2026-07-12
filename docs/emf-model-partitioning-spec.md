@@ -524,6 +524,15 @@ sequenceDiagram
 
 A single `ResourceSet` is not thread-safe for concurrent structural writes. Under `PlainEmfStrategy`, the `ConcurrencyController` serializes structural mutation per partition and coordinates eviction so a partition is never unloaded while another thread resolves into it. Under `EmfTransactionStrategy` (§11), the editing domain's read/write lock provides this serialization — writes are domain-exclusive, reads are shared — and eviction respects transaction pinning (§7.3).
 
+### 10.5 Many models in one `ResourceSet` (server embedding)
+
+A common deployment hosts **many independent domain models in a single `ResourceSet`** behind one `PartitionManager` (a model server). Two invariants make this safe:
+
+- **Structural serialization.** The manager holds a re-entrant *structural lock* around every operation that mutates its bookkeeping or the shared `ResourceSet` — initial partitioning, split/merge, `save`, and proxy resolution (a lazy load mutates EMF state). This makes the manager safe to call from many request threads without external coordination. Per-partition *content* parallelism (§10.1) is unaffected: it governs already-resident partitions, not these structural entry points.
+- **Global id uniqueness.** Because a partition file is addressed solely by its fragment-root id (§9.2), two models must never mint the same id or their files collide. The manager rejects a duplicate fragment-root id fail-fast rather than overwriting, turning a silent data-loss hazard into an immediate error.
+
+These give **blast-radius containment**: one model's edit re-saves only its own partitions (persist-only-dirty, §6.3), a corrupt partition file fails only when that partition is touched, and one model's re-home rewrites only its own referrers (the reverse-reference index is keyed by globally-unique id, §9.4). The robustness suite (`multitenant` tests) exercises isolation, namespace separation, and concurrent structural access across many models. *Per-model resource quotas and eviction fairness (one hot model must not starve another) are future work (§7.3, §14).*
+
 ---
 
 ## 11. Pluggable Transaction Support & Comparative Evaluation
