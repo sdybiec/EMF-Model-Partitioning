@@ -1,0 +1,182 @@
+package com.humanfactor.emf.partitioning.core;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
+import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
+
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
+import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
+
+/**
+ * Default {@link PartitionManager} (spec §3, §5). Owns a {@link ResourceSet}
+ * whose XMI resources use UUIDs so cross-partition references and containment
+ * proxies serialize as resolvable hrefs (§9.3), and performs the initial
+ * partitioning walk (§5).
+ *
+ * <p>Partition boundaries are realized as EMF cross-document containment: a
+ * fragmenting child is moved into its own resource while remaining referenced by
+ * its parent (the containment reference is proxy-resolving, so the parent keeps
+ * the child and serializes an href — spec §7.2).
+ */
+public final class DefaultPartitionManager implements PartitionManager {
+
+    private final ResourceSet resourceSet;
+    private final PartitionUriResolver resolver;
+    private PartitioningStrategy strategy;
+
+    private final Map<Resource, DefaultPartition> partitionsByResource = new LinkedHashMap<>();
+    private final Map<String, DefaultPartition> partitionsById = new LinkedHashMap<>();
+
+    public DefaultPartitionManager(URI baseUri) {
+        this.resourceSet = new ResourceSetImpl();
+        installUuidXmiFactory(this.resourceSet);
+        this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
+    }
+
+    @Override
+    public void setStrategy(PartitioningStrategy strategy) {
+        this.strategy = strategy;
+    }
+
+    @Override
+    public ResourceSet resourceSet() {
+        return resourceSet;
+    }
+
+    @Override
+    public Partition partition(Resource monolithic) {
+        Objects.requireNonNull(strategy, "strategy not set (call setStrategy first)");
+        if (monolithic.getContents().isEmpty()) {
+            throw new IllegalArgumentException("monolithic resource has no root object");
+        }
+        EObject root = monolithic.getContents().get(0);
+
+        String rootId = newId();
+        Resource rootResource = createPartitionResource(rootId);
+        rootResource.getContents().add(root);          // move root out of the monolith
+        setId(rootResource, root, rootId);
+        DefaultPartition rootPartition = register(rootId, rootResource, root);
+
+        fragmentChildren(root, rootResource);
+        saveAll();
+        return rootPartition;
+    }
+
+    /**
+     * Recursively walk containment children, moving fragmenting children into new
+     * partitions and keeping the rest in the current partition (spec §5).
+     */
+    private void fragmentChildren(EObject object, Resource currentResource) {
+        for (EReference containment : object.eClass().getEAllContainments()) {
+            for (EObject child : childrenOf(object, containment)) {
+                String childId = newId();
+                if (strategy.isFragmenting(containment)) {
+                    Resource childResource = createPartitionResource(childId);
+                    childResource.getContents().add(child); // cross-document containment (§7.2)
+                    setId(childResource, child, childId);
+                    register(childId, childResource, child);
+                    fragmentChildren(child, childResource);
+                } else {
+                    setId(currentResource, child, childId);
+                    fragmentChildren(child, currentResource);
+                }
+            }
+        }
+    }
+
+    @Override
+    public Partition partitionOf(EObject object) {
+        return partitionsByResource.get(object.eResource());
+    }
+
+    @Override
+    public EObject resolve(URI proxyUri) {
+        return resourceSet.getEObject(proxyUri, true);
+    }
+
+    @Override
+    public void save() {
+        saveAll();
+    }
+
+    /** The partition with the given fragment-root id, if known to this manager. */
+    public Partition partitionById(String id) {
+        return partitionsById.get(id);
+    }
+
+    // --- helpers ------------------------------------------------------------
+
+    private Resource createPartitionResource(String fragmentRootId) {
+        return resourceSet.createResource(resolver.partitionResourceUri(fragmentRootId));
+    }
+
+    private DefaultPartition register(String id, Resource resource, EObject root) {
+        DefaultPartition partition = new DefaultPartition(id, resource, root);
+        partitionsByResource.put(resource, partition);
+        partitionsById.put(id, partition);
+        return partition;
+    }
+
+    private void saveAll() {
+        try {
+            for (Resource resource : partitionsByResource.keySet()) {
+                resource.save(Collections.emptyMap());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to persist partitions", e);
+        }
+    }
+
+    private static void setId(Resource resource, EObject object, String id) {
+        ((XMLResource) resource).setID(object, id);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<EObject> childrenOf(EObject object, EReference containment) {
+        Object value = object.eGet(containment);
+        if (containment.isMany()) {
+            return new ArrayList<>((Collection<EObject>) value);
+        }
+        return value == null ? List.of() : List.of((EObject) value);
+    }
+
+    private static String newId() {
+        return "p-" + UUID.randomUUID();
+    }
+
+    private static void installUuidXmiFactory(ResourceSet resourceSet) {
+        Resource.Factory uuidFactory = new XMIResourceFactoryImpl() {
+            @Override
+            public Resource createResource(URI uri) {
+                return new XMIResourceImpl(uri) {
+                    @Override
+                    protected boolean useUUIDs() {
+                        return true;
+                    }
+                };
+            }
+        };
+        Map<String, Object> extensionToFactory =
+                resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap();
+        extensionToFactory.put("xmi", uuidFactory);
+        extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
+    }
+}

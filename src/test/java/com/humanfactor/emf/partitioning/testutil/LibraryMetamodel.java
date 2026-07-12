@@ -67,6 +67,28 @@ public final class LibraryMetamodel {
         relatedBooks = crossReference("relatedBooks", book, book);
     }
 
+    /** Create an instance of one of this metamodel's classes. */
+    public org.eclipse.emf.ecore.EObject create(EClass eClass) {
+        return pkg.getEFactoryInstance().create(eClass);
+    }
+
+    /** Set the {@code name} attribute (present on Branch and Book). */
+    public void setName(org.eclipse.emf.ecore.EObject object, String value) {
+        object.eSet(object.eClass().getEStructuralFeature("name"), value);
+    }
+
+    /** Get the {@code name} attribute (present on Branch and Book). */
+    public String getName(org.eclipse.emf.ecore.EObject object) {
+        return (String) object.eGet(object.eClass().getEStructuralFeature("name"));
+    }
+
+    /** Add {@code child} to a many-valued reference of {@code owner}. */
+    @SuppressWarnings("unchecked")
+    public void add(org.eclipse.emf.ecore.EObject owner, EReference reference,
+                    org.eclipse.emf.ecore.EObject child) {
+        ((java.util.List<org.eclipse.emf.ecore.EObject>) owner.eGet(reference)).add(child);
+    }
+
     /** Add the fragmenting {@code EAnnotation} (spec §4.1) to a containment reference. */
     public void annotateFragmenting(EReference containmentReference) {
         EAnnotation annotation = F.createEAnnotation();

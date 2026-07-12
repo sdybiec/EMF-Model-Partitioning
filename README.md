@@ -54,6 +54,13 @@ published on Maven Central, so the default build uses the plain-EMF strategy onl
 
 ## Status
 
-Draft specification with a Maven scaffold; no framework code yet — see the
-implementation-steps plan in
-[§16 of the spec](docs/emf-model-partitioning-spec.md#16-implementation-steps-plan).
+Early implementation against the [specification](docs/emf-model-partitioning-spec.md)
+(see the [§16 plan](docs/emf-model-partitioning-spec.md#16-implementation-steps-plan)):
+
+- **All 9 component packages scaffolded** as interfaces with pseudo-code contracts.
+- **Implemented + tested:** `strategy` (boundary designation, §4), `uri` (self-describing
+  proxy URIs, §9), and `core` (the migration walk + file-backed partitioning, §5) — with a
+  round-trip test that partitions a model into files and resolves a reference across a
+  partition boundary after reload.
+- **Next:** `maintenance` (§6) and the `access` strategies (§11), then `eviction`,
+  `concurrency`, `store`, and `granularity`.
