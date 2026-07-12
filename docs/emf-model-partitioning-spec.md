@@ -115,6 +115,7 @@ Model operations scale better when resources map to **larger domain aggregates**
 - Pluggable transaction support — plain EMF vs. EMF Transaction, comparable head-to-head (§11)
 - Benchmarking, including the comparative evaluation of both transaction strategies (§12)
 - Pluggable persistence — local filesystem and remote/distributed store backends (§13)
+- Adaptive granularity — optional runtime split/merge of partitions as the model evolves (§14)
 
 ### 1.5 Assumptions (EMF given)
 
@@ -336,7 +337,7 @@ sequenceDiagram
 1. **Disjoint** — each object in exactly one partition.
 2. **Complete** — no object without a partition.
 3. **Proxy fidelity** — every inter-partition reference is a resolvable proxy; every intra-partition reference is direct.
-4. **Boundary correctness** — partition boundaries fall exactly on fragmenting edges.
+4. **Boundary correctness** — partition boundaries fall exactly on a fragmenting edge **or a dynamic per-instance root** (§14). Boundary set = `designated features ∪ dynamic roots`; an inter-partition proxy on a non-fragmenting containment edge that corresponds to a persisted dynamic root is legitimate, not an error to reconcile away.
 5. **ID stability** — a cross-referenceable object keeps its ID across moves and reloads.
 
 ---
@@ -569,6 +570,7 @@ Validates the hypothesis that **larger-aggregate partitions scale better**, and 
 | **Random-access read** | Resolve K randomly chosen objects from a cold set. |
 | **Small update** | Modify one object; measure save cost. |
 | **Full traversal** | Visit every object once (eviction-cooperative). |
+| **Growing hot aggregate** | Repeatedly grow and hammer one partition past the split threshold; measure whether adaptive granularity (§14) keeps load/memory/contention bounded vs. a static partitioning that lets the aggregate bloat. |
 
 ### 12.3 Baselines & variables
 
@@ -694,7 +696,77 @@ Target an **object store first**: cheapest path to the drivers, clean 1:1 partit
 
 ---
 
-## 14. Cross-Cutting Requirements
+## 14. Adaptive Granularity
+
+**Optional, opt-in (phase 2).** Static designation (§4) sets the *initial* boundaries; adaptive granularity keeps them near the §12 sweet spot as the model evolves — splitting a partition that grew hot/large at runtime, and merging ones that cooled. It is a feedback controller, not a required feature, and is **off by default**.
+
+### 14.1 What it adds beyond static designation
+
+A partition is a containment-subtree region bounded by containment edges, so a runtime split can only cut **at a containment edge**. Two flavors:
+
+- **Feature-level** — promote a containment `EReference` to fragmenting *globally*; affects **all** instances (≈ re-running the static strategy). Too coarse for one hot aggregate.
+- **Instance-level dynamic root** — promote **one specific child object** to its own fragment root, independent of whether its container feature is globally fragmenting. This is the operative mechanism, and it is why invariant §6.4-4 is generalized to `boundary set = designated features ∪ dynamic roots`.
+
+The re-partitioning **mechanism already exists**: a split is the §6.3 enforcement path (move subtree → new resource, rewrite crossing references as proxies, Layer-2 atomic commit) triggered by a *policy* rather than a *user edit*. What is new is the controller and the invariant generalization.
+
+### 14.2 Detection
+
+| Signal | Source |
+|---|---|
+| **Size** — object count / serialized bytes / in-memory footprint per partition | save + eviction metrics (§7.3) |
+| **Write contention** — lock-wait time, optimistic **abort/retry rate** | concurrency controller (§10) |
+| **Hotness** — load frequency, access rate | lazy-load / observability (§7) |
+| **Load latency** exceeding budget | remote-backend telemetry (§13) |
+
+### 14.3 Action
+
+- **Split** the hot partition at a chosen internal containment edge (instance-level root promotion).
+- **Merge** — inverse, for aggregates that cooled/shrank: inline the child back, drop its file, proxies → direct references.
+- **Rebalance / re-home** — move some children to a sibling partition.
+
+### 14.4 Policy — and why size alone is unsafe
+
+Splitting converts some **intra-partition references into inter-partition proxies**. If the aggregate is large *because it is internally cross-linked and co-accessed*, splitting it makes navigation **worse** (more proxy resolution, more round-trips on a remote backend). The policy must therefore distinguish **large-but-cohesive** (do not split) from **large-with-separable-cold-sub-aggregates** (split there).
+
+Strategies, simplest → smartest:
+
+1. **Largest-subtree promotion** — promote the biggest contained sub-tree under a candidate feature until the parent drops below threshold. Cheap; locality-blind.
+2. **Bin-packing** — split children into N roughly-equal partitions.
+3. **Access-locality clustering** — trace co-access, cut along cold seams. Best results; needs access tracing.
+
+A split must be **gated by a cohesion/separability check** regardless of strategy.
+
+**Stability (anti-thrash):** split-threshold > merge-threshold with a **dead band**, a per-aggregate **cooldown**, and a rate limit on re-partitioning operations.
+
+### 14.5 Mechanics & concurrency
+
+```mermaid
+flowchart LR
+    M["Metrics<br/>(size · contention · hotness)"] --> C{"GranularityController<br/>threshold + hysteresis"}
+    C -- below --> M
+    C -- exceeded --> PLAN["Choose cut edge<br/>(size + cohesion check)"]
+    PLAN --> COW["Copy-on-write:<br/>build split partitions<br/>off a snapshot"]
+    COW --> CRIT["Short critical section:<br/>lock affected partitions ·<br/>move subtree · rewrite proxies"]
+    CRIT --> COMMIT["Layer-2 atomic<br/>manifest flip"]
+    COMMIT --> M
+```
+
+- **Reuses existing enforcement** (§6.3) + Layer-2 atomic multi-file commit (§13.5) so no reader observes a half-split model.
+- **Runs under proper isolation** — source + target partitions locked (§10), or one EMF-Transaction write transaction spanning them (§11).
+- **Identity preserved** — EMF `move` keeps the *same* `EObject` instance and only changes its `eResource`; live Java references and resolved cross-references stay valid. Stable IDs (§9.3) make this safe.
+- **Copy-on-write** minimizes lock hold time: build the split partitions in the background off a snapshot, then a brief critical section flips the manifest.
+
+### 14.6 Durable boundaries stay catalog-free
+
+Once split, the parent **holds a proxy for the promoted child** (the child now lives in its own resource), so the boundary is **self-describing** on reload (consistent with §8.3 / §9.2) — no separate index. The only rule change is the generalized invariant §6.4-4: maintenance must treat a persisted inter-partition proxy on a non-fragmenting edge as a **legitimate dynamic root**, not merge it back. Enumeration/GC still uses the §13.5 manifest.
+
+### 14.7 Recommendation
+
+Provide a pluggable `GranularityController` that watches size/contention metrics, uses **largest-subtree promotion guarded by a co-access/cohesion check**, applies splits/merges through the existing move + Layer-2 commit under locking with copy-on-write, and relies on self-describing proxies for durable boundaries — with hysteresis to prevent thrashing. **Ship it off by default**; good static aggregate sizing (validated by §12) may make it unnecessary.
+
+---
+
+## 15. Cross-Cutting Requirements
 
 - **Transparency** — clients use ordinary EMF APIs; partition layout is invisible except where explicitly queried.
 - **Correctness** — the §6.4 invariants hold after every commit.
@@ -703,7 +775,7 @@ Target an **object store first**: cheapest path to the drivers, clean 1:1 partit
 
 ---
 
-## 15. Implementation Steps Plan
+## 16. Implementation Steps Plan
 
 ```mermaid
 graph TD
@@ -720,6 +792,7 @@ graph TD
     S11 --> S12[12. Cross-partition<br/>query/traversal]
     S12 --> S13[13. Benchmark harness<br/>+ comparative eval]
     S13 --> S14[14. Remote backend URIHandler<br/>+ manifest commit optional]
+    S14 --> S15[15. Adaptive granularity<br/>controller optional]
 ```
 
 1. **Designation** — implement EAnnotation reader (`source=http://humanfactor.com/emf/partitioning`) and the programmatic `PartitioningStrategy` builder; union + suppression semantics (§4).
@@ -736,10 +809,10 @@ graph TD
 12. **Querying** — eviction-cooperative whole-model traversal and transparent navigation; catalog-free lookup helper (§8).
 13. **Benchmarking** — harness for the metrics/workloads/baselines of §12; run the granularity sweep and the PLAIN-vs-EMF_TRANSACTION comparative evaluation (§12.4); publish the hypothesis report and the adoption decision.
 14. **Remote backend (optional)** — a `URIHandler` mapping the self-describing URIs to an object store; ETag-as-version-stamp CAS, manifest-based atomic multi-partition commit + enumeration, and the local-disk read-cache tier (§13).
+15. **Adaptive granularity (optional)** — a `GranularityController` driving instance-level split/merge via the existing move + Layer-2 commit, with cohesion-gated policy, copy-on-write, and hysteresis; off by default (§14).
 
 ---
 
-## 16. Open Questions / Future Work
+## 17. Open Questions / Future Work
 
 - Conflict-resolution UX for optimistic mode (three-way merge of partition versions).
-- Adaptive granularity — re-partitioning a hot aggregate that grew too large at runtime.
