@@ -2,6 +2,82 @@
 
 **Status:** Draft · **Audience:** Framework implementers (EMF/Java) · **Date:** 2026-07-12
 
+> **Reading guide.** §0 is a **conceptual overview for stakeholders** — the problem, the approach, and the value, in plain language. §1 onward is the **implementation design** for engineers.
+
+---
+
+## 0. Conceptual Overview (for Stakeholders)
+
+### 0.1 The problem, in one picture
+
+Today a large model lives in a **single file**. To touch any part of it, you must load **all** of it into memory. As models grow, this gets slower, uses more memory, and makes every save heavier.
+
+```mermaid
+graph LR
+    subgraph Before["Today — one monolithic file"]
+        M["Entire model<br/>(must load 100% to use any 1%)"]
+    end
+    subgraph After["Proposed — many partitions"]
+        R["Root"]
+        A["Aggregate A"]
+        B["Aggregate B"]
+        C["Aggregate C"]
+        R -.load on demand.-> A
+        R -.load on demand.-> B
+        R -.load on demand.-> C
+    end
+    Before --> After
+```
+
+### 0.2 The idea
+
+Split one big model into many smaller, self-contained pieces called **partitions**, and load each piece **only when it is actually used**. The model still looks and behaves like one model to applications — the splitting is transparent.
+
+We split the model along its natural **parent–child (containment) structure**. A developer simply marks *which* parent–child relationships are the "cut points." Everything else is automatic.
+
+### 0.3 Why this scales better
+
+| Pain today (monolithic) | With partitioning |
+|---|---|
+| Must load the **whole** model to read one part | Load **only** the parts you touch |
+| A tiny edit re-saves the **entire** file | Re-save **only** the changed partition |
+| Migrating large models can exceed memory | Process piece-by-piece within a memory budget |
+| Memory grows with **total** model size | Memory is capped by an **eviction budget** — unused pieces are dropped |
+
+### 0.4 Our hypothesis
+
+Not all splits are equal. Cutting the model into **too many tiny pieces** adds overhead (many files, many loads); too few pieces recreates the original problem. We believe the best results come from partitions sized to **meaningful business chunks ("domain aggregates")**. The framework makes this granularity **tunable**, and we will **measure** it (§11) to find the sweet spot.
+
+```mermaid
+graph LR
+    F["Too fine<br/>(many tiny files)"] -->|overhead| BEST["Right-sized<br/>aggregates ★"]
+    C["Too coarse<br/>(back to monolith)"] -->|too much per load| BEST
+```
+
+### 0.5 What we rely on (low risk)
+
+The approach is built on **standard EMF capabilities that already exist** — partial loading, references that resolve across files, dropping unused pieces from memory, and moving objects between files. We are **assembling and governing** these mechanisms, not inventing new persistence technology. That keeps implementation risk low and compatibility high.
+
+### 0.6 What stakeholders get
+
+- **Bigger models become usable** — size is no longer bounded by "must fit entirely in memory."
+- **Faster, cheaper edits** — small changes cost small saves.
+- **Predictable memory** — a configurable budget, not open-ended growth.
+- **No application rewrite** — existing EMF code keeps working; partitioning is transparent.
+- **Evidence-based tuning** — a benchmark proves where the approach wins and how to size partitions.
+
+### 0.7 How it works, end to end (non-technical)
+
+```mermaid
+flowchart LR
+    D["1. Developer marks<br/>the cut points"] --> P["2. Framework splits<br/>the model into partitions"]
+    P --> U["3. Apps use the model<br/>normally — pieces load<br/>on demand"]
+    U --> E["4. Edits save only the<br/>changed pieces; unused<br/>pieces are dropped"]
+    E --> M["5. As the model changes,<br/>partitions are kept correct<br/>automatically"]
+```
+
+*The sections below turn this concept into a concrete engineering design.*
+
 ---
 
 ## 1. Purpose & Scope
