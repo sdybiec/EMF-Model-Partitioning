@@ -128,7 +128,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
 - **Every component package now has a working, tested implementation** (8 of 9 interfaces;
-  29 tests). The only scaffold-only piece is the EMF Transaction `access` strategy, which
+  35 tests). The only scaffold-only piece is the EMF Transaction `access` strategy, which
   needs the opt-in `emf-transaction` Maven profile (a p2 dependency not on Maven Central).
 - **Verified end-to-end:** partition to files and resolve across a boundary after reload;
   edit a model and see a new partition materialize on save; bound resident partitions and
@@ -137,3 +137,8 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   small one at runtime; re-homing or reparenting a referenced object across partitions keeps
   cross-partition references resolvable after reload, and removing a fragment root deletes
   its partition.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) — it maps each package to its spec section, documents
+the build/test/demo/benchmark commands, and lists the design invariants to preserve.

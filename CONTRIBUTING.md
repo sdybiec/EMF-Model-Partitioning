@@ -1,0 +1,124 @@
+# Contributing to Tessera
+
+Tessera makes EMF's XMI persistence scale by **partitioning** a monolithic model into
+disjoint, complete, lazily-loaded resources. This guide maps the code to the design and
+explains the conventions.
+
+## Start here
+
+1. **[The specification](docs/emf-model-partitioning-spec.md)** is the source of truth.
+   §0 is a plain-language overview; §1 onward is the engineering design. Every package and
+   most methods cite the section they implement (e.g. `(§7.2)`).
+2. **[README](README.md)** — quick pitch, build/run, benchmark and demo results.
+3. **Run the demo** (below) to see the whole lifecycle end to end.
+
+## Project layout
+
+```
+docs/emf-model-partitioning-spec.md   the design spec (§0–§17)
+docs/brand/                           Tessera logo + brand sheet
+pom.xml                               Maven build (Java 17, EMF from Maven Central)
+src/main/java/com/humanfactor/emf/partitioning/
+  strategy/      uri/       core/         maintenance/  access/
+  eviction/      concurrency/ store/      granularity/  benchmark/  demo/
+src/test/java/.../partitioning/
+  testutil/LibraryMetamodel.java        shared dynamic metamodel fixture
+  <package>/<...>Test.java              per-package tests
+```
+
+Each package has a `package-info.java` cross-referencing its spec sections. Public
+interfaces define contracts; `Default*` / `Local*` classes implement them.
+
+## Package ↔ spec map
+
+| Package | Spec | Key types |
+|---|---|---|
+| `strategy` | §4 | `PartitioningStrategy` (+`Builder`), `PartitioningAnnotations` |
+| `uri` | §9 | `PartitionUriResolver`, `PartitionUriProvider` |
+| `core` | §3, §5 | `Partition`, `PartitionManager` (the façade + migration walk) |
+| `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
+| `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
+| `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy` |
+| `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
+| `store` | §13 | `PartitionStore`, `ManifestCommit`, `LocalFileSystemStore`, `LocalManifestCommit` |
+| `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
+| `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) |
+| `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
+
+`DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,
+wires the plain maintenance path, and coordinates eviction, concurrency, and granularity.
+
+## Build, test, run
+
+```bash
+mvn test              # compile + run the suite
+mvn -q compile        # compile only
+
+# classpath for running mains
+mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
+
+# demo (narrated end-to-end)
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.demo.TesseraDemo
+
+# benchmark (give a fixed heap)
+java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
+  com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
+```
+
+## Design invariants to preserve (§6.4)
+
+Any change to partitioning must keep these true after every `save()`:
+
+1. **Disjoint** — each object in exactly one partition.
+2. **Complete** — no object without a partition.
+3. **Proxy fidelity** — every inter-partition reference is a resolvable proxy; intra-partition
+   references are direct.
+4. **Boundary correctness** — boundaries fall on a fragmenting feature *or* a dynamic
+   per-instance root (`designated features ∪ dynamic roots`).
+5. **ID stability** — a cross-referenceable object keeps its id across moves and reloads.
+
+Two properties that are easy to break and worth guarding:
+
+- **Lazy loading** — never resolve proxies you don't need. (A global `ECrossReferenceAdapter`
+  was removed for exactly this reason; see `markInboundReferencesDirty` for the
+  non-resolving alternative.) When in doubt, add a demo/benchmark check on resident count.
+- **Persist only dirty** — `saveAll()` skips unmodified partitions and bumps version stamps
+  only on save; keep modification tracking accurate.
+
+## Testing conventions
+
+- **Fixture:** `testutil.LibraryMetamodel` builds a dynamic `Library → Branch → Shelf → Book`
+  (+ Book→Book cross-ref) with real `EReference`s — no code generation. It has
+  `create/setName/getName/add` and `annotateFragmenting` helpers.
+- **File-backed tests** use JUnit `@TempDir` and a `file:` base URI.
+- **Reload pattern** — the strongest tests partition with one manager, then create a *fresh*
+  `DefaultPartitionManager` on the same base dir (simulating a new process) and verify
+  navigation/resolution across partition boundaries. Follow this for any persistence change.
+- Every new behavior gets a test; `mvn test` must stay green.
+
+## Adding or implementing a component
+
+1. Put the contract in a public interface in the right package, citing the spec section.
+2. Add a package-private/`Default*` implementation.
+3. Wire it into `DefaultPartitionManager` if it participates in the lifecycle.
+4. Add a test (interface contract + a reload-verified integration case where relevant).
+5. Update the README status list and, if behavior changes, the spec.
+
+## EMF Transaction strategy (opt-in)
+
+The `EMF_TRANSACTION` `access` strategy (§11) is intentionally scaffold-only in the default
+build: EMF Transaction is an Eclipse p2 bundle, not on Maven Central. Its dependency lives
+behind the `emf-transaction` Maven profile. The default build uses `PlainModelAccessStrategy`.
+
+## Known limitations / future work
+
+- **Cross-partition reference integrity for *unloaded* referrers.** `markInboundReferencesDirty`
+  updates only loaded referrers (to preserve lazy loading). Full coverage needs a persisted
+  reverse-reference index (analogous to the §13.5 manifest).
+- **EMF Transaction strategy** is not yet implemented (see above).
+- `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
+
+## Commits
+
+Write clear, imperative commit messages that say what changed and why, and reference the
+spec section when relevant. Keep the build green (`mvn test`) in every commit.
