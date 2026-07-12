@@ -114,5 +114,6 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   edit a model and see a new partition materialize on save; bound resident partitions and
   transparently reload an evicted one; reject a stale save and run parallel writers;
   compare-and-set writes and an atomic manifest commit; split a hot partition and merge a
-  small one at runtime; re-homing a referenced object keeps cross-partition references
-  resolvable after reload, and removing a fragment root deletes its partition.
+  small one at runtime; re-homing or reparenting a referenced object across partitions keeps
+  cross-partition references resolvable after reload, and removing a fragment root deletes
+  its partition.

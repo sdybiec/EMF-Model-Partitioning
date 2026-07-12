@@ -152,6 +152,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 deletePartition(orphan);
             }
         }
+        // A reparent may have changed an object's partition; rewrite referrers' proxies (§9.4).
+        for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
+            markInboundReferencesDirty(reparented);
+        }
     }
 
     /**

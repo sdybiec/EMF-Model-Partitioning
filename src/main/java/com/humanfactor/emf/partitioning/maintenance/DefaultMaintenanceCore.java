@@ -29,6 +29,7 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
     private final Supplier<PartitioningStrategy> strategy;
     private final Set<EObject> pendingNewRoots = new LinkedHashSet<>();
     private final Set<EObject> pendingRemovals = new LinkedHashSet<>();
+    private final Set<EObject> pendingReferenceUpdates = new LinkedHashSet<>();
 
     public DefaultMaintenanceCore(Supplier<PartitioningStrategy> strategy) {
         this.strategy = Objects.requireNonNull(strategy, "strategy");
@@ -38,13 +39,16 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
     public void onDelta(PartitionDelta delta) {
         switch (delta.kind()) {
             case CONTAINMENT_ADD -> {
+                // Any add may be a reparent that changed the object's partition, so
+                // its referrers' proxies may need rewriting (§9.4).
+                pendingReferenceUpdates.add(delta.object());
                 if (isFragmenting(delta.feature())) {
                     pendingNewRoots.add(delta.object());
                 }
             }
             case CONTAINMENT_REMOVE -> pendingRemovals.add(delta.object());
-            // MOVE and CROSS_REFERENCE_* affect proxies, not partition creation;
-            // handled when those components are implemented.
+            // CROSS_REFERENCE_* are handled by EMF serialization at save; the
+            // referring resource is already marked dirty by its own SET/UNSET.
             default -> { }
         }
     }
@@ -56,7 +60,7 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
 
     @Override
     public boolean hasPendingReconciliation() {
-        return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty();
+        return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty() || !pendingReferenceUpdates.isEmpty();
     }
 
     /** Take and clear the objects that became fragment roots (new partitions). */
@@ -70,6 +74,13 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
     public List<EObject> drainRemovals() {
         List<EObject> drained = new ArrayList<>(pendingRemovals);
         pendingRemovals.clear();
+        return drained;
+    }
+
+    /** Take and clear objects added to containment (possible reparents needing proxy rewrite). */
+    public List<EObject> drainReferenceUpdates() {
+        List<EObject> drained = new ArrayList<>(pendingReferenceUpdates);
+        pendingReferenceUpdates.clear();
         return drained;
     }
 
