@@ -29,7 +29,31 @@ The full design lives in
 - **§0 — Conceptual Overview** (for stakeholders): the problem, the approach, the hypothesis, and the benefits, in plain language.
 - **§1 onward — Implementation Design** (for engineers): boundary designation, migration, notification-driven maintenance, lazy loading and LRU eviction, self-describing proxy URIs, concurrency, pluggable transaction support (plain EMF vs. EMF Transaction), remote/distributed store backends, optional adaptive granularity, and a benchmark plan.
 
+## Build
+
+Tessera builds with **Maven** (Java 17+):
+
+```bash
+mvn compile        # resolve EMF dependencies and compile
+mvn test           # run the test suite
+mvn package        # build the jar
+```
+
+**Module coordinates**
+
+| | |
+|---|---|
+| Group ID | `com.humanfactor.emf` |
+| Artifact ID | `partitioning` |
+| Base package | `com.humanfactor.emf.partitioning` |
+
+Core dependencies are Eclipse EMF (`org.eclipse.emf.common`, `.ecore`, `.ecore.xmi`)
+from Maven Central. The optional **EMF Transaction** strategy (spec §11) lives behind
+the `emf-transaction` Maven profile — EMF Transaction is an Eclipse p2 bundle not
+published on Maven Central, so the default build uses the plain-EMF strategy only.
+
 ## Status
 
-Draft specification. No implementation yet — see the implementation-steps plan
-in [§16 of the spec](docs/emf-model-partitioning-spec.md#16-implementation-steps-plan).
+Draft specification with a Maven scaffold; no framework code yet — see the
+implementation-steps plan in
+[§16 of the spec](docs/emf-model-partitioning-spec.md#16-implementation-steps-plan).

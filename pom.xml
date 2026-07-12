@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.humanfactor.emf</groupId>
+  <artifactId>partitioning</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>jar</packaging>
+
+  <name>Tessera</name>
+  <description>Tessera — scalable EMF model partitioning. Splits a monolithic EMF/XMI
+    model into disjoint, complete partitions along its containment hierarchy, loaded
+    on demand. Base package: com.humanfactor.emf.partitioning.</description>
+  <url>https://github.com/sdybiec/EMF-Model-Partitioning</url>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!-- EMF (Eclipse Modeling Framework) — versions confirmed on Maven Central -->
+    <emf-common.version>2.45.0</emf-common.version>
+    <emf-ecore.version>2.42.0</emf-ecore.version>
+    <emf-ecore-xmi.version>2.40.0</emf-ecore-xmi.version>
+
+    <junit.version>5.14.4</junit.version>
+
+    <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+    <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>${junit.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <!-- Core EMF: ecore.xmi transitively brings ecore and common, but declared
+         explicitly since the framework builds directly on all three. -->
+    <dependency>
+      <groupId>org.eclipse.emf</groupId>
+      <artifactId>org.eclipse.emf.common</artifactId>
+      <version>${emf-common.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.emf</groupId>
+      <artifactId>org.eclipse.emf.ecore</artifactId>
+      <version>${emf-ecore.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.emf</groupId>
+      <artifactId>org.eclipse.emf.ecore.xmi</artifactId>
+      <version>${emf-ecore-xmi.version}</version>
+    </dependency>
+
+    <!-- Tests -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>${maven-compiler-plugin.version}</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>${maven-surefire-plugin.version}</version>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <!--
+      Optional EMF Transaction strategy (spec §11, EmfTransactionStrategy).
+      EMF Transaction is distributed as an Eclipse p2 bundle
+      (org.eclipse.emf.transaction) and is NOT published on Maven Central under
+      standard coordinates. To build the transaction path, add the dependency
+      below with a version/repository that resolves in your environment (e.g. an
+      Eclipse p2-to-Maven mirror). The default build uses the plain-EMF strategy
+      only, so nothing here is required to compile or test the core.
+    -->
+    <profile>
+      <id>emf-transaction</id>
+      <!--
+      <dependencies>
+        <dependency>
+          <groupId>org.eclipse.emf.transaction</groupId>
+          <artifactId>org.eclipse.emf.transaction</artifactId>
+          <version>PROVIDE_VERSION</version>
+          <optional>true</optional>
+        </dependency>
+      </dependencies>
+      -->
+    </profile>
+  </profiles>
+
+</project>
