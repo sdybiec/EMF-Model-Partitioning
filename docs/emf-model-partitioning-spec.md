@@ -46,7 +46,7 @@ We split the model along its natural **parent–child (containment) structure**.
 
 ### 0.4 Our hypothesis
 
-Not all splits are equal. Cutting the model into **too many tiny pieces** adds overhead (many files, many loads); too few pieces recreates the original problem. We believe the best results come from partitions sized to **meaningful business chunks ("domain aggregates")**. The framework makes this granularity **tunable**, and we will **measure** it (§11) to find the sweet spot.
+Not all splits are equal. Cutting the model into **too many tiny pieces** adds overhead (many files, many loads); too few pieces recreates the original problem. We believe the best results come from partitions sized to **meaningful business chunks ("domain aggregates")**. The framework makes this granularity **tunable**, and we will **measure** it (§12) to find the sweet spot.
 
 ```mermaid
 graph LR
@@ -101,7 +101,7 @@ References are **intra-partition** (within one partition) or **inter-partition**
 
 ### 1.3 Hypothesis
 
-Model operations scale better when resources map to **larger domain aggregates** rather than fine-grained fragments. The framework must make partition granularity tunable, and the benchmark suite (§11) must test this hypothesis.
+Model operations scale better when resources map to **larger domain aggregates** rather than fine-grained fragments. The framework must make partition granularity tunable, and the benchmark suite (§12) must test this hypothesis.
 
 ### 1.4 In Scope
 
@@ -112,7 +112,8 @@ Model operations scale better when resources map to **larger domain aggregates**
 - Cross-partition querying (§8)
 - Persistence layout (§9)
 - Concurrency across threads/processes (§10)
-- Benchmarking (§11)
+- Pluggable transaction support — plain EMF vs. EMF Transaction, comparable head-to-head (§11)
+- Benchmarking, including the comparative evaluation of both transaction strategies (§12)
 
 ### 1.5 Assumptions (EMF given)
 
@@ -481,17 +482,84 @@ A single `ResourceSet` is not thread-safe for concurrent structural writes. The 
 
 ---
 
-## 11. Benchmarking
+## 11. Pluggable Transaction Support & Comparative Evaluation
 
-Validates the hypothesis that **larger-aggregate partitions scale better**.
+Whether to adopt **EMF Transaction** (`org.eclipse.emf.transaction`) is a major architectural decision. Rather than decide by argument, the framework supports **both** a plain-EMF path and an EMF-Transaction path behind one interface, so the two can be compared with hard performance, scaling, and usability tests (§12.4).
 
-### 11.1 Metrics
+### 11.1 Why both are feasible
+
+The two paths **share ~80% of the framework**. They diverge only at a thin seam:
+
+| Concern | Shared across both paths? |
+|---|---|
+| Boundary designation, migration, proxy URIs, lazy load, eviction, **Layer-2 atomic multi-file save**, version stamps, benchmarks | ✅ shared |
+| Change observation (eager vs. batched) | ❌ diverges |
+| Access wrapping (direct vs. transactions) | ❌ diverges |
+| Commit boundary (explicit `save()` vs. transaction commit) | ❌ diverges |
+| In-process locking (per-partition vs. domain-wide) | ❌ diverges — **and is a measured variable** |
+
+> **Note.** Persistence atomicity (Layer-2 multi-file commit: temp-write → fsync → atomic rename, gated by version stamps) is **not** an EMF-Transaction feature. It lives in the shared core, so the comparison isolates the transactional layer instead of conflating it with save mechanics.
+
+### 11.2 The seam — `ModelAccessStrategy`
+
+`PartitionManager` and the maintenance core depend only on an SPI. The maintenance core consumes a **normalized delta stream**, never `EContentAdapter` directly — so either feeder drives the same recompute logic.
+
+```mermaid
+graph TB
+    APP["Application / Benchmark harness<br/>(one uniform API)"]
+    PM["PartitionManager + shared core<br/>(algorithm · URIs · lazy load · eviction · Layer-2 save)"]
+    SPI["«SPI» ModelAccessStrategy<br/>read(...) · write(...) · onCommitBoundary · deltaStream()"]
+    A["PlainEmfStrategy<br/>EContentAdapter (eager) ·<br/>per-partition locks · no-op access wrap"]
+    B["EmfTransactionStrategy<br/>ResourceSetListener (batched) ·<br/>domain lock · tx access wrap"]
+    APP --> PM --> SPI
+    SPI --> A
+    SPI --> B
+```
+
+A single config switch selects the strategy; everything else is identical:
+
+```
+accessMode = PLAIN | EMF_TRANSACTION
+```
+
+### 11.3 Strategy responsibilities
+
+| Aspect | `PlainEmfStrategy` | `EmfTransactionStrategy` |
+|---|---|---|
+| ResourceSet ownership | framework-owned `ResourceSet` | `TransactionalEditingDomain`-owned |
+| Change source → delta stream | `EContentAdapter`, eager per-notification | pre-commit trigger (in-tx fixups) + post-commit listener (batched delta) |
+| Commit boundary | explicit `save()`/`commit()` | write-transaction commit |
+| `read()` / `write()` | near-no-op pass-throughs | open read / write transactions (`OPTION_UNPROTECTED` for internal loads) |
+| Invariant enforcement (§6.4) | asserted at save | pre-commit validation vetoes ⇒ rollback |
+| In-process locking | per-partition locks (parallel writers on distinct partitions) | domain-wide write lock (writes serialize; reads concurrent) |
+| Cross-partition atomic write | framework-coordinated | native (single transaction spans the domain) |
+| Undo/redo | none (or minimal change-recorder) | native command stack |
+
+### 11.4 Fairness requirements (must hold for a valid comparison)
+
+1. **No transaction tax on plain mode.** `read()`/`write()` in `PlainEmfStrategy` are near-no-op; measure wrapper overhead separately so it does not leak into every metric.
+2. **Do not abstract away locking.** Domain-wide vs. per-partition locking is the dependent variable; each strategy uses its **natural** locking, not a lowest-common-denominator lock.
+3. **Correctness cross-check.** Run both strategies on the same workload and **diff the resulting partition sets** — they must be byte-for-byte equivalent. This proves eager and batched maintenance converge and catches a mode that silently does less work.
+4. **Undo is transactional-only.** Scope undo/redo workloads to `EmfTransactionStrategy`, or give plain mode a minimal change-recorder — do not fabricate a shared baseline that does not exist.
+5. **Keep Layer-2 save shared.** It is neutral ground; both strategies persist through the same multi-file commit.
+
+### 11.5 Feasibility verdict
+
+**High.** Plain mode is essentially what §6 already specifies, so the marginal cost is (a) refactoring maintenance onto the normalized delta stream and (b) implementing `EmfTransactionStrategy`. The payoff is an apples-to-apples experiment that de-risks the adoption decision with data.
+
+---
+
+## 12. Benchmarking
+
+Validates the hypothesis that **larger-aggregate partitions scale better**, and provides the head-to-head evaluation of the two transaction-support strategies (§11).
+
+### 12.1 Metrics
 
 - **Peak memory** (resident heap) as a function of model size and partition granularity.
 - **Load time** (cold, to first meaningful access).
 - **Save time** for a given change set.
 
-### 11.2 Workloads
+### 12.2 Workloads
 
 | Workload | Description |
 |---|---|
@@ -500,7 +568,7 @@ Validates the hypothesis that **larger-aggregate partitions scale better**.
 | **Small update** | Modify one object; measure save cost. |
 | **Full traversal** | Visit every object once (eviction-cooperative). |
 
-### 11.3 Baselines & variables
+### 12.3 Baselines & variables
 
 - **Baseline:** monolithic single XMI resource.
 - **Comparators:** partitioned at several granularities — fine (near total partitioning) → coarse (large aggregates).
@@ -520,13 +588,39 @@ graph LR
     R --> S[Identify sweet spot]
 ```
 
-### 11.4 Reporting
+### 12.4 Comparative evaluation — PLAIN vs. EMF_TRANSACTION
 
-Tabulate each metric × workload × configuration; plot peak-memory and save-time vs. granularity to show the sweet spot and the crossover point where partitioning beats the monolith.
+Runs the same workloads (§12.2) through the same uniform API (§11.2) under each `accessMode` to make the adoption decision empirical. Adds axes where the two strategies genuinely differ:
+
+| Axis | What it exposes |
+|---|---|
+| **Write throughput under contention** | N parallel writers on *distinct* partitions — surfaces domain-lock serialization vs. per-partition parallelism |
+| **Cross-partition atomic write** | one transaction touching K partitions: success latency, and abort/retry rate under optimistic mode |
+| **Maintenance cost** | eager-per-change (plain) vs. batched-per-commit (transaction) recompute time |
+| **Usability** | client-code burden — lines/wrapping needed for a safe read and a safe write in each mode (developer-ergonomics proxy) |
+| **Correctness cross-check** | partition-set equivalence between the two strategies on identical workloads (§11.4-3) — a pass/fail gate, not a performance number |
+
+```mermaid
+graph LR
+    W["Shared workloads<br/>(§12.2) + contention axes"] --> P["accessMode = PLAIN"]
+    W --> T["accessMode = EMF_TRANSACTION"]
+    P --> R["Compare:<br/>throughput · atomic-write latency ·<br/>maintenance cost · usability"]
+    T --> R
+    P --> X["Diff partition sets"]
+    T --> X
+    X --> G{"Equivalent?"}
+    G -- no --> FAIL["Correctness bug — gate"]
+    G -- yes --> R
+    R --> D["Adoption decision (data-backed)"]
+```
+
+### 12.5 Reporting
+
+Tabulate each metric × workload × configuration; plot peak-memory and save-time vs. granularity to show the sweet spot and the crossover point where partitioning beats the monolith. Report the PLAIN-vs-EMF_TRANSACTION axes (§12.4) side by side, with the partition-set equivalence result stated as a hard gate before any performance comparison is trusted.
 
 ---
 
-## 12. Cross-Cutting Requirements
+## 13. Cross-Cutting Requirements
 
 - **Transparency** — clients use ordinary EMF APIs; partition layout is invisible except where explicitly queried.
 - **Correctness** — the §6.4 invariants hold after every commit.
@@ -535,7 +629,7 @@ Tabulate each metric × workload × configuration; plot peak-memory and save-tim
 
 ---
 
-## 13. Implementation Steps Plan
+## 14. Implementation Steps Plan
 
 ```mermaid
 graph TD
@@ -543,13 +637,14 @@ graph TD
     S2 --> S3[3. PartitionManager +<br/>ResourceSet wiring]
     S3 --> S4[4. Self-describing URI<br/>resolver]
     S4 --> S5[5. Initial partitioning<br/>migration]
-    S5 --> S6[6. MaintenanceAdapter<br/>incremental recompute]
+    S5 --> S6[6. Normalized delta stream<br/>+ maintenance core]
     S6 --> S7[7. Save/commit<br/>enforcement + invariants]
     S7 --> S8[8. Lazy load +<br/>proxy resolution]
     S8 --> S9[9. LRU eviction +<br/>dirty policy]
     S9 --> S10[10. Concurrency:<br/>locks + versions]
-    S10 --> S11[11. Cross-partition<br/>query/traversal]
-    S11 --> S12[12. Benchmark harness<br/>+ hypothesis report]
+    S10 --> S11[11. ModelAccessStrategy seam<br/>+ PLAIN & EMF_TRANSACTION]
+    S11 --> S12[12. Cross-partition<br/>query/traversal]
+    S12 --> S13[13. Benchmark harness<br/>+ comparative eval]
 ```
 
 1. **Designation** — implement EAnnotation reader (`source=http://humanfactor.com/emf/partitioning`) and the programmatic `PartitioningStrategy` builder; union + suppression semantics (§4).
@@ -557,19 +652,19 @@ graph TD
 3. **PartitionManager** — façade owning the `ResourceSet`; membership map; component wiring (§3).
 4. **URI resolver** — build/parse self-describing proxy URIs from stable IDs; default file-per-partition provider + pluggable `PartitionURIProvider` (§9.1–9.2).
 5. **Initial partitioning** — the migration walk (§5), with save-and-evict to bound migration memory.
-6. **MaintenanceAdapter** — `EContentAdapter` that records deltas and incrementally recomputes affected subtrees (§6.1–6.2).
-7. **Enforcement** — save/commit reconciliation: create/delete partition files, rewrite proxies, persist only dirty partitions; assert the §6.4 invariants.
+6. **Maintenance core** — the normalized **delta stream** abstraction feeding an incremental recompute of affected subtrees (§6.1–6.2); designed so both change sources (§11.2) drive it.
+7. **Enforcement** — save/commit reconciliation: create/delete partition files, rewrite proxies, persist only dirty partitions (**Layer-2 atomic multi-file save**); assert the §6.4 invariants.
 8. **Lazy loading** — verify proxy-resolving containment + cross-ref resolution load partitions on demand (§7.1–7.2).
 9. **Eviction** — LRU `EvictionManager` with configurable dirty policy (`SAVE_THEN_EVICT` / `REFUSE_DIRTY` / `FORCE`) and a resident budget (§7.3).
 10. **Concurrency** — per-partition locking, version stamps, and the configurable/hybrid policy; thread-safe structural mutation + eviction coordination (§10).
-11. **Querying** — eviction-cooperative whole-model traversal and transparent navigation; catalog-free lookup helper (§8).
-12. **Benchmarking** — harness for the metrics/workloads/baselines of §11; run the granularity sweep; publish the hypothesis report identifying the sweet spot.
+11. **Transaction support** — the `ModelAccessStrategy` seam with `PlainEmfStrategy` and `EmfTransactionStrategy`; single `accessMode` switch (§11).
+12. **Querying** — eviction-cooperative whole-model traversal and transparent navigation; catalog-free lookup helper (§8).
+13. **Benchmarking** — harness for the metrics/workloads/baselines of §12; run the granularity sweep and the PLAIN-vs-EMF_TRANSACTION comparative evaluation (§12.4); publish the hypothesis report and the adoption decision.
 
 ---
 
-## 14. Open Questions / Future Work
+## 15. Open Questions / Future Work
 
-- Bulk/batched commit across many partitions in one transactional unit (EMF Transaction integration).
 - Conflict-resolution UX for optimistic mode (three-way merge of partition versions).
 - Adaptive granularity — re-partitioning a hot aggregate that grew too large at runtime.
 - Distributed store backends beyond the local filesystem (same self-describing URI scheme over a remote resource factory).
