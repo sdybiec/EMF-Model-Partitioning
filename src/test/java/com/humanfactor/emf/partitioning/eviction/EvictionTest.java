@@ -1,0 +1,134 @@
+package com.humanfactor.emf.partitioning.eviction;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
+import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
+import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
+
+/**
+ * LRU eviction bounds resident memory (spec §7.3) while keeping the model usable:
+ * an evicted partition re-resolves transparently on next access.
+ */
+class EvictionTest {
+
+    @TempDir
+    Path tmp;
+
+    @Test
+    void evictsColdestToBudgetAndReloadsOnAccess() {
+        Fixture f = partitioned(4); // root + 4 branches = 5 partitions
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2);
+        eviction.pin(f.root); // keep the root loaded so we can navigate from it
+
+        f.mgr.partitions().forEach(eviction::touch);
+        assertEquals(5, loadedCount(f));
+
+        eviction.onMemoryPressure();
+
+        assertEquals(2, loadedCount(f), "resident set trimmed to budget");
+        assertTrue(f.root.isLoaded(), "pinned root survived");
+
+        Partition evicted = f.mgr.partitions().stream()
+                .filter(p -> !p.isLoaded())
+                .findFirst()
+                .orElseThrow();
+
+        PartitionUriResolver resolver = new DefaultPartitionUriResolver(f.base);
+        EObject reloaded = f.mgr.resolve(resolver.proxyUri(evicted.id(), evicted.id()));
+
+        assertEquals(f.idToName.get(evicted.id()), f.mm.getName(reloaded),
+                "content intact after transparent reload");
+        assertTrue(evicted.isLoaded(), "access re-resolved the evicted partition (§7.3)");
+    }
+
+    @Test
+    void refuseDirtyPolicyProtectsUnsavedPartitions() {
+        Fixture f = partitioned(3); // 4 partitions
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        eviction.setDirtyPolicy(DirtyPolicy.REFUSE_DIRTY);
+
+        f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true));
+        f.mgr.partitions().forEach(eviction::touch);
+
+        eviction.onMemoryPressure();
+
+        assertEquals(4, loadedCount(f), "no dirty partition evicted under REFUSE_DIRTY");
+    }
+
+    @Test
+    void pinnedPartitionIsNeverEvicted() {
+        Fixture f = partitioned(3);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(0); // evict everything possible
+
+        Partition pinned = f.mgr.partitions().stream()
+                .filter(p -> !p.id().equals(f.root.id()))
+                .findFirst()
+                .orElseThrow();
+        eviction.pin(pinned);
+        f.mgr.partitions().forEach(eviction::touch);
+
+        eviction.onMemoryPressure();
+
+        assertTrue(pinned.isLoaded(), "pinned partition never evicted");
+        assertEquals(1, loadedCount(f), "only the pinned partition stays resident");
+    }
+
+    // --- fixture ------------------------------------------------------------
+
+    private record Fixture(DefaultPartitionManager mgr, Partition root,
+                           Map<String, String> idToName, LibraryMetamodel mm, URI base) {
+    }
+
+    private Fixture partitioned(int branchCount) {
+        LibraryMetamodel mm = new LibraryMetamodel();
+        URI base = URI.createFileURI(tmp.toString());
+
+        DefaultPartitionManager mgr = new DefaultPartitionManager(base);
+        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        mgr.setStrategy(PartitioningStrategy.newBuilder()
+                .fragmentOn(mm.branches)
+                .fragmentOn(mm.catalogRef)
+                .build());
+
+        Resource mono = mgr.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        for (int i = 0; i < branchCount; i++) {
+            EObject branch = mm.create(mm.branch);
+            mm.setName(branch, "B" + i);
+            mm.add(library, mm.branches, branch);
+        }
+        mono.getContents().add(library);
+
+        Partition root = mgr.partition(mono);
+
+        Map<String, String> idToName = new HashMap<>();
+        for (Partition p : mgr.partitions()) {
+            if (!p.id().equals(root.id())) {
+                idToName.put(p.id(), mm.getName(p.root()));
+            }
+        }
+        return new Fixture(mgr, root, idToName, mm, base);
+    }
+
+    private static long loadedCount(Fixture f) {
+        return f.mgr.partitions().stream().filter(Partition::isLoaded).count();
+    }
+}

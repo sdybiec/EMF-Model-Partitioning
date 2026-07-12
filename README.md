@@ -61,9 +61,11 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 - **Implemented + tested:** `strategy` (boundary designation, §4), `uri` (self-describing
   proxy URIs, §9), `core` (the migration walk + file-backed partitioning, §5), and the
   plain-EMF `maintenance`/`access` path (§6, §11) — an `EContentAdapter` change source
-  feeding a `MaintenanceCore` so edits re-partition incrementally at save.
+  feeding a `MaintenanceCore` so edits re-partition incrementally at save — and `eviction`
+  (§7.3): LRU unloading to a resident budget with a configurable dirty policy.
 - **Verified end-to-end:** a round-trip test partitions a model into files and resolves a
   reference across a partition boundary after reload; a maintenance test adds a branch and
-  sees a new partition materialize on save.
-- **Next:** the EMF Transaction `access` strategy (§11), then `eviction`, `concurrency`,
-  `store`, and `granularity`.
+  sees a new partition materialize on save; an eviction test bounds resident partitions and
+  transparently reloads an evicted one on access.
+- **Next:** the EMF Transaction `access` strategy (§11), then `concurrency`, `store`, and
+  `granularity`.

@@ -187,6 +187,11 @@ public final class DefaultPartitionManager implements PartitionManager {
         return partitionsById.get(id);
     }
 
+    /** All partitions currently known to this manager (a snapshot). */
+    public Collection<Partition> partitions() {
+        return List.copyOf(partitionsByResource.values());
+    }
+
     // --- helpers ------------------------------------------------------------
 
     private Resource createPartitionResource(String fragmentRootId) {
