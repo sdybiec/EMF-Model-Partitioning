@@ -59,8 +59,11 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 
 - **All 9 component packages scaffolded** as interfaces with pseudo-code contracts.
 - **Implemented + tested:** `strategy` (boundary designation, §4), `uri` (self-describing
-  proxy URIs, §9), and `core` (the migration walk + file-backed partitioning, §5) — with a
-  round-trip test that partitions a model into files and resolves a reference across a
-  partition boundary after reload.
-- **Next:** `maintenance` (§6) and the `access` strategies (§11), then `eviction`,
-  `concurrency`, `store`, and `granularity`.
+  proxy URIs, §9), `core` (the migration walk + file-backed partitioning, §5), and the
+  plain-EMF `maintenance`/`access` path (§6, §11) — an `EContentAdapter` change source
+  feeding a `MaintenanceCore` so edits re-partition incrementally at save.
+- **Verified end-to-end:** a round-trip test partitions a model into files and resolves a
+  reference across a partition boundary after reload; a maintenance test adds a branch and
+  sees a new partition materialize on save.
+- **Next:** the EMF Transaction `access` strategy (§11), then `eviction`, `concurrency`,
+  `store`, and `granularity`.

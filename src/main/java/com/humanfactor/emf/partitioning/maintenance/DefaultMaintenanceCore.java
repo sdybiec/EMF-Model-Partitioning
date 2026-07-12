@@ -1,0 +1,82 @@
+package com.humanfactor.emf.partitioning.maintenance;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+
+/**
+ * Default strategy-neutral {@link MaintenanceCore} (spec §6). Consumes normalized
+ * deltas and accumulates the membership changes that the enforcement phase
+ * ({@code PartitionManager.save()}) must reconcile — new fragment roots created
+ * under fragmenting edges, and objects removed from containment (candidate
+ * orphaned partitions).
+ *
+ * <p>The strategy is supplied lazily so it may be reconfigured; a delta for a
+ * non-fragmenting or non-containment feature contributes no new partition.
+ */
+public final class DefaultMaintenanceCore implements MaintenanceCore {
+
+    private final Supplier<PartitioningStrategy> strategy;
+    private final Set<EObject> pendingNewRoots = new LinkedHashSet<>();
+    private final Set<EObject> pendingRemovals = new LinkedHashSet<>();
+
+    public DefaultMaintenanceCore(Supplier<PartitioningStrategy> strategy) {
+        this.strategy = Objects.requireNonNull(strategy, "strategy");
+    }
+
+    @Override
+    public void onDelta(PartitionDelta delta) {
+        switch (delta.kind()) {
+            case CONTAINMENT_ADD -> {
+                if (isFragmenting(delta.feature())) {
+                    pendingNewRoots.add(delta.object());
+                }
+            }
+            case CONTAINMENT_REMOVE -> pendingRemovals.add(delta.object());
+            // MOVE and CROSS_REFERENCE_* affect proxies, not partition creation;
+            // handled when those components are implemented.
+            default -> { }
+        }
+    }
+
+    @Override
+    public void onBatch(Collection<PartitionDelta> batch) {
+        batch.forEach(this::onDelta);
+    }
+
+    @Override
+    public boolean hasPendingReconciliation() {
+        return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty();
+    }
+
+    /** Take and clear the objects that became fragment roots (new partitions). */
+    public List<EObject> drainNewFragmentRoots() {
+        List<EObject> drained = new ArrayList<>(pendingNewRoots);
+        pendingNewRoots.clear();
+        return drained;
+    }
+
+    /** Take and clear the objects removed from containment (candidate orphans). */
+    public List<EObject> drainRemovals() {
+        List<EObject> drained = new ArrayList<>(pendingRemovals);
+        pendingRemovals.clear();
+        return drained;
+    }
+
+    private boolean isFragmenting(EStructuralFeature feature) {
+        PartitioningStrategy current = strategy.get();
+        return current != null
+                && feature instanceof EReference ref
+                && current.isFragmenting(ref);
+    }
+}

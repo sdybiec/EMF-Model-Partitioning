@@ -21,6 +21,10 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
+import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
+import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
+import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
+import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
@@ -44,11 +48,31 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private final Map<Resource, DefaultPartition> partitionsByResource = new LinkedHashMap<>();
     private final Map<String, DefaultPartition> partitionsById = new LinkedHashMap<>();
+    private final Map<EObject, DefaultPartition> partitionsByRoot = new LinkedHashMap<>();
+
+    private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
+    private final DefaultMaintenanceCore maintenanceCore;
+    private final PlainModelAccessStrategy access;
+    private boolean maintenanceStarted;
 
     public DefaultPartitionManager(URI baseUri) {
         this.resourceSet = new ResourceSetImpl();
         installUuidXmiFactory(this.resourceSet);
         this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
+        this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
+        this.access = new PlainModelAccessStrategy(changeSource);
+        this.changeSource.subscribe(this.maintenanceCore);
+        this.access.onCommitBoundary(this::reconcile);
+    }
+
+    /** The transaction-support strategy in use (spec §11); plain-EMF by default. */
+    public ModelAccessStrategy accessStrategy() {
+        return access;
+    }
+
+    /** Whether edits since the last save await reconciliation (spec §6). */
+    public boolean hasPendingMaintenance() {
+        return maintenanceCore.hasPendingReconciliation();
     }
 
     @Override
@@ -77,7 +101,45 @@ public final class DefaultPartitionManager implements PartitionManager {
 
         fragmentChildren(root, rootResource);
         saveAll();
+        startMaintenance();
         return rootPartition;
+    }
+
+    /**
+     * Begin observing edits so partitioning is maintained incrementally (spec §6).
+     * Attached after the initial migration so the migration's own moves are not
+     * mistaken for user edits.
+     */
+    private void startMaintenance() {
+        if (!maintenanceStarted) {
+            resourceSet.eAdapters().add(changeSource);
+            maintenanceStarted = true;
+        }
+    }
+
+    /**
+     * Enforcement phase (spec §6.3): materialize partitions for objects that
+     * became fragment roots since the last save, and delete partitions whose root
+     * was removed from containment.
+     */
+    private void reconcile() {
+        for (EObject newRoot : maintenanceCore.drainNewFragmentRoots()) {
+            if (partitionsByRoot.containsKey(newRoot)) {
+                continue; // already its own partition
+            }
+            String id = newId();
+            Resource resource = createPartitionResource(id);
+            resource.getContents().add(newRoot); // cross-document containment (§7.2)
+            setId(resource, newRoot, id);
+            register(id, resource, newRoot);
+            fragmentChildren(newRoot, resource); // handle nested fragmenting edges
+        }
+        for (EObject removed : maintenanceCore.drainRemovals()) {
+            DefaultPartition orphan = partitionsByRoot.get(removed);
+            if (orphan != null) {
+                deletePartition(orphan);
+            }
+        }
     }
 
     /**
@@ -114,6 +176,9 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public void save() {
+        if (maintenanceStarted) {
+            access.fireCommitBoundary(); // enforcement phase (§6.3)
+        }
         saveAll();
     }
 
@@ -132,7 +197,19 @@ public final class DefaultPartitionManager implements PartitionManager {
         DefaultPartition partition = new DefaultPartition(id, resource, root);
         partitionsByResource.put(resource, partition);
         partitionsById.put(id, partition);
+        partitionsByRoot.put(root, partition);
         return partition;
+    }
+
+    private void deletePartition(DefaultPartition partition) {
+        try {
+            partition.resource().delete(Collections.emptyMap());
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to delete orphaned partition", e);
+        }
+        partitionsByResource.remove(partition.resource());
+        partitionsById.remove(partition.id());
+        partitionsByRoot.remove(partition.root());
     }
 
     private void saveAll() {
