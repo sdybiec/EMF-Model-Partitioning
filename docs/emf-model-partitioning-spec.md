@@ -114,10 +114,11 @@ Model operations scale better when resources map to **larger domain aggregates**
 - Concurrency across threads/processes (§10)
 - Pluggable transaction support — plain EMF vs. EMF Transaction, comparable head-to-head (§11)
 - Benchmarking, including the comparative evaluation of both transaction strategies (§12)
+- Pluggable persistence — local filesystem and remote/distributed store backends (§13)
 
 ### 1.5 Assumptions (EMF given)
 
-Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceSet`, `XMIResource`, proxy resolution via `eProxyURI`, **proxy-resolving containment references**, `EContentAdapter` notifications, and inter-resource references through proxies.
+Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceSet`, `XMIResource`, proxy resolution via `eProxyURI`, **proxy-resolving containment references**, `EContentAdapter` notifications, inter-resource references through proxies, and the `URIConverter` / `URIHandler` seam for pluggable byte provisioning.
 
 ---
 
@@ -366,7 +367,7 @@ stateDiagram-v2
     Saved --> Proxy: unload
 ```
 
-- **Dirty-partition eviction is configurable** (per §16): `SAVE_THEN_EVICT` (default), `REFUSE_DIRTY`, or `FORCE` — chosen via policy.
+- **Dirty-partition eviction is configurable**: `SAVE_THEN_EVICT` (default), `REFUSE_DIRTY`, or `FORCE` — chosen via policy.
 - A resident-partition budget (count or estimated bytes) drives eviction.
 - Eviction must not break in-flight resolution; evicting a partition with live references only replaces contents with proxies, so later access re-resolves.
 
@@ -446,7 +447,7 @@ Moving an object across partitions preserves its ID; only its partition URI chan
 
 ## 10. Concurrency
 
-The spec addresses concurrent access to **different partitions** by multiple threads/processes. Both models are supported and **configurable** (per §15).
+The spec addresses concurrent access to **different partitions** by multiple threads/processes. Both models are supported and **configurable** (via policy; see §10.3).
 
 ### 10.1 (a) Per-partition locking
 
@@ -558,6 +559,7 @@ Validates the hypothesis that **larger-aggregate partitions scale better**, and 
 - **Peak memory** (resident heap) as a function of model size and partition granularity.
 - **Load time** (cold, to first meaningful access).
 - **Save time** for a given change set.
+- **Store request count & cost** (remote backends, §13) — number of backend operations and monetary cost per workload; request-priced stores shift the granularity sweet spot economically, not just for performance.
 
 ### 12.2 Workloads
 
@@ -620,7 +622,79 @@ Tabulate each metric × workload × configuration; plot peak-memory and save-tim
 
 ---
 
-## 13. Cross-Cutting Requirements
+## 13. Remote / Distributed Store Backend
+
+The persistence store is pluggable. Because proxy URIs are **self-describing** (§9.2), the store is backend-agnostic — only the URI **scheme/authority** changes (`file://…` → `s3://…` / `partition://cluster/…`). A remote backend is therefore a new stream provider plus a concurrency-token mapping, **not** a rewrite of the save/load pipeline.
+
+### 13.1 When to go distributed (drivers)
+
+| Driver | Why local filesystem falls short |
+|---|---|
+| **Storage scalability** | Total partition bytes/count exceed one node's disk. |
+| **Multi-host concurrency** | Processes/users across machines edit different partitions; FS locks don't span hosts. |
+| **Durability & availability** | Partitions must survive node loss (replication, no SPOF); RPO/RTO targets. |
+| **Elastic/ephemeral compute** | Cloud/CI/serverless nodes are disposable; storage must outlive any node. |
+| **Shared source of truth** | One logical model served to a distributed team or set of services. |
+| **Geo-distribution & residency** | Regional locality, latency, and data-residency/compliance. |
+
+### 13.2 Non-functional requirements a backend must meet
+
+- **Consistency** — *read-after-write* per partition (proxy resolution right after save) and a **compare-and-set** primitive for the §10.2 version stamps. Eventual consistency breaks both.
+- **Atomicity** — atomic single-object writes at minimum; ideally multi-object transactions for the Layer-2 multi-file commit (§6.3, §7).
+- **Latency** — per-partition GET sits on the navigation critical path; must be low or hidden by caching/prefetch.
+- **Throughput** — migration and full traversal move many partitions.
+- **Cross-host concurrency control** — optimistic CAS or a distributed lock service (extends §10).
+- **Security** — authn/authz, encryption in transit + at rest, per-partition ACLs, tenant isolation.
+- **Cost efficiency** — request-priced stores punish fine granularity (§13.5).
+- **Observability** — tracing/metrics for a failure surface the local FS never had.
+
+### 13.3 The seam — custom `URIHandler`
+
+The primary integration point is a custom `URIHandler` registered on the `ResourceSet`'s `URIConverter`. The `XMIResource` save/load pipeline is untouched; only byte provisioning changes.
+
+```mermaid
+graph LR
+    RS["ResourceSet + XMIResource<br/>(unchanged)"] --> UC["URIConverter"]
+    UC --> UH["Custom URIHandler<br/>(per scheme)"]
+    UH --> OS["Object store<br/>(ETag CAS)"]
+    UH --> KV["KV / document store<br/>(version CAS)"]
+    UH --> DFS["Distributed FS"]
+    LOCK["etcd / Redis<br/>lease locks"] -. optional pessimistic .-> UH
+    CACHE["Local-disk read cache<br/>(source of truth = remote)"] -.-> UH
+```
+
+- `createInputStream` / `createOutputStream` / `exists` / `delete` — map to store get/put/exists/delete.
+- `getAttributes` / `setAttributes` — carry the store's **native concurrency token** (ETag / version), so the §10.2 version stamp maps directly to a store-native CAS — still no separate index.
+- Optional `Resource.Factory` swap to a binary/compressed serialization to cut wire size (XMI is verbose).
+
+### 13.4 Backend options
+
+| Option | Fit | Concurrency token | Watch-outs |
+|---|---|---|---|
+| **Object store** (S3/GCS/Blob) | one object per partition — maps 1:1 to file-per-partition | **ETag** / conditional PUT (If-Match) | whole-object writes, per-request cost & latency, paginated LIST |
+| **KV / document** (DynamoDB, Cassandra, Mongo) | partition keyed by `rootId` | CAS on a `version` attribute | item-size limits → large partitions chunk or spill to blob |
+| **Distributed FS / NAS** (EFS, CephFS, HDFS) | closest to current code — still paths | native but weak | network `flock` unreliable; less elastic/cheap |
+| **RDBMS / CDO** | partition as BLOB + version column | row version, **multi-row transactions** | BLOB-in-DB scaling; CDO is arguably a whole alternative framework |
+| **Coordination svc** (etcd/ZooKeeper/Redis) | *not* for bytes — distributed **locks / version registry** | lease locks w/ TTL | only if pessimistic cross-host locking is required |
+
+### 13.5 Key considerations
+
+1. **Latency → coarser aggregates.** Every proxy resolution can be a network round-trip. Mitigate with the LRU cache (now a network cache), containment-based **prefetch** (load a whole aggregate on first touch), and **batched multi-get**. Round-trips punish fine partitions — *reinforcing the "larger aggregates" hypothesis* in both latency and cost.
+2. **CAS vs. no-CAS.** Optimistic stamps need conditional writes + read-after-write (modern S3 provides both). Without them, fall back to **lease-based distributed locks** (pessimistic §10.1) via etcd/Redis, with TTLs so a crashed holder's lock expires.
+3. **Multi-partition atomicity → manifest commit.** Object/KV stores lack cross-object transactions, so the **Layer-2 commit becomes a compensating / two-phase protocol**: write new partition versions to staging keys, then atomically flip a **manifest object** (single-object CAS) naming the committed versions; on failure, drop staging keys. A transactional RDBMS backend makes this native.
+4. **Enumeration needs a manifest.** Catalog-free resolution still answers "where is X" from the URI (§8.3), but "list *all* partitions" (orphan GC, full traversal) wants a **root manifest** or a LIST call, since object-store LIST is paginated/looser. The manifest from §13.5-3 doubles as this index.
+5. **Cost model.** Add **request count and $/workload** to the benchmark (§12.1) — request-priced backends change the granularity sweet spot economically.
+6. **Security & tenancy.** Inject auth via the `URIHandler` (never in the URI); per-prefix/bucket isolation; encryption at rest + TLS.
+7. **Partial failure.** Idempotent writes (CAS makes retries safe), timeouts, backoff, circuit breakers — the framework's existing retry/backoff policy extends here.
+8. **Optional local-disk cache tier.** "Remote = source of truth, local FS = read cache" cuts latency and cost; invalidate on the version token.
+
+### 13.6 Recommendation
+
+Target an **object store first**: cheapest path to the drivers, clean 1:1 partition mapping, ETag-as-version-stamp CAS. Implement it as a `URIHandler` with a **manifest object** for atomic multi-partition commit and enumeration; reach for a coordination service only if pessimistic cross-host locking proves necessary. Keep the store behind the same URI / `ModelAccessStrategy` seam (§11) so it is swappable and benchmarkable against the local filesystem.
+
+---
+
+## 14. Cross-Cutting Requirements
 
 - **Transparency** — clients use ordinary EMF APIs; partition layout is invisible except where explicitly queried.
 - **Correctness** — the §6.4 invariants hold after every commit.
@@ -629,7 +703,7 @@ Tabulate each metric × workload × configuration; plot peak-memory and save-tim
 
 ---
 
-## 14. Implementation Steps Plan
+## 15. Implementation Steps Plan
 
 ```mermaid
 graph TD
@@ -645,6 +719,7 @@ graph TD
     S10 --> S11[11. ModelAccessStrategy seam<br/>+ PLAIN & EMF_TRANSACTION]
     S11 --> S12[12. Cross-partition<br/>query/traversal]
     S12 --> S13[13. Benchmark harness<br/>+ comparative eval]
+    S13 --> S14[14. Remote backend URIHandler<br/>+ manifest commit optional]
 ```
 
 1. **Designation** — implement EAnnotation reader (`source=http://humanfactor.com/emf/partitioning`) and the programmatic `PartitioningStrategy` builder; union + suppression semantics (§4).
@@ -660,11 +735,11 @@ graph TD
 11. **Transaction support** — the `ModelAccessStrategy` seam with `PlainEmfStrategy` and `EmfTransactionStrategy`; single `accessMode` switch (§11).
 12. **Querying** — eviction-cooperative whole-model traversal and transparent navigation; catalog-free lookup helper (§8).
 13. **Benchmarking** — harness for the metrics/workloads/baselines of §12; run the granularity sweep and the PLAIN-vs-EMF_TRANSACTION comparative evaluation (§12.4); publish the hypothesis report and the adoption decision.
+14. **Remote backend (optional)** — a `URIHandler` mapping the self-describing URIs to an object store; ETag-as-version-stamp CAS, manifest-based atomic multi-partition commit + enumeration, and the local-disk read-cache tier (§13).
 
 ---
 
-## 15. Open Questions / Future Work
+## 16. Open Questions / Future Work
 
 - Conflict-resolution UX for optimistic mode (three-way merge of partition versions).
 - Adaptive granularity — re-partitioning a hot aggregate that grew too large at runtime.
-- Distributed store backends beyond the local filesystem (same self-describing URI scheme over a remote resource factory).

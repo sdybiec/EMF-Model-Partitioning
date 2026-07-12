@@ -19,9 +19,9 @@ The full design lives in
 **[docs/emf-model-partitioning-spec.md](docs/emf-model-partitioning-spec.md)**.
 
 - **§0 — Conceptual Overview** (for stakeholders): the problem, the approach, the hypothesis, and the benefits, in plain language.
-- **§1 onward — Implementation Design** (for engineers): boundary designation, migration, notification-driven maintenance, lazy loading and LRU eviction, self-describing proxy URIs, concurrency, and a benchmark plan.
+- **§1 onward — Implementation Design** (for engineers): boundary designation, migration, notification-driven maintenance, lazy loading and LRU eviction, self-describing proxy URIs, concurrency, pluggable transaction support (plain EMF vs. EMF Transaction), remote/distributed store backends, and a benchmark plan.
 
 ## Status
 
 Draft specification. No implementation yet — see the implementation-steps plan
-in [§13 of the spec](docs/emf-model-partitioning-spec.md#13-implementation-steps-plan).
+in [§15 of the spec](docs/emf-model-partitioning-spec.md#15-implementation-steps-plan).
