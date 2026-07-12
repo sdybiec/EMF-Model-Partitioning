@@ -1,4 +1,9 @@
-# EMF Model Partitioning Framework — Specification
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/tessera-logo-dark.svg">
+  <img alt="Tessera — Large EMF models, one tile at a time." src="brand/tessera-logo-light.svg" width="400">
+</picture>
+
+# Tessera — EMF Model Partitioning Framework · Specification
 
 **Status:** Draft · **Audience:** Framework implementers (EMF/Java) · **Date:** 2026-07-12
 
@@ -13,6 +18,7 @@
 Today a large model lives in a **single file**. To touch any part of it, you must load **all** of it into memory. As models grow, this gets slower, uses more memory, and makes every save heavier.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     subgraph Before["Today — one monolithic file"]
         M["Entire model<br/>(must load 100% to use any 1%)"]
@@ -49,6 +55,7 @@ We split the model along its natural **parent–child (containment) structure**.
 Not all splits are equal. Cutting the model into **too many tiny pieces** adds overhead (many files, many loads); too few pieces recreates the original problem. We believe the best results come from partitions sized to **meaningful business chunks ("domain aggregates")**. The framework makes this granularity **tunable**, and we will **measure** it (§12) to find the sweet spot.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     F["Too fine<br/>(many tiny files)"] -->|overhead| BEST["Right-sized<br/>aggregates ★"]
     C["Too coarse<br/>(back to monolith)"] -->|too much per load| BEST
@@ -69,6 +76,7 @@ The approach is built on **standard EMF capabilities that already exist** — pa
 ### 0.7 How it works, end to end (non-technical)
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 flowchart LR
     D["1. Developer marks<br/>the cut points"] --> P["2. Framework splits<br/>the model into partitions"]
     P --> U["3. Apps use the model<br/>normally — pieces load<br/>on demand"]
@@ -142,6 +150,7 @@ Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceS
 ## 3. Architecture Overview
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph TB
     subgraph App["Application Layer"]
         API["Partitioning API"]
@@ -229,6 +238,7 @@ partitionManager.setStrategy(strategy);
 - A fragment root and everything reachable through **non-fragmenting** containment forms one partition, until the next fragmenting edge.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph TD
     L["Library (root)"] -->|branches ⬥frag| B1["Branch A"]
     L -->|branches ⬥frag| B2["Branch B"]
@@ -283,6 +293,7 @@ function partition(rootResource, strategy):
 Single pass over the containment tree: **O(N)** objects, **O(E)** references. Peak memory during migration is bounded by streaming save + eviction (§7.3); the framework should save-and-evict completed partitions to keep migration below the full-model footprint.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 flowchart LR
     A[Load monolithic XMI] --> B[Assign stable IDs<br/>where missing]
     B --> C[Walk containment tree]
@@ -338,6 +349,7 @@ Maintenance has two phases under **either** strategy — **(1) recompute** membe
 | **Enforcement (phase 2)** | at `save()` | at transaction commit |
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 sequenceDiagram
     participant App
     participant CS as ChangeSource<br/>(strategy-supplied)
@@ -384,6 +396,7 @@ Partitions are `XMIResource`s in one shared `ResourceSet`. Navigating an inter-p
 The `EvictionManager` caps resident memory by unloading least-recently-used partitions, replacing their objects with proxies.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 stateDiagram-v2
     [*] --> Proxy
     Proxy --> Loaded: access (resolve)
@@ -457,6 +470,7 @@ An inter-partition proxy URI encodes everything needed to locate the target with
 Because both come from stable IDs, the URI is reconstructable and survives reloads.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     P["Proxy in Partition A"] -->|eProxyURI| U["base/partitions/branchB-uuid.xmi#book-uuid"]
     U --> F["File: branchB-uuid.xmi"]
@@ -493,6 +507,7 @@ The spec addresses concurrent access to **different partitions** by multiple thr
 Policy selects `PESSIMISTIC` (10.1), `OPTIMISTIC` (10.2), or a hybrid (locks for hot partitions, version stamps elsewhere).
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 sequenceDiagram
     participant W1 as Writer 1
     participant W2 as Writer 2
@@ -534,6 +549,7 @@ The two paths **share ~80% of the framework**. They diverge only at a thin seam:
 `PartitionManager` and the maintenance core depend only on an SPI. The maintenance core consumes a **normalized delta stream**, never `EContentAdapter` directly — so either feeder drives the same recompute logic.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph TB
     APP["Application / Benchmark harness<br/>(one uniform API)"]
     PM["PartitionManager + shared core<br/>(algorithm · URIs · lazy load · eviction · Layer-2 save)"]
@@ -607,6 +623,7 @@ Validates the hypothesis that **larger-aggregate partitions scale better**, and 
 - **Expected result:** for small update and random-access read, partitioned ≪ monolithic in peak memory and save time; coarse aggregates beat fine fragments once per-file overhead dominates — locating the granularity **sweet spot**.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     subgraph Sweep["Granularity sweep"]
         G1[Fine<br/>many small files]
@@ -632,6 +649,7 @@ Runs the same workloads (§12.2) through the same uniform API (§11.2) under eac
 | **Correctness cross-check** | partition-set equivalence between the two strategies on identical workloads (§11.4-3) — a pass/fail gate, not a performance number |
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     W["Shared workloads<br/>(§12.2) + contention axes"] --> P["accessMode = PLAIN"]
     W --> T["accessMode = EMF_TRANSACTION"]
@@ -682,6 +700,7 @@ The persistence store is pluggable. Because proxy URIs are **self-describing** (
 The primary integration point is a custom `URIHandler` registered on the `ResourceSet`'s `URIConverter`. The `XMIResource` save/load pipeline is untouched; only byte provisioning changes.
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph LR
     RS["ResourceSet + XMIResource<br/>(unchanged)"] --> UC["URIConverter"]
     UC --> UH["Custom URIHandler<br/>(per scheme)"]
@@ -768,6 +787,7 @@ A split must be **gated by a cohesion/separability check** regardless of strateg
 ### 14.5 Mechanics & concurrency
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 flowchart LR
     M["Metrics<br/>(size · contention · hotness)"] --> C{"GranularityController<br/>threshold + hysteresis"}
     C -- below --> M
@@ -805,6 +825,7 @@ Provide a pluggable `GranularityController` that watches size/contention metrics
 ## 16. Implementation Steps Plan
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph TD
     S1[1. Metamodel annotation<br/>+ Strategy API] --> S2[2. Stable ID enforcement]
     S2 --> S3[3. PartitionManager +<br/>ResourceSet wiring]

@@ -1,9 +1,17 @@
-# EMF Model Partitioning
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/tessera-logo-dark.svg">
+  <img alt="Tessera — Large EMF models, one tile at a time." src="docs/brand/tessera-logo-light.svg" width="440">
+</picture>
 
-An EMF/Java framework that makes EMF's XMI file-based persistence scale by
-**partitioning** a large monolithic model into many smaller, independently
-loaded resources — along the model's containment hierarchy, transparently to
-applications.
+# Tessera — EMF Model Partitioning
+
+> *Large EMF models, one tile at a time.*
+
+**Tessera** is an EMF/Java framework that makes EMF's XMI file-based persistence
+scale by **partitioning** a large monolithic model into many smaller,
+independently loaded resources — along the model's containment hierarchy,
+transparently to applications. Like tiles in a mosaic, each partition is a
+disjoint piece of one complete whole, loaded only when it's touched.
 
 Partitioning breaks a single large EMF resource into disjoint, complete
 partitions so that:

@@ -1,0 +1,320 @@
+<title>Tessera — Brand Sheet</title>
+<style>
+  :root {
+    --bg: #EEF1F1;
+    --surface: #FAFBFB;
+    --surface-2: #FFFFFF;
+    --text: #2E3440;
+    --muted: #5A6472;
+    --border: #DCE1E1;
+    --amber: #E8A33D;
+    --amber-ink: #B87A1E;
+    --teal: #3DA9A0;
+    --teal-ink: #2A7A73;
+    --proxy: #9AA5B1;
+    --font-body: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Liberation Mono", monospace;
+    --maxw: 940px;
+    --step: clamp(1rem, 0.6rem + 1.4vw, 1.35rem);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1B2027;
+      --surface: #232A33;
+      --surface-2: #2B333D;
+      --text: #E4E8EE;
+      --muted: #9AA5B1;
+      --border: #333C47;
+      --amber-ink: #F0BB6A;
+      --teal-ink: #63C7BF;
+      --proxy: #7B8494;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1B2027;
+    --surface: #232A33;
+    --surface-2: #2B333D;
+    --text: #E4E8EE;
+    --muted: #9AA5B1;
+    --border: #333C47;
+    --amber-ink: #F0BB6A;
+    --teal-ink: #63C7BF;
+    --proxy: #7B8494;
+  }
+  :root[data-theme="light"] {
+    --bg: #EEF1F1;
+    --surface: #FAFBFB;
+    --surface-2: #FFFFFF;
+    --text: #2E3440;
+    --muted: #5A6472;
+    --border: #DCE1E1;
+    --amber-ink: #B87A1E;
+    --teal-ink: #2A7A73;
+    --proxy: #9AA5B1;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: clamp(1.5rem, 4vw, 4rem) clamp(1.2rem, 4vw, 2.5rem); }
+  section { margin-top: clamp(3rem, 7vw, 5rem); }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--amber-ink);
+    margin: 0 0 0.9rem;
+  }
+  h1 { margin: 0; }
+  h2 {
+    font-size: clamp(1.35rem, 1rem + 1.6vw, 1.9rem);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    margin: 0 0 1rem;
+  }
+  p { color: var(--text); max-width: 64ch; }
+  .lead { font-size: var(--step); color: var(--muted); max-width: 60ch; }
+
+  /* Hero */
+  .hero {
+    margin-top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.6rem;
+    padding: clamp(1.5rem, 4vw, 2.75rem);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+  }
+  .lockup { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+  .wordmark {
+    font-size: clamp(2.6rem, 1.6rem + 4vw, 4.2rem);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    margin: 0;
+  }
+  .wordmark .dot { color: var(--amber); }
+  .tagline { font-size: var(--step); color: var(--muted); margin: 0.2rem 0 0; }
+  .mark { flex: none; }
+  .mark svg { display: block; width: clamp(88px, 18vw, 128px); height: auto; }
+
+  /* Tiles / legend */
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+  .tile-card {
+    display: flex; align-items: center; gap: 0.9rem;
+    padding: 1rem 1.1rem;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  }
+  .tile-card svg { flex: none; width: 44px; height: auto; display: block; }
+  .tile-card b { display: block; font-size: 0.95rem; }
+  .tile-card span { color: var(--muted); font-size: 0.85rem; }
+
+  /* Logo grounds */
+  .grounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.1rem; }
+  .ground {
+    border-radius: 16px; border: 1px solid var(--border);
+    padding: 2rem 1.5rem; display: flex; align-items: center; justify-content: center; min-height: 150px;
+  }
+  .ground.light { background: #FAFBFB; }
+  .ground.dark { background: #1B2027; border-color: #333C47; }
+  .ground .cap {
+    position: relative; align-self: flex-start; margin: -1.1rem 0 0 -0.5rem;
+    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .ground.light .cap { color: #5A6472; }
+  .ground.dark .cap { color: #9AA5B1; }
+  .ground-inner { display: flex; align-items: center; gap: 1rem; }
+  .ground-inner svg { width: 76px; height: auto; display: block; }
+  .ground .wm { font-size: 2.2rem; font-weight: 600; letter-spacing: 0.01em; }
+  .ground.light .wm { color: #2E3440; }
+  .ground.dark .wm { color: #ECEFF4; }
+
+  /* Palette */
+  .palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.9rem; }
+  .swatch { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .swatch .chip { height: 76px; }
+  .swatch .meta { padding: 0.7rem 0.85rem 0.9rem; }
+  .swatch .name { font-weight: 600; font-size: 0.9rem; }
+  .swatch .hex { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; text-transform: uppercase; }
+  .swatch .role { font-size: 0.78rem; color: var(--muted); margin-top: 0.3rem; }
+
+  /* Type specimen */
+  .specimen { display: grid; gap: 1.4rem; }
+  .spec-row { border-top: 1px solid var(--border); padding-top: 1.1rem; }
+  .spec-row .label { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem; }
+  .s-display { font-size: clamp(2rem, 1.2rem + 3vw, 3rem); font-weight: 600; letter-spacing: 0.01em; line-height: 1.05; }
+  .s-heading { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.01em; }
+  .s-body { font-size: 1.05rem; max-width: 60ch; }
+  .s-mono { font-family: var(--font-mono); font-size: 0.95rem; color: var(--teal-ink); }
+
+  /* Usage */
+  .usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.1rem; }
+  .use { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.2rem 1.3rem; }
+  .use h3 { margin: 0 0 0.7rem; font-size: 0.95rem; display: flex; align-items: center; gap: 0.5rem; }
+  .use.do h3 { color: var(--teal-ink); }
+  .use.dont h3 { color: var(--amber-ink); }
+  .use ul { margin: 0; padding-left: 1.1rem; }
+  .use li { margin: 0.35rem 0; color: var(--muted); font-size: 0.92rem; }
+  .use .mk { font-weight: 700; }
+
+  footer {
+    margin-top: clamp(3rem, 7vw, 5rem);
+    border-top: 1px solid var(--border);
+    padding-top: 1.4rem;
+    color: var(--muted); font-size: 0.85rem;
+    display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  }
+  code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 0.1em 0.4em; }
+</style>
+
+<div class="wrap">
+
+  <header class="hero">
+    <p class="eyebrow" style="margin:0">Brand Sheet · v1</p>
+    <div class="lockup">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="-72 -74 144 148" role="img" aria-label="Tessera mark">
+          <g stroke-linejoin="round">
+            <polygon points="-24,-45.03 -12,-65.81 12,-65.81 24,-45.03 12,-24.25 -12,-24.25" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="-24,45.03 -12,24.25 12,24.25 24,45.03 12,65.81 -12,65.81" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="-63,-22.52 -51,-43.3 -27,-43.3 -15,-22.52 -27,-1.74 -51,-1.74" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="15,22.52 27,1.74 51,1.74 63,22.52 51,43.3 27,43.3" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="15,-22.52 27,-43.3 51,-43.3 63,-22.52 51,-1.74 27,-1.74" fill="#3DA9A0"/>
+            <polygon points="-63,22.52 -51,1.74 -27,1.74 -15,22.52 -27,43.3 -51,43.3" fill="#3DA9A0"/>
+            <polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="#E8A33D"/>
+          </g>
+        </svg>
+      </span>
+      <div>
+        <h1 class="wordmark">tessera<span class="dot">.</span></h1>
+        <p class="tagline">Large EMF models, one tile at a time.</p>
+      </div>
+    </div>
+    <p class="lead">The identity for an EMF/Java framework that partitions a monolithic model into disjoint, complete tiles — each loaded only when it's touched. The mark is the product: a honeycomb where filled tiles are <em>loaded</em> and outlined tiles are lazy <em>proxies</em>.</p>
+  </header>
+
+  <section>
+    <p class="eyebrow">The idea</p>
+    <h2>One complete whole, made of disjoint tiles</h2>
+    <p>A <b>tessera</b> is a single tile in a mosaic; <b>tesserae</b> compose the whole image. That is exactly the partitioning model — every object belongs to exactly one tile (complete), no object to two (disjoint). The visual system encodes the framework's runtime states directly.</p>
+    <div class="legend">
+      <div class="tile-card">
+        <svg viewBox="-30 -30 60 60" aria-hidden="true"><polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="#E8A33D"/></svg>
+        <div><b>Aggregate root</b><span>Amber · the tile that anchors a partition</span></div>
+      </div>
+      <div class="tile-card">
+        <svg viewBox="-30 -30 60 60" aria-hidden="true"><polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="#3DA9A0"/></svg>
+        <div><b>Loaded tile</b><span>Teal · a partition resident in memory</span></div>
+      </div>
+      <div class="tile-card">
+        <svg viewBox="-30 -30 60 60" aria-hidden="true"><polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="none" stroke="#9AA5B1" stroke-width="2.5"/></svg>
+        <div><b>Lazy proxy</b><span>Outline · unloaded, resolves on demand</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Logo</p>
+    <h2>The mark holds on either ground</h2>
+    <p>Accent tiles carry the mark, so it reads on light and dark surfaces without recolouring. On dark grounds the proxy outlines lift to a warmer slate for contrast.</p>
+    <div class="grounds">
+      <div class="ground light">
+        <span class="cap">On light</span>
+        <div class="ground-inner">
+          <svg viewBox="-72 -74 144 148" aria-hidden="true"><g stroke-linejoin="round">
+            <polygon points="-24,-45.03 -12,-65.81 12,-65.81 24,-45.03 12,-24.25 -12,-24.25" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="-24,45.03 -12,24.25 12,24.25 24,45.03 12,65.81 -12,65.81" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="-63,-22.52 -51,-43.3 -27,-43.3 -15,-22.52 -27,-1.74 -51,-1.74" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="15,22.52 27,1.74 51,1.74 63,22.52 51,43.3 27,43.3" fill="none" stroke="#9AA5B1" stroke-width="2.5"/>
+            <polygon points="15,-22.52 27,-43.3 51,-43.3 63,-22.52 51,-1.74 27,-1.74" fill="#3DA9A0"/>
+            <polygon points="-63,22.52 -51,1.74 -27,1.74 -15,22.52 -27,43.3 -51,43.3" fill="#3DA9A0"/>
+            <polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="#E8A33D"/>
+          </g></svg>
+          <span class="wm">tessera</span>
+        </div>
+      </div>
+      <div class="ground dark">
+        <span class="cap">On dark</span>
+        <div class="ground-inner">
+          <svg viewBox="-72 -74 144 148" aria-hidden="true"><g stroke-linejoin="round">
+            <polygon points="-24,-45.03 -12,-65.81 12,-65.81 24,-45.03 12,-24.25 -12,-24.25" fill="none" stroke="#7B8494" stroke-width="2.5"/>
+            <polygon points="-24,45.03 -12,24.25 12,24.25 24,45.03 12,65.81 -12,65.81" fill="none" stroke="#7B8494" stroke-width="2.5"/>
+            <polygon points="-63,-22.52 -51,-43.3 -27,-43.3 -15,-22.52 -27,-1.74 -51,-1.74" fill="none" stroke="#7B8494" stroke-width="2.5"/>
+            <polygon points="15,22.52 27,1.74 51,1.74 63,22.52 51,43.3 27,43.3" fill="none" stroke="#7B8494" stroke-width="2.5"/>
+            <polygon points="15,-22.52 27,-43.3 51,-43.3 63,-22.52 51,-1.74 27,-1.74" fill="#3DA9A0"/>
+            <polygon points="-63,22.52 -51,1.74 -27,1.74 -15,22.52 -27,43.3 -51,43.3" fill="#3DA9A0"/>
+            <polygon points="-24,0 -12,-20.78 12,-20.78 24,0 12,20.78 -12,20.78" fill="#E8A33D"/>
+          </g></svg>
+          <span class="wm">tessera</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Palette</p>
+    <h2>Graphite ground, two working accents</h2>
+    <p>Amber is the primary accent — used once, for the thing that matters (the root, the active state). Teal is the secondary, for loaded/positive states. Neutrals carry a cool slate bias so they read as chosen, not default.</p>
+    <div class="palette">
+      <div class="swatch"><div class="chip" style="background:#2E3440"></div><div class="meta"><div class="name">Graphite</div><div class="hex">#2E3440</div><div class="role">Ink · text, base</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#5A6472"></div><div class="meta"><div class="name">Slate</div><div class="hex">#5A6472</div><div class="role">Muted text</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#9AA5B1"></div><div class="meta"><div class="name">Proxy</div><div class="hex">#9AA5B1</div><div class="role">Outlines, unloaded</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#E8A33D"></div><div class="meta"><div class="name">Amber</div><div class="hex">#E8A33D</div><div class="role">Primary accent · root</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#3DA9A0"></div><div class="meta"><div class="name">Teal</div><div class="hex">#3DA9A0</div><div class="role">Secondary · loaded</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#EEF1F1; border-bottom:1px solid #DCE1E1"></div><div class="meta"><div class="name">Mist</div><div class="hex">#EEF1F1</div><div class="role">Light ground</div></div></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Typography</p>
+    <h2>Geometric sans, mono for the machine</h2>
+    <p>The wordmark and headings run in a geometric humanist sans; weight and tracking carry the personality. A monospace face handles hex codes, tokens, and anything a developer types — a quiet nod to the framework's audience.</p>
+    <div class="specimen">
+      <div class="spec-row"><div class="label">Wordmark · 600 · lowercase</div><div class="s-display">tessera</div></div>
+      <div class="spec-row"><div class="label">Heading · 600</div><div class="s-heading">Partition along the containment tree</div></div>
+      <div class="spec-row"><div class="label">Body · 400</div><div class="s-body">Each partition is a disjoint piece of one complete whole, loaded only when it is touched and evicted under a memory budget.</div></div>
+      <div class="spec-row"><div class="label">Mono · tokens &amp; data</div><div class="s-mono">base/partitions/&lt;rootId&gt;.xmi#&lt;objectId&gt;</div></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Usage</p>
+    <h2>Keep the system honest</h2>
+    <div class="usage">
+      <div class="use do">
+        <h3>Do</h3>
+        <ul>
+          <li>Reserve <span class="mk">amber</span> for one thing per view — the root or the active tile.</li>
+          <li>Keep the honeycomb intact; let filled and outlined tiles tell the loaded/proxy story.</li>
+          <li>Use the mono face for URIs, hex, IDs, and code tokens.</li>
+          <li>Give the mark clear space of at least one tile-width on every side.</li>
+        </ul>
+      </div>
+      <div class="use dont">
+        <h3>Don't</h3>
+        <ul>
+          <li>Don't recolour the accent tiles or add a gradient to the mark.</li>
+          <li>Don't fill every tile — the outlined proxies are the point.</li>
+          <li>Don't set the wordmark in a serif or stretch its tracking.</li>
+          <li>Don't place the mark on a busy photo without a solid panel behind it.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Tessera · EMF Model Partitioning</span>
+    <span>Assets in <code>docs/brand/</code></span>
+  </footer>
+
+</div>
