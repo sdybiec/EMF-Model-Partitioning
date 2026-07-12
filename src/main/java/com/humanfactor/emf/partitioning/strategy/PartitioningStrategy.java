@@ -38,6 +38,11 @@ public interface PartitioningStrategy {
     /** @return every fragmenting feature known to this strategy. */
     Set<EReference> fragmentingFeatures();
 
+    /** @return a new builder for the programmatic designation API (spec §4.2). */
+    static Builder newBuilder() {
+        return new DefaultPartitioningStrategyBuilder();
+    }
+
     /**
      * Fluent builder for the programmatic designation API (spec §4.2). A concrete
      * builder is supplied by the framework implementation.
