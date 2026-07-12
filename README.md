@@ -59,19 +59,28 @@ cold random-access read. The headline metric is resident heap: the monolith must
 whole model to touch any part of it, so its footprint grows with size; the partitioned
 model loads only touched partitions and evicts to a budget, so it stays bounded.
 
-Indicative run (`-Xmx1g`, 4 shelves/branch, 10 books/shelf, 50 reads, eviction budget 4):
+Monolith heap grows ~linearly with model size; partitioned heap stays bounded by the
+eviction budget — a ~5.5× smaller footprint at 36k objects, widening with scale:
 
-| mode | objects | peak heap | files |
-|---|--:|--:|--:|
-| monolith | 2,251 | 0.57 MB | 1 |
-| partitioned | 2,251 | 0.62 MB | 51 |
-| monolith | 9,001 | 1.43 MB | 1 |
-| partitioned | 9,001 | 0.86 MB | 201 |
-| monolith | 36,001 | **5.72 MB** | 1 |
-| partitioned | 36,001 | **1.03 MB** | 801 |
+| mode | objects | peak heap |
+|---|--:|--:|
+| monolith | 2,251 → 9,001 → 36,001 | 0.57 → 1.43 → **5.72 MB** |
+| partitioned (coarse) | 2,251 → 9,001 → 36,001 | 0.62 → 0.87 → **1.03 MB** |
 
-Monolith heap grows ~linearly with model size; partitioned heap stays bounded — a ~5.5×
-smaller footprint at 36k objects, widening with scale. Run it:
+**Granularity sweep** (§12.4) — the harness also fragments at three levels (coarse = branch
+per partition, medium = shelf, fine = book). At 36,001 objects:
+
+| granularity | peak heap | persist ms | read ms | files |
+|---|--:|--:|--:|--:|
+| monolith | 5.71 MB | 15 | 49 | 1 |
+| coarse | 1.03 MB | 536 | 35 | 801 |
+| medium | 1.00 MB | 1,616 | 105 | 4,001 |
+| fine | 1.13 MB | 5,768 | 241 | 36,001 |
+
+All granularities bound heap to ~1 MB, but persist and read cost climb sharply as fragments
+shrink — per-file overhead dominates. **Coarse (larger aggregates) is the sweet spot:**
+bounded memory *and* lowest overhead, confirming the spec's core hypothesis that operations
+scale better when resources map to larger domain aggregates. Run it:
 
 ```bash
 mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt

@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
@@ -40,6 +41,19 @@ public final class BenchmarkHarness {
     private BenchmarkHarness() {
     }
 
+    /** Partition granularity, from coarse aggregates to near-total fragmentation (spec §12.4). */
+    public enum Granularity {
+        COARSE("coarse"),   // branch = partition
+        MEDIUM("medium"),   // shelf = partition
+        FINE("fine");       // book = partition (near-total)
+
+        final String label;
+
+        Granularity(String label) {
+            this.label = label;
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         int shelvesPerBranch = 4;
         int booksPerShelf = 10;
@@ -51,14 +65,21 @@ public final class BenchmarkHarness {
         for (int branchCount : branchCounts) {
             BenchmarkModel model = new BenchmarkModel();
             Path monoDir = Files.createTempDirectory("tessera-mono");
-            Path partDir = Files.createTempDirectory("tessera-part");
             try {
                 System.out.println(runMonolith(monoDir, model, branchCount, shelvesPerBranch, booksPerShelf, reads).toRow());
-                System.out.println(runPartitioned(partDir, model, branchCount, shelvesPerBranch, booksPerShelf, reads, evictionBudget, false).toRow());
             } finally {
                 deleteTree(monoDir);
-                deleteTree(partDir);
             }
+            for (Granularity granularity : Granularity.values()) {
+                Path partDir = Files.createTempDirectory("tessera-part");
+                try {
+                    System.out.println(runPartitioned(partDir, model, branchCount, shelvesPerBranch,
+                            booksPerShelf, reads, evictionBudget, granularity).toRow());
+                } finally {
+                    deleteTree(partDir);
+                }
+            }
+            System.out.println();
         }
     }
 
@@ -88,14 +109,14 @@ public final class BenchmarkHarness {
     /** Partitioned: many files; a cold read loads only touched partitions, evicting to budget. */
     public static BenchmarkResult runPartitioned(Path dir, BenchmarkModel model,
                                                  int branches, int shelves, int books,
-                                                 int reads, int evictionBudget, boolean fragmentShelves) {
+                                                 int reads, int evictionBudget, Granularity granularity) {
         URI base = URI.createFileURI(dir.toString());
         DefaultPartitionManager mgr = new DefaultPartitionManager(base);
         mgr.resourceSet().getPackageRegistry().put(model.pkg.getNsURI(), model.pkg);
 
-        PartitioningStrategy.Builder builder = PartitioningStrategy.newBuilder().fragmentOn(model.branches);
-        if (fragmentShelves) {
-            builder.fragmentOn(model.shelves);
+        PartitioningStrategy.Builder builder = PartitioningStrategy.newBuilder();
+        for (EReference feature : fragmentingFeatures(model, granularity)) {
+            builder.fragmentOn(feature);
         }
         mgr.setStrategy(builder.build());
 
@@ -121,9 +142,17 @@ public final class BenchmarkHarness {
         long peak = usedHeap() - baseHeap;
         keepAlive(mgr);
 
-        String mode = "partitioned(" + (fragmentShelves ? "fine" : "coarse") + ")";
+        String mode = "partitioned(" + granularity.label + ")";
         return new BenchmarkResult(mode, model.objectCount(branches, shelves, books),
                 build, persist, read, Math.max(0, peak), files);
+    }
+
+    private static List<EReference> fragmentingFeatures(BenchmarkModel model, Granularity granularity) {
+        return switch (granularity) {
+            case COARSE -> List.of(model.branches);
+            case MEDIUM -> List.of(model.branches, model.shelves);
+            case FINE -> List.of(model.branches, model.shelves, model.books);
+        };
     }
 
     // --- workloads ----------------------------------------------------------

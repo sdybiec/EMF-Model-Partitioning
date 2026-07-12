@@ -26,7 +26,8 @@ class BenchmarkHarnessSmokeTest {
         Path partDir = Files.createDirectories(tmp.resolve("part"));
 
         BenchmarkResult mono = BenchmarkHarness.runMonolith(monoDir, model, 6, 2, 3, 10);
-        BenchmarkResult part = BenchmarkHarness.runPartitioned(partDir, model, 6, 2, 3, 10, 2, false);
+        BenchmarkResult part = BenchmarkHarness.runPartitioned(partDir, model, 6, 2, 3, 10, 2,
+                BenchmarkHarness.Granularity.COARSE);
 
         assertEquals(mono.objectCount(), part.objectCount(), "same model in both modes");
         assertEquals(1, mono.fileCount(), "monolith is one file");
