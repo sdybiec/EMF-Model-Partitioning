@@ -2,6 +2,7 @@ package com.humanfactor.emf.partitioning.maintenance;
 
 import java.util.Collection;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 import org.eclipse.emf.common.notify.Notification;
 import org.eclipse.emf.ecore.EObject;
@@ -14,7 +15,8 @@ import org.eclipse.emf.ecore.util.EContentAdapter;
  * emits it <em>eagerly</em> to subscribers.
  *
  * <p>Add it to a {@code ResourceSet}'s adapters to observe the whole partitioned
- * model.
+ * model. The {@link #normalize(Notification, Consumer)} logic is static and shared
+ * with the batched EMF Transaction change source (§11).
  */
 public final class NotificationDeltaSource extends EContentAdapter implements DeltaSource {
 
@@ -28,66 +30,71 @@ public final class NotificationDeltaSource extends EContentAdapter implements De
     @Override
     public void notifyChanged(Notification notification) {
         super.notifyChanged(notification); // keep EContentAdapter tracking sub-trees
+        normalize(notification, this::emit);
+    }
 
+    /**
+     * Normalize one EMF notification into zero or more {@link PartitionDelta}s,
+     * delivering each to {@code sink}. Shared by the eager (plain) and batched
+     * (transaction) change sources.
+     */
+    public static void normalize(Notification notification, Consumer<PartitionDelta> sink) {
         if (!(notification.getFeature() instanceof EReference ref)) {
             return;
         }
         EObject container = notification.getNotifier() instanceof EObject e ? e : null;
 
         switch (notification.getEventType()) {
-            case Notification.ADD -> emitAdd(ref, notification.getNewValue(), container);
-            case Notification.ADD_MANY -> forEach(notification.getNewValue(), v -> emitAdd(ref, v, container));
-            case Notification.REMOVE -> emitRemove(ref, notification.getOldValue(), container);
-            case Notification.REMOVE_MANY -> forEach(notification.getOldValue(), v -> emitRemove(ref, v, container));
+            case Notification.ADD -> emitAdd(ref, notification.getNewValue(), container, sink);
+            case Notification.ADD_MANY -> forEach(notification.getNewValue(), v -> emitAdd(ref, v, container, sink));
+            case Notification.REMOVE -> emitRemove(ref, notification.getOldValue(), container, sink);
+            case Notification.REMOVE_MANY -> forEach(notification.getOldValue(), v -> emitRemove(ref, v, container, sink));
             case Notification.SET, Notification.UNSET ->
-                    emitSet(ref, notification.getOldValue(), notification.getNewValue(), container);
+                    emitSet(ref, notification.getOldValue(), notification.getNewValue(), container, sink);
             case Notification.MOVE -> {
                 if (notification.getNewValue() instanceof EObject moved) {
-                    emit(new PartitionDelta(DeltaKind.MOVE, moved, ref, container));
+                    sink.accept(new PartitionDelta(DeltaKind.MOVE, moved, ref, container));
                 }
             }
             default -> { }
         }
     }
 
-    private void emitAdd(EReference ref, Object value, EObject container) {
+    private static void emitAdd(EReference ref, Object value, EObject container, Consumer<PartitionDelta> sink) {
         if (value instanceof EObject object) {
-            emit(new PartitionDelta(
+            sink.accept(new PartitionDelta(
                     ref.isContainment() ? DeltaKind.CONTAINMENT_ADD : DeltaKind.CROSS_REFERENCE_SET,
                     object, ref, container));
         }
     }
 
-    private void emitRemove(EReference ref, Object value, EObject container) {
+    private static void emitRemove(EReference ref, Object value, EObject container, Consumer<PartitionDelta> sink) {
         if (value instanceof EObject object) {
-            emit(new PartitionDelta(
+            sink.accept(new PartitionDelta(
                     ref.isContainment() ? DeltaKind.CONTAINMENT_REMOVE : DeltaKind.CROSS_REFERENCE_UNSET,
                     object, ref, container));
         }
     }
 
-    private void emitSet(EReference ref, Object oldValue, Object newValue, EObject container) {
+    private static void emitSet(EReference ref, Object oldValue, Object newValue,
+                                EObject container, Consumer<PartitionDelta> sink) {
         if (ref.isContainment()) {
             if (oldValue instanceof EObject removed) {
-                emit(new PartitionDelta(DeltaKind.CONTAINMENT_REMOVE, removed, ref, container));
+                sink.accept(new PartitionDelta(DeltaKind.CONTAINMENT_REMOVE, removed, ref, container));
             }
             if (newValue instanceof EObject added) {
-                emit(new PartitionDelta(DeltaKind.CONTAINMENT_ADD, added, ref, container));
+                sink.accept(new PartitionDelta(DeltaKind.CONTAINMENT_ADD, added, ref, container));
             }
         } else if (newValue instanceof EObject target) {
-            emit(new PartitionDelta(DeltaKind.CROSS_REFERENCE_SET, target, ref, container));
+            sink.accept(new PartitionDelta(DeltaKind.CROSS_REFERENCE_SET, target, ref, container));
         } else if (oldValue instanceof EObject target) {
-            emit(new PartitionDelta(DeltaKind.CROSS_REFERENCE_UNSET, target, ref, container));
+            sink.accept(new PartitionDelta(DeltaKind.CROSS_REFERENCE_UNSET, target, ref, container));
         }
     }
 
-    private interface ValueSink {
-        void accept(Object value);
-    }
-
-    private static void forEach(Object manyValue, ValueSink sink) {
+    private static void forEach(Object manyValue, Consumer<Object> sink) {
         if (manyValue instanceof Collection<?> values) {
-            values.forEach(sink::accept);
+            values.forEach(sink);
         }
     }
 

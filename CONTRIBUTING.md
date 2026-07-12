@@ -106,9 +106,20 @@ Two properties that are easy to break and worth guarding:
 
 ## EMF Transaction strategy (opt-in)
 
-The `EMF_TRANSACTION` `access` strategy (§11) is intentionally scaffold-only in the default
-build: EMF Transaction is an Eclipse p2 bundle, not on Maven Central. Its dependency lives
-behind the `emf-transaction` Maven profile. The default build uses `PlainModelAccessStrategy`.
+The `EMF_TRANSACTION` `access` strategy (§11) is implemented in
+`EmfTransactionModelAccessStrategy` + `TransactionChangeSource` under
+`src/emf-transaction/java`, compiled only under the `emf-transaction` Maven profile:
+
+```bash
+mvn -Pemf-transaction compile
+```
+
+It targets the stable `TransactionalEditingDomain` / `RecordingCommand` /
+`ResourceSetListener` API and reuses `NotificationDeltaSource.normalize`, so its batched
+deltas match the plain path (§11.4). The default build uses `PlainModelAccessStrategy` and
+never touches these sources. Running the transaction path needs an EMF Transaction runtime
+compatible with the ecore version here — the only build on Maven Central is a 2007 release
+whose transitive deps are excluded to allow compilation.
 
 ## Known limitations / future work
 
@@ -118,7 +129,9 @@ behind the `emf-transaction` Maven profile. The default build uses `PlainModelAc
   ids preserved across the move (§9.3). Reparenting through a non-fragmenting reference (a user
   edit EMF performs directly) remains best-effort — only loaded referrers are updated — because
   EMF reassigns the object's id when it lands in a new resource.
-- **EMF Transaction strategy** is not yet implemented (see above).
+- **EMF Transaction strategy** compiles under the opt-in profile but is not yet wired into
+  `DefaultPartitionManager` (which currently drives the plain strategy directly) and is not
+  runtime-verified here — it needs a compatible EMF Transaction build.
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
 
 ## Commits

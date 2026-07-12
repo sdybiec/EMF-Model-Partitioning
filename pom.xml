@@ -87,26 +87,72 @@
 
   <profiles>
     <!--
-      Optional EMF Transaction strategy (spec §11, EmfTransactionStrategy).
-      EMF Transaction is distributed as an Eclipse p2 bundle
-      (org.eclipse.emf.transaction) and is NOT published on Maven Central under
-      standard coordinates. To build the transaction path, add the dependency
-      below with a version/repository that resolves in your environment (e.g. an
-      Eclipse p2-to-Maven mirror). The default build uses the plain-EMF strategy
-      only, so nothing here is required to compile or test the core.
+      Optional EMF Transaction strategy (spec §11, EmfTransactionModelAccessStrategy).
+      Activate with `-Pemf-transaction` to add the dependency and compile the
+      transaction-only sources under src/emf-transaction/java. The default build
+      never touches these, so the plain-EMF path is all that is needed to compile,
+      test, and run the core.
+
+      NOTE ON THE DEPENDENCY: the only EMF Transaction runtime on Maven Central is
+      org.eclipse.emf:transaction:1.1.0-v200706131240 (2007), which predates modern
+      EMF and may not link against the ecore version used here. For a real build,
+      override `emf-transaction.version` (and add a repository) with a bundle
+      sourced from your Eclipse/p2 environment. The code targets the stable
+      TransactionalEditingDomain / RecordingCommand / ResourceSetListener API.
     -->
     <profile>
       <id>emf-transaction</id>
-      <!--
+      <properties>
+        <emf-transaction.version>1.1.0-v200706131240</emf-transaction.version>
+      </properties>
       <dependencies>
+        <!--
+          The transaction API classes come from this jar. Its 2007-era transitive
+          deps are excluded (icu range / old core.runtime are unresolvable on
+          Central); a modern emf.edit supplies the EditingDomain the API extends.
+          This is enough to COMPILE the transaction strategy; running it needs an
+          EMF Transaction build compatible with the ecore version above.
+        -->
         <dependency>
-          <groupId>org.eclipse.emf.transaction</groupId>
-          <artifactId>org.eclipse.emf.transaction</artifactId>
-          <version>PROVIDE_VERSION</version>
-          <optional>true</optional>
+          <groupId>org.eclipse.emf</groupId>
+          <artifactId>transaction</artifactId>
+          <version>${emf-transaction.version}</version>
+          <exclusions>
+            <exclusion><groupId>org.eclipse.core</groupId><artifactId>runtime</artifactId></exclusion>
+            <exclusion><groupId>org.eclipse.emf</groupId><artifactId>edit</artifactId></exclusion>
+            <exclusion><groupId>org.eclipse.emf</groupId><artifactId>validation</artifactId></exclusion>
+            <exclusion><groupId>org.eclipse.emf.ecore</groupId><artifactId>change</artifactId></exclusion>
+          </exclusions>
+        </dependency>
+        <dependency>
+          <groupId>org.eclipse.emf</groupId>
+          <artifactId>org.eclipse.emf.edit</artifactId>
+          <version>2.23.0</version>
         </dependency>
       </dependencies>
-      -->
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <version>3.6.0</version>
+            <executions>
+              <execution>
+                <id>add-emf-transaction-source</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>add-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>src/emf-transaction/java</source>
+                  </sources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 
