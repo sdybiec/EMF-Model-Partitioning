@@ -52,6 +52,26 @@ from Maven Central. The optional **EMF Transaction** strategy (spec §11) lives 
 the `emf-transaction` Maven profile — EMF Transaction is an Eclipse p2 bundle not
 published on Maven Central, so the default build uses the plain-EMF strategy only.
 
+## Demo
+
+A runnable, narrated end-to-end demo (`demo` package) partitions a sample Library, queries
+it cold (loading partitions lazily and following a cross-partition reference), bounds
+memory with LRU eviction, and re-partitions after an edit:
+
+```bash
+mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.demo.TesseraDemo
+```
+
+```
+=== 2. Query cold - partitions load on access ===
+  Resident partitions after cold start: 1 (only the pinned root).
+  Touched 'Branch-0' -> resident now: 2.
+  Followed a cross-partition reference: 'Book-0.0.0' -> 'Book-4.0.0' (resident: 3).
+=== 3. Bound memory with LRU eviction ===
+  Visited all 5 branches with budget 2 -> resident: 3 (bounded, not 6).
+```
+
 ## Benchmark
 
 A harness (`benchmark` package, spec §12) compares monolithic XMI against Tessera on a

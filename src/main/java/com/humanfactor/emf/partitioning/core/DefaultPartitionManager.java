@@ -5,20 +5,20 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
-import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
-import org.eclipse.emf.ecore.util.ECrossReferenceAdapter;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
@@ -55,7 +55,6 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final Map<EObject, DefaultPartition> partitionsByRoot = new LinkedHashMap<>();
 
     private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
-    private final ECrossReferenceAdapter crossReferences = new ECrossReferenceAdapter();
     private final DefaultMaintenanceCore maintenanceCore;
     private final PlainModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
@@ -124,7 +123,6 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void startMaintenance() {
         if (!maintenanceStarted) {
             resourceSet.eAdapters().add(changeSource);
-            resourceSet.eAdapters().add(crossReferences); // inverse-reference index (§9.4)
             maintenanceStarted = true;
         }
     }
@@ -231,31 +229,49 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Mark every partition that cross-references an object in {@code moved}'s
-     * subtree as dirty, so on save its proxy href is rewritten to the object's new
-     * partition (spec §9.4). Without this, a re-homed object leaves dangling
-     * proxies in the partitions that referenced its old location.
+     * Mark every <em>loaded</em> partition that cross-references an object in
+     * {@code moved}'s subtree as dirty, so on save its proxy href is rewritten to
+     * the object's new partition (spec §9.4). Without this, a re-homed object
+     * leaves dangling proxies in the partitions that referenced its old location.
+     *
+     * <p>Only loaded partitions are scanned, and proxies are <em>not</em> resolved,
+     * so this preserves lazy loading. Referrers that are currently unloaded are not
+     * updated here; full coverage across an unloaded model would require a
+     * persisted reverse-reference index (future work).
      */
     private void markInboundReferencesDirty(EObject moved) {
-        if (!maintenanceStarted) {
-            return; // no inverse-reference index yet
-        }
-        markReferrersDirty(moved);
+        Set<EObject> subtree = new HashSet<>();
+        subtree.add(moved);
         for (var it = moved.eAllContents(); it.hasNext(); ) {
-            markReferrersDirty(it.next());
+            subtree.add(it.next());
+        }
+        for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
+            if (resource.isLoaded() && referencesAny(resource, subtree)) {
+                resource.setModified(true);
+            }
         }
     }
 
-    private void markReferrersDirty(EObject target) {
-        for (EStructuralFeature.Setting setting : crossReferences.getInverseReferences(target)) {
-            EStructuralFeature feature = setting.getEStructuralFeature();
-            if (feature instanceof EReference ref && !ref.isContainment()) {
-                Resource referrer = setting.getEObject().eResource();
-                if (referrer != null) {
-                    referrer.setModified(true);
+    private static boolean referencesAny(Resource resource, Set<EObject> targets) {
+        for (var it = resource.getAllContents(); it.hasNext(); ) {
+            EObject source = it.next();
+            for (EReference ref : source.eClass().getEAllReferences()) {
+                if (ref.isContainment() || ref.isContainer()) {
+                    continue;
+                }
+                Object value = source.eGet(ref, false); // do not resolve proxies
+                if (ref.isMany()) {
+                    for (Object element : (Collection<?>) value) {
+                        if (element instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
+                            return true;
+                        }
+                    }
+                } else if (value instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
+                    return true;
                 }
             }
         }
+        return false;
     }
 
     @Override
