@@ -1,0 +1,39 @@
+package com.humanfactor.emf.partitioning.store;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+
+import org.eclipse.emf.common.util.URI;
+
+/**
+ * Byte-provisioning backend for partition resources (spec §13.3), realized behind
+ * a custom EMF {@code URIHandler}. Local filesystem and remote stores (object
+ * store, KV/document, distributed FS) implement this uniformly (§13.4).
+ *
+ * <p>The {@code versionToken} maps to the store's native concurrency token
+ * (ETag / version), which backs the optimistic version stamp (§10.2). A
+ * conditional {@link #write} performs the compare-and-set (§13.5).
+ */
+public interface PartitionStore {
+
+    /** Whether a partition resource exists at {@code resource}. */
+    boolean exists(URI resource);
+
+    /** Open a stream to read the partition bytes. */
+    InputStream openInput(URI resource);
+
+    /**
+     * Open a stream to write the partition bytes, succeeding only if the store's
+     * current token equals {@code expectedToken} (CAS, §13.5).
+     *
+     * @param expectedToken the token last read, or {@code null} to require absence
+     * @throws com.humanfactor.emf.partitioning.concurrency.ConflictException on token mismatch
+     */
+    OutputStream openConditionalOutput(URI resource, String expectedToken);
+
+    /** Delete a partition resource. */
+    void delete(URI resource);
+
+    /** The store's native concurrency token (ETag / version) for {@code resource}. */
+    String versionToken(URI resource);
+}

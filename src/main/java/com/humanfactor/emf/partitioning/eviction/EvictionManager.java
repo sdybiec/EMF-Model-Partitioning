@@ -1,0 +1,48 @@
+package com.humanfactor.emf.partitioning.eviction;
+
+import com.humanfactor.emf.partitioning.core.Partition;
+
+/**
+ * Caps resident memory by unloading least-recently-used partitions (spec §7.3).
+ * Unloading replaces a partition's objects with proxies, so later access
+ * re-resolves without breaking live references.
+ */
+public interface EvictionManager {
+
+    /** Resident-partition budget that drives eviction (count or estimated bytes). */
+    void setResidentBudget(long budget);
+
+    /** How to handle dirty LRU candidates. */
+    void setDirtyPolicy(DirtyPolicy policy);
+
+    /** Mark a partition most-recently-used. */
+    void touch(Partition partition);
+
+    /**
+     * Pin a partition so it cannot be evicted — used while an active transaction
+     * (or in-flight resolution) references it (§7.3, §11).
+     */
+    void pin(Partition partition);
+
+    /** Release a pin. */
+    void unpin(Partition partition);
+
+    /**
+     * Run eviction until resident usage is within budget.
+     *
+     * <p>Pseudo-code (§7.3):
+     * <pre>
+     *   while (resident &gt; budget):
+     *     p = lruCandidateSkippingPinned()
+     *     if (p == null) break                       // nothing evictable
+     *     if (p.isDirty()):
+     *       switch (dirtyPolicy):
+     *         SAVE_THEN_EVICT: save(p); unload(p)
+     *         REFUSE_DIRTY:    skip(p)
+     *         FORCE:           unload(p)              // discards changes
+     *     else:
+     *       unload(p)
+     * </pre>
+     */
+    void onMemoryPressure();
+}
