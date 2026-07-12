@@ -2,6 +2,7 @@ package com.humanfactor.emf.partitioning.core;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -13,6 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 
 import org.eclipse.emf.common.util.URI;
@@ -32,6 +35,8 @@ import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
 import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
 import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
+import com.humanfactor.emf.partitioning.observability.PartitionStat;
+import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
@@ -63,6 +68,14 @@ public final class DefaultPartitionManager implements PartitionManager {
     private boolean maintenanceStarted;
 
     private final ReverseReferenceIndex referenceIndex;
+
+    // Cheap, load-safe statistics counters (spec §12).
+    private final LongAdder statResolves = new LongAdder();
+    private final LongAdder statResolveMisses = new LongAdder();
+    private final LongAdder statSaves = new LongAdder();
+    private final LongAdder statCreated = new LongAdder();
+    private final LongAdder statDeleted = new LongAdder();
+    private final Map<String, LongAdder> statAccess = new ConcurrentHashMap<>();
 
     /** Uses the plain-EMF access strategy (spec §11). */
     public DefaultPartitionManager(URI baseUri) {
@@ -411,7 +424,46 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public EObject resolve(URI proxyUri) {
+        String targetId = resolver.fragmentRootIdOf(proxyUri);
+        DefaultPartition target = partitionsById.get(targetId);
+        statResolves.increment();
+        if (target == null || !target.resource().isLoaded()) {
+            statResolveMisses.increment(); // will trigger a load
+        }
+        statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
         return resourceSet.getEObject(proxyUri, true);
+    }
+
+    /** A cheap, load-safe snapshot of operational statistics for tuning (spec §12). */
+    public PartitioningStatistics statistics() {
+        List<PartitionStat> rows = new ArrayList<>();
+        int resident = 0;
+        long totalBytes = 0;
+        for (DefaultPartition partition : partitionsByResource.values()) {
+            long bytes = fileBytesOf(partition);
+            boolean loaded = partition.isLoaded();
+            if (loaded) {
+                resident++;
+            }
+            if (bytes > 0) {
+                totalBytes += bytes;
+            }
+            LongAdder access = statAccess.get(partition.id());
+            rows.add(new PartitionStat(partition.id(), bytes, loaded, partition.isDirty(),
+                    partition.version(), access == null ? 0 : access.sum()));
+        }
+        return new PartitioningStatistics(rows.size(), resident, totalBytes,
+                statResolves.sum(), statResolveMisses.sum(), statSaves.sum(),
+                statCreated.sum(), statDeleted.sum(), rows);
+    }
+
+    private static long fileBytesOf(DefaultPartition partition) {
+        String fileString = partition.resource().getURI().toFileString();
+        if (fileString == null) {
+            return -1;
+        }
+        File file = new File(fileString);
+        return file.exists() ? file.length() : -1;
     }
 
     @Override
@@ -445,6 +497,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsByResource.put(resource, partition);
         partitionsById.put(id, partition);
         partitionsByRoot.put(root, partition);
+        statCreated.increment();
         return partition;
     }
 
@@ -458,6 +511,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsById.remove(partition.id());
         partitionsByRoot.remove(partition.root());
         referenceIndex.removePartition(partition.id());
+        statAccess.remove(partition.id());
+        statDeleted.increment();
     }
 
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2). */
@@ -472,6 +527,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 resource.save(Collections.emptyMap()); // tracking resets isModified to false
                 partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
                 referenceIndex.setPartitionTargets(partition.id(), interPartitionTargets(resource));
+                statSaves.increment();
             }
             referenceIndex.save();
         } catch (IOException e) {

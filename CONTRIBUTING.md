@@ -20,7 +20,8 @@ docs/brand/                           Tessera logo + brand sheet
 pom.xml                               Maven build (Java 17, EMF from Maven Central)
 src/main/java/com/humanfactor/emf/partitioning/
   strategy/      uri/       core/         maintenance/  access/
-  eviction/      concurrency/ store/      granularity/  benchmark/  demo/
+  eviction/      concurrency/ store/      granularity/  observability/
+  benchmark/     demo/
 src/test/java/.../partitioning/
   testutil/LibraryMetamodel.java        shared dynamic metamodel fixture
   <package>/<...>Test.java              per-package tests
@@ -42,6 +43,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
 | `store` | §13 | `PartitionStore`, `ManifestCommit`, `LocalFileSystemStore`, `LocalManifestCommit` |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
+| `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
 | `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
 
@@ -84,6 +86,9 @@ Two properties that are easy to break and worth guarding:
   non-resolving alternative.) When in doubt, add a demo/benchmark check on resident count.
 - **Persist only dirty** — `saveAll()` skips unmodified partitions and bumps version stamps
   only on save; keep modification tracking accurate.
+- **Load-safe statistics** — `statistics()` must stay cheap and force no loads: read file
+  sizes off disk, residency/version from resource state, and counters — never walk objects
+  or resolve proxies. It has to be safe to call on a cold model.
 
 ## Testing conventions
 

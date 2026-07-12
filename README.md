@@ -190,6 +190,27 @@ java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchma
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ReferenceCostHarness
 ```
 
+## Statistics & tuning
+
+Developers and administrators tuning the partitioning scheme need to see where the cost is.
+`DefaultPartitionManager.statistics()` returns a **load-safe** snapshot (`observability`
+package, §12): it reads on-disk file sizes, current residency, and in-memory counters —
+it never forces a partition to load, so it is safe to call on a cold model or in a hot loop.
+
+The snapshot (`PartitioningStatistics`) carries global counters — partition/resident counts,
+total on-disk bytes, resolve **cache-hit ratio** (the key tuning number: fraction of boundary
+crossings served without a reload), saves, and partition lifecycle — plus per-partition rows
+(`PartitionStat`: size, resident/dirty/version, access count). `StatisticsReport` renders it
+as text or HTML and derives **advisory tuning hints** (recommendations only — the administrator
+or the `granularity` controller decides whether to act): a low hit ratio suggests a larger
+eviction budget or coarser partitions; an over-large *hot* partition is a split candidate (§14);
+a cluster of tiny, un-accessed partitions are merge candidates.
+
+```java
+PartitioningStatistics stats = manager.statistics();   // cheap; forces no loads
+System.out.println(StatisticsReport.text(stats));       // summary + rankings + advice
+```
+
 ## Status
 
 Early implementation against the [specification](docs/emf-model-partitioning-spec.md)
@@ -206,8 +227,8 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (36 tests default; 38 with the
-  transaction profile). The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+- **All 9 component interfaces now have implementations** (43 tests default; 46 with the
+  transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12). The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
   runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain
