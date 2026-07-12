@@ -10,6 +10,9 @@ dependency-reduced-pom.xml
 *.class
 *.jar
 *.war
+
+# ...except the vendored EMF Transaction runtime (opt-in profile dependency)
+!lib/repo/**
 hs_err_pid*
 replay_pid*
 

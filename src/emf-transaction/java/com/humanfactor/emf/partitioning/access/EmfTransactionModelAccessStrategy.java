@@ -1,11 +1,13 @@
 package com.humanfactor.emf.partitioning.access;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.transaction.RecordingCommand;
 import org.eclipse.emf.transaction.RollbackException;
+import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalCommandStack;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
 
@@ -69,12 +71,14 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     public void write(Runnable action) {
         TransactionalCommandStack stack = (TransactionalCommandStack) domain.getCommandStack();
         try {
+            // Skip EMF Validation on commit — partitioning does not use the model
+            // validation service, and it keeps the runtime dependency set minimal.
             stack.execute(new RecordingCommand(domain) {
                 @Override
                 protected void doExecute() {
                     action.run();
                 }
-            }, null);
+            }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("write transaction interrupted", e);

@@ -88,46 +88,53 @@
   <profiles>
     <!--
       Optional EMF Transaction strategy (spec §11, EmfTransactionModelAccessStrategy).
-      Activate with `-Pemf-transaction` to add the dependency and compile the
-      transaction-only sources under src/emf-transaction/java. The default build
-      never touches these, so the plain-EMF path is all that is needed to compile,
-      test, and run the core.
+      Activate with `-Pemf-transaction` to compile AND test the transaction-only
+      sources under src/emf-transaction. The default build never touches these, so
+      the plain-EMF path is all that is needed to compile, test, and run the core.
 
-      NOTE ON THE DEPENDENCY: the only EMF Transaction runtime on Maven Central is
-      org.eclipse.emf:transaction:1.1.0-v200706131240 (2007), which predates modern
-      EMF and may not link against the ecore version used here. For a real build,
-      override `emf-transaction.version` (and add a repository) with a bundle
-      sourced from your Eclipse/p2 environment. The code targets the stable
-      TransactionalEditingDomain / RecordingCommand / ResourceSetListener API.
+      DEPENDENCY: EMF Transaction 1.10.0 (2026) links and runs with modern EMF.
+      Maven Central only carries the 2007 1.1.0, so 1.10.0 is vendored into a
+      project-local repository (lib/repo). Its remaining runtime deps
+      (emf.edit, emf.ecore.change, equinox.common, core.runtime) come from Central.
     -->
     <profile>
       <id>emf-transaction</id>
       <properties>
-        <emf-transaction.version>1.1.0-v200706131240</emf-transaction.version>
+        <emf-transaction.version>1.10.0</emf-transaction.version>
       </properties>
+      <repositories>
+        <repository>
+          <id>tessera-vendored</id>
+          <url>file://${project.basedir}/lib/repo</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
       <dependencies>
-        <!--
-          The transaction API classes come from this jar. Its 2007-era transitive
-          deps are excluded (icu range / old core.runtime are unresolvable on
-          Central); a modern emf.edit supplies the EditingDomain the API extends.
-          This is enough to COMPILE the transaction strategy; running it needs an
-          EMF Transaction build compatible with the ecore version above.
-        -->
         <dependency>
           <groupId>org.eclipse.emf</groupId>
           <artifactId>transaction</artifactId>
           <version>${emf-transaction.version}</version>
-          <exclusions>
-            <exclusion><groupId>org.eclipse.core</groupId><artifactId>runtime</artifactId></exclusion>
-            <exclusion><groupId>org.eclipse.emf</groupId><artifactId>edit</artifactId></exclusion>
-            <exclusion><groupId>org.eclipse.emf</groupId><artifactId>validation</artifactId></exclusion>
-            <exclusion><groupId>org.eclipse.emf.ecore</groupId><artifactId>change</artifactId></exclusion>
-          </exclusions>
         </dependency>
         <dependency>
           <groupId>org.eclipse.emf</groupId>
           <artifactId>org.eclipse.emf.edit</artifactId>
           <version>2.23.0</version>
+        </dependency>
+        <dependency>
+          <groupId>org.eclipse.emf</groupId>
+          <artifactId>org.eclipse.emf.ecore.change</artifactId>
+          <version>2.17.0</version>
+        </dependency>
+        <dependency>
+          <groupId>org.eclipse.platform</groupId>
+          <artifactId>org.eclipse.equinox.common</artifactId>
+          <version>3.20.400</version>
+        </dependency>
+        <dependency>
+          <groupId>org.eclipse.platform</groupId>
+          <artifactId>org.eclipse.core.runtime</artifactId>
+          <version>3.34.200</version>
         </dependency>
       </dependencies>
       <build>
@@ -146,6 +153,18 @@
                 <configuration>
                   <sources>
                     <source>src/emf-transaction/java</source>
+                  </sources>
+                </configuration>
+              </execution>
+              <execution>
+                <id>add-emf-transaction-test-source</id>
+                <phase>generate-test-sources</phase>
+                <goals>
+                  <goal>add-test-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>src/emf-transaction/test</source>
                   </sources>
                 </configuration>
               </execution>

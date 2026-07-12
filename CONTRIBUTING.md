@@ -107,19 +107,23 @@ Two properties that are easy to break and worth guarding:
 ## EMF Transaction strategy (opt-in)
 
 The `EMF_TRANSACTION` `access` strategy (§11) is implemented in
-`EmfTransactionModelAccessStrategy` + `TransactionChangeSource` under
-`src/emf-transaction/java`, compiled only under the `emf-transaction` Maven profile:
+`EmfTransactionModelAccessStrategy` + `TransactionChangeSource` under `src/emf-transaction`,
+compiled and tested only under the `emf-transaction` Maven profile:
 
 ```bash
-mvn -Pemf-transaction compile
+mvn -Pemf-transaction test    # compiles and RUNS the transaction path
 ```
 
 It targets the stable `TransactionalEditingDomain` / `RecordingCommand` /
-`ResourceSetListener` API and reuses `NotificationDeltaSource.normalize`, so its batched
-deltas match the plain path (§11.4). The default build uses `PlainModelAccessStrategy` and
-never touches these sources. Running the transaction path needs an EMF Transaction runtime
-compatible with the ecore version here — the only build on Maven Central is a 2007 release
-whose transitive deps are excluded to allow compilation.
+`ResourceSetListener` API, reuses `NotificationDeltaSource.normalize` so its batched deltas
+match the plain path (§11.4), and skips EMF's commit-time validation (`OPTION_NO_VALIDATION`)
+to keep the runtime dependency set minimal. The default build uses `PlainModelAccessStrategy`
+and never touches these sources.
+
+EMF Transaction 1.10.0 (which links with modern EMF) is vendored into a project-local Maven
+repository at `lib/repo`, since Maven Central only carries the 2007 1.1.0. Its remaining
+runtime deps (`emf.edit`, `emf.ecore.change`, `equinox.common`, `core.runtime`) come from
+Central.
 
 ## Known limitations / future work
 
@@ -129,9 +133,9 @@ whose transitive deps are excluded to allow compilation.
   ids preserved across the move (§9.3). Reparenting through a non-fragmenting reference (a user
   edit EMF performs directly) remains best-effort — only loaded referrers are updated — because
   EMF reassigns the object's id when it lands in a new resource.
-- **EMF Transaction strategy** compiles under the opt-in profile but is not yet wired into
-  `DefaultPartitionManager` (which currently drives the plain strategy directly) and is not
-  runtime-verified here — it needs a compatible EMF Transaction build.
+- **EMF Transaction strategy** runs and is tested at the strategy level under the opt-in
+  profile, but is not yet wired into `DefaultPartitionManager` (which currently drives the
+  plain strategy directly), so the §12.4 plain-vs-transaction comparison isn't automated yet.
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
 
 ## Commits
