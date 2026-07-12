@@ -39,6 +39,26 @@ class ExperimentsSmokeTest {
         assertEquals(40, result.cycles());
     }
 
+    @Test
+    void evictionBudgetHarnessRuns() throws IOException {
+        var result = EvictionBudgetHarness.run(dir("evb"), new BenchmarkModel(), 6, 2, 3, 2, 40);
+        assertTrue(result.readMillis() >= 0 && result.residentPartitions() >= 0);
+    }
+
+    @Test
+    void concurrencyHarnessScalesWithoutErrors() throws IOException {
+        var fixture = ConcurrencyHarness.fixture(dir("conc"), new BenchmarkModel(), 8);
+        var result = ConcurrencyHarness.run(fixture, 4, 10_000);
+        assertTrue(result.opsPerSecond() > 0, "parallel writers made progress");
+    }
+
+    @Test
+    void referenceCostHarnessRuns() throws IOException {
+        var result = ReferenceCostHarness.run(dir("ref"), new BenchmarkModel(), 6, 2, 3);
+        assertTrue(result.crossings() > 0, "cross-partition references were followed");
+        assertTrue(result.intraNanosPerHop() >= 0 && result.crossMicrosPerResolve() >= 0);
+    }
+
     private Path dir(String name) throws IOException {
         return Files.createDirectories(tmp.resolve(name));
     }

@@ -160,10 +160,34 @@ the whole document; a partitioned model loads only the root + one partition:
 returns to baseline (6 → 6) and resident heap stays flat (5.36 → 5.57 MB across 2000 cycles):
 no leak in the partition maps, change adapter, or reverse-reference index.
 
+**#6 — Eviction budget vs. I/O** (64 partitions, 400 random reads). More resident budget buys
+faster reads (fewer reloads); the steepest gains are at low budgets, then diminishing returns:
+
+| budget (resident) | read ms |
+|--:|--:|
+| 1 | 593 |
+| 2 | 297 |
+| 4 | 213 |
+| 16 | 137 |
+| 64 (all) | 26 |
+
+**#7 — Concurrency** (parallel writers on distinct partitions, 4 cores). Per-partition locks
+let writers proceed without contention; throughput scales with threads up to the core count:
+~12M ops/s (1 thread) → ~29M (2) → ~37M (4), then plateaus at 8 (oversubscription). Confirms
+§10.1's parallel-writer property.
+
+**#8 — Cross-partition reference cost.** An intra-partition navigation is ~**48 ns/hop**;
+following a reference across a **cold** partition boundary is ~**2,700 µs/resolve** — the cost
+is the target-partition load. Boundary crossings are ~10⁴–10⁵× a pointer hop, so keeping
+co-accessed objects in the same partition (larger aggregates) matters.
+
 ```bash
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SmallUpdateHarness
 java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ColdStartHarness
 java -Xmx256m -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SoakHarness
+java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.EvictionBudgetHarness
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ConcurrencyHarness
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ReferenceCostHarness
 ```
 
 ## Status

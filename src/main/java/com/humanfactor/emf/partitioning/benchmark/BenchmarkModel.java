@@ -26,6 +26,7 @@ final class BenchmarkModel {
     final EReference branches;
     final EReference shelves;
     final EReference books;
+    final EReference relatedBooks;
     final EAttribute bookTitle;
 
     BenchmarkModel() {
@@ -43,6 +44,7 @@ final class BenchmarkModel {
         shelves = containment("shelves", branch, shelf);
         books = containment("books", shelf, book);
         bookTitle = attribute("title", book);
+        relatedBooks = crossReference("relatedBooks", book, book);
     }
 
     /** Populate {@code into} with a Library of the given dimensions; return the root. */
@@ -81,6 +83,16 @@ final class BenchmarkModel {
         ref.setName(name);
         ref.setEType(type);
         ref.setContainment(true);
+        ref.setUpperBound(-1);
+        owner.getEStructuralFeatures().add(ref);
+        return ref;
+    }
+
+    private EReference crossReference(String name, EClass owner, EClass type) {
+        EReference ref = F.createEReference();
+        ref.setName(name);
+        ref.setEType(type);
+        ref.setContainment(false);
         ref.setUpperBound(-1);
         owner.getEStructuralFeatures().add(ref);
         return ref;
