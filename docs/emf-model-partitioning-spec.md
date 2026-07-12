@@ -1,0 +1,499 @@
+# EMF Model Partitioning Framework — Specification
+
+**Status:** Draft · **Audience:** Framework implementers (EMF/Java) · **Date:** 2026-07-12
+
+---
+
+## 1. Purpose & Scope
+
+### 1.1 Problem
+
+An EMF model persisted as a single monolithic XMI document must be fully loaded into memory to be used. Memory grows linearly with model size. This limits three things:
+
+1. **Migration** — full instances must be held in memory, capping migratable model size.
+2. **Transactional updates** — even a minor change forces re-persisting the whole model.
+3. **Access** — reading any part requires loading everything.
+
+### 1.2 Solution
+
+Partition a large model along its **containment hierarchy** into multiple EMF `Resource`s (**partitions**), each holding a disjoint subset of the model. Partitioning is:
+
+- **Disjoint** — no object belongs to two partitions.
+- **Complete** — every object belongs to exactly one partition.
+
+References are **intra-partition** (within one partition) or **inter-partition** (across partitions).
+
+### 1.3 Hypothesis
+
+Model operations scale better when resources map to **larger domain aggregates** rather than fine-grained fragments. The framework must make partition granularity tunable, and the benchmark suite (§11) must test this hypothesis.
+
+### 1.4 In Scope
+
+- Designating partition boundaries (§4)
+- Initial partitioning of a monolithic model (§5)
+- Maintaining partitioning under modification (§6)
+- Loading, lazy-loading, proxy resolution, and eviction (§7)
+- Cross-partition querying (§8)
+- Persistence layout (§9)
+- Concurrency across threads/processes (§10)
+- Benchmarking (§11)
+
+### 1.5 Assumptions (EMF given)
+
+Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceSet`, `XMIResource`, proxy resolution via `eProxyURI`, **proxy-resolving containment references**, `EContentAdapter` notifications, and inter-resource references through proxies.
+
+---
+
+## 2. Definitions
+
+| Term | Meaning |
+|---|---|
+| **Partition** | An EMF `Resource` holding a disjoint, complete subset of the model. |
+| **Fragmenting feature** | A containment `EReference` designated to break the containment tree into a new partition. |
+| **Fragment root** | An object whose *container edge* is a fragmenting reference; it becomes the root of a new partition. |
+| **Intra-partition reference** | Reference whose source and target are in the same partition. |
+| **Inter-partition reference** | Reference crossing a partition boundary; realized as an EMF proxy. |
+| **Partitioning strategy** | The algorithm set that creates and maintains partitioning. |
+| **Catalog-free** | Partition membership is derivable from self-describing proxy URIs — no separate index. |
+
+**Trivial strategies:** *no partitioning* (whole model = one partition) and *total partitioning* (each object = its own partition). The framework's configurable strategy lies between these.
+
+---
+
+## 3. Architecture Overview
+
+```mermaid
+graph TB
+    subgraph App["Application Layer"]
+        API["Partitioning API"]
+    end
+    subgraph FW["Partitioning Framework"]
+        PM["PartitionManager"]
+        PS["PartitioningStrategy"]
+        MA["MaintenanceAdapter<br/>(EContentAdapter)"]
+        EV["EvictionManager<br/>(LRU)"]
+        LK["ConcurrencyController<br/>(locks + versions)"]
+        UR["URI Resolver<br/>(self-describing)"]
+    end
+    subgraph EMF["EMF Runtime"]
+        RS["ResourceSet"]
+        RES["XMIResource(s)"]
+        PX["Proxy Resolution"]
+    end
+    subgraph Store["Persistence"]
+        FS[("One file<br/>per partition")]
+    end
+
+    API --> PM
+    PM --> PS
+    PM --> MA
+    PM --> EV
+    PM --> LK
+    PM --> UR
+    PS --> RS
+    MA --> RS
+    EV --> RS
+    RS --> RES
+    RES --> PX
+    UR --> PX
+    RES <--> FS
+    LK <--> FS
+```
+
+**Responsibilities**
+
+- **PartitionManager** — façade; owns the `ResourceSet`, coordinates all components.
+- **PartitioningStrategy** — decides where boundaries fall (from designation, §4).
+- **MaintenanceAdapter** — an `EContentAdapter` recomputing partitioning on every change (§6).
+- **EvictionManager** — LRU unloading to cap memory (§7.3).
+- **ConcurrencyController** — per-partition locks + version stamps (§10).
+- **URI Resolver** — builds/parses self-describing proxy URIs (§9.2).
+
+---
+
+## 4. Designating Partition Boundaries
+
+A containment `EReference` becomes a **fragmenting feature** through **either** mechanism (both supported):
+
+### 4.1 (a) Ecore EAnnotation — declarative
+
+Mark the reference in the metamodel:
+
+```
+EAnnotation source = "http://humanfactor.com/emf/partitioning"
+  key   = "fragments"
+  value = "true"
+```
+
+Optional keys:
+- `strategy` — named strategy override for this feature.
+- `granularity` — hint (e.g., `aggregate`, `object`) for tuning.
+
+### 4.2 (c) Programmatic API — runtime
+
+```
+PartitioningStrategy strategy = PartitioningStrategy.builder()
+    .fragmentOn(Pkg.Literals.LIBRARY__BRANCHES)   // an EReference
+    .fragmentOn(Pkg.Literals.BRANCH__CATALOG)
+    .build();
+partitionManager.setStrategy(strategy);
+```
+
+### 4.3 Rules
+
+- **Only containment references** may be designated fragmenting. Cross-references are never fragmenting; they may *become* inter-partition proxies but do not define partitions.
+- Annotation-based and API-based designations **union** together. The API may also *suppress* an annotated feature.
+- A fragment root and everything reachable through **non-fragmenting** containment forms one partition, until the next fragmenting edge.
+
+```mermaid
+graph TD
+    L["Library (root)"] -->|branches ⬥frag| B1["Branch A"]
+    L -->|branches ⬥frag| B2["Branch B"]
+    B1 -->|shelves| S1["Shelf"]
+    S1 -->|books| BK1["Book"]
+    B1 -->|catalog ⬥frag| C1["Catalog A"]
+
+    classDef frag fill:#ffe0b2,stroke:#e65100;
+    class B1,B2,C1 frag;
+```
+
+*Partitions:* `{Library}`, `{Branch A, Shelf, Book}`, `{Branch B, …}`, `{Catalog A, …}`. The ⬥frag edges are inter-partition containment (proxy-resolving); the plain edges are intra-partition.
+
+---
+
+## 5. Initial Partitioning (Migration)
+
+Transforms a monolithic model into partitions.
+
+### 5.1 Preconditions
+
+- Every object that can be referenced across a partition boundary carries a **stable, globally unique ID** (§9.3). Objects lacking one are assigned a UUID during migration.
+
+### 5.2 Algorithm (pseudo-code)
+
+```
+function partition(rootResource, strategy):
+    resourceSet = rootResource.getResourceSet()
+    rootPartition = newPartitionFor(rootResource.rootObject)   # partition 0
+    queue = [ (rootResource.rootObject, rootPartition) ]
+
+    while queue not empty:
+        (obj, partition) = queue.pop()
+        assignToPartition(obj, partition)                      # membership
+        for each containmentRef in obj.eClass.containments:
+            for each child in obj.get(containmentRef):
+                if strategy.isFragmenting(containmentRef):
+                    childPartition = newPartitionFor(child)    # new file
+                    queue.push( (child, childPartition) )
+                else:
+                    queue.push( (child, partition) )           # same file
+
+    rewriteCrossReferencesAsProxies(resourceSet)               # §9.2
+    for each partition: partition.resource.save()
+```
+
+- `newPartitionFor(obj)` creates an `XMIResource` whose URI is derived from `obj`'s ID (§9.1) and moves `obj` into it. Because the container edge is proxy-resolving containment, moving the child does **not** detach it from its parent.
+- Inter-partition **cross-references** are left as proxies pointing at the target's partition URI + fragment.
+
+### 5.3 Complexity
+
+Single pass over the containment tree: **O(N)** objects, **O(E)** references. Peak memory during migration is bounded by streaming save + eviction (§7.3); the framework should save-and-evict completed partitions to keep migration below the full-model footprint.
+
+```mermaid
+flowchart LR
+    A[Load monolithic XMI] --> B[Assign stable IDs<br/>where missing]
+    B --> C[Walk containment tree]
+    C --> D{Fragmenting<br/>edge?}
+    D -- yes --> E[New partition file]
+    D -- no --> F[Same partition]
+    E --> G[Rewrite cross-refs<br/>as proxies]
+    F --> G
+    G --> H[Save + evict<br/>completed partitions]
+```
+
+---
+
+## 6. Maintenance Under Modification
+
+Partitioning is **recomputed on every model modification** (via notifications) and **enforced at save/commit**.
+
+### 6.1 Mechanism
+
+A `MaintenanceAdapter extends EContentAdapter` is attached to the root `ResourceSet`. It observes `Notification`s and marks partitioning deltas. Recomputation is *incremental* — only the affected subtree is re-evaluated, never the whole model.
+
+### 6.2 Events → actions
+
+| Notification | Condition | Action |
+|---|---|---|
+| `ADD` to containment | target feature is fragmenting | Create/attach child as new fragment root; new partition (lazily materialized at save). |
+| `ADD` to containment | feature not fragmenting | Child joins container's partition. |
+| `REMOVE` from containment | child was fragment root | Mark orphaned partition for deletion at save. |
+| `MOVE` across containers | crosses partition boundary | Re-home object; update inter-partition proxies. |
+| `SET`/`UNSET` on cross-reference | source & target differ in partition | Convert to inter-partition proxy (or back to intra). |
+| Reparent under fragmenting edge | — | Split subtree into new partition. |
+
+### 6.3 Two-phase timing
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Adapter as MaintenanceAdapter
+    participant PM as PartitionManager
+    participant Res as Resources
+
+    App->>Adapter: eObject change (Notification)
+    Adapter->>PM: record delta (incremental)
+    Note over PM: eager recompute of<br/>affected subtree membership
+    App->>PM: save() / commit()
+    PM->>PM: reconcile deltas
+    PM->>Res: create/delete/rewrite partition files
+    PM->>Res: save dirty partitions only
+```
+
+- **Eager phase** (on notification): keep the in-memory partition membership map consistent for the touched subtree.
+- **Enforcement phase** (on save/commit): materialize new partition files, delete orphaned ones, rewrite affected proxies, and persist **only dirty partitions**.
+
+### 6.4 Invariants (must always hold at commit)
+
+1. **Disjoint** — each object in exactly one partition.
+2. **Complete** — no object without a partition.
+3. **Proxy fidelity** — every inter-partition reference is a resolvable proxy; every intra-partition reference is direct.
+4. **Boundary correctness** — partition boundaries fall exactly on fragmenting edges.
+5. **ID stability** — a cross-referenceable object keeps its ID across moves and reloads.
+
+---
+
+## 7. Loading, Proxies & Eviction
+
+### 7.1 Lazy loading
+
+Partitions are `XMIResource`s in one shared `ResourceSet`. Navigating an inter-partition reference (containment or cross-ref) triggers EMF proxy resolution, which loads the target partition on demand. Unaccessed partitions stay as lightweight proxies.
+
+### 7.2 Proxy resolution
+
+- **Inter-partition containment** — relies on EMF **proxy-resolving containment references**: the parent holds a proxy child; accessing it loads the child's partition; the parent-child link is preserved without eviction from the parent's resource.
+- **Inter-partition cross-references** — standard EMF proxy resolution (`eProxyURI` → `ResourceSet.getEObject(uri, true)`).
+
+### 7.3 Eviction (LRU)
+
+The `EvictionManager` caps resident memory by unloading least-recently-used partitions, replacing their objects with proxies.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Proxy
+    Proxy --> Loaded: access (resolve)
+    Loaded --> Loaded: touch (update LRU)
+    Loaded --> Evicting: LRU pressure
+    Evicting --> Saved: dirty? save first
+    Evicting --> Proxy: clean? unload
+    Saved --> Proxy: unload
+```
+
+- **Dirty-partition eviction is configurable** (per §16): `SAVE_THEN_EVICT` (default), `REFUSE_DIRTY`, or `FORCE` — chosen via policy.
+- A resident-partition budget (count or estimated bytes) drives eviction.
+- Eviction must not break in-flight resolution; evicting a partition with live references only replaces contents with proxies, so later access re-resolves.
+
+Pseudo-policy:
+
+```
+function onMemoryPressure():
+    while resident > budget:
+        p = lru.evictCandidate()
+        if p.isDirty():
+            switch dirtyPolicy:
+                SAVE_THEN_EVICT: p.save(); unload(p)
+                REFUSE_DIRTY:    lru.skip(p); if allSkipped: break
+                FORCE:           unload(p)   # discards unsaved changes
+        else:
+            unload(p)
+```
+
+---
+
+## 8. Cross-Partition Querying
+
+### 8.1 Navigation
+
+Ordinary EMF navigation (`eGet`, iterators, `EcoreUtil`) works transparently: crossing a boundary resolves the target partition. Callers need not know partition layout.
+
+### 8.2 Whole-model traversal
+
+`EcoreUtil.getAllContents` over the root, when containment is proxy-resolving, walks into fragments on demand. The framework provides a traversal that cooperates with eviction (§7.3) so a full scan never exceeds the memory budget.
+
+### 8.3 Catalog-free lookup
+
+There is **no separate index**. Proxy URIs are self-describing (§9.2): the target partition URI is computable from the referenced object's stable ID, so "which partition holds X?" is answered by constructing X's partition URI — without loading any partition.
+
+---
+
+## 9. Persistence Layout
+
+### 9.1 File-per-partition
+
+One file per partition. The partition URI/filename is derived by **either**:
+
+- **From fragment-root ID** — `partitions/{rootId}.xmi` (default, deterministic, catalog-free), or
+- **Programmatic API** — caller supplies a `PartitionURIProvider` for custom naming/foldering.
+
+The root partition has a well-known name (e.g., `model.root.xmi`).
+
+### 9.2 Self-describing proxy URIs
+
+An inter-partition proxy URI encodes everything needed to locate the target with no index:
+
+```
+<base>/partitions/<targetFragmentRootId>.xmi#<targetObjectId>
+```
+
+- `<targetFragmentRootId>` — ID of the fragment root owning the target ⇒ the file.
+- `<targetObjectId>` — the target's stable ID ⇒ the fragment within the file.
+
+Because both come from stable IDs, the URI is reconstructable and survives reloads.
+
+```mermaid
+graph LR
+    P["Proxy in Partition A"] -->|eProxyURI| U["base/partitions/branchB-uuid.xmi#book-uuid"]
+    U --> F["File: branchB-uuid.xmi"]
+    U --> O["Object: book-uuid"]
+```
+
+### 9.3 Stable identifiers (required)
+
+Every object that may be referenced across a partition boundary **must** carry a stable, globally unique ID (e.g., UUID as `xmi:id`). Configured via `XMIResource.setUseUUIDs(true)` or an intrinsic ID feature — no preference. IDs are assigned at creation and preserved across moves, so proxies never dangle.
+
+### 9.4 Move semantics
+
+Moving an object across partitions preserves its ID; only its partition URI changes. Proxies to it are rewritten at the enforcement phase (§6.3). Since containment is proxy-resolving, re-homing does not silently detach it from a still-proxied parent.
+
+---
+
+## 10. Concurrency
+
+The spec addresses concurrent access to **different partitions** by multiple threads/processes. Both models are supported and **configurable** (per §15).
+
+### 10.1 (a) Per-partition locking
+
+- File-level lock (OS advisory lock / lock-file) per partition.
+- **One writer, many readers** per partition. Readers share; a writer excludes.
+- Different partitions are independent — parallel writers on distinct partitions proceed freely.
+
+### 10.2 (b) Optimistic concurrency
+
+- Each partition file carries a **version stamp** (monotonic counter or content hash) in its header.
+- On save, the framework compares the on-disk version to the version read; **mismatch ⇒ conflict**, save is rejected, caller reconciles and retries.
+
+### 10.3 (c) Configurable / combined
+
+Policy selects `PESSIMISTIC` (10.1), `OPTIMISTIC` (10.2), or a hybrid (locks for hot partitions, version stamps elsewhere).
+
+```mermaid
+sequenceDiagram
+    participant W1 as Writer 1
+    participant W2 as Writer 2
+    participant P as Partition file
+
+    W1->>P: acquire write lock (PESSIMISTIC)
+    W2->>P: request write lock → blocks
+    W1->>P: save (version n→n+1), release
+    W2->>P: lock granted, re-read
+    Note over W2: OPTIMISTIC alt:<br/>no lock; save checks version,<br/>rejects on mismatch
+```
+
+### 10.4 Thread-safety within a process
+
+A single `ResourceSet` is not thread-safe for concurrent structural writes. The `ConcurrencyController` serializes structural mutation per partition and coordinates eviction so a partition is never unloaded while another thread resolves into it.
+
+---
+
+## 11. Benchmarking
+
+Validates the hypothesis that **larger-aggregate partitions scale better**.
+
+### 11.1 Metrics
+
+- **Peak memory** (resident heap) as a function of model size and partition granularity.
+- **Load time** (cold, to first meaningful access).
+- **Save time** for a given change set.
+
+### 11.2 Workloads
+
+| Workload | Description |
+|---|---|
+| **Create** | Build/migrate a model of size N into partitions. |
+| **Random-access read** | Resolve K randomly chosen objects from a cold set. |
+| **Small update** | Modify one object; measure save cost. |
+| **Full traversal** | Visit every object once (eviction-cooperative). |
+
+### 11.3 Baselines & variables
+
+- **Baseline:** monolithic single XMI resource.
+- **Comparators:** partitioned at several granularities — fine (near total partitioning) → coarse (large aggregates).
+- **Independent variables:** model size N, partition granularity, eviction budget.
+- **Expected result:** for small update and random-access read, partitioned ≪ monolithic in peak memory and save time; coarse aggregates beat fine fragments once per-file overhead dominates — locating the granularity **sweet spot**.
+
+```mermaid
+graph LR
+    subgraph Sweep["Granularity sweep"]
+        G1[Fine<br/>many small files]
+        G2[Medium]
+        G3[Coarse<br/>large aggregates]
+    end
+    G1 -->|high per-file overhead| R[Measure:<br/>mem/load/save]
+    G2 --> R
+    G3 -->|fewer, bigger loads| R
+    R --> S[Identify sweet spot]
+```
+
+### 11.4 Reporting
+
+Tabulate each metric × workload × configuration; plot peak-memory and save-time vs. granularity to show the sweet spot and the crossover point where partitioning beats the monolith.
+
+---
+
+## 12. Cross-Cutting Requirements
+
+- **Transparency** — clients use ordinary EMF APIs; partition layout is invisible except where explicitly queried.
+- **Correctness** — the §6.4 invariants hold after every commit.
+- **Determinism** — default URIs derive from stable IDs, giving reproducible layouts and enabling catalog-free resolution.
+- **Failure atomicity** — a save that fails validation or a concurrency check leaves prior persisted state intact (write to temp, atomic rename).
+
+---
+
+## 13. Implementation Steps Plan
+
+```mermaid
+graph TD
+    S1[1. Metamodel annotation<br/>+ Strategy API] --> S2[2. Stable ID enforcement]
+    S2 --> S3[3. PartitionManager +<br/>ResourceSet wiring]
+    S3 --> S4[4. Self-describing URI<br/>resolver]
+    S4 --> S5[5. Initial partitioning<br/>migration]
+    S5 --> S6[6. MaintenanceAdapter<br/>incremental recompute]
+    S6 --> S7[7. Save/commit<br/>enforcement + invariants]
+    S7 --> S8[8. Lazy load +<br/>proxy resolution]
+    S8 --> S9[9. LRU eviction +<br/>dirty policy]
+    S9 --> S10[10. Concurrency:<br/>locks + versions]
+    S10 --> S11[11. Cross-partition<br/>query/traversal]
+    S11 --> S12[12. Benchmark harness<br/>+ hypothesis report]
+```
+
+1. **Designation** — implement EAnnotation reader (`source=http://humanfactor.com/emf/partitioning`) and the programmatic `PartitioningStrategy` builder; union + suppression semantics (§4).
+2. **Stable IDs** — enforce/assign UUIDs (or intrinsic ID feature) on referenceable objects; configure `XMIResource` accordingly (§9.3).
+3. **PartitionManager** — façade owning the `ResourceSet`; membership map; component wiring (§3).
+4. **URI resolver** — build/parse self-describing proxy URIs from stable IDs; default file-per-partition provider + pluggable `PartitionURIProvider` (§9.1–9.2).
+5. **Initial partitioning** — the migration walk (§5), with save-and-evict to bound migration memory.
+6. **MaintenanceAdapter** — `EContentAdapter` that records deltas and incrementally recomputes affected subtrees (§6.1–6.2).
+7. **Enforcement** — save/commit reconciliation: create/delete partition files, rewrite proxies, persist only dirty partitions; assert the §6.4 invariants.
+8. **Lazy loading** — verify proxy-resolving containment + cross-ref resolution load partitions on demand (§7.1–7.2).
+9. **Eviction** — LRU `EvictionManager` with configurable dirty policy (`SAVE_THEN_EVICT` / `REFUSE_DIRTY` / `FORCE`) and a resident budget (§7.3).
+10. **Concurrency** — per-partition locking, version stamps, and the configurable/hybrid policy; thread-safe structural mutation + eviction coordination (§10).
+11. **Querying** — eviction-cooperative whole-model traversal and transparent navigation; catalog-free lookup helper (§8).
+12. **Benchmarking** — harness for the metrics/workloads/baselines of §11; run the granularity sweep; publish the hypothesis report identifying the sweet spot.
+
+---
+
+## 14. Open Questions / Future Work
+
+- Bulk/batched commit across many partitions in one transactional unit (EMF Transaction integration).
+- Conflict-resolution UX for optimistic mode (three-way merge of partition versions).
+- Adaptive granularity — re-partitioning a hot aggregate that grew too large at runtime.
+- Distributed store backends beyond the local filesystem (same self-describing URI scheme over a remote resource factory).
