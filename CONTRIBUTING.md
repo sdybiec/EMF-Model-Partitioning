@@ -39,7 +39,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `core` | §3, §5, §9.4 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex` |
 | `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
-| `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy` |
+| `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (per-model resident floor) |
 | `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
 | `store` | §13 | `PartitionStore`, `ManifestCommit`, `LocalFileSystemStore`, `LocalManifestCommit` |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
@@ -95,6 +95,10 @@ Two properties that are easy to break and worth guarding:
   re-entrant structural lock; a new fragment-root id must be globally unique (fail-fast on a
   duplicate). See the `multitenant` suite (`ModelIsolationTest`, `NamespaceIdentityTest`,
   `ThreadSafetyTest`).
+- **Eviction fairness** — many models sharing one resident budget must not starve one another.
+  `FairEvictionManager` protects each group's most-recently-used floor via the
+  `DefaultEvictionManager.isProtected(Partition)` hook; new eviction policies should extend that
+  hook rather than reimplement the LRU. See `EvictionFairnessTest`.
 
 ## Testing conventions
 

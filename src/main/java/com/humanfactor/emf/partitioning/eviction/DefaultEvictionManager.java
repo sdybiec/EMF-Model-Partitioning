@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -19,8 +20,12 @@ import com.humanfactor.emf.partitioning.core.Partition;
  *
  * <p>The resident budget here is a partition <em>count</em>; a byte-estimate
  * budget is a drop-in replacement for {@link #withinBudget()}.
+ *
+ * <p>Subclasses may protect specific partitions from eviction by overriding
+ * {@link #isProtected(Partition)} — e.g. {@link FairEvictionManager} keeps each
+ * model a minimum resident floor so one hot model cannot starve another (§7.3).
  */
-public final class DefaultEvictionManager implements EvictionManager {
+public class DefaultEvictionManager implements EvictionManager {
 
     /** Access-ordered set: iteration head is least-recently-used, tail most-recent. */
     private final LinkedHashSet<Partition> resident = new LinkedHashSet<>();
@@ -78,9 +83,28 @@ public final class DefaultEvictionManager implements EvictionManager {
             if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {
                 continue;
             }
+            if (isProtected(partition)) {
+                continue; // fairness/policy hold (§7.3) — e.g. a per-model floor
+            }
             return partition;
         }
         return null;
+    }
+
+    /**
+     * Whether {@code partition} is protected from eviction by a subclass policy
+     * (beyond pinning and the dirty policy). The base manager protects nothing.
+     */
+    protected boolean isProtected(Partition partition) {
+        return false;
+    }
+
+    /**
+     * The resident partitions in least-recently-used order (head = LRU, tail =
+     * MRU), as a stable snapshot for subclasses computing protection.
+     */
+    protected final List<Partition> residentInLruOrder() {
+        return List.copyOf(resident);
     }
 
     private void evict(Partition partition) {

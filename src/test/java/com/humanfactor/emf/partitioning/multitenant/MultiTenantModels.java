@@ -1,7 +1,11 @@
 package com.humanfactor.emf.partitioning.multitenant;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -9,6 +13,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
+import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
@@ -24,6 +29,9 @@ final class MultiTenantModels {
     final LibraryMetamodel mm = new LibraryMetamodel();
     final DefaultPartitionManager mgr;
     final URI base;
+
+    /** Which model each partition id belongs to (for eviction grouping, §7.3). */
+    final Map<String, String> partitionToModel = new HashMap<>();
 
     /** Partitions per model: 1 root + one per branch (shelf/book are intra-partition). */
     static int partitionsPerModel(int branchCount) {
@@ -63,6 +71,25 @@ final class MultiTenantModels {
         }
         mono.getContents().add(library);
         return library;
+    }
+
+    /**
+     * Partition the model rooted at {@code root}, recording which partitions belong
+     * to model {@code name} in {@link #partitionToModel} so eviction can group by
+     * model. Returns the ids of the partitions this model contributed.
+     */
+    Set<String> partitionModel(String name, EObject root) {
+        Set<String> before = new LinkedHashSet<>();
+        mgr.partitions().forEach(p -> before.add(p.id()));
+        mgr.partition(root.eResource());
+        Set<String> added = new LinkedHashSet<>();
+        for (Partition p : mgr.partitions()) {
+            if (!before.contains(p.id())) {
+                added.add(p.id());
+                partitionToModel.put(p.id(), name);
+            }
+        }
+        return added;
     }
 
     /** Force the persisted id of {@code object} (used to provoke cross-model id collisions). */

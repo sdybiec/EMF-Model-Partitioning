@@ -427,6 +427,8 @@ function onMemoryPressure():
             unload(p)
 ```
 
+**Fairness across models (§10.5).** When many models share one budget, a plain global LRU can evict a cold model to zero residency because its partitions sit at the LRU head. `FairEvictionManager` groups partitions by model (via a classifier — typically the model's root-partition id) and protects each group's *N* most-recently-used partitions (`minResidentPerGroup`), so every model keeps a resident floor while a hot model still yields its coldest partitions first. Floors take priority over the soft budget; size the budget for at least `groups × floor`. *Weighted/proportional quotas per model are a further refinement (§14).*
+
 ---
 
 ## 8. Cross-Partition Querying
@@ -531,7 +533,7 @@ A common deployment hosts **many independent domain models in a single `Resource
 - **Structural serialization.** The manager holds a re-entrant *structural lock* around every operation that mutates its bookkeeping or the shared `ResourceSet` — initial partitioning, split/merge, `save`, and proxy resolution (a lazy load mutates EMF state). This makes the manager safe to call from many request threads without external coordination. Per-partition *content* parallelism (§10.1) is unaffected: it governs already-resident partitions, not these structural entry points.
 - **Global id uniqueness.** Because a partition file is addressed solely by its fragment-root id (§9.2), two models must never mint the same id or their files collide. The manager rejects a duplicate fragment-root id fail-fast rather than overwriting, turning a silent data-loss hazard into an immediate error.
 
-These give **blast-radius containment**: one model's edit re-saves only its own partitions (persist-only-dirty, §6.3), a corrupt partition file fails only when that partition is touched, and one model's re-home rewrites only its own referrers (the reverse-reference index is keyed by globally-unique id, §9.4). The robustness suite (`multitenant` tests) exercises isolation, namespace separation, and concurrent structural access across many models. *Per-model resource quotas and eviction fairness (one hot model must not starve another) are future work (§7.3, §14).*
+These give **blast-radius containment**: one model's edit re-saves only its own partitions (persist-only-dirty, §6.3), a corrupt partition file fails only when that partition is touched, and one model's re-home rewrites only its own referrers (the reverse-reference index is keyed by globally-unique id, §9.4). Eviction fairness across models is provided by `FairEvictionManager` (§7.3): a per-model resident floor stops a hot model from starving a cold one under a shared budget. The robustness suite (`multitenant` tests) exercises isolation, namespace separation, concurrent structural access, and eviction fairness across many models. *Weighted per-model quotas are a further refinement (§14).*
 
 ---
 
