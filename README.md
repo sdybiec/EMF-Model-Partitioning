@@ -1,0 +1,27 @@
+# EMF Model Partitioning
+
+An EMF/Java framework that makes EMF's XMI file-based persistence scale by
+**partitioning** a large monolithic model into many smaller, independently
+loaded resources — along the model's containment hierarchy, transparently to
+applications.
+
+Partitioning breaks a single large EMF resource into disjoint, complete
+partitions so that:
+
+- **Big models become usable** — you no longer need the entire model in memory to use any part of it.
+- **Edits stay cheap** — a small change re-saves only the affected partition.
+- **Memory is bounded** — unused partitions are evicted under a configurable budget.
+- **Applications don't change** — partition layout is transparent to ordinary EMF code.
+
+## Specification
+
+The full design lives in
+**[docs/emf-model-partitioning-spec.md](docs/emf-model-partitioning-spec.md)**.
+
+- **§0 — Conceptual Overview** (for stakeholders): the problem, the approach, the hypothesis, and the benefits, in plain language.
+- **§1 onward — Implementation Design** (for engineers): boundary designation, migration, notification-driven maintenance, lazy loading and LRU eviction, self-describing proxy URIs, concurrency, and a benchmark plan.
+
+## Status
+
+Draft specification. No implementation yet — see the implementation-steps plan
+in [§13 of the spec](docs/emf-model-partitioning-spec.md#13-implementation-steps-plan).
