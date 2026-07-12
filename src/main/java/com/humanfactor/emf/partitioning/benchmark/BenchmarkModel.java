@@ -94,12 +94,12 @@ final class BenchmarkModel {
         return attr;
     }
 
-    private EObject create(EClass eClass) {
+    EObject create(EClass eClass) {
         return pkg.getEFactoryInstance().create(eClass);
     }
 
     @SuppressWarnings("unchecked")
-    private static void add(EObject owner, EReference ref, EObject child) {
+    static void add(EObject owner, EReference ref, EObject child) {
         ((java.util.List<EObject>) owner.eGet(ref)).add(child);
     }
 }

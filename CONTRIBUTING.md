@@ -133,10 +133,9 @@ Central.
   ids preserved across the move (§9.3). Reparenting through a non-fragmenting reference (a user
   edit EMF performs directly) remains best-effort — only loaded referrers are updated — because
   EMF reassigns the object's id when it lands in a new resource.
-- **§12.4 plain-vs-transaction benchmark** isn't automated yet. The manager is now
-  strategy-agnostic and runs under both strategies (see `ManagerUnderTransactionStrategyTest`),
-  so a comparison harness is the remaining step.
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
+- The EMF Transaction path is validated on standalone EMF (no OSGi) with commit-time
+  validation disabled; running under a full Eclipse/OSGi runtime is untested here.
 
 ## Commits
 

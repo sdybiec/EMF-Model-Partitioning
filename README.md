@@ -100,12 +100,29 @@ per partition, medium = shelf, fine = book). At 36,001 objects:
 All granularities bound heap to ~1 MB, but persist and read cost climb sharply as fragments
 shrink — per-file overhead dominates. **Coarse (larger aggregates) is the sweet spot:**
 bounded memory *and* lowest overhead, confirming the spec's core hypothesis that operations
-scale better when resources map to larger domain aggregates. Run it:
+scale better when resources map to larger domain aggregates.
+
+**Plain vs. EMF Transaction** (§12.4) — the same manager run under both access strategies
+(`mvn -Pemf-transaction`, `TransactionComparisonHarness`), 9,001 objects, 25 edits:
+
+| strategy | migrate ms | edit+save ms |
+|---|--:|--:|
+| plain | 72 | 40 |
+| transaction | 84 | 45 |
+
+The EMF Transaction path costs ~10–20% more — the tax for wrapping each edit in an atomic,
+rollback-able, batched transaction — confirming that the plain path carries no transaction
+overhead (§11.4). Run it:
 
 ```bash
 mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
 java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
   com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
+
+# plain vs. EMF Transaction (needs the profile)
+mvn -q -Pemf-transaction compile dependency:build-classpath -Dmdep.outputFile=cp-tx.txt
+java -cp "target/classes:$(cat cp-tx.txt)" \
+  com.humanfactor.emf.partitioning.benchmark.TransactionComparisonHarness
 ```
 
 (Lightweight in-process harness — forced GC + used-heap sampling — so treat the numbers as
