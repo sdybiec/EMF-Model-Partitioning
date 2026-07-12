@@ -119,7 +119,7 @@ Model operations scale better when resources map to **larger domain aggregates**
 
 ### 1.5 Assumptions (EMF given)
 
-Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceSet`, `XMIResource`, proxy resolution via `eProxyURI`, **proxy-resolving containment references**, `EContentAdapter` notifications, inter-resource references through proxies, and the `URIConverter` / `URIHandler` seam for pluggable byte provisioning.
+Standard Eclipse EMF runtime. The framework may rely on: `Resource` / `ResourceSet`, `XMIResource`, proxy resolution via `eProxyURI`, **proxy-resolving containment references**, `EContentAdapter` notifications (plain path) or EMF Transaction `ResourceSetListener` batched notifications (transaction path, §11), inter-resource references through proxies, and the `URIConverter` / `URIHandler` seam for pluggable byte provisioning.
 
 ---
 
@@ -149,7 +149,8 @@ graph TB
     subgraph FW["Partitioning Framework"]
         PM["PartitionManager"]
         PS["PartitioningStrategy"]
-        MA["MaintenanceAdapter<br/>(EContentAdapter)"]
+        MC["Maintenance Core<br/>(delta stream)"]
+        MAS["«SPI» ModelAccessStrategy<br/>PLAIN | EMF_TRANSACTION"]
         EV["EvictionManager<br/>(LRU)"]
         LK["ConcurrencyController<br/>(locks + versions)"]
         UR["URI Resolver<br/>(self-describing)"]
@@ -160,17 +161,19 @@ graph TB
         PX["Proxy Resolution"]
     end
     subgraph Store["Persistence"]
-        FS[("One file<br/>per partition")]
+        FS[("Pluggable store:<br/>local FS / remote")]
     end
 
     API --> PM
     PM --> PS
-    PM --> MA
+    PM --> MC
+    PM --> MAS
     PM --> EV
     PM --> LK
     PM --> UR
+    MAS -->|change source + commit boundary| MC
     PS --> RS
-    MA --> RS
+    MAS --> RS
     EV --> RS
     RS --> RES
     RES --> PX
@@ -183,7 +186,8 @@ graph TB
 
 - **PartitionManager** — façade; owns the `ResourceSet`, coordinates all components.
 - **PartitioningStrategy** — decides where boundaries fall (from designation, §4).
-- **MaintenanceAdapter** — an `EContentAdapter` recomputing partitioning on every change (§6).
+- **Maintenance Core** — consumes a normalized delta stream and incrementally recomputes partitioning; strategy-neutral (§6).
+- **ModelAccessStrategy** — pluggable transaction support; supplies the change source (eager `EContentAdapter` vs. batched transaction listeners) and the commit boundary (§11).
 - **EvictionManager** — LRU unloading to cap memory (§7.3).
 - **ConcurrencyController** — per-partition locks + version stamps (§10).
 - **URI Resolver** — builds/parses self-describing proxy URIs (§9.2).
@@ -294,43 +298,65 @@ flowchart LR
 
 ## 6. Maintenance Under Modification
 
-Partitioning is **recomputed on every model modification** (via notifications) and **enforced at save/commit**.
+Partitioning is **recomputed as the model is modified** and **enforced at the commit boundary**. The maintenance logic is **strategy-neutral**; the active `ModelAccessStrategy` (§11) supplies the *change source* and defines the *commit boundary*. This section specifies the behavior and invariants — not a single mechanism.
 
-### 6.1 Mechanism
+### 6.1 Mechanism — core + pluggable change source
 
-A `MaintenanceAdapter extends EContentAdapter` is attached to the root `ResourceSet`. It observes `Notification`s and marks partitioning deltas. Recomputation is *incremental* — only the affected subtree is re-evaluated, never the whole model.
+Maintenance splits into a strategy-neutral **core** and a strategy-supplied **change source** (§11.2):
+
+- **Maintenance core** — consumes a **normalized delta stream** and incrementally recomputes membership for the **affected subtree only**, never the whole model. Identical under both strategies; it never references `EContentAdapter` directly.
+- **Change source** — provided by the `ModelAccessStrategy`:
+
+| Strategy | Change source | Delivery |
+|---|---|---|
+| **`PlainEmfStrategy`** | an `EContentAdapter` on the `ResourceSet` | **eager**, one delta per `Notification` |
+| **`EmfTransactionStrategy`** | a pre-commit trigger (`transactionAboutToCommit`) for in-transaction fixups + a post-commit `ResourceSetListener` (`resourceSetChanged`) | **batched**, one deduped delta set per transaction |
+
+Both feed the same core, so both produce identical partitioning (verified by the equivalence cross-check, §11.4).
 
 ### 6.2 Events → actions
 
-| Notification | Condition | Action |
+Mechanism-neutral: each row is a **delta** the core reacts to, whether delivered eagerly (plain) or batched (transaction).
+
+| Delta | Condition | Action |
 |---|---|---|
-| `ADD` to containment | target feature is fragmenting | Create/attach child as new fragment root; new partition (lazily materialized at save). |
+| `ADD` to containment | target feature is fragmenting | Create/attach child as new fragment root; new partition (lazily materialized at enforcement). |
 | `ADD` to containment | feature not fragmenting | Child joins container's partition. |
-| `REMOVE` from containment | child was fragment root | Mark orphaned partition for deletion at save. |
+| `REMOVE` from containment | child was fragment root | Mark orphaned partition for deletion at enforcement. |
 | `MOVE` across containers | crosses partition boundary | Re-home object; update inter-partition proxies. |
 | `SET`/`UNSET` on cross-reference | source & target differ in partition | Convert to inter-partition proxy (or back to intra). |
 | Reparent under fragmenting edge | — | Split subtree into new partition. |
 
 ### 6.3 Two-phase timing
 
+Maintenance has two phases under **either** strategy — **(1) recompute** membership, **(2) enforce** at the commit boundary. The strategies differ only in *when* phase 1 fires and *what* the boundary is:
+
+| Aspect | `PlainEmfStrategy` | `EmfTransactionStrategy` |
+|---|---|---|
+| **Recompute (phase 1)** | eager, per notification | batched, post-commit listener (+ pre-commit trigger for in-tx fixups) |
+| **Commit boundary** | explicit `save()` / `commit()` | write-transaction commit |
+| **Enforcement (phase 2)** | at `save()` | at transaction commit |
+
 ```mermaid
 sequenceDiagram
     participant App
-    participant Adapter as MaintenanceAdapter
+    participant CS as ChangeSource<br/>(strategy-supplied)
+    participant Core as Maintenance Core
     participant PM as PartitionManager
     participant Res as Resources
 
-    App->>Adapter: eObject change (Notification)
-    Adapter->>PM: record delta (incremental)
-    Note over PM: eager recompute of<br/>affected subtree membership
-    App->>PM: save() / commit()
+    App->>CS: eObject change(s)
+    Note over CS: plain: eager per notification<br/>transaction: batched at commit
+    CS->>Core: normalized delta stream
+    Core->>Core: incremental recompute of<br/>affected subtree membership
+    App->>PM: commit boundary<br/>(save() / tx commit)
     PM->>PM: reconcile deltas
     PM->>Res: create/delete/rewrite partition files
-    PM->>Res: save dirty partitions only
+    PM->>Res: persist only dirty partitions (Layer-2 atomic)
 ```
 
-- **Eager phase** (on notification): keep the in-memory partition membership map consistent for the touched subtree.
-- **Enforcement phase** (on save/commit): materialize new partition files, delete orphaned ones, rewrite affected proxies, and persist **only dirty partitions**.
+- **Recompute phase:** keep the partition membership map consistent for the touched subtree. In transaction mode the model may be transiently inconsistent *within* a transaction — fine, since nothing persists before the boundary and invariants need only hold at commit (§6.4).
+- **Enforcement phase:** materialize new partition files, delete orphaned ones, rewrite affected proxies, and persist **only dirty partitions** via the Layer-2 atomic multi-file commit (§13.5).
 
 ### 6.4 Invariants (must always hold at commit)
 
@@ -371,6 +397,7 @@ stateDiagram-v2
 - **Dirty-partition eviction is configurable**: `SAVE_THEN_EVICT` (default), `REFUSE_DIRTY`, or `FORCE` — chosen via policy.
 - A resident-partition budget (count or estimated bytes) drives eviction.
 - Eviction must not break in-flight resolution; evicting a partition with live references only replaces contents with proxies, so later access re-resolves.
+- **Transaction-aware pinning** — under `EmfTransactionStrategy` (§11), a partition **pinned by an active transaction** must not be evicted; run eviction outside active write transactions (or as an unprotected transaction). Under `PlainEmfStrategy`, the `ConcurrencyController` provides the equivalent guard (§10.4).
 
 Pseudo-policy:
 
@@ -480,7 +507,7 @@ sequenceDiagram
 
 ### 10.4 Thread-safety within a process
 
-A single `ResourceSet` is not thread-safe for concurrent structural writes. The `ConcurrencyController` serializes structural mutation per partition and coordinates eviction so a partition is never unloaded while another thread resolves into it.
+A single `ResourceSet` is not thread-safe for concurrent structural writes. Under `PlainEmfStrategy`, the `ConcurrencyController` serializes structural mutation per partition and coordinates eviction so a partition is never unloaded while another thread resolves into it. Under `EmfTransactionStrategy` (§11), the editing domain's read/write lock provides this serialization — writes are domain-exclusive, reads are shared — and eviction respects transaction pinning (§7.3).
 
 ---
 
