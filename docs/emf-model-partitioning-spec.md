@@ -773,6 +773,16 @@ graph LR
 
 Target an **object store first**: cheapest path to the drivers, clean 1:1 partition mapping, ETag-as-version-stamp CAS. Implement it as a `URIHandler` with a **manifest object** for atomic multi-partition commit and enumeration; reach for a coordination service only if pessimistic cross-host locking proves necessary. Keep the store behind the same URI / `ModelAccessStrategy` seam (§11) so it is swappable and benchmarkable against the local filesystem.
 
+### 13.7 Reference implementation (object store)
+
+The object-store backend is implemented against the same `PartitionStore` / `ManifestCommit` interfaces as the local filesystem:
+
+- **`S3PartitionStore`** — one S3 object per partition, addressed by an `s3://bucket/key` URI; the object **ETag** is the version token (§13.2) and a conditional PUT performs the compare-and-set (§13.5). It fails fast on a stale token (like the local store) and enforces the CAS atomically at PUT via `If-Match` / `If-None-Match`.
+- **`S3ManifestCommit`** — the §13.5 manifest commit: stage content-addressed objects, then publish atomically with a **single `If-Match` CAS on one manifest object**; a losing concurrent commit is rejected, never producing a partial state. The manifest doubles as the enumeration index (§13.5-4).
+- **`S3Api`** — a small dependency-free SPI (HEAD/GET/PUT/DELETE/LIST + `Precondition`). **`HttpS3Api`** implements it over the JDK HTTP client with **SigV4** signing (`AwsV4Signer`, validated against AWS's published test vector), so it talks to any S3-compatible endpoint — AWS S3, MinIO, or a test server like ladon-s3-server — with **no AWS SDK dependency**.
+
+Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, and an env-gated integration test against a live endpoint. Configuration is in the **Configuration & Operations Guide** (§7). *Wiring the store into the manager's `ResourceSet` via a custom `URIHandler` (§13.3) so the manager persists directly to S3 is the remaining integration step; the store and its atomic commit are complete and independently usable today.*
+
 ---
 
 ## 14. Adaptive Granularity

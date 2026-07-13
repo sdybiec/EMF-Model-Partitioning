@@ -41,7 +41,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
 | `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (equal floor), `WeightedEvictionManager` (weighted quotas), byte-budgets via `setSizeEstimator` |
 | `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
-| `store` | §13 | `PartitionStore`, `ManifestCommit`, `LocalFileSystemStore`, `LocalManifestCommit` |
+| `store` | §13 | `PartitionStore`, `ManifestCommit`; local (`LocalFileSystemStore`/`LocalManifestCommit`) and S3 (`S3Api`, `S3PartitionStore`, `S3ManifestCommit`, `HttpS3Api`+`AwsV4Signer`) |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
 | `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) |
@@ -180,6 +180,11 @@ Central.
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
 - The EMF Transaction path is validated on standalone EMF (no OSGi) with commit-time
   validation disabled; running under a full Eclipse/OSGi runtime is untested here.
+- The S3 store (`S3PartitionStore`/`S3ManifestCommit`) is complete and independently usable, but
+  is not yet wired into the manager's `ResourceSet` via a custom `URIHandler` (§13.3) — so the
+  manager still persists to the local filesystem. The S3 client is verified by an in-memory
+  `S3Api`, an embedded S3 server over real sockets, and a SigV4 test vector; run
+  `S3EndpointIntegrationTest` (env-gated) against a real endpoint such as ladon-s3-server.
 
 ## Commits
 

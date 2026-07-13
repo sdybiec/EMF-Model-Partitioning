@@ -235,13 +235,51 @@ partitions to split, tiny cold ones to merge). Hints are advisory — the admini
 
 ## 7. Storage backend
 
+The store is an interface (`PartitionStore` + `ManifestCommit`); two backends ship.
+
 - **Local filesystem (default).** `LocalFileSystemStore` with content-hash CAS tokens and an
   all-or-nothing `LocalManifestCommit` for atomic multi-partition writes (§13).
 - **Layout.** Partitions live under `{base}/partitions/{id}.xmi`; sidecars `xref-index.properties`
   (unloaded-referrer index, §9.4) and `partition-catalog.properties` (`partitionId → modelId`,
   for re-attach, §10.5) sit next to them. Back these up with the partitions.
-- **Remote/distributed backends (§13).** The store is an interface; a remote backend needs the
-  non-functional properties spelled out in §13 (atomic manifest commit, CAS, read-after-write).
+
+### 7.1 Object store (S3)
+
+`S3PartitionStore` + `S3ManifestCommit` back Tessera with any S3-compatible object store
+(§13.7) — one object per partition, ETag as the version stamp, and an `If-Match` CAS on a
+single manifest object for atomic multi-partition commit. The client is dependency-free (JDK
+HTTP + SigV4), so no AWS SDK is pulled in.
+
+```java
+S3Api s3 = new HttpS3Api(
+        "https://s3.us-east-1.amazonaws.com",   // or http://localhost:8000 for a test server
+        "my-bucket", "us-east-1",
+        System.getenv("AWS_ACCESS_KEY_ID"),      // null ⇒ anonymous endpoint
+        System.getenv("AWS_SECRET_ACCESS_KEY"));
+PartitionStore store = new S3PartitionStore(s3);
+ManifestCommit commit = new S3ManifestCommit(s3, "models/library");
+```
+
+- **Endpoint** — real AWS, MinIO, or a pure-Java test server such as
+  [ladon-s3-server](https://github.com/mindmill/ladon-s3-server). Use path-style addressing
+  (the default); the bucket must exist.
+- **Credentials** — pass access/secret keys; never put them in the URI (§13.5-6). Pass `null`
+  for an anonymous test endpoint.
+- **Consistency** — the backend must offer read-after-write and conditional PUT (modern S3 and
+  MinIO do); without them, fall back to a coordination service for pessimistic locking (§13.5-2).
+- **Cost & latency** — object stores are request-priced and every proxy resolution can be a
+  round-trip, so favour **coarser aggregates** and enable the eviction cache as a network cache
+  (§1, §13.5-1).
+- **Testing your integration** — run the env-gated `S3EndpointIntegrationTest` against a live
+  server: set `TESSERA_S3_ENDPOINT`, `TESSERA_S3_BUCKET` (and optional
+  `TESSERA_S3_REGION`/`TESSERA_S3_ACCESS_KEY`/`TESSERA_S3_SECRET_KEY`), then
+  `mvn test -Dtest=S3EndpointIntegrationTest`. It self-skips when unconfigured.
+
+### 7.2 Other backends (§13)
+
+KV/document stores, distributed filesystems, and RDBMS/CDO are viable per §13.4; each needs the
+non-functional properties in §13.2 (atomic commit, CAS, read-after-write). Implement `S3Api` (for
+an object store) or `PartitionStore` directly.
 
 ---
 
