@@ -99,6 +99,12 @@ Two properties that are easy to break and worth guarding:
   `FairEvictionManager` protects each group's most-recently-used floor via the
   `DefaultEvictionManager.isProtected(Partition)` hook; new eviction policies should extend that
   hook rather than reimplement the LRU. See `EvictionFairnessTest`.
+- **Leak-free lifecycle** — every partition carries its model's id (`modelId`), so a model can
+  be torn down as a unit: `releaseModel` (memory only) and `deleteModel` (memory + files) must
+  reclaim *every* per-model structure — the three registry maps, the `statAccess` counters, the
+  reverse-index entries, and the resource-set handles. When you add per-partition or per-model
+  state, prune it in `unregister`/`deletePartition` too, and cover it in `ModelLifecycleTest`'s
+  churn loop (`retainedAccessCounters()` is the leak probe).
 
 ## Testing conventions
 

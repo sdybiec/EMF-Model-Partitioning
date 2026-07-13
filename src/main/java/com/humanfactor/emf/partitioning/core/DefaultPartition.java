@@ -15,12 +15,14 @@ import org.eclipse.emf.ecore.resource.Resource;
 final class DefaultPartition implements Partition {
 
     private final String id;
+    private final String modelId;
     private final Resource resource;
     private final EObject root;
     private final AtomicLong version = new AtomicLong();
 
-    DefaultPartition(String id, Resource resource, EObject root) {
+    DefaultPartition(String id, String modelId, Resource resource, EObject root) {
         this.id = Objects.requireNonNull(id, "id");
+        this.modelId = Objects.requireNonNull(modelId, "modelId");
         this.resource = Objects.requireNonNull(resource, "resource");
         this.root = Objects.requireNonNull(root, "root");
     }
@@ -28,6 +30,15 @@ final class DefaultPartition implements Partition {
     @Override
     public String id() {
         return id;
+    }
+
+    /**
+     * The id of the top-level root partition of the model this partition belongs
+     * to (spec §10.5). Every partition of one domain model shares this, so a whole
+     * model can be released or deleted as a unit and grouped for eviction fairness.
+     */
+    String modelId() {
+        return modelId;
     }
 
     @Override

@@ -167,8 +167,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                     throw new IllegalArgumentException("monolithic resource has no root object");
                 }
                 EObject root = monolithic.getContents().get(0);
-                holder[0] = materializePartition(root, captureIds(root));
+                holder[0] = materializePartition(root, captureIds(root), null); // new model
                 saveAll();
+                resourceSet.getResources().remove(monolithic); // drop the now-empty monolith
             });
             startMaintenance();
             return holder[0];
@@ -180,7 +181,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      * children (spec §5). Object ids are preserved from {@code capturedIds} where
      * present (so re-homing keeps ids stable, §9.3) and generated otherwise.
      */
-    private DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds) {
+    private DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds, String modelId) {
         String id = idFor(root, capturedIds);
         if (partitionsById.containsKey(id)) {
             // Two fragment roots sharing an id would map to the same partition file
@@ -189,12 +190,22 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("duplicate fragment-root id '" + id
                     + "': partition files would collide — fragment-root ids must be globally unique");
         }
+        // A null modelId means this root starts its own model (§10.5): it becomes the
+        // model id its whole partition subtree shares.
+        String effectiveModel = modelId != null ? modelId : id;
         Resource resource = createPartitionResource(id);
         resource.getContents().add(root); // cross-document containment (§7.2)
         setId(resource, root, id);
-        DefaultPartition partition = register(id, resource, root);
-        fragmentChildren(root, resource, capturedIds);
+        DefaultPartition partition = register(id, effectiveModel, resource, root);
+        fragmentChildren(root, resource, capturedIds, effectiveModel);
         return partition;
+    }
+
+    /** The model a currently-managed {@code object} belongs to, or {@code null} if unmanaged. */
+    private String modelIdOf(EObject object) {
+        Resource resource = object.eResource();
+        DefaultPartition partition = resource == null ? null : partitionsByResource.get(resource);
+        return partition == null ? null : partition.modelId();
     }
 
     /** Snapshot the stable ids of {@code root}'s subtree before it is moved (§9.3). */
@@ -242,7 +253,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (partitionsByRoot.containsKey(newRoot)) {
                 continue; // already its own partition
             }
-            materializePartition(newRoot, captureIds(newRoot));
+            materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
         }
         for (EObject removed : maintenanceCore.drainRemovals()) {
             DefaultPartition orphan = partitionsByRoot.get(removed);
@@ -260,14 +271,15 @@ public final class DefaultPartitionManager implements PartitionManager {
      * Recursively walk containment children, moving fragmenting children into new
      * partitions and keeping the rest in the current partition (spec §5).
      */
-    private void fragmentChildren(EObject object, Resource currentResource, Map<EObject, String> capturedIds) {
+    private void fragmentChildren(EObject object, Resource currentResource, Map<EObject, String> capturedIds,
+                                  String modelId) {
         for (EReference containment : object.eClass().getEAllContainments()) {
             for (EObject child : childrenOf(object, containment)) {
                 if (strategy.isFragmenting(containment)) {
-                    materializePartition(child, capturedIds);
+                    materializePartition(child, capturedIds, modelId); // same model, new partition
                 } else {
                     setId(currentResource, child, idFor(child, capturedIds));
-                    fragmentChildren(child, currentResource, capturedIds);
+                    fragmentChildren(child, currentResource, capturedIds, modelId);
                 }
             }
         }
@@ -296,7 +308,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             DefaultPartition[] holder = new DefaultPartition[1];
             access.write(() -> {
                 Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
-                holder[0] = materializePartition(object, capturedIds);
+                holder[0] = materializePartition(object, capturedIds, modelIdOf(object)); // same model
                 if (parentResource != null) {
                     parentResource.setModified(true); // parent now references via href
                 }
@@ -538,6 +550,78 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(() -> List.copyOf(partitionsByResource.values()));
     }
 
+    /**
+     * All partitions belonging to the same model as {@code member} (spec §10.5) — a
+     * snapshot. Any partition of the model may be passed; grouping is by model id
+     * and needs no loading.
+     */
+    public Collection<Partition> modelPartitions(Partition member) {
+        String modelId = ((DefaultPartition) member).modelId();
+        return locked(() -> partitionsByResource.values().stream()
+                .filter(p -> p.modelId().equals(modelId))
+                .map(Partition.class::cast)
+                .toList());
+    }
+
+    /**
+     * Release a whole model from memory while leaving it persisted (spec §10.5):
+     * unload every partition of {@code member}'s model and drop all of its in-memory
+     * bookkeeping (registry maps, per-partition access counters, resource-set
+     * entries), so a server can shed an idle model without leaking. On-disk files and
+     * the reverse-reference index are kept, so the model still exists on the store.
+     */
+    public void releaseModel(Partition member) {
+        String modelId = ((DefaultPartition) member).modelId();
+        locked(() -> {
+            for (DefaultPartition partition : membersOf(modelId)) {
+                Resource resource = partition.resource();
+                if (resource.isLoaded()) {
+                    resource.unload();
+                }
+                resourceSet.getResources().remove(resource); // keep the file, drop the handle
+                unregister(partition);
+            }
+        });
+    }
+
+    /**
+     * Permanently delete a whole model (spec §10.5): {@link #releaseModel} plus
+     * deletion of every partition file and its reverse-reference-index entries.
+     * After this the model leaves no trace in memory or on the store — the primitive
+     * a long-lived server needs to churn models without unbounded growth.
+     */
+    public void deleteModel(Partition member) {
+        String modelId = ((DefaultPartition) member).modelId();
+        locked(() -> {
+            for (DefaultPartition partition : membersOf(modelId)) {
+                deletePartition(partition); // deletes file + prunes maps, counters, index
+            }
+            referenceIndex.save();
+        });
+    }
+
+    /**
+     * Diagnostic (spec §10.5): the number of per-partition access counters retained
+     * in memory. Grows as partitions are resolved and returns to zero once every
+     * model is released or deleted — a direct leak check for a long-lived server.
+     */
+    public int retainedAccessCounters() {
+        return locked(statAccess::size);
+    }
+
+    private List<DefaultPartition> membersOf(String modelId) {
+        return partitionsByResource.values().stream()
+                .filter(p -> p.modelId().equals(modelId))
+                .toList();
+    }
+
+    private void unregister(DefaultPartition partition) {
+        partitionsByResource.remove(partition.resource());
+        partitionsById.remove(partition.id());
+        partitionsByRoot.remove(partition.root());
+        statAccess.remove(partition.id());
+    }
+
     // --- helpers ------------------------------------------------------------
 
     private Resource createPartitionResource(String fragmentRootId) {
@@ -546,8 +630,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         return resource;
     }
 
-    private DefaultPartition register(String id, Resource resource, EObject root) {
-        DefaultPartition partition = new DefaultPartition(id, resource, root);
+    private DefaultPartition register(String id, String modelId, Resource resource, EObject root) {
+        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
         partitionsByResource.put(resource, partition);
         partitionsById.put(id, partition);
         partitionsByRoot.put(root, partition);
