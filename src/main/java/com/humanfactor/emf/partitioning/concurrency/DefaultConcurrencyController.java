@@ -60,6 +60,12 @@ public final class DefaultConcurrencyController implements ConcurrencyController
         return versions.getOrDefault(partition.id(), 0L);
     }
 
+    @Override
+    public void forget(Partition partition) {
+        versions.remove(partition.id());
+        locks.remove(partition.id());
+    }
+
     private ReadWriteLock lockFor(Partition partition) {
         return locks.computeIfAbsent(partition.id(), id -> new ReentrantReadWriteLock());
     }

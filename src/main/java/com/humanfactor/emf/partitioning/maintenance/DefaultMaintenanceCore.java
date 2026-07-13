@@ -23,10 +23,18 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  *
  * <p>The strategy is supplied lazily so it may be reconfigured; a delta for a
  * non-fragmenting or non-containment feature contributes no new partition.
+ *
+ * <p><b>Thread-safety.</b> {@link #onDelta} runs on the EMF notification thread, so
+ * with the plain-EMF change source it fires from whichever thread performs a content
+ * edit. Concurrent edits to distinct partitions (spec §10.1) therefore record deltas
+ * concurrently; all mutation and drain of the pending sets is guarded by a monitor so
+ * that recording stays consistent. (Which threads may edit which partition is still
+ * governed by per-partition locking; this only protects the shared bookkeeping.)
  */
 public final class DefaultMaintenanceCore implements MaintenanceCore {
 
     private final Supplier<PartitioningStrategy> strategy;
+    private final Object lock = new Object();
     private final Set<EObject> pendingNewRoots = new LinkedHashSet<>();
     private final Set<EObject> pendingRemovals = new LinkedHashSet<>();
     private final Set<EObject> pendingReferenceUpdates = new LinkedHashSet<>();
@@ -37,51 +45,63 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
 
     @Override
     public void onDelta(PartitionDelta delta) {
-        switch (delta.kind()) {
-            case CONTAINMENT_ADD -> {
-                // Any add may be a reparent that changed the object's partition, so
-                // its referrers' proxies may need rewriting (§9.4).
-                pendingReferenceUpdates.add(delta.object());
-                if (isFragmenting(delta.feature())) {
-                    pendingNewRoots.add(delta.object());
+        synchronized (lock) {
+            switch (delta.kind()) {
+                case CONTAINMENT_ADD -> {
+                    // Any add may be a reparent that changed the object's partition, so
+                    // its referrers' proxies may need rewriting (§9.4).
+                    pendingReferenceUpdates.add(delta.object());
+                    if (isFragmenting(delta.feature())) {
+                        pendingNewRoots.add(delta.object());
+                    }
                 }
+                case CONTAINMENT_REMOVE -> pendingRemovals.add(delta.object());
+                // CROSS_REFERENCE_* are handled by EMF serialization at save; the
+                // referring resource is already marked dirty by its own SET/UNSET.
+                default -> { }
             }
-            case CONTAINMENT_REMOVE -> pendingRemovals.add(delta.object());
-            // CROSS_REFERENCE_* are handled by EMF serialization at save; the
-            // referring resource is already marked dirty by its own SET/UNSET.
-            default -> { }
         }
     }
 
     @Override
     public void onBatch(Collection<PartitionDelta> batch) {
-        batch.forEach(this::onDelta);
+        synchronized (lock) {
+            batch.forEach(this::onDelta);
+        }
     }
 
     @Override
     public boolean hasPendingReconciliation() {
-        return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty() || !pendingReferenceUpdates.isEmpty();
+        synchronized (lock) {
+            return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty() || !pendingReferenceUpdates.isEmpty();
+        }
     }
 
     /** Take and clear the objects that became fragment roots (new partitions). */
     public List<EObject> drainNewFragmentRoots() {
-        List<EObject> drained = new ArrayList<>(pendingNewRoots);
-        pendingNewRoots.clear();
-        return drained;
+        synchronized (lock) {
+            List<EObject> drained = new ArrayList<>(pendingNewRoots);
+            pendingNewRoots.clear();
+            return drained;
+        }
     }
 
     /** Take and clear the objects removed from containment (candidate orphans). */
     public List<EObject> drainRemovals() {
-        List<EObject> drained = new ArrayList<>(pendingRemovals);
-        pendingRemovals.clear();
-        return drained;
+        synchronized (lock) {
+            List<EObject> drained = new ArrayList<>(pendingRemovals);
+            pendingRemovals.clear();
+            return drained;
+        }
     }
 
     /** Take and clear objects added to containment (possible reparents needing proxy rewrite). */
     public List<EObject> drainReferenceUpdates() {
-        List<EObject> drained = new ArrayList<>(pendingReferenceUpdates);
-        pendingReferenceUpdates.clear();
-        return drained;
+        synchronized (lock) {
+            List<EObject> drained = new ArrayList<>(pendingReferenceUpdates);
+            pendingReferenceUpdates.clear();
+            return drained;
+        }
     }
 
     private boolean isFragmenting(EStructuralFeature feature) {

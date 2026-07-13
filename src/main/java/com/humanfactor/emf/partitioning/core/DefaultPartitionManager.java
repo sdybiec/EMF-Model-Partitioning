@@ -70,6 +70,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private boolean maintenanceStarted;
 
     private final ReverseReferenceIndex referenceIndex;
+    private final PartitionCatalog catalog;
 
     /**
      * Serializes structural operations (partitioning, split/merge, save, proxy
@@ -102,11 +103,17 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public DefaultPartitionManager(URI baseUri, Function<ResourceSet, ModelAccessStrategy> accessStrategyFactory) {
         this.resourceSet = new ResourceSetImpl();
-        installUuidXmiFactory(this.resourceSet);
+        // Managed resources call back after load so a partition loaded on demand — by
+        // plain EMF proxy resolution, a reload, or re-access after release — is
+        // re-registered under management (§10.5), not left unmanaged.
+        installUuidXmiFactory(this.resourceSet, this::onPartitionLoaded);
         this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
         String baseFile = baseUri.toFileString();
+        java.nio.file.Path baseDir = baseFile != null ? java.nio.file.Path.of(baseFile) : null;
         this.referenceIndex = new ReverseReferenceIndex(
-                baseFile != null ? java.nio.file.Path.of(baseFile).resolve("xref-index.properties") : null);
+                baseDir != null ? baseDir.resolve("xref-index.properties") : null);
+        this.catalog = new PartitionCatalog(
+                baseDir != null ? baseDir.resolve("partition-catalog.properties") : null);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.onCommitBoundary(this::reconcile);
@@ -250,8 +257,15 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private void reconcile() {
         for (EObject newRoot : maintenanceCore.drainNewFragmentRoots()) {
+            if (newRoot.eIsProxy()) {
+                continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
+            }
             if (partitionsByRoot.containsKey(newRoot)) {
                 continue; // already its own partition
+            }
+            DefaultPartition owner = partitionsByResource.get(newRoot.eResource());
+            if (owner != null && owner.root() == newRoot) {
+                continue; // already the root of a managed partition
             }
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
         }
@@ -585,19 +599,54 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Re-attach a persisted model into this live manager (spec §10.5), the inverse of
+     * {@link #releaseModel}: load its root partition (which registers it via the
+     * load-callback) and start observing edits, returning the root partition. The
+     * model's other partitions re-attach lazily as they are navigated. Works both to
+     * revive a released model and to adopt a model persisted by another manager.
+     */
+    public Partition attachModel(String rootId) {
+        return locked(() -> {
+            Resource rootResource = resourceSet.getResource(resolver.partitionResourceUri(rootId), true);
+            startMaintenance(); // observe edits to the re-attached model
+            return partitionsByResource.get(rootResource);
+        });
+    }
+
+    /**
      * Permanently delete a whole model (spec §10.5): {@link #releaseModel} plus
      * deletion of every partition file and its reverse-reference-index entries.
      * After this the model leaves no trace in memory or on the store — the primitive
-     * a long-lived server needs to churn models without unbounded growth.
+     * a long-lived server needs to churn models without unbounded growth. Covers
+     * partitions that are only known from the catalog (never loaded this session).
      */
     public void deleteModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
             for (DefaultPartition partition : membersOf(modelId)) {
-                deletePartition(partition); // deletes file + prunes maps, counters, index
+                deletePartition(partition); // deletes file + prunes maps, counters, index, catalog
+            }
+            for (String id : catalog.partitionsOf(modelId)) {
+                deleteUnregisteredPartition(id); // unloaded partitions, from the persisted catalog
             }
             referenceIndex.save();
+            catalog.save();
         });
+    }
+
+    private void deleteUnregisteredPartition(String id) {
+        Resource resource = resourceSet.getResource(resolver.partitionResourceUri(id), false);
+        if (resource == null) {
+            resource = resourceSet.createResource(resolver.partitionResourceUri(id));
+        }
+        try {
+            resource.delete(Collections.emptyMap());
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to delete partition " + id, e);
+        }
+        referenceIndex.removePartition(id);
+        catalog.remove(id);
+        statAccess.remove(id);
     }
 
     /**
@@ -620,6 +669,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsById.remove(partition.id());
         partitionsByRoot.remove(partition.root());
         statAccess.remove(partition.id());
+        concurrency.forget(partition); // release starts a fresh optimistic epoch on re-attach (§10.5)
     }
 
     // --- helpers ------------------------------------------------------------
@@ -639,6 +689,21 @@ public final class DefaultPartitionManager implements PartitionManager {
         return partition;
     }
 
+    /**
+     * Register a partition discovered by loading it from the store (re-attach), as
+     * opposed to {@link #register} which materializes a brand-new one. Not counted as
+     * a creation; tracks modification so later edits are detected (§6.3).
+     */
+    private DefaultPartition registerLoaded(String id, String modelId, Resource resource, EObject root) {
+        resource.setTrackingModification(true);
+        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
+        partition.setVersion(concurrency.currentVersion(partition)); // align with any retained stamp
+        partitionsByResource.put(resource, partition);
+        partitionsById.put(id, partition);
+        partitionsByRoot.put(root, partition);
+        return partition;
+    }
+
     private void deletePartition(DefaultPartition partition) {
         try {
             partition.resource().delete(Collections.emptyMap());
@@ -649,7 +714,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsById.remove(partition.id());
         partitionsByRoot.remove(partition.root());
         referenceIndex.removePartition(partition.id());
+        catalog.remove(partition.id());
         statAccess.remove(partition.id());
+        concurrency.forget(partition); // drop version stamp + lock (no leak)
         statDeleted.increment();
     }
 
@@ -665,9 +732,11 @@ public final class DefaultPartitionManager implements PartitionManager {
                 resource.save(Collections.emptyMap()); // tracking resets isModified to false
                 partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
                 referenceIndex.setPartitionTargets(partition.id(), interPartitionTargets(resource));
+                catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 statSaves.increment();
             }
             referenceIndex.save();
+            catalog.save();
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
         }
@@ -729,7 +798,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         return "p-" + UUID.randomUUID();
     }
 
-    private static void installUuidXmiFactory(ResourceSet resourceSet) {
+    private static void installUuidXmiFactory(ResourceSet resourceSet, java.util.function.Consumer<Resource> afterLoad) {
         Resource.Factory uuidFactory = new XMIResourceFactoryImpl() {
             @Override
             public Resource createResource(URI uri) {
@@ -738,6 +807,12 @@ public final class DefaultPartitionManager implements PartitionManager {
                     protected boolean useUUIDs() {
                         return true;
                     }
+
+                    @Override
+                    public void load(Map<?, ?> options) throws IOException {
+                        super.load(options);
+                        afterLoad.accept(this); // register-on-load (§10.5)
+                    }
                 };
             }
         };
@@ -745,5 +820,40 @@ public final class DefaultPartitionManager implements PartitionManager {
                 resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap();
         extensionToFactory.put("xmi", uuidFactory);
         extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
+    }
+
+    /**
+     * Called after any resource finishes loading (spec §10.5). If it is a partition
+     * file that this manager is not already managing — a lazily-resolved proxy target,
+     * a cold reload, or a re-access after {@link #releaseModel} — register it so the
+     * partition is managed rather than floating unmanaged in the resource set. The
+     * model it belongs to is recovered from the persisted {@link PartitionCatalog}.
+     */
+    private void onPartitionLoaded(Resource resource) {
+        String id = partitionIdFromUri(resource.getURI());
+        if (id == null || resource.getContents().isEmpty()) {
+            return; // not a partition file, or nothing loaded
+        }
+        structuralLock.lock();
+        try {
+            if (partitionsByResource.containsKey(resource)) {
+                return; // already managed (e.g. reloaded after eviction)
+            }
+            String modelId = catalog.modelIdOf(id);
+            registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
+        } finally {
+            structuralLock.unlock();
+        }
+    }
+
+    /** The fragment-root id if {@code uri} addresses a partition file, else {@code null}. */
+    private String partitionIdFromUri(URI uri) {
+        int segments = uri == null ? 0 : uri.segmentCount();
+        if (segments < 2
+                || !"partitions".equals(uri.segment(segments - 2))
+                || !"xmi".equalsIgnoreCase(uri.fileExtension())) {
+            return null;
+        }
+        return resolver.fragmentRootIdOf(uri);
     }
 }

@@ -33,6 +33,13 @@ public interface ConcurrencyController {
     /** The current version stamp for {@code partition} (0 if never bumped). */
     long currentVersion(Partition partition);
 
+    /**
+     * Discard all state (version stamp and lock) for {@code partition} — called when
+     * a partition is deleted or released so its bookkeeping does not leak, and so a
+     * later re-attach starts a fresh optimistic epoch (§10.2, §10.5).
+     */
+    void forget(Partition partition);
+
     /** A held lock; {@link #release()} frees it. */
     interface LockHandle {
         void release();

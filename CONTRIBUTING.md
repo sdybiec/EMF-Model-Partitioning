@@ -36,7 +36,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 |---|---|---|
 | `strategy` | §4 | `PartitioningStrategy` (+`Builder`), `PartitioningAnnotations` |
 | `uri` | §9 | `PartitionUriResolver`, `PartitionUriProvider` |
-| `core` | §3, §5, §9.4 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex` |
+| `core` | §3, §5, §9.4, §10.5 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex`, `PartitionCatalog` (re-attach) |
 | `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
 | `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (per-model resident floor) |
@@ -110,6 +110,16 @@ Two properties that are easy to break and worth guarding:
   The `testutil.OrgMetamodel` fixture is a second, distinct metamodel; see
   `HeterogeneousMetamodelTest`. The `FleetScaleHarness` (experiment #9) measures that resident
   memory tracks the working set, not the fleet.
+- **Register-on-load & re-attach** — any partition file loaded through the manager's resource set
+  (proxy navigation, cold reload, or `attachModel`) auto-registers via the load-callback, using
+  the persisted `PartitionCatalog` (`partitionId → modelId`) to recover its model without walking
+  the tree. Keep the catalog in step with `saveAll`/`deletePartition`, and remember that
+  `reconcile` must skip proxies and existing partition roots (proxy resolution under observation
+  can otherwise be mistaken for a new fragment root). Release/delete must `forget` the partition's
+  version stamp + lock so a re-attach starts a fresh optimistic epoch. See `ModelReattachTest`.
+- **Concurrent content edits** — `DefaultMaintenanceCore` records deltas on the editing thread, so
+  its pending sets are monitor-guarded; parallel edits to distinct partitions must not corrupt
+  recording. See `ConcurrentEditTest` (a `@RepeatedTest`).
 
 ## Testing conventions
 
