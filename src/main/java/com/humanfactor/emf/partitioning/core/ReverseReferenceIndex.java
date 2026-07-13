@@ -1,15 +1,18 @@
 package com.humanfactor.emf.partitioning.core;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.URIConverter;
 
 /**
  * A persisted reverse-reference index (spec §9.4): maps each cross-referenced
@@ -18,22 +21,29 @@ import java.util.Set;
  * <em>unloaded</em> — without loading the whole model — closing the gap left by
  * the loaded-only scan.
  *
- * <p>Persisted as {@code partitionId = comma-separated target ids} so it survives
- * reloads. A {@code null} file makes it in-memory only (e.g. non-file stores).
+ * <p>Persisted as {@code partitionId = comma-separated target ids} through the
+ * {@code ResourceSet}'s {@link URIConverter}, so it lives on whatever store backs the
+ * model — the local filesystem for {@code file:} URIs, or an object store when one is
+ * installed (§13.3). A {@code null} converter/URI makes it in-memory only. Loading is
+ * lazy (first access) so it works even when the store handler is registered after
+ * construction.
  */
 final class ReverseReferenceIndex {
 
-    private final Path file;
+    private final URIConverter converter;
+    private final URI file;
     private final Map<String, Set<String>> targetsByPartition = new HashMap<>();
     private final Map<String, Set<String>> referrersByTarget = new HashMap<>();
+    private boolean loaded;
 
-    ReverseReferenceIndex(Path file) {
+    ReverseReferenceIndex(URIConverter converter, URI file) {
+        this.converter = converter;
         this.file = file;
-        load();
     }
 
     /** Record the full set of inter-partition targets referenced by {@code partitionId}. */
     void setPartitionTargets(String partitionId, Set<String> targetIds) {
+        ensureLoaded();
         Set<String> previous = targetsByPartition.remove(partitionId);
         if (previous != null) {
             for (String target : previous) {
@@ -60,32 +70,35 @@ final class ReverseReferenceIndex {
 
     /** Partitions that reference {@code targetId} (a copy). */
     Set<String> referrers(String targetId) {
+        ensureLoaded();
         Set<String> referrers = referrersByTarget.get(targetId);
         return referrers == null ? Set.of() : new HashSet<>(referrers);
     }
 
     void save() {
-        if (file == null) {
+        if (converter == null || file == null) {
             return;
         }
+        ensureLoaded();
         Properties props = new Properties();
         targetsByPartition.forEach((partition, targets) -> props.setProperty(partition, String.join(",", targets)));
-        try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            try (var out = Files.newOutputStream(file)) {
-                props.store(out, "Tessera reverse-reference index");
-            }
+        try (OutputStream out = converter.createOutputStream(file, Map.of())) {
+            props.store(out, "Tessera reverse-reference index");
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save reverse-reference index", e);
         }
     }
 
-    private void load() {
-        if (file == null || !Files.exists(file)) {
+    private void ensureLoaded() {
+        if (loaded) {
+            return;
+        }
+        loaded = true; // set first so re-entrant setPartitionTargets during load does not recurse
+        if (converter == null || file == null || !converter.exists(file, Map.of())) {
             return;
         }
         Properties props = new Properties();
-        try (var in = Files.newInputStream(file)) {
+        try (InputStream in = converter.createInputStream(file, Map.of())) {
             props.load(in);
         } catch (IOException e) {
             throw new UncheckedIOException("failed to load reverse-reference index", e);

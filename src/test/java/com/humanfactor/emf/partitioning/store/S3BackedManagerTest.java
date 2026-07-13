@@ -94,6 +94,46 @@ class S3BackedManagerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void sidecarsPersistToS3AndEnableReattach() {
+        DefaultPartitionManager mgr = managerOverStore();
+        Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject branchA = mm.create(mm.branch);
+        mm.setName(branchA, "A");
+        EObject shelfA = mm.create(mm.shelf);
+        EObject bookA = mm.create(mm.book);
+        mm.add(shelfA, mm.books, bookA);
+        mm.add(branchA, mm.shelves, shelfA);
+        mm.add(library, mm.branches, branchA);
+        EObject branchB = mm.create(mm.branch);
+        mm.setName(branchB, "B");
+        EObject shelfB = mm.create(mm.shelf);
+        EObject bookB = mm.create(mm.book);
+        mm.add(shelfB, mm.books, bookB);
+        mm.add(branchB, mm.shelves, shelfB);
+        mm.add(library, mm.branches, branchB);
+        mm.add(bookA, mm.relatedBooks, bookB); // populates the reverse-reference index
+        mono.getContents().add(library);
+        Partition root = mgr.partition(mono);
+        String rootId = root.id();
+
+        // The catalog and reverse-reference index sidecars now live in S3, not on local disk.
+        assertTrue(s3.head("models/lib/partition-catalog.properties").isPresent(), "catalog persisted to S3");
+        assertTrue(s3.head("models/lib/xref-index.properties").isPresent(), "reverse-ref index persisted to S3");
+
+        // A fresh manager re-attaches the model from the S3 catalog and regroups it correctly.
+        DefaultPartitionManager reloaded = managerOverStore();
+        Partition reRoot = reloaded.attachModel(rootId);
+        EObject reLibrary = reRoot.root();
+        for (EObject branch : (List<EObject>) reLibrary.eGet(mm.branches)) {
+            branch.eGet(mm.shelves); // load each branch partition from S3
+        }
+        assertEquals(3, reloaded.modelPartitions(reRoot).size(),
+                "re-attached partitions regrouped under the model via the S3 catalog (not the id fallback)");
+    }
+
+    @Test
     void editingResavesOnlyTheDirtyPartitionToS3() {
         DefaultPartitionManager mgr = managerOverStore();
         Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));

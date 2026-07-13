@@ -111,13 +111,15 @@ public final class DefaultPartitionManager implements PartitionManager {
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
         installUuidXmiFactory(this.resourceSet, this::onPartitionLoaded);
-        this.resolver = new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri"));
-        String baseFile = baseUri.toFileString();
-        java.nio.file.Path baseDir = baseFile != null ? java.nio.file.Path.of(baseFile) : null;
+        Objects.requireNonNull(baseUri, "baseUri");
+        this.resolver = new DefaultPartitionUriResolver(baseUri);
+        // Sidecars persist through the ResourceSet's URIConverter, so they live on whatever
+        // store backs the model (filesystem or an installed object store, §13.3); lazy loading
+        // tolerates the store handler being registered after construction.
         this.referenceIndex = new ReverseReferenceIndex(
-                baseDir != null ? baseDir.resolve("xref-index.properties") : null);
+                resourceSet.getURIConverter(), baseUri.appendSegment("xref-index.properties"));
         this.catalog = new PartitionCatalog(
-                baseDir != null ? baseDir.resolve("partition-catalog.properties") : null);
+                resourceSet.getURIConverter(), baseUri.appendSegment("partition-catalog.properties"));
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.onCommitBoundary(this::reconcile);

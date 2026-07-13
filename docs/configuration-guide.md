@@ -270,6 +270,10 @@ manager.installStore(new S3PartitionStore(s3)); // route s3:// I/O to the store
 // … register packages, setStrategy … then partition(); partitions save to and load from S3.
 ```
 
+Partition objects **and** the reverse-reference index / partition-catalog sidecars persist to
+the store, so a fresh manager over the same `s3://` base re-attaches models and resolves across
+partitions entirely from S3.
+
 - **Endpoint** — real AWS, MinIO, or a pure-Java test server such as
   [ladon-s3-server](https://github.com/mindmill/ladon-s3-server). Use path-style addressing
   (the default); the bucket must exist.

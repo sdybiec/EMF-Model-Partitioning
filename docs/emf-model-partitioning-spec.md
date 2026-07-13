@@ -783,7 +783,9 @@ The object-store backend is implemented against the same `PartitionStore` / `Man
 
 **`PartitionStoreUriHandler`** wires any `PartitionStore` into the manager's `ResourceSet` via the §13.3 seam: `PartitionManager.installStore(store)` registers it on the `URIConverter`, so with an `s3://` base URI the unchanged XMI save/load pipeline provisions partition bytes from S3. The manager then partitions to S3 and lazily loads partitions — including cross-partition proxy resolution — directly from the object store.
 
-Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, an env-gated integration test against a live endpoint, and an end-to-end manager round-trip that partitions to and reloads from S3. Configuration is in the **Configuration & Operations Guide** (§7). *The reverse-reference index and partition catalog sidecars persist through the store only for filesystem bases today; routing them through the `URIConverter` for non-file stores is the remaining follow-up.*
+The reverse-reference index (§9.4) and partition catalog (§10.5) sidecars persist through the same `URIConverter`, so they live on the store too — a fresh manager over an `s3://` store re-attaches models and rewrites unloaded referrers from S3, not just the local disk.
+
+Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, an env-gated integration test against a live endpoint, and an end-to-end manager round-trip that partitions to, reloads from, and re-attaches over S3. Configuration is in the **Configuration & Operations Guide** (§7). *A remaining refinement is mapping the §10.2 version stamp onto the store's ETag for cross-host optimistic concurrency; today the store CAS is available via `S3ManifestCommit` / `openConditionalOutput` while the manager's per-session version stamp guards within a process.*
 
 ---
 

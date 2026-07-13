@@ -1,12 +1,17 @@
 package com.humanfactor.emf.partitioning.core;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.URIConverter;
 
 /**
  * A persisted {@code partitionId → modelId} catalog (spec §10.5). Records which
@@ -14,37 +19,46 @@ import java.util.concurrent.ConcurrentMap;
  * correct model when it loads — without walking the containment tree — enabling a
  * released (or freshly reloaded) model to be re-attached under full management.
  *
- * <p>Persisted as a {@code partition-catalog.properties} sidecar next to the
- * partition files, so it survives across manager instances and processes. A
- * {@code null} file makes it in-memory only (non-file stores).
+ * <p>Persisted as a {@code partition-catalog.properties} sidecar next to the partition
+ * files, through the {@code ResourceSet}'s {@link URIConverter}, so it lives on whatever
+ * store backs the model — the local filesystem, or an object store when one is installed
+ * (§13.3) — and survives across manager instances and processes. A {@code null}
+ * converter/URI makes it in-memory only. Loading is lazy (first access) so it works even
+ * when the store handler is registered after construction.
  */
 final class PartitionCatalog {
 
-    private final Path file;
+    private final URIConverter converter;
+    private final URI file;
     private final ConcurrentMap<String, String> modelByPartition = new ConcurrentHashMap<>();
+    private volatile boolean loaded;
 
-    PartitionCatalog(Path file) {
+    PartitionCatalog(URIConverter converter, URI file) {
+        this.converter = converter;
         this.file = file;
-        load();
     }
 
     /** Record that {@code partitionId} belongs to model {@code modelId}. */
     void put(String partitionId, String modelId) {
+        ensureLoaded();
         modelByPartition.put(partitionId, modelId);
     }
 
     void remove(String partitionId) {
+        ensureLoaded();
         modelByPartition.remove(partitionId);
     }
 
     /** The model owning {@code partitionId}, or {@code null} if unknown. */
     String modelIdOf(String partitionId) {
+        ensureLoaded();
         return modelByPartition.get(partitionId);
     }
 
     /** A snapshot of the partition ids belonging to {@code modelId}. */
-    java.util.Set<String> partitionsOf(String modelId) {
-        java.util.Set<String> ids = new java.util.HashSet<>();
+    Set<String> partitionsOf(String modelId) {
+        ensureLoaded();
+        Set<String> ids = new java.util.HashSet<>();
         modelByPartition.forEach((partitionId, owner) -> {
             if (owner.equals(modelId)) {
                 ids.add(partitionId);
@@ -54,27 +68,29 @@ final class PartitionCatalog {
     }
 
     void save() {
-        if (file == null) {
+        if (converter == null || file == null) {
             return;
         }
+        ensureLoaded();
         Properties props = new Properties();
         modelByPartition.forEach(props::setProperty);
-        try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            try (var out = Files.newOutputStream(file)) {
-                props.store(out, "Tessera partition catalog (partitionId=modelId)");
-            }
+        try (OutputStream out = converter.createOutputStream(file, Map.of())) {
+            props.store(out, "Tessera partition catalog (partitionId=modelId)");
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save partition catalog", e);
         }
     }
 
-    private void load() {
-        if (file == null || !Files.exists(file)) {
+    private synchronized void ensureLoaded() {
+        if (loaded) {
+            return;
+        }
+        loaded = true;
+        if (converter == null || file == null || !converter.exists(file, Map.of())) {
             return;
         }
         Properties props = new Properties();
-        try (var in = Files.newInputStream(file)) {
+        try (InputStream in = converter.createInputStream(file, Map.of())) {
             props.load(in);
         } catch (IOException e) {
             throw new UncheckedIOException("failed to load partition catalog", e);
