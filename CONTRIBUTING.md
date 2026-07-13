@@ -86,6 +86,9 @@ Two properties that are easy to break and worth guarding:
   non-resolving alternative.) When in doubt, add a demo/benchmark check on resident count.
 - **Persist only dirty** — `saveAll()` skips unmodified partitions and bumps version stamps
   only on save; keep modification tracking accurate.
+- **Never persist an unloaded partition** — unloading a tracking-modification resource (eviction)
+  marks it *modified*, so `saveAll()` must skip `!isLoaded()` partitions or it overwrites the
+  file with empty content. Any new save path must respect this.
 - **Load-safe statistics** — `statistics()` must stay cheap and force no loads: read file
   sizes off disk, residency/version from resource state, and counters — never walk objects
   or resolve proxies. It has to be safe to call on a cold model.
@@ -101,7 +104,9 @@ Two properties that are easy to break and worth guarding:
   protection policies (`FairEvictionManager` equal-floor, `WeightedEvictionManager` weighted
   quotas) override `isProtected` and accumulate quotas through `sizeOf` so they work under either
   budget; extend those hooks rather than reimplementing the LRU. See `EvictionFairnessTest` and
-  `EvictionPolicyTest`.
+  `EvictionPolicyTest`. `PartitionManager.installEviction` drives eviction automatically on every
+  load (`AutoEvictionTest`); operator-facing tuning lives in the
+  [Configuration & Operations Guide](docs/configuration-guide.md).
 - **Leak-free lifecycle** — every partition carries its model's id (`modelId`), so a model can
   be torn down as a unit: `releaseModel` (memory only) and `deleteModel` (memory + files) must
   reclaim *every* per-model structure — the three registry maps, the `statAccess` counters, the

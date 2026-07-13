@@ -30,20 +30,38 @@ import com.humanfactor.emf.partitioning.core.Partition;
  *       (an equal per-model floor) and {@link WeightedEvictionManager} (per-model quotas
  *       proportional to a weight). Protection composes with either budget unit (§7.3, §10.5).</li>
  * </ul>
+ *
+ * <p>A <b>low-water mark</b> gives hysteresis: eviction triggers when resident load exceeds
+ * the budget (high-water) and then frees down to the low-water mark, so eviction runs in
+ * bursts rather than on every marginal admission, and leaves a margin under the budget.
+ *
+ * <p>Thread-safe: mutation and eviction are guarded by a monitor, so a partition manager can
+ * drive eviction on load while callers still {@link #pin}/{@link #unpin} partitions.
  */
 public class DefaultEvictionManager implements EvictionManager {
 
     /** Access-ordered set: iteration head is least-recently-used, tail most-recent. */
     private final LinkedHashSet<Partition> resident = new LinkedHashSet<>();
     private final Set<Partition> pinned = new LinkedHashSet<>();
+    private final Object lock = new Object();
 
-    private long residentBudget = Long.MAX_VALUE;
-    private DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
-    private ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
+    private volatile long residentBudget = Long.MAX_VALUE;
+    private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
+    private volatile DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
+    private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
 
     @Override
     public void setResidentBudget(long budget) {
         this.residentBudget = budget;
+    }
+
+    /**
+     * The load to free down to once eviction triggers (spec §7.3), in {@link #sizeOf}
+     * units. Setting it below the budget adds hysteresis and leaves headroom so the next
+     * admissions do not immediately breach the budget. Unset means "free just to the budget".
+     */
+    public void setLowWaterMark(long lowWater) {
+        this.lowWaterMark = lowWater;
     }
 
     /**
@@ -63,33 +81,49 @@ public class DefaultEvictionManager implements EvictionManager {
 
     @Override
     public void touch(Partition partition) {
-        resident.remove(partition);
-        resident.add(partition); // re-insert at the tail = most-recently-used
+        synchronized (lock) {
+            resident.remove(partition);
+            resident.add(partition); // re-insert at the tail = most-recently-used
+        }
     }
 
     @Override
     public void pin(Partition partition) {
-        pinned.add(partition);
+        synchronized (lock) {
+            pinned.add(partition);
+        }
     }
 
     @Override
     public void unpin(Partition partition) {
-        pinned.remove(partition);
+        synchronized (lock) {
+            pinned.remove(partition);
+        }
+    }
+
+    @Override
+    public void forget(Partition partition) {
+        synchronized (lock) {
+            resident.remove(partition);
+            pinned.remove(partition);
+        }
     }
 
     @Override
     public void onMemoryPressure() {
-        while (!withinBudget()) {
-            Partition victim = firstEvictable();
-            if (victim == null) {
-                break; // nothing evictable (all pinned, or all dirty under REFUSE_DIRTY)
+        synchronized (lock) {
+            if (residentLoad() <= residentBudget) {
+                return; // below the high-water mark — nothing to do
             }
-            evict(victim);
+            long target = Math.min(lowWaterMark, residentBudget); // free down to low-water
+            while (residentLoad() > target) {
+                Partition victim = firstEvictable();
+                if (victim == null) {
+                    break; // nothing evictable (all pinned, or all dirty under REFUSE_DIRTY)
+                }
+                evict(victim);
+            }
         }
-    }
-
-    private boolean withinBudget() {
-        return residentLoad() <= residentBudget;
     }
 
     /** The current resident budget (in {@link #sizeOf} units), for subclass quotas. */
@@ -140,7 +174,9 @@ public class DefaultEvictionManager implements EvictionManager {
      * MRU), as a stable snapshot for subclasses computing protection.
      */
     protected final List<Partition> residentInLruOrder() {
-        return List.copyOf(resident);
+        synchronized (lock) {
+            return List.copyOf(resident);
+        }
     }
 
     private void evict(Partition partition) {

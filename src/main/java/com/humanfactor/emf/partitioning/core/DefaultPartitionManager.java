@@ -36,6 +36,7 @@ import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
 import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
 import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
 import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController;
+import com.humanfactor.emf.partitioning.eviction.EvictionManager;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
 import com.humanfactor.emf.partitioning.observability.PartitionStat;
 import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
@@ -68,6 +69,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final ModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
+
+    /** Optional (spec §7.3): when installed, the manager drives eviction on every load/access. */
+    private EvictionManager eviction;
 
     private final ReverseReferenceIndex referenceIndex;
     private final PartitionCatalog catalog;
@@ -129,6 +133,49 @@ public final class DefaultPartitionManager implements PartitionManager {
         return concurrency;
     }
 
+    /**
+     * Install an {@link EvictionManager} so the manager <b>bounds resident memory
+     * automatically</b> (spec §7.3): every partition that is materialized, loaded, or
+     * accessed is touched into the eviction manager and, at each admission, eviction
+     * runs to bring resident load back within budget. Configure the eviction manager's
+     * budget, {@code sizeEstimator} (byte-budget), dirty policy, and any low-water mark
+     * or per-model quotas before or after installing. Pass {@code null} to disable.
+     *
+     * <p>Once installed the manager drives eviction under its structural lock; callers may
+     * still {@link EvictionManager#pin}/{@link EvictionManager#unpin} partitions safely.
+     * The budget governs the steady-state resident set; the one-time migration of a
+     * monolith in {@link #partition} is not itself bounded (the monolith is already in
+     * memory), and eviction is reactive, so peak resident load is the budget plus at most
+     * the partitions admitted since the last eviction pass.
+     */
+    public void installEviction(EvictionManager evictionManager) {
+        locked(() -> {
+            this.eviction = evictionManager;
+            if (evictionManager != null) {
+                for (DefaultPartition partition : partitionsByResource.values()) {
+                    if (partition.isLoaded()) {
+                        evictionManager.touch(partition); // account for what is already resident
+                    }
+                }
+                evictionManager.onMemoryPressure();
+            }
+        });
+    }
+
+    /** Track {@code partition} as resident/most-recently-used, if eviction is installed. */
+    private void trackResident(DefaultPartition partition) {
+        if (eviction != null && partition != null) {
+            eviction.touch(partition);
+        }
+    }
+
+    /** Run eviction to bring resident load back within budget, if eviction is installed. */
+    private void enforceMemoryBudget() {
+        if (eviction != null) {
+            eviction.onMemoryPressure();
+        }
+    }
+
     /** Whether edits since the last save await reconciliation (spec §6). */
     public boolean hasPendingMaintenance() {
         return locked(() -> maintenanceCore.hasPendingReconciliation());
@@ -177,6 +224,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 holder[0] = materializePartition(root, captureIds(root), null); // new model
                 saveAll();
                 resourceSet.getResources().remove(monolithic); // drop the now-empty monolith
+                enforceMemoryBudget(); // the model is built and saved — bound it (§7.3)
             });
             startMaintenance();
             return holder[0];
@@ -328,6 +376,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 }
                 updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
             });
+            enforceMemoryBudget(); // a new partition became resident (§7.3)
             return holder[0];
         });
     }
@@ -504,7 +553,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 statResolveMisses.increment(); // will trigger a load
             }
             statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
-            return resourceSet.getEObject(proxyUri, true);
+            EObject resolved = resourceSet.getEObject(proxyUri, true);
+            trackResident(partitionsById.get(targetId)); // update LRU for an already-resident hit
+            enforceMemoryBudget();
+            return resolved;
         });
     }
 
@@ -551,6 +603,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 access.fireCommitBoundary(); // enforcement phase (§6.3)
             }
             access.write(this::saveAll);
+            enforceMemoryBudget(); // reconcile may have materialized new partitions (§7.3)
         });
     }
 
@@ -670,6 +723,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsByRoot.remove(partition.root());
         statAccess.remove(partition.id());
         concurrency.forget(partition); // release starts a fresh optimistic epoch on re-attach (§10.5)
+        if (eviction != null) {
+            eviction.forget(partition); // no longer resident
+        }
     }
 
     // --- helpers ------------------------------------------------------------
@@ -686,6 +742,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsById.put(id, partition);
         partitionsByRoot.put(root, partition);
         statCreated.increment();
+        trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
     }
 
@@ -701,6 +758,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         partitionsByResource.put(resource, partition);
         partitionsById.put(id, partition);
         partitionsByRoot.put(root, partition);
+        trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
     }
 
@@ -717,6 +775,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         catalog.remove(partition.id());
         statAccess.remove(partition.id());
         concurrency.forget(partition); // drop version stamp + lock (no leak)
+        if (eviction != null) {
+            eviction.forget(partition); // stop counting it against the budget
+        }
         statDeleted.increment();
     }
 
@@ -725,6 +786,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         try {
             for (Map.Entry<Resource, DefaultPartition> entry : partitionsByResource.entrySet()) {
                 Resource resource = entry.getKey();
+                if (!resource.isLoaded()) {
+                    continue; // evicted: unloading a tracking resource marks it modified; never
+                              // persist an unloaded partition or we would overwrite it with an empty file
+                }
                 if (!resource.isModified()) {
                     continue; // not dirty — nothing to persist (§6.3)
                 }
@@ -836,11 +901,14 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         structuralLock.lock();
         try {
-            if (partitionsByResource.containsKey(resource)) {
-                return; // already managed (e.g. reloaded after eviction)
+            DefaultPartition partition = partitionsByResource.get(resource);
+            if (partition != null) {
+                trackResident(partition); // reloaded after eviction — resident again
+            } else {
+                String modelId = catalog.modelIdOf(id);
+                registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
             }
-            String modelId = catalog.modelIdOf(id);
-            registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
+            enforceMemoryBudget(); // bound resident memory on every load (§7.3)
         } finally {
             structuralLock.unlock();
         }

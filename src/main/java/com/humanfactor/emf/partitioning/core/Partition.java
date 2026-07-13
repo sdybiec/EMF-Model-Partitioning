@@ -19,6 +19,14 @@ public interface Partition {
      */
     String id();
 
+    /**
+     * Id of the top-level root partition of the model this partition belongs to
+     * (spec §10.5). All partitions of one domain model share it — use it to group
+     * partitions by model, e.g. as the classifier for {@code FairEvictionManager} or
+     * {@code WeightedEvictionManager}. Equals {@link #id()} for a model's own root.
+     */
+    String modelId();
+
     /** The backing EMF resource (its contents may be unloaded ⇒ proxies). */
     Resource resource();
 

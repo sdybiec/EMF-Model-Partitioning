@@ -1,0 +1,265 @@
+# Tessera Configuration & Operations Guide
+
+Practical guidance for **developers** integrating Tessera and **administrators** tuning a
+running deployment. It complements the [specification](emf-model-partitioning-spec.md) (the
+"why"); this document is the "how". Section references like *(§7.3)* point into the spec.
+
+**Audience shortcuts**
+- *"How do I stop the process from running out of memory?"* → [§1 Bounding in-memory footprint](#1-bounding-in-memory-footprint).
+- *"How big should a partition be?"* → [§2 Choosing partition granularity](#2-choosing-partition-granularity).
+- *"Many models on one server"* → [§5 Running a multi-model server](#5-running-a-multi-model-server).
+- *"What should I graph / alert on?"* → [§6 Observability & tuning](#6-observability--tuning).
+- Every knob in one place → [Appendix: knob reference](#appendix-knob-reference).
+
+---
+
+## 1. Bounding in-memory footprint
+
+**Goal:** the aggregate size of all resident partitions must never exceed available memory,
+even as models grow in size and number.
+
+Memory used = Σ (heap footprint of each **resident** partition). Bounding it is an
+**admission + eviction** problem with four levers that must all line up.
+
+### 1.1 Turn on automatic eviction
+
+By default the manager loads partitions lazily but never unloads them. Install an eviction
+manager so the manager bounds memory **on every load/access** — no manual calls (§7.3):
+
+```java
+DefaultPartitionManager manager = new DefaultPartitionManager(baseUri);
+// … register packages, setStrategy …
+
+DefaultEvictionManager eviction = new DefaultEvictionManager();
+eviction.setSizeEstimator(EvictionEstimators.heapBytes(6.0)); // bytes, calibrated (see 1.3)
+eviction.setResidentBudget(700 * 1024 * 1024);                // 700 MiB high-water
+eviction.setLowWaterMark(500 * 1024 * 1024);                  // free down to 500 MiB
+eviction.setDirtyPolicy(DirtyPolicy.SAVE_THEN_EVICT);         // always able to reclaim
+manager.installEviction(eviction);
+```
+
+Once installed, every partition that is materialized, loaded, or resolved is accounted against
+the budget, and eviction runs at each admission to bring resident load back within budget.
+
+### 1.2 Use a byte-budget, not a count budget
+
+A partition **count** budget (the default) does not bound memory because partitions vary in
+size. Set a `sizeEstimator` so the budget is read in **bytes** (§7.3). Then
+`setResidentBudget(N)` means *N bytes of resident partitions*.
+
+### 1.3 Calibrate the heap estimator
+
+`EvictionEstimators.heapBytes(factor)` estimates heap as *on-disk XMI bytes × factor*. A loaded
+EMF graph occupies **2–10×** its serialized size (object headers, feature lists, adapters), so:
+
+1. Load a representative partition, measure resident heap vs. its file size, and use that ratio
+   as `factor`. `EvictionEstimators.DEFAULT_EXPANSION_FACTOR` (4.0) is a starting point, not a
+   guarantee.
+2. **Round up.** Underestimating the factor is the single most common way a byte-budget
+   silently overshoots.
+
+### 1.4 Set the budget as a fraction of the JVM heap
+
+The byte-budget is a *governor*; the JVM `-Xmx` is the *hard wall*. Size the budget to leave
+room for estimator error, non-partition heap, and GC:
+
+```
+residentBudget ≈ Xmx × 0.5 – 0.6
+```
+
+Treat `OutOfMemoryError` as the backstop and the budget as what keeps you far from it. The
+low-water mark (§1.1) adds hysteresis: eviction triggers at the budget and frees down to the
+low-water mark, so it runs in bursts and leaves headroom before the next admissions.
+
+### 1.5 Keep the *protected* set below the budget
+
+Eviction can only reach the budget if what it cannot evict fits under it:
+
+- **Pins** — a pinned partition is never evicted. Pin only what an in-flight transaction needs,
+  and `unpin` promptly. Keep `Σ(pinned sizes)` well under budget.
+- **Floors / quotas** — with `FairEvictionManager` floors are additive (`groups × floor`); bound
+  them. With `WeightedEvictionManager` quotas are *shares of the budget*, so they are
+  self-bounding — prefer it for a hard-cap deployment (§3).
+- **Dirty policy** — `REFUSE_DIRTY` cannot shed dirty partitions, so a burst of edits can pin
+  memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters.
+
+### 1.6 Cap per-partition size for a true guarantee
+
+Eviction is **reactive** (evict-after-load): a partition must be admitted before anything can be
+evicted, so peak resident load is `budget + partitions admitted since the last eviction pass`.
+To collapse that overshoot to a single partition:
+
+- Keep the low-water mark at least one max-partition below the budget, so there is always room
+  for the next admission.
+- **Bound each partition's size** so no single partition can blow the headroom. This is what the
+  granularity controller is for (§2, §14): split any partition whose footprint grows past a
+  ceiling. Without a per-partition ceiling, one oversized partition can exceed the budget by
+  itself and no eviction can help.
+
+**Net:** weighted (self-bounding) byte-budget = `Xmx × ~0.55`, a calibrated heap estimator,
+`SAVE_THEN_EVICT`, disciplined pinning, a granularity byte-ceiling, and auto-eviction on load.
+Resident footprint then stays at `budget + one in-flight partition ≤ Xmx` — the strongest bound
+possible when a partition is the smallest loadable unit.
+
+> **Note on initial partitioning.** `partition(monolith)` migrates a model that is *already in
+> memory*, so that one-time operation peaks at roughly the monolith's size regardless of the
+> budget. The cap governs the ongoing, lazily-loaded resident set across many models.
+
+---
+
+## 2. Choosing partition granularity
+
+Granularity is the primary performance and memory lever (§4, §12).
+
+- **Designate boundaries** by marking containment references as fragmenting — by annotation
+  (`@partition fragments=true`, `PartitioningAnnotations`) or programmatically:
+  ```java
+  manager.setStrategy(PartitioningStrategy.newBuilder()
+          .fragmentOn(pkg.getLibrary_Branches())
+          .fragmentOn(pkg.getBranch_Catalog())
+          .build());
+  ```
+- **Coarser (larger) partitions** — fewer boundary crossings (a cross-partition resolve is
+  ~10⁴–10⁵× a pointer hop, experiment #8), fewer files, but more heap per load and less sharing.
+- **Finer (smaller) partitions** — smaller working set and eviction granularity, but more
+  cross-partition references and reload churn (experiment #6 shows diminishing returns as the
+  budget rises).
+- **Rule of thumb:** put objects that are *accessed together* in the same partition (large
+  domain aggregates), and split along boundaries that are *navigated across but rarely together*.
+- **Runtime adaptivity (§14):** the `GranularityController` can split a hot partition that grew
+  too large or merge a small cold one. Enable it with hysteresis so it does not thrash, and give
+  it a byte ceiling that agrees with the eviction headroom (§1.6).
+
+---
+
+## 3. Eviction policies
+
+All policies build on `DefaultEvictionManager` via two composable axes (§7.3):
+
+| Concern | Knob | Options |
+|---|---|---|
+| Budget unit | `setSizeEstimator` | count (default) · bytes (`EvictionEstimators.heapBytes`) |
+| Dirty candidates | `setDirtyPolicy` | `SAVE_THEN_EVICT` (default) · `REFUSE_DIRTY` · `FORCE` |
+| Hysteresis | `setLowWaterMark` | free down past the budget when triggered |
+| Pinning | `pin` / `unpin` | never evict an in-use partition |
+| Fairness across models | subclass | `DefaultEvictionManager` · `FairEvictionManager` · `WeightedEvictionManager` |
+
+**Fair (equal floor)** — every model keeps at least *N* most-recently-used partitions, so a hot
+model cannot starve a cold one:
+
+```java
+FairEvictionManager e = new FairEvictionManager(Partition::modelId);
+e.setMinResidentPerGroup(2);
+```
+
+**Weighted (proportional quotas)** — divide the budget by a per-model weight; a busier or more
+important model keeps a larger share. Quotas are shares of the budget, so they compose with a
+byte-budget:
+
+```java
+Map<String, Double> weight = Map.of(rootIdA, 3.0, rootIdB, 1.0);
+WeightedEvictionManager e = new WeightedEvictionManager(
+        Partition::modelId, g -> weight.getOrDefault(g, 1.0));
+e.setSizeEstimator(EvictionEstimators.heapBytes(6.0));
+e.setResidentBudget(700 * 1024 * 1024);
+```
+
+Use `Partition::modelId` as the group classifier — every partition of one model shares it.
+
+---
+
+## 4. Concurrency & transactions
+
+- **Strategy-agnostic manager (§11).** The default `PlainModelAccessStrategy` has no transaction
+  tax; the `emf-transaction` Maven profile swaps in `EmfTransactionModelAccessStrategy` (batched
+  notifications, bulk commit). Choose per the comparison in §11–§12.
+- **Per-partition locking (§10.1).** Writers on *distinct* partitions never contend
+  (`concurrencyController().acquireWrite(partition)`); distinct partitions have independent
+  locks.
+- **Optimistic version stamps (§10.2).** `verifyAndBump` rejects a stale save with
+  `ConflictException`; retry with the fresh version. Choose `ConcurrencyPolicy.PESSIMISTIC`,
+  `OPTIMISTIC`, or a hybrid via `configure`.
+- **Manager thread-safety (§10.5).** Structural operations, saves, and proxy-resolving loads are
+  serialized by an internal lock, so many request threads can share one manager. Concurrent
+  *content edits to distinct partitions* are safe; serialize edits to the *same* partition with
+  the per-partition write lock.
+
+---
+
+## 5. Running a multi-model server
+
+Hosting many domain models in one `ResourceSet` behind one manager (§10.5):
+
+- **Lifecycle.** `attachModel(rootId)` brings a persisted model under management (lazily);
+  `releaseModel(member)` sheds an idle model from memory but keeps its files; `deleteModel(member)`
+  removes it permanently. Churn models freely — teardown reclaims every per-model structure, so
+  memory returns to baseline.
+- **Working-set capacity.** Resident memory tracks the *working set*, not the fleet on disk
+  (experiment #9). Size the server by the working set plus headroom, not the total model count.
+- **Global id uniqueness.** Partition files are addressed by fragment-root id; the manager
+  rejects a duplicate id fail-fast. Use UUID xmi:ids (the default) so distinct models never
+  collide.
+- **Heterogeneous metamodels.** Register every `EPackage` you host and name each metamodel's
+  fragmenting feature in one strategy; models of different metamodels coexist and fragment on
+  their own boundaries.
+- **Isolation.** One model's save, edit, or on-disk fault does not touch another's; combine with
+  fair or weighted eviction (§3) so no model starves another under a shared budget.
+
+---
+
+## 6. Observability & tuning
+
+`manager.statistics()` returns a **load-safe** snapshot (it never forces a load), suitable for a
+hot loop, a dashboard, or an alert (§12):
+
+```java
+PartitioningStatistics stats = manager.statistics();
+System.out.println(StatisticsReport.text(stats)); // summary + rankings + advice
+```
+
+Watch these signals:
+
+| Signal | Source | What it tells you |
+|---|---|---|
+| **cache hit ratio** | `cacheHitRatio()` | fraction of boundary crossings served without a reload — the key tuning number. Low ⇒ raise the budget or coarsen partitions. |
+| resident vs. total | `residentCount` / `partitionCount` | how much of the fleet is in memory. |
+| total on-disk bytes | `totalFileBytes()` | store growth over time. |
+| largest / hottest | `largestPartitions` / `hottestPartitions` | split candidates (large **and** hot). |
+| retained access counters | `retainedAccessCounters()` | leak probe — returns to zero once models are released/deleted. |
+
+`StatisticsReport.advise(stats)` turns these into tuning hints (low hit ratio, oversized hot
+partitions to split, tiny cold ones to merge). Hints are advisory — the administrator or the
+`GranularityController` decides whether to act.
+
+---
+
+## 7. Storage backend
+
+- **Local filesystem (default).** `LocalFileSystemStore` with content-hash CAS tokens and an
+  all-or-nothing `LocalManifestCommit` for atomic multi-partition writes (§13).
+- **Layout.** Partitions live under `{base}/partitions/{id}.xmi`; sidecars `xref-index.properties`
+  (unloaded-referrer index, §9.4) and `partition-catalog.properties` (`partitionId → modelId`,
+  for re-attach, §10.5) sit next to them. Back these up with the partitions.
+- **Remote/distributed backends (§13).** The store is an interface; a remote backend needs the
+  non-functional properties spelled out in §13 (atomic manifest commit, CAS, read-after-write).
+
+---
+
+## Appendix: knob reference
+
+| Knob | API | Default | Section |
+|---|---|---|---|
+| Fragmenting features | `PartitioningStrategy.newBuilder().fragmentOn(ref)` | — | §2 |
+| Auto-eviction | `manager.installEviction(em)` | off | §1.1 |
+| Budget unit / bytes | `DefaultEvictionManager.setSizeEstimator` | count | §1.2, §3 |
+| Heap estimator | `EvictionEstimators.heapBytes(factor)` | factor 4.0 | §1.3 |
+| Resident budget | `DefaultEvictionManager.setResidentBudget` | unbounded | §1.4 |
+| Low-water mark | `DefaultEvictionManager.setLowWaterMark` | = budget | §1.4 |
+| Dirty policy | `DefaultEvictionManager.setDirtyPolicy` | `SAVE_THEN_EVICT` | §1.5, §3 |
+| Pinning | `EvictionManager.pin` / `unpin` | — | §1.5 |
+| Fair floor | `FairEvictionManager.setMinResidentPerGroup` | 0 | §3 |
+| Weighted quotas | `new WeightedEvictionManager(classifier, weightOf)` | — | §3 |
+| Transaction strategy | `-Pemf-transaction` / access-strategy factory | plain | §4 |
+| Concurrency policy | `ConcurrencyController.configure` | `PESSIMISTIC` | §4 |
+| Model lifecycle | `attachModel` / `releaseModel` / `deleteModel` | — | §5 |
+| Statistics | `manager.statistics()` / `StatisticsReport` | — | §6 |

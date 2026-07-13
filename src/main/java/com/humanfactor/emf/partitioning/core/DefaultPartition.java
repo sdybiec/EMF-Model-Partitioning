@@ -32,12 +32,8 @@ final class DefaultPartition implements Partition {
         return id;
     }
 
-    /**
-     * The id of the top-level root partition of the model this partition belongs
-     * to (spec §10.5). Every partition of one domain model shares this, so a whole
-     * model can be released or deleted as a unit and grouped for eviction fairness.
-     */
-    String modelId() {
+    @Override
+    public String modelId() {
         return modelId;
     }
 

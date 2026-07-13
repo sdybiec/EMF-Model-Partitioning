@@ -431,8 +431,10 @@ function onMemoryPressure():
 
 The manager exposes **two independent, composable policy axes**:
 
-- **Budget unit** — `sizeOf(partition)` decides how much each partition draws from the budget. By default each counts as `1` (a partition-*count* budget); supply a byte estimate (`setSizeEstimator`) for a **byte-budget**, and the budget value is then read as bytes. Eviction unloads until the summed resident size is within budget.
+- **Budget unit** — `sizeOf(partition)` decides how much each partition draws from the budget. By default each counts as `1` (a partition-*count* budget); supply a byte estimate (`setSizeEstimator`, e.g. `EvictionEstimators.heapBytes(factor)`) for a **byte-budget**, and the budget value is then read as bytes. Eviction unloads until the summed resident size is within budget.
 - **Protection** — the `isProtected(partition)` hook holds partitions resident regardless of LRU order. `FairEvictionManager` gives every model an equal floor; **`WeightedEvictionManager`** divides the budget by a per-model **weight** (`quota = budget × weight ÷ Σ weight` over the resident models), so a more-important or busier model keeps a larger share and a low-weight one yields first. Because quotas accumulate through `sizeOf`, weighting composes with either budget unit — weighted byte-shares included.
+
+**Automatic enforcement.** `PartitionManager.installEviction` wires the eviction manager into the load path: every partition that is materialized, loaded, or resolved is accounted against the budget, and eviction runs at each admission — no manual `onMemoryPressure` call. A **low-water mark** adds hysteresis (trigger at the budget, free down to the low-water mark). Eviction is reactive, so peak resident load is the budget plus the partitions admitted since the last pass; bounding per-partition size (§14) and keeping a low-water margin makes the budget an effective hard cap. See the **Configuration & Operations Guide** for the full recipe. (Invariant: an *unloaded* partition is never persisted — unloading marks a tracking resource modified, so `save` skips unloaded partitions to avoid overwriting a file with empty content.)
 
 ---
 

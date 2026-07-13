@@ -28,6 +28,12 @@ public interface EvictionManager {
     void unpin(Partition partition);
 
     /**
+     * Stop tracking {@code partition} entirely — called when it is released or deleted
+     * so it no longer counts toward resident load or holds a stale reference (§7.3, §10.5).
+     */
+    void forget(Partition partition);
+
+    /**
      * Run eviction until resident usage is within budget.
      *
      * <p>Pseudo-code (§7.3):

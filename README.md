@@ -29,6 +29,10 @@ The full design lives in
 - **§0 — Conceptual Overview** (for stakeholders): the problem, the approach, the hypothesis, and the benefits, in plain language.
 - **§1 onward — Implementation Design** (for engineers): boundary designation, migration, notification-driven maintenance, lazy loading and LRU eviction, self-describing proxy URIs, concurrency, pluggable transaction support (plain EMF vs. EMF Transaction), remote/distributed store backends, optional adaptive granularity, and a benchmark plan.
 
+For **configuring and operating** a deployment — bounding memory, choosing granularity, eviction
+policies, running a multi-model server, and what to monitor — see the
+**[Configuration & Operations Guide](docs/configuration-guide.md)**.
+
 ## Build
 
 Tessera builds with **Maven** (Java 17+):
@@ -241,8 +245,12 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (73 tests default; 76 with the
+- **All 9 component interfaces now have implementations** (76 tests default; 79 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
+- **Automatic memory bounding** (§7.3): `installEviction` wires the eviction manager into the
+  manager's load path, so resident memory is capped on every load with no manual calls — with a
+  byte-budget (`EvictionEstimators.heapBytes`), a low-water mark for hysteresis, and any fair or
+  weighted policy. See the [configuration guide](docs/configuration-guide.md).
 - **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
   `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
   touches another), namespace separation (distinct files; a colliding fragment-root id is

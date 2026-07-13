@@ -115,6 +115,11 @@ class ConcurrencyTest {
     /** Minimal {@link Partition} for exercising the controller in isolation. */
     private record FakePartition(String id) implements Partition {
         @Override
+        public String modelId() {
+            return id;
+        }
+
+        @Override
         public Resource resource() {
             return null;
         }
