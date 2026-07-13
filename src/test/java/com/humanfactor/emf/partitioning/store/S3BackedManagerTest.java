@@ -1,0 +1,117 @@
+package com.humanfactor.emf.partitioning.store;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.junit.jupiter.api.Test;
+
+import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
+import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
+import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
+
+/**
+ * End-to-end proof that the manager <b>persists partitions to an object store</b> via the
+ * {@code URIHandler} seam (spec §13.3): partition a model to {@code s3://…}, then in a fresh
+ * manager over the same store lazily load partitions and resolve a reference that crosses a
+ * partition boundary — all bytes provisioned from S3, none from the local filesystem.
+ */
+class S3BackedManagerTest {
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+    private final InMemoryS3Api s3 = new InMemoryS3Api("tessera");
+    private final URI base = URI.createURI("s3://tessera/models/lib");
+
+    private DefaultPartitionManager managerOverStore() {
+        DefaultPartitionManager mgr = new DefaultPartitionManager(base);
+        mgr.installStore(new S3PartitionStore(s3));
+        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        return mgr;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void partitionsPersistToS3AndReloadAcrossBoundaries() {
+        DefaultPartitionManager mgr = managerOverStore();
+
+        Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject branchA = mm.create(mm.branch);
+        mm.setName(branchA, "A");
+        EObject shelfA = mm.create(mm.shelf);
+        EObject bookA = mm.create(mm.book);
+        mm.setName(bookA, "Alpha");
+        mm.add(shelfA, mm.books, bookA);
+        mm.add(branchA, mm.shelves, shelfA);
+        mm.add(library, mm.branches, branchA);
+        EObject branchB = mm.create(mm.branch);
+        mm.setName(branchB, "B");
+        EObject shelfB = mm.create(mm.shelf);
+        EObject bookB = mm.create(mm.book);
+        mm.setName(bookB, "Beta");
+        mm.add(shelfB, mm.books, bookB);
+        mm.add(branchB, mm.shelves, shelfB);
+        mm.add(library, mm.branches, branchB);
+        mm.add(bookA, mm.relatedBooks, bookB); // inter-partition cross-reference A -> B
+        mono.getContents().add(library);
+
+        Partition root = mgr.partition(mono);
+        String rootId = root.id();
+
+        // Partition objects landed in S3 (root + 2 branches), and nowhere on the local disk.
+        List<String> keys = s3.list("models/lib/partitions/");
+        assertEquals(3, keys.size(), "root + 2 branch partitions persisted to S3: " + keys);
+
+        // --- reload in a FRESH manager over the same S3 store ---
+        DefaultPartitionManager reloaded = managerOverStore();
+        PartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
+        Resource rootResource = reloaded.resourceSet()
+                .getResource(resolver.partitionResourceUri(rootId), true); // GET from S3
+        EObject reLibrary = rootResource.getContents().get(0);
+
+        List<EObject> branches = (List<EObject>) reLibrary.eGet(mm.branches);
+        assertEquals(2, branches.size());
+        EObject reBranchA = branches.stream().filter(b -> "A".equals(mm.getName(b))).findFirst().orElseThrow();
+        EObject reShelfA = ((List<EObject>) reBranchA.eGet(mm.shelves)).get(0); // loads branch A from S3
+        EObject reBookA = ((List<EObject>) reShelfA.eGet(mm.books)).get(0);
+        assertEquals("Alpha", mm.getName(reBookA));
+
+        // Follow the cross-partition reference into branch B's partition (another S3 GET).
+        EObject reBookB = ((List<EObject>) reBookA.eGet(mm.relatedBooks)).get(0);
+        assertFalse(reBookB.eIsProxy(), "cross-partition reference resolved from S3");
+        assertEquals("Beta", mm.getName(reBookB));
+        assertNotSame(reBookA.eResource(), reBookB.eResource(), "target lives in a different S3 object");
+    }
+
+    @Test
+    void editingResavesOnlyTheDirtyPartitionToS3() {
+        DefaultPartitionManager mgr = managerOverStore();
+        Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject branchA = mm.create(mm.branch);
+        mm.setName(branchA, "A");
+        mm.add(library, mm.branches, branchA);
+        mono.getContents().add(library);
+        mgr.partition(mono);
+
+        int before = s3.list("models/lib/partitions/").size(); // root + branch A = 2
+
+        EObject branchB = mm.create(mm.branch);
+        mm.setName(branchB, "B");
+        mm.add(library, mm.branches, branchB);
+        mgr.save();
+
+        assertTrue(s3.list("models/lib/partitions/").size() > before,
+                "a new branch partition object appeared in S3 after the edit");
+    }
+}

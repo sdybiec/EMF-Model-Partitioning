@@ -260,6 +260,16 @@ PartitionStore store = new S3PartitionStore(s3);
 ManifestCommit commit = new S3ManifestCommit(s3, "models/library");
 ```
 
+Back the **manager** with the store so it persists partitions to S3 through the `URIHandler`
+seam (§13.3) — use an `s3://` base URI and call `installStore` before partitioning:
+
+```java
+URI base = URI.createURI("s3://my-bucket/models/library");
+DefaultPartitionManager manager = new DefaultPartitionManager(base);
+manager.installStore(new S3PartitionStore(s3)); // route s3:// I/O to the store
+// … register packages, setStrategy … then partition(); partitions save to and load from S3.
+```
+
 - **Endpoint** — real AWS, MinIO, or a pure-Java test server such as
   [ladon-s3-server](https://github.com/mindmill/ladon-s3-server). Use path-style addressing
   (the default); the bucket must exist.

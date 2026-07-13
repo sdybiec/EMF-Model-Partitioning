@@ -162,6 +162,28 @@ public final class DefaultPartitionManager implements PartitionManager {
         });
     }
 
+    /**
+     * Back this manager's persistence with a {@link com.humanfactor.emf.partitioning.store.PartitionStore}
+     * — e.g. an S3 object store (spec §13.3, §13.7). Registers a store-backed {@code URIHandler}
+     * for the base URI's scheme on the {@code ResourceSet}'s {@code URIConverter}, so the
+     * unchanged XMI save/load pipeline provisions partition bytes from the store. Call before
+     * {@link #partition}. With no store installed, partitions persist to the base URI's scheme
+     * directly (the local filesystem for {@code file:} URIs).
+     *
+     * <p>Partition objects are stored under the base URI; the reverse-reference index and
+     * partition catalog sidecars persist next to them only when the base URI is a
+     * filesystem path — for a non-file store they remain in-memory for the session
+     * (persisting them through the store is a follow-up).
+     */
+    public void installStore(com.humanfactor.emf.partitioning.store.PartitionStore store) {
+        Objects.requireNonNull(store, "store");
+        locked(() -> {
+            String scheme = resolver.partitionResourceUri("probe").scheme();
+            resourceSet.getURIConverter().getURIHandlers()
+                    .add(0, new com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler(scheme, store));
+        });
+    }
+
     /** Track {@code partition} as resident/most-recently-used, if eviction is installed. */
     private void trackResident(DefaultPartition partition) {
         if (eviction != null && partition != null) {

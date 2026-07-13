@@ -781,7 +781,9 @@ The object-store backend is implemented against the same `PartitionStore` / `Man
 - **`S3ManifestCommit`** — the §13.5 manifest commit: stage content-addressed objects, then publish atomically with a **single `If-Match` CAS on one manifest object**; a losing concurrent commit is rejected, never producing a partial state. The manifest doubles as the enumeration index (§13.5-4).
 - **`S3Api`** — a small dependency-free SPI (HEAD/GET/PUT/DELETE/LIST + `Precondition`). **`HttpS3Api`** implements it over the JDK HTTP client with **SigV4** signing (`AwsV4Signer`, validated against AWS's published test vector), so it talks to any S3-compatible endpoint — AWS S3, MinIO, or a test server like ladon-s3-server — with **no AWS SDK dependency**.
 
-Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, and an env-gated integration test against a live endpoint. Configuration is in the **Configuration & Operations Guide** (§7). *Wiring the store into the manager's `ResourceSet` via a custom `URIHandler` (§13.3) so the manager persists directly to S3 is the remaining integration step; the store and its atomic commit are complete and independently usable today.*
+**`PartitionStoreUriHandler`** wires any `PartitionStore` into the manager's `ResourceSet` via the §13.3 seam: `PartitionManager.installStore(store)` registers it on the `URIConverter`, so with an `s3://` base URI the unchanged XMI save/load pipeline provisions partition bytes from S3. The manager then partitions to S3 and lazily loads partitions — including cross-partition proxy resolution — directly from the object store.
+
+Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, an env-gated integration test against a live endpoint, and an end-to-end manager round-trip that partitions to and reloads from S3. Configuration is in the **Configuration & Operations Guide** (§7). *The reverse-reference index and partition catalog sidecars persist through the store only for filesystem bases today; routing them through the `URIConverter` for non-file stores is the remaining follow-up.*
 
 ---
 

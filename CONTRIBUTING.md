@@ -180,9 +180,11 @@ Central.
 - `GranularityController` implements SPLIT/MERGE; REBALANCE is unimplemented.
 - The EMF Transaction path is validated on standalone EMF (no OSGi) with commit-time
   validation disabled; running under a full Eclipse/OSGi runtime is untested here.
-- The S3 store (`S3PartitionStore`/`S3ManifestCommit`) is complete and independently usable, but
-  is not yet wired into the manager's `ResourceSet` via a custom `URIHandler` (§13.3) — so the
-  manager still persists to the local filesystem. The S3 client is verified by an in-memory
+- The S3 store is wired into the manager via `PartitionStoreUriHandler` + `installStore`, so an
+  `s3://` base URI makes the manager persist partitions to and load them from S3
+  (`S3BackedManagerTest`). Remaining: the reverse-reference index and partition catalog sidecars
+  persist through the store only for filesystem bases — for a non-file store they stay in-memory
+  (route them through the `URIConverter` to finish). The S3 client is verified by an in-memory
   `S3Api`, an embedded S3 server over real sockets, and a SigV4 test vector; run
   `S3EndpointIntegrationTest` (env-gated) against a real endpoint such as ladon-s3-server.
 

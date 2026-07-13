@@ -36,6 +36,11 @@ public final class S3PartitionStore implements PartitionStore {
     }
 
     @Override
+    public OutputStream openOutput(URI resource) {
+        return new S3Output(keyOf(resource), S3Api.Precondition.none()); // plain overwrite (§13.3)
+    }
+
+    @Override
     public OutputStream openConditionalOutput(URI resource, String expectedToken) {
         String key = keyOf(resource);
         // Fail fast (like the local store) if the token is already stale, then enforce the

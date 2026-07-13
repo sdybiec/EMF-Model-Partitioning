@@ -38,6 +38,15 @@ public final class LocalFileSystemStore implements PartitionStore {
     }
 
     @Override
+    public OutputStream openOutput(URI resource) {
+        try {
+            return new AtomicRenameOutputStream(toPath(resource));
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to open output for " + resource, e);
+        }
+    }
+
+    @Override
     public OutputStream openConditionalOutput(URI resource, String expectedToken) {
         String current = versionToken(resource);
         if (!Objects.equals(current, expectedToken)) {

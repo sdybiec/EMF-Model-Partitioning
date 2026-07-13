@@ -23,6 +23,13 @@ public interface PartitionStore {
     InputStream openInput(URI resource);
 
     /**
+     * Open a stream to overwrite the partition bytes <em>unconditionally</em> (no CAS) —
+     * the plain overwrite semantics the EMF save pipeline expects when this store backs a
+     * {@code URIHandler} (§13.3). Use {@link #openConditionalOutput} for a compare-and-set.
+     */
+    OutputStream openOutput(URI resource);
+
+    /**
      * Open a stream to write the partition bytes, succeeding only if the store's
      * current token equals {@code expectedToken} (CAS, §13.5).
      *
