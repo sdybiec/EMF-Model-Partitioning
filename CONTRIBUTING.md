@@ -21,7 +21,7 @@ pom.xml                               Maven build (Java 17, EMF from Maven Centr
 src/main/java/com/humanfactor/emf/partitioning/
   strategy/      uri/       core/         maintenance/  access/
   eviction/      concurrency/ store/      granularity/  observability/
-  benchmark/     demo/
+  coordination/  benchmark/   workload/   demo/
 src/test/java/.../partitioning/
   testutil/LibraryMetamodel.java        shared dynamic metamodel fixture
   <package>/<...>Test.java              per-package tests
@@ -45,7 +45,8 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `store` | §13 | `PartitionStore`, `ManifestCommit`; local (`LocalFileSystemStore`/`LocalManifestCommit`) and S3 (`S3Api`, `S3PartitionStore`, `S3ManifestCommit`, `HttpS3Api`+`AwsV4Signer`) |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
-| `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) |
+| `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) + `*Harness` experiments |
+| `workload` | §12 | extended-library metamodel (`ExtendedLibraryMetamodel` ← `extlibrary.ecore`), `LibraryDataGenerator` (seeded, skewed), `WorkloadDriver` (concurrent multi-host op-mix), `LibraryVerifier` (correctness oracle), `WorkloadHarness` |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
 
 `DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,

@@ -183,6 +183,13 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
   serialized by an internal lock, so many request threads can share one manager. Concurrent
   *content edits to distinct partitions* are safe; serialize edits to the *same* partition with
   the per-partition write lock.
+- **Scale out, not just up.** The domain `EList`s reached through the model (e.g.
+  `branch.getBooks()`) are ordinary EMF collections — not safe for concurrent structural mutation
+  of the *same* object. Treat a manager like a database connection: single-threaded-access for a
+  given object graph. Scale write throughput by adding **hosts** — each its own manager over the
+  same store — and let the store's compare-and-set (§7.1) mediate cross-host writes, retrying on
+  `ConflictException`. The `workload` package's `WorkloadHarness`/`WorkloadDriver` (spec §12.6) is
+  a reference implementation of this multi-host model and a reliability/latency test for it.
 
 ---
 

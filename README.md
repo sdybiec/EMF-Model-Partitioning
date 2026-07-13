@@ -257,7 +257,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (104 tests default; 107 with the
+- **All 9 component interfaces now have implementations** (111 tests default; 114 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Cross-host coordination** (§13.5-2): a `coordination` package adds TTL-bounded **lease locks**
   for pessimistic locking when optimistic retries aren't enough — an in-memory service and an
@@ -303,6 +303,19 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain
   strategy and never touches the profile.
+- **Realistic data + workload harness** (`workload` package, §12): the canonical EMF
+  **extended-library** metamodel — libraries, branches, writers, books, borrowers, loans — is
+  shipped as `extlibrary.ecore` and loaded dynamically (no codegen). A **seeded** generator
+  synthesizes a model at any scale with power-law access skew and tunable cross-partition
+  reference locality (`LibraryDataGenerator`, deterministic for a given seed). A concurrent,
+  multi-host `WorkloadDriver` drives a weighted realistic op-mix (point-read, browse, cross-partition
+  traverse, query, checkout, return, re-catalog) and reports per-operation **latency percentiles**,
+  throughput, and cross-host conflicts; a single manager is a single-threaded-access resource
+  (like a DB connection), so threads serialize per host and **parallelism comes from adding hosts**,
+  each coordinating through the store's CAS. A `LibraryVerifier` oracle then walks every branch to
+  prove no dangling cross-partition references and consistent `author ↔ books` opposites survived
+  the run. `WorkloadHarness` ties it together end-to-end on both the local filesystem (single host)
+  and an S3 store (multi-host), and is a runnable `main` for larger scales.
 - **Stable ids + a persisted reverse-reference index** keep cross-partition references valid
   when an object is re-homed by a split/merge — even fixing referrers in *unloaded*
   partitions, without loading the rest of the model.
