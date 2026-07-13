@@ -76,6 +76,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** Optional (spec §13): when installed, partitions persist through the store with ETag CAS. */
     private com.humanfactor.emf.partitioning.store.PartitionStore store;
 
+    /** Optional (spec §13.5-2): cross-host pessimistic lease locks for high-contention sections. */
+    private com.humanfactor.emf.partitioning.coordination.LeaseLockService lockService;
+
     private final ReverseReferenceIndex referenceIndex;
     private final PartitionCatalog catalog;
 
@@ -211,6 +214,35 @@ public final class DefaultPartitionManager implements PartitionManager {
             resourceSet.getURIConverter().getURIHandlers()
                     .add(0, new com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler(scheme, store));
         });
+    }
+
+    /**
+     * Install a cross-host {@link com.humanfactor.emf.partitioning.coordination.LeaseLockService}
+     * for <b>pessimistic</b> locking (spec §13.5-2), for high-contention partitions where
+     * optimistic ETag retries (§13.5) waste work. Bracket an edit with {@link #lockPartition}.
+     */
+    public void installLockService(com.humanfactor.emf.partitioning.coordination.LeaseLockService lockService) {
+        locked(() -> this.lockService = lockService);
+    }
+
+    /**
+     * Acquire a cross-host lease lock on a partition before editing it (spec §13.5-2), so no other
+     * host may write it while the lease is held. Requires a lock service (see
+     * {@link #installLockService}); close the returned lease to release.
+     *
+     * <pre>
+     *   try (var lease = manager.lockPartition(id, Duration.ofSeconds(30), Duration.ofSeconds(5))) {
+     *       // edit and save the partition — exclusively across the fleet
+     *   }
+     * </pre>
+     */
+    public com.humanfactor.emf.partitioning.coordination.LeaseLockService.Lease lockPartition(
+            String partitionId, java.time.Duration ttl, java.time.Duration wait) {
+        com.humanfactor.emf.partitioning.coordination.LeaseLockService service = this.lockService;
+        if (service == null) {
+            throw new IllegalStateException("no lock service installed (call installLockService)");
+        }
+        return service.acquire(partitionId, ttl, wait);
     }
 
     /** Track {@code partition} as resident/most-recently-used, if eviction is installed. */
