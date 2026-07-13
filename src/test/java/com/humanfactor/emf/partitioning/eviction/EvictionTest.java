@@ -73,6 +73,28 @@ class EvictionTest {
     }
 
     @Test
+    void saveThenEvictKeepsPartitionWhoseConditionalSaveConflicts() {
+        Fixture f = partitioned(3); // root + 3 branches = 4 partitions
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        eviction.setDirtyPolicy(DirtyPolicy.SAVE_THEN_EVICT);
+
+        // Simulate a store CAS conflict on one partition: its save returns false (must stay).
+        Partition conflicted = f.mgr.partitions().stream()
+                .filter(p -> !p.id().equals(f.root.id())).findFirst().orElseThrow();
+        eviction.setDirtySaver(p -> !p.equals(conflicted)); // conflicted "conflicts"; others persist
+
+        f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true)); // all dirty
+        f.mgr.partitions().forEach(eviction::touch);
+
+        eviction.onMemoryPressure();
+
+        assertTrue(conflicted.isLoaded(),
+                "a dirty partition whose conditional save conflicts is kept resident, not clobbered (§13.5)");
+        assertEquals(1, loadedCount(f), "everything else was saved and evicted to budget");
+    }
+
+    @Test
     void pinnedPartitionIsNeverEvicted() {
         Fixture f = partitioned(3);
         DefaultEvictionManager eviction = new DefaultEvictionManager();

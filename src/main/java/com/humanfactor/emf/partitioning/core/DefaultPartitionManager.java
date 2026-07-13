@@ -156,6 +156,12 @@ public final class DefaultPartitionManager implements PartitionManager {
     public void installEviction(EvictionManager evictionManager) {
         locked(() -> {
             this.eviction = evictionManager;
+            if (evictionManager instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+                // Persist dirty partitions through the same conditional path as save() so
+                // SAVE_THEN_EVICT honours the store's ETag CAS (§13.5); a conflict keeps the
+                // partition resident rather than clobbering a concurrent write.
+                dem.setDirtySaver(this::saveDirtyForEviction);
+            }
             if (evictionManager != null) {
                 for (DefaultPartition partition : partitionsByResource.values()) {
                     if (partition.isLoaded()) {
@@ -165,6 +171,23 @@ public final class DefaultPartitionManager implements PartitionManager {
                 evictionManager.onMemoryPressure();
             }
         });
+    }
+
+    /** Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). */
+    private boolean saveDirtyForEviction(Partition partition) {
+        DefaultPartition dp = (DefaultPartition) partition;
+        try {
+            if (store != null) {
+                saveToStore(dp.resource(), dp);       // conditional If-Match write
+            } else {
+                dp.resource().save(Collections.emptyMap());
+            }
+            return true;
+        } catch (com.humanfactor.emf.partitioning.concurrency.ConflictException conflict) {
+            return false; // lost-update conflict — keep resident, do not evict/discard
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to save partition before eviction", e);
+        }
     }
 
     /**

@@ -9,8 +9,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.ToLongFunction;
 
-import org.eclipse.emf.ecore.resource.Resource;
-
 import com.humanfactor.emf.partitioning.core.Partition;
 
 /**
@@ -49,6 +47,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
     private volatile DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
+    private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
 
     @Override
     public void setResidentBudget(long budget) {
@@ -77,6 +76,16 @@ public class DefaultEvictionManager implements EvictionManager {
     @Override
     public void setDirtyPolicy(DirtyPolicy policy) {
         this.dirtyPolicy = Objects.requireNonNull(policy, "policy");
+    }
+
+    /**
+     * Set how a dirty partition is persisted before {@code SAVE_THEN_EVICT} eviction (spec §7.3).
+     * The default writes unconditionally; a store-backed manager installs one that writes with an
+     * {@code If-Match} ETag CAS, keeping a partition resident (rather than clobbering a concurrent
+     * write) when the CAS conflicts (§13.5).
+     */
+    public void setDirtySaver(DirtySaver saver) {
+        this.dirtySaver = Objects.requireNonNull(saver, "saver");
     }
 
     @Override
@@ -116,12 +125,15 @@ public class DefaultEvictionManager implements EvictionManager {
                 return; // below the high-water mark — nothing to do
             }
             long target = Math.min(lowWaterMark, residentBudget); // free down to low-water
+            Set<Partition> unevictable = new LinkedHashSet<>(); // could not be saved this pass (§13.5)
             while (residentLoad() > target) {
-                Partition victim = firstEvictable();
+                Partition victim = firstEvictable(unevictable);
                 if (victim == null) {
-                    break; // nothing evictable (all pinned, or all dirty under REFUSE_DIRTY)
+                    break; // nothing evictable (pinned, dirty under REFUSE_DIRTY, or save-conflicted)
                 }
-                evict(victim);
+                if (!evict(victim)) {
+                    unevictable.add(victim); // its dirty save conflicted — keep it resident
+                }
             }
         }
     }
@@ -145,9 +157,9 @@ public class DefaultEvictionManager implements EvictionManager {
         return total;
     }
 
-    private Partition firstEvictable() {
+    private Partition firstEvictable(Set<Partition> exclude) {
         for (Partition partition : resident) {
-            if (pinned.contains(partition)) {
+            if (exclude.contains(partition) || pinned.contains(partition)) {
                 continue;
             }
             if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {
@@ -179,16 +191,22 @@ public class DefaultEvictionManager implements EvictionManager {
         }
     }
 
-    private void evict(Partition partition) {
-        Resource resource = partition.resource();
-        if (partition.isDirty() && dirtyPolicy == DirtyPolicy.SAVE_THEN_EVICT) {
-            try {
-                resource.save(Collections.emptyMap());
-            } catch (IOException e) {
-                throw new UncheckedIOException("failed to save dirty partition before eviction", e);
-            }
+    private boolean evict(Partition partition) {
+        if (partition.isDirty() && dirtyPolicy == DirtyPolicy.SAVE_THEN_EVICT
+                && !dirtySaver.trySave(partition)) {
+            return false; // could not persist (e.g. a store CAS conflict) — keep it resident (§13.5)
         }
-        resource.unload(); // objects become proxies; re-access re-resolves (§7.3)
+        partition.resource().unload(); // objects become proxies; re-access re-resolves (§7.3)
         resident.remove(partition);
+        return true;
+    }
+
+    private static boolean saveUnconditionally(Partition partition) {
+        try {
+            partition.resource().save(Collections.emptyMap());
+            return true;
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to save dirty partition before eviction", e);
+        }
     }
 }
