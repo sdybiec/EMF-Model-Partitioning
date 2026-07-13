@@ -245,7 +245,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (95 tests default; 98 with the
+- **All 9 component interfaces now have implementations** (96 tests default; 99 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **S3 object-store backend** (§13.7): `S3PartitionStore` + `S3ManifestCommit` give one object
   per partition, ETag-as-version-stamp CAS, and an atomic `If-Match` manifest commit. The S3
@@ -254,8 +254,10 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   `PartitionStoreUriHandler` + `manager.installStore(store)` wire it into the manager, so with an
   `s3://` base URI **the manager partitions to and lazily loads from S3** — partitions *and* the
   reverse-reference/catalog sidecars — so a fresh manager re-attaches models and resolves across
-  partitions entirely from S3. Verified with an in-memory S3, an embedded S3 server over real
-  sockets, an end-to-end manager round-trip, and an env-gated integration test.
+  partitions entirely from S3. Saves use an **`If-Match` ETag CAS**, so two managers on different
+  hosts editing the same partition can't lose an update (the loser gets a `ConflictException`).
+  Verified with an in-memory S3, an embedded S3 server over real sockets, end-to-end manager
+  round-trips, a cross-host conflict test, and an env-gated integration test.
 - **Automatic memory bounding** (§7.3): `installEviction` wires the eviction manager into the
   manager's load path, so resident memory is capped on every load with no manual calls — with a
   byte-budget (`EvictionEstimators.heapBytes`), a low-water mark for hysteresis, and any fair or

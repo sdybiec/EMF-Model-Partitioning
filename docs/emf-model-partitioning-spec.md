@@ -785,7 +785,9 @@ The object-store backend is implemented against the same `PartitionStore` / `Man
 
 The reverse-reference index (§9.4) and partition catalog (§10.5) sidecars persist through the same `URIConverter`, so they live on the store too — a fresh manager over an `s3://` store re-attaches models and rewrites unloaded referrers from S3, not just the local disk.
 
-Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, an env-gated integration test against a live endpoint, and an end-to-end manager round-trip that partitions to, reloads from, and re-attaches over S3. Configuration is in the **Configuration & Operations Guide** (§7). *A remaining refinement is mapping the §10.2 version stamp onto the store's ETag for cross-host optimistic concurrency; today the store CAS is available via `S3ManifestCommit` / `openConditionalOutput` while the manager's per-session version stamp guards within a process.*
+**Cross-host optimistic concurrency.** When a store is installed, the manager saves each partition with a **conditional write on its ETag** (§13.5): it records the token seen at load and writes `If-Match` that token, so a save succeeds only if the object is unchanged since this manager loaded it. Two managers on different hosts editing the same partition therefore cannot silently lose an update — the loser's save fails with a `ConflictException` (the partition stays dirty to reload and retry), mapping the §10.2 version stamp directly onto the store-native CAS. (Eviction's save-then-evict still writes unconditionally; with a store, evict clean partitions — `REFUSE_DIRTY` — or `save()` before eviction to keep every write under the CAS.)
+
+Tested with an in-memory `S3Api`, an embedded S3 server over real sockets, an env-gated integration test against a live endpoint, and end-to-end manager round-trips that partition to, reload from, and re-attach over S3 — plus a two-manager test proving a cross-host lost update is rejected. Configuration is in the **Configuration & Operations Guide** (§7).
 
 ---
 

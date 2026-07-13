@@ -73,6 +73,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** Optional (spec §7.3): when installed, the manager drives eviction on every load/access. */
     private EvictionManager eviction;
 
+    /** Optional (spec §13): when installed, partitions persist through the store with ETag CAS. */
+    private com.humanfactor.emf.partitioning.store.PartitionStore store;
+
     private final ReverseReferenceIndex referenceIndex;
     private final PartitionCatalog catalog;
 
@@ -180,6 +183,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     public void installStore(com.humanfactor.emf.partitioning.store.PartitionStore store) {
         Objects.requireNonNull(store, "store");
         locked(() -> {
+            this.store = store;
             String scheme = resolver.partitionResourceUri("probe").scheme();
             resourceSet.getURIConverter().getURIHandlers()
                     .add(0, new com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler(scheme, store));
@@ -779,6 +783,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         resource.setTrackingModification(true);
         DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
         partition.setVersion(concurrency.currentVersion(partition)); // align with any retained stamp
+        if (store != null) {
+            partition.setStoreToken(store.versionToken(resource.getURI())); // ETag we are editing against (§13.5)
+        }
         partitionsByResource.put(resource, partition);
         partitionsById.put(id, partition);
         partitionsByRoot.put(root, partition);
@@ -818,8 +825,12 @@ public final class DefaultPartitionManager implements PartitionManager {
                     continue; // not dirty — nothing to persist (§6.3)
                 }
                 DefaultPartition partition = entry.getValue();
-                resource.save(Collections.emptyMap()); // tracking resets isModified to false
-                partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
+                if (store != null) {
+                    saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
+                } else {
+                    resource.save(Collections.emptyMap()); // tracking resets isModified to false
+                    partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
+                }
                 referenceIndex.setPartitionTargets(partition.id(), interPartitionTargets(resource));
                 catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 statSaves.increment();
@@ -829,6 +840,27 @@ public final class DefaultPartitionManager implements PartitionManager {
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
         }
+    }
+
+    /**
+     * Persist one partition through the store with a compare-and-set on its ETag (spec §13.5,
+     * §13.2), giving <b>cross-host</b> optimistic concurrency: the write succeeds only if the
+     * object is unchanged since this manager loaded it. A concurrent write from another process
+     * fails the CAS with a {@link com.humanfactor.emf.partitioning.concurrency.ConflictException},
+     * and the resource stays dirty so the caller can reload and retry.
+     */
+    private void saveToStore(Resource resource, DefaultPartition partition) throws IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        resource.save(bytes, Collections.emptyMap()); // XMI serialize + reset isModified
+        URI uri = resource.getURI();
+        try (var out = store.openConditionalOutput(uri, partition.storeToken())) {
+            out.write(bytes.toByteArray());
+        } catch (com.humanfactor.emf.partitioning.concurrency.ConflictException conflict) {
+            resource.setModified(true); // not persisted — allow a retry after reload
+            throw conflict;
+        }
+        partition.setStoreToken(store.versionToken(uri));   // the new ETag is the next expected token
+        partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
     }
 
     /** The stable ids of objects this partition references across a boundary (§9.4). */

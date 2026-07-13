@@ -3,6 +3,7 @@ package com.humanfactor.emf.partitioning.store;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -12,6 +13,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.junit.jupiter.api.Test;
 
+import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
@@ -131,6 +133,43 @@ class S3BackedManagerTest {
         }
         assertEquals(3, reloaded.modelPartitions(reRoot).size(),
                 "re-attached partitions regrouped under the model via the S3 catalog (not the id fallback)");
+    }
+
+    /** Two managers (two hosts) over the same store: a lost update is rejected by the ETag CAS. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void crossHostConcurrentWriteFailsTheEtagCas() {
+        // Host 1 partitions a one-branch model to S3.
+        DefaultPartitionManager m1 = managerOverStore();
+        Resource mono = m1.resourceSet().createResource(base.appendSegment("source.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject branchA = mm.create(mm.branch);
+        mm.setName(branchA, "A");
+        EObject shelfA = mm.create(mm.shelf);
+        mm.add(shelfA, mm.books, mm.create(mm.book));
+        mm.add(branchA, mm.shelves, shelfA);
+        mm.add(library, mm.branches, branchA);
+        mono.getContents().add(library);
+        String rootId = m1.partition(mono).id();
+
+        // Host 2 attaches and loads branch A at the current version (its ETag).
+        DefaultPartitionManager m2 = managerOverStore();
+        EObject m2BranchA = ((List<EObject>) m2.attachModel(rootId).root().eGet(mm.branches)).get(0);
+        m2BranchA.eGet(mm.shelves); // force branch A's partition to load
+
+        // Host 1 edits branch A and commits — the ETag advances.
+        mm.setName(branchA, "edited-by-host1");
+        m1.save();
+
+        // Host 2 edits its now-stale copy and commits — the CAS rejects the lost update.
+        mm.setName(m2BranchA, "edited-by-host2");
+        assertThrows(ConflictException.class, m2::save,
+                "cross-host write rejected: branch A changed since host 2 loaded it (§13.5)");
+
+        // Host 1's write survived; a third reader sees it.
+        DefaultPartitionManager m3 = managerOverStore();
+        EObject m3BranchA = ((List<EObject>) m3.attachModel(rootId).root().eGet(mm.branches)).get(0);
+        assertEquals("edited-by-host1", mm.getName(m3BranchA), "the winning host's write is the store's truth");
     }
 
     @Test

@@ -19,6 +19,7 @@ final class DefaultPartition implements Partition {
     private final Resource resource;
     private final EObject root;
     private final AtomicLong version = new AtomicLong();
+    private volatile String storeToken; // the store's native token (ETag) last observed, §13.2
 
     DefaultPartition(String id, String modelId, Resource resource, EObject root) {
         this.id = Objects.requireNonNull(id, "id");
@@ -65,5 +66,15 @@ final class DefaultPartition implements Partition {
     /** Update the optimistic version stamp after a successful save (§10.2). */
     void setVersion(long value) {
         version.set(value);
+    }
+
+    /** The store's native concurrency token (ETag) last observed for this partition (§13.2). */
+    String storeToken() {
+        return storeToken;
+    }
+
+    /** Record the store token seen on load or returned by a conditional write (§13.5). */
+    void setStoreToken(String token) {
+        this.storeToken = token;
     }
 }

@@ -281,6 +281,11 @@ partitions entirely from S3.
   for an anonymous test endpoint.
 - **Consistency** — the backend must offer read-after-write and conditional PUT (modern S3 and
   MinIO do); without them, fall back to a coordination service for pessimistic locking (§13.5-2).
+- **Cross-host writes** — with a store installed, the manager saves each partition with an
+  `If-Match` ETag CAS, so two hosts editing the same partition can't lose an update: the loser's
+  `save()` throws `ConflictException` and its partition stays dirty — reload and retry. Note that
+  eviction's save-then-evict writes unconditionally; under a store, prefer `REFUSE_DIRTY` eviction
+  (or `save()` before eviction) so every write goes through the CAS.
 - **Cost & latency** — object stores are request-priced and every proxy resolution can be a
   round-trip, so favour **coarser aggregates** and enable the eviction cache as a network cache
   (§1, §13.5-1).
