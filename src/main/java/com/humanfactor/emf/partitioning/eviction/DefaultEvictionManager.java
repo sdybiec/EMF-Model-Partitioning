@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.ToLongFunction;
 
 import org.eclipse.emf.ecore.resource.Resource;
 
@@ -15,15 +16,20 @@ import com.humanfactor.emf.partitioning.core.Partition;
 /**
  * Default LRU {@link EvictionManager} (spec §7.3). Tracks resident partitions in
  * least-recently-used order and, on memory pressure, unloads the coldest ones
- * until the resident count is within budget. Unloading replaces a partition's
+ * until the resident load is within budget. Unloading replaces a partition's
  * objects with proxies, so a later access transparently re-resolves it.
  *
- * <p>The resident budget here is a partition <em>count</em>; a byte-estimate
- * budget is a drop-in replacement for {@link #withinBudget()}.
- *
- * <p>Subclasses may protect specific partitions from eviction by overriding
- * {@link #isProtected(Partition)} — e.g. {@link FairEvictionManager} keeps each
- * model a minimum resident floor so one hot model cannot starve another (§7.3).
+ * <p><b>Two independent, composable policy axes:</b>
+ * <ul>
+ *   <li><b>Budget unit</b> — the budget is measured in whatever {@link #sizeOf(Partition)}
+ *       returns. By default each partition counts as {@code 1} (a partition-<em>count</em>
+ *       budget); supply {@link #setSizeEstimator} with a byte estimate for a
+ *       <em>byte</em>-budget. The budget then means bytes.</li>
+ *   <li><b>Protection</b> — subclasses override {@link #isProtected(Partition)} to hold
+ *       specific partitions resident regardless of LRU order, e.g. {@link FairEvictionManager}
+ *       (an equal per-model floor) and {@link WeightedEvictionManager} (per-model quotas
+ *       proportional to a weight). Protection composes with either budget unit (§7.3, §10.5).</li>
+ * </ul>
  */
 public class DefaultEvictionManager implements EvictionManager {
 
@@ -33,10 +39,21 @@ public class DefaultEvictionManager implements EvictionManager {
 
     private long residentBudget = Long.MAX_VALUE;
     private DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
+    private ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
 
     @Override
     public void setResidentBudget(long budget) {
         this.residentBudget = budget;
+    }
+
+    /**
+     * Set how each partition's contribution to the resident budget is measured
+     * (spec §7.3). The default counts each partition as {@code 1}; pass a byte
+     * estimate (e.g. persisted file size) for a byte-budget. The value passed to
+     * {@link #setResidentBudget} is then interpreted in the same unit.
+     */
+    public void setSizeEstimator(ToLongFunction<Partition> estimator) {
+        this.sizeEstimator = Objects.requireNonNull(estimator, "estimator");
     }
 
     @Override
@@ -72,7 +89,26 @@ public class DefaultEvictionManager implements EvictionManager {
     }
 
     private boolean withinBudget() {
-        return resident.size() <= residentBudget;
+        return residentLoad() <= residentBudget;
+    }
+
+    /** The current resident budget (in {@link #sizeOf} units), for subclass quotas. */
+    protected final long budget() {
+        return residentBudget;
+    }
+
+    /** This partition's contribution to the resident budget (spec §7.3). */
+    protected final long sizeOf(Partition partition) {
+        return sizeEstimator.applyAsLong(partition);
+    }
+
+    /** Total resident load = the sum of {@link #sizeOf} over resident partitions. */
+    protected final long residentLoad() {
+        long total = 0;
+        for (Partition partition : resident) {
+            total += sizeOf(partition);
+        }
+        return total;
     }
 
     private Partition firstEvictable() {

@@ -427,7 +427,12 @@ function onMemoryPressure():
             unload(p)
 ```
 
-**Fairness across models (§10.5).** When many models share one budget, a plain global LRU can evict a cold model to zero residency because its partitions sit at the LRU head. `FairEvictionManager` groups partitions by model (via a classifier — typically the model's root-partition id) and protects each group's *N* most-recently-used partitions (`minResidentPerGroup`), so every model keeps a resident floor while a hot model still yields its coldest partitions first. Floors take priority over the soft budget; size the budget for at least `groups × floor`. *Weighted/proportional quotas per model are a further refinement (§14).*
+**Fairness across models (§10.5).** When many models share one budget, a plain global LRU can evict a cold model to zero residency because its partitions sit at the LRU head. `FairEvictionManager` groups partitions by model (via a classifier — typically the model's root-partition id) and protects each group's *N* most-recently-used partitions (`minResidentPerGroup`), so every model keeps a resident floor while a hot model still yields its coldest partitions first. Floors take priority over the soft budget; size the budget for at least `groups × floor`.
+
+The manager exposes **two independent, composable policy axes**:
+
+- **Budget unit** — `sizeOf(partition)` decides how much each partition draws from the budget. By default each counts as `1` (a partition-*count* budget); supply a byte estimate (`setSizeEstimator`) for a **byte-budget**, and the budget value is then read as bytes. Eviction unloads until the summed resident size is within budget.
+- **Protection** — the `isProtected(partition)` hook holds partitions resident regardless of LRU order. `FairEvictionManager` gives every model an equal floor; **`WeightedEvictionManager`** divides the budget by a per-model **weight** (`quota = budget × weight ÷ Σ weight` over the resident models), so a more-important or busier model keeps a larger share and a low-weight one yields first. Because quotas accumulate through `sizeOf`, weighting composes with either budget unit — weighted byte-shares included.
 
 ---
 
@@ -535,7 +540,7 @@ A common deployment hosts **many independent domain models in a single `Resource
 - **Structural serialization.** The manager holds a re-entrant *structural lock* around every operation that mutates its bookkeeping or the shared `ResourceSet` — initial partitioning, split/merge, `save`, and proxy resolution (a lazy load mutates EMF state). This makes the manager safe to call from many request threads without external coordination. Per-partition *content* parallelism (§10.1) is unaffected: it governs already-resident partitions, not these structural entry points.
 - **Global id uniqueness.** Because a partition file is addressed solely by its fragment-root id (§9.2), two models must never mint the same id or their files collide. The manager rejects a duplicate fragment-root id fail-fast rather than overwriting, turning a silent data-loss hazard into an immediate error.
 
-These give **blast-radius containment**: one model's edit re-saves only its own partitions (persist-only-dirty, §6.3), a corrupt partition file fails only when that partition is touched, and one model's re-home rewrites only its own referrers (the reverse-reference index is keyed by globally-unique id, §9.4). Eviction fairness across models is provided by `FairEvictionManager` (§7.3): a per-model resident floor stops a hot model from starving a cold one under a shared budget.
+These give **blast-radius containment**: one model's edit re-saves only its own partitions (persist-only-dirty, §6.3), a corrupt partition file fails only when that partition is touched, and one model's re-home rewrites only its own referrers (the reverse-reference index is keyed by globally-unique id, §9.4). Eviction fairness across models is provided by the eviction policies (§7.3): `FairEvictionManager` gives each model a resident floor so a hot model cannot starve a cold one, `WeightedEvictionManager` divides the budget by a per-model weight, and either composes with a count or byte budget.
 
 **Model lifecycle.** Every partition records the id of its model's root (`modelId`), so a whole model can be operated on as a unit without loading it. A long-lived server adds and removes models continually, so two teardown primitives keep memory and the store bounded:
 
@@ -548,7 +553,7 @@ Both reclaim per-model structure completely, so churning models to a flat baseli
 
 **Heterogeneous metamodels.** The models a server hosts need not share a metamodel: one manager registers many `EPackage`s and one strategy names the fragmenting feature of each, so every model fragments on its own boundary and coexists — a `Library` branch partition resident beside an `Org` department partition, each resolving to its own type. **Fleet-scale capacity** follows from lazy loading: resident memory tracks the actively-touched *working set*, not the fleet on disk (experiment #9 holds resident partitions at `2 × working set` while the fleet grows 10×), so one server backs a large fleet.
 
-The robustness suite (`multitenant` tests) exercises isolation, namespace separation, concurrent structural access, concurrent content edits, eviction fairness, lifecycle churn, re-attach, and metamodel heterogeneity across many models; the fleet-scale harness (§12) measures the capacity. *Weighted per-model quotas are a further refinement (§14).*
+The robustness suite (`multitenant` tests) exercises isolation, namespace separation, concurrent structural access, concurrent content edits, eviction fairness (equal-floor, weighted, and byte-budget), lifecycle churn, re-attach, and metamodel heterogeneity across many models; the fleet-scale harness (§12) measures the capacity.
 
 ---
 

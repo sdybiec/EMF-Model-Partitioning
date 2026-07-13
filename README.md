@@ -241,7 +241,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (70 tests default; 73 with the
+- **All 9 component interfaces now have implementations** (73 tests default; 76 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
   `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
@@ -249,8 +249,9 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   rejected fail-fast, not silently overwritten), manager thread-safety — a re-entrant
   structural lock serializes partitioning, split/merge, save, and proxy-resolving loads, so
   many request threads can share one manager without external coordination — **eviction
-  fairness** (`FairEvictionManager` gives each model a resident floor so a hot model can't
-  evict a cold one to zero under a shared budget, §7.3), **leak-free lifecycle**
+  fairness** (`FairEvictionManager` gives each model a resident floor; `WeightedEvictionManager`
+  divides the budget by a per-model weight; both compose with a partition-count or byte budget,
+  §7.3), **leak-free lifecycle**
   (`releaseModel` sheds an idle model from memory keeping its files, `deleteModel` removes one
   permanently, both reclaiming every per-model structure so 200 add/use/remove cycles return to
   a flat baseline), **metamodel heterogeneity** (different domain metamodels partitioned side by

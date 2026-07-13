@@ -39,7 +39,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `core` | §3, §5, §9.4, §10.5 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex`, `PartitionCatalog` (re-attach) |
 | `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
-| `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (per-model resident floor) |
+| `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (equal floor), `WeightedEvictionManager` (weighted quotas), byte-budgets via `setSizeEstimator` |
 | `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
 | `store` | §13 | `PartitionStore`, `ManifestCommit`, `LocalFileSystemStore`, `LocalManifestCommit` |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
@@ -95,10 +95,13 @@ Two properties that are easy to break and worth guarding:
   re-entrant structural lock; a new fragment-root id must be globally unique (fail-fast on a
   duplicate). See the `multitenant` suite (`ModelIsolationTest`, `NamespaceIdentityTest`,
   `ThreadSafetyTest`).
-- **Eviction fairness** — many models sharing one resident budget must not starve one another.
-  `FairEvictionManager` protects each group's most-recently-used floor via the
-  `DefaultEvictionManager.isProtected(Partition)` hook; new eviction policies should extend that
-  hook rather than reimplement the LRU. See `EvictionFairnessTest`.
+- **Eviction policies** — many models sharing one resident budget must not starve one another.
+  `DefaultEvictionManager` has two composable extension points: the `isProtected(Partition)` hook
+  (protection) and `sizeOf`/`setSizeEstimator` (budget unit — count by default, or bytes). New
+  protection policies (`FairEvictionManager` equal-floor, `WeightedEvictionManager` weighted
+  quotas) override `isProtected` and accumulate quotas through `sizeOf` so they work under either
+  budget; extend those hooks rather than reimplementing the LRU. See `EvictionFairnessTest` and
+  `EvictionPolicyTest`.
 - **Leak-free lifecycle** — every partition carries its model's id (`modelId`), so a model can
   be torn down as a unit: `releaseModel` (memory only) and `deleteModel` (memory + files) must
   reclaim *every* per-model structure — the three registry maps, the `statAccess` counters, the
