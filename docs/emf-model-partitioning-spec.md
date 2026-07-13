@@ -540,7 +540,11 @@ These give **blast-radius containment**: one model's edit re-saves only its own 
 - **`releaseModel`** unloads a model and drops all of its in-memory bookkeeping (registry maps, per-partition access counters, resource-set handles) while leaving its files and reverse-index entries on the store — a server sheds an idle model without deleting it.
 - **`deleteModel`** additionally deletes every partition file and prunes the reverse-index — permanent removal with no residue in memory or on disk.
 
-Both reclaim per-model structure completely, so churning models to a flat baseline leaks nothing (the `retainedAccessCounters` diagnostic returns to zero). The robustness suite (`multitenant` tests) exercises isolation, namespace separation, concurrent structural access, eviction fairness, and add/use/remove lifecycle churn across many models. *Weighted per-model quotas and reattaching a released model into a live manager are further refinements (§14).*
+Both reclaim per-model structure completely, so churning models to a flat baseline leaks nothing (the `retainedAccessCounters` diagnostic returns to zero).
+
+**Heterogeneous metamodels.** The models a server hosts need not share a metamodel: one manager registers many `EPackage`s and one strategy names the fragmenting feature of each, so every model fragments on its own boundary and coexists — a `Library` branch partition resident beside an `Org` department partition, each resolving to its own type. **Fleet-scale capacity** follows from lazy loading: resident memory tracks the actively-touched *working set*, not the fleet on disk (experiment #9 holds resident partitions at `2 × working set` while the fleet grows 10×), so one server backs a large fleet.
+
+The robustness suite (`multitenant` tests) exercises isolation, namespace separation, concurrent structural access, eviction fairness, lifecycle churn, and metamodel heterogeneity across many models; the fleet-scale harness (§12) measures the capacity. *Weighted per-model quotas and reattaching a released model into a live manager are further refinements (§14).*
 
 ---
 

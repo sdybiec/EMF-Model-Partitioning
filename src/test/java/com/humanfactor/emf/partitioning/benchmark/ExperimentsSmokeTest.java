@@ -53,6 +53,20 @@ class ExperimentsSmokeTest {
     }
 
     @Test
+    void fleetScaleHarnessKeepsResidentToWorkingSet() throws IOException {
+        // Fleet of 6 models × (root + 3 branches) = 24 partition files; touch 2.
+        var result = FleetScaleHarness.run(dir("fleet"), new BenchmarkModel(), 6, 3, 2);
+        assertEquals(24, result.totalPartitionFiles(), "whole fleet persisted");
+        assertTrue(result.residentPartitions() >= result.workingSet(),
+                "each touched model loaded at least its root");
+        assertTrue(result.residentPartitions() <= result.workingSet() * 3L,
+                "resident tracks the working set (root + touched branch), not the fleet");
+        assertTrue(result.residentPartitions() < result.totalPartitionFiles(),
+                "partial load holds at fleet scale");
+        assertTrue(result.footprintBytes() >= 0 && result.modelsPerGiB() >= 0);
+    }
+
+    @Test
     void referenceCostHarnessRuns() throws IOException {
         var result = ReferenceCostHarness.run(dir("ref"), new BenchmarkModel(), 6, 2, 3);
         assertTrue(result.crossings() > 0, "cross-partition references were followed");

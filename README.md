@@ -181,6 +181,19 @@ following a reference across a **cold** partition boundary is ~**2,700 µs/resol
 is the target-partition load. Boundary crossings are ~10⁴–10⁵× a pointer hop, so keeping
 co-accessed objects in the same partition (larger aggregates) matters.
 
+**#9 — Fleet-scale capacity** (many models in one store, §10.5). A server persists a large
+fleet of partitioned models but touches only a working set. Resident partitions track the
+**working set, not the fleet** (each touched model loads its root + the one branch touched):
+
+| fleet | total files | working set | resident | footprint |
+|--:|--:|--:|--:|--:|
+| 200 | 1,800 | 20 | 40 | 0.35 MB |
+| 800 | 7,200 | 80 | 160 | 0.57 MB |
+| 2,000 | 18,000 | 200 | 400 | 1.43 MB |
+
+Resident stays `2 × working set` as the fleet grows 10× — memory is bounded by what's actively
+in use (~140k active models/GiB here), so one server backs a large fleet.
+
 ```bash
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SmallUpdateHarness
 java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ColdStartHarness
@@ -188,6 +201,7 @@ java -Xmx256m -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitionin
 java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.EvictionBudgetHarness
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ConcurrencyHarness
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ReferenceCostHarness
+java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.FleetScaleHarness
 ```
 
 ## Statistics & tuning
@@ -227,7 +241,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (59 tests default; 62 with the
+- **All 9 component interfaces now have implementations** (62 tests default; 65 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
   `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
@@ -236,10 +250,12 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   structural lock serializes partitioning, split/merge, save, and proxy-resolving loads, so
   many request threads can share one manager without external coordination — **eviction
   fairness** (`FairEvictionManager` gives each model a resident floor so a hot model can't
-  evict a cold one to zero under a shared budget, §7.3), and **leak-free lifecycle**:
-  `releaseModel` sheds an idle model from memory (keeping its files) and `deleteModel` removes
-  one permanently, both reclaiming every per-model structure so 200 add/use/remove cycles
-  return to a flat baseline. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+  evict a cold one to zero under a shared budget, §7.3), **leak-free lifecycle**
+  (`releaseModel` sheds an idle model from memory keeping its files, `deleteModel` removes one
+  permanently, both reclaiming every per-model structure so 200 add/use/remove cycles return to
+  a flat baseline), **metamodel heterogeneity** (different domain metamodels partitioned side by
+  side, each fragmenting on its own boundary), and **fleet-scale capacity** (resident memory
+  tracks the working set, not the fleet — experiment #9). The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
   runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain

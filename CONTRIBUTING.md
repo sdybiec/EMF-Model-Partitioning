@@ -105,6 +105,11 @@ Two properties that are easy to break and worth guarding:
   reverse-index entries, and the resource-set handles. When you add per-partition or per-model
   state, prune it in `unregister`/`deletePartition` too, and cover it in `ModelLifecycleTest`'s
   churn loop (`retainedAccessCounters()` is the leak probe).
+- **Heterogeneous metamodels** — a manager may register several `EPackage`s; one strategy names
+  each metamodel's fragmenting feature (`fragmentOn(lib.branches).fragmentOn(org.departments)`).
+  The `testutil.OrgMetamodel` fixture is a second, distinct metamodel; see
+  `HeterogeneousMetamodelTest`. The `FleetScaleHarness` (experiment #9) measures that resident
+  memory tracks the working set, not the fleet.
 
 ## Testing conventions
 
