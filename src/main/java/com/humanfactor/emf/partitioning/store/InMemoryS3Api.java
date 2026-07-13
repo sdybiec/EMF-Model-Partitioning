@@ -13,14 +13,15 @@ import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 
 /**
  * In-memory {@link S3Api} with faithful S3 semantics (MD5-hex ETag, conditional PUT,
- * prefix LIST) for deterministic store tests — no network, no external S3 server.
+ * prefix LIST) — a dependency-free, embeddable object store for tests, local development, and
+ * single-node use. No network, no external S3 server.
  */
-final class InMemoryS3Api implements S3Api {
+public final class InMemoryS3Api implements S3Api {
 
     private final String bucket;
     private final ConcurrentMap<String, byte[]> objects = new ConcurrentHashMap<>();
 
-    InMemoryS3Api(String bucket) {
+    public InMemoryS3Api(String bucket) {
         this.bucket = bucket;
     }
 

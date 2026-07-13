@@ -198,6 +198,17 @@ fleet of partitioned models but touches only a working set. Resident partitions 
 Resident stays `2 × working set` as the fleet grows 10× — memory is bounded by what's actively
 in use (~140k active models/GiB here), so one server backs a large fleet.
 
+**#10 — Object-store request cost** (§13.5-5). On a request-priced store, finer partitions cost
+more to build and traverse. The same model, metered over an in-memory S3:
+
+| granularity | partitions | build PUTs | traverse GETs | $ / 1k cold traversals |
+|--|--:|--:|--:|--:|
+| branch | 21 | 23 | 22 | 0.018 |
+| branch + shelf | 121 | 123 | 122 | 0.098 |
+
+~6× the partitions ⇒ ~5.5× the requests and cost — the economics behind "coarser aggregates"
+(§13.5-1). (Each cold load is one GET plus one HEAD — the ETag-token capture for cross-host CAS.)
+
 ```bash
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.SmallUpdateHarness
 java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ColdStartHarness
@@ -206,6 +217,7 @@ java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitionin
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ConcurrencyHarness
 java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.ReferenceCostHarness
 java -Xmx1g   -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.FleetScaleHarness
+java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.benchmark.RequestCostHarness
 ```
 
 ## Statistics & tuning
@@ -245,8 +257,13 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-- **All 9 component interfaces now have implementations** (96 tests default; 99 with the
+- **All 9 component interfaces now have implementations** (104 tests default; 107 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
+- **Cross-host coordination** (§13.5-2): a `coordination` package adds TTL-bounded **lease locks**
+  for pessimistic locking when optimistic retries aren't enough — an in-memory service and an
+  `ObjectStoreLeaseLockService` that builds the lock on S3 itself via conditional PUT (no separate
+  etcd/ZooKeeper). `manager.lockPartition(id, ttl, wait)` brackets an exclusive edit. Eviction's
+  `SAVE_THEN_EVICT` is now also conditional, so it can't clobber a concurrent write.
 - **S3 object-store backend** (§13.7): `S3PartitionStore` + `S3ManifestCommit` give one object
   per partition, ETag-as-version-stamp CAS, and an atomic `If-Match` manifest commit. The S3
   client is **dependency-free** — JDK HTTP + SigV4 (`HttpS3Api`, validated against AWS's test

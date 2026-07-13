@@ -67,6 +67,19 @@ class ExperimentsSmokeTest {
     }
 
     @Test
+    void requestCostHarnessShowsFinerGranularityCostsMoreRequests() {
+        var coarse = RequestCostHarness.run(new BenchmarkModel(), 4, 3, 2, false); // fragment branches
+        var fine = RequestCostHarness.run(new BenchmarkModel(), 4, 3, 2, true);    // + shelves
+
+        assertTrue(fine.partitions() > coarse.partitions(), "fragmenting shelves adds partitions");
+        assertTrue(fine.traverseGets() > coarse.traverseGets(),
+                "finer granularity means more object-store GETs to traverse (§13.5-1)");
+        assertTrue(fine.buildPuts() > coarse.buildPuts(), "and more PUTs to build");
+        assertTrue(coarse.traverseCostUsdPer1k() >= 0 && fine.traverseCostUsdPer1k() > coarse.traverseCostUsdPer1k(),
+                "the request-priced cost rises with granularity");
+    }
+
+    @Test
     void referenceCostHarnessRuns() throws IOException {
         var result = ReferenceCostHarness.run(dir("ref"), new BenchmarkModel(), 6, 2, 3);
         assertTrue(result.crossings() > 0, "cross-partition references were followed");

@@ -41,6 +41,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
 | `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (equal floor), `WeightedEvictionManager` (weighted quotas), byte-budgets via `setSizeEstimator` |
 | `concurrency` | §10 | `ConcurrencyController`, `ConcurrencyPolicy`, `ConflictException` |
+| `coordination` | §13.5-2 | `LeaseLockService` (pessimistic cross-host locks); in-memory + `ObjectStoreLeaseLockService` |
 | `store` | §13 | `PartitionStore`, `ManifestCommit`; local (`LocalFileSystemStore`/`LocalManifestCommit`) and S3 (`S3Api`, `S3PartitionStore`, `S3ManifestCommit`, `HttpS3Api`+`AwsV4Signer`) |
 | `granularity` | §14 | `GranularityController`, `PartitionMetrics`, `RepartitionAction` |
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
@@ -183,10 +184,10 @@ Central.
 - The S3 store is wired into the manager via `PartitionStoreUriHandler` + `installStore`, so an
   `s3://` base URI makes the manager persist partitions — and the reverse-reference/catalog
   sidecars (routed through the `URIConverter`) — to and from S3, with saves using an `If-Match`
-  ETag CAS for cross-host optimistic concurrency (`S3BackedManagerTest`). Caveat: eviction's
-  save-then-evict writes unconditionally, bypassing the CAS — under a store use `REFUSE_DIRTY`
-  eviction or `save()` before eviction. The S3 client is verified by an in-memory `S3Api`, an
-  embedded S3 server over real sockets, and a SigV4 test vector; run `S3EndpointIntegrationTest`
+  ETag CAS for cross-host optimistic concurrency (`S3BackedManagerTest`); eviction's
+  `SAVE_THEN_EVICT` uses the same conditional write via the `DirtySaver` hook. For high contention,
+  `coordination` adds pessimistic lease locks. The S3 client is verified by an in-memory `S3Api`,
+  an embedded S3 server over real sockets, and a SigV4 test vector; run `S3EndpointIntegrationTest`
   (env-gated) against a real endpoint such as ladon-s3-server.
 
 ## Commits

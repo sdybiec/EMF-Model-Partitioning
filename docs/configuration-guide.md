@@ -281,11 +281,24 @@ partitions entirely from S3.
   for an anonymous test endpoint.
 - **Consistency** — the backend must offer read-after-write and conditional PUT (modern S3 and
   MinIO do); without them, fall back to a coordination service for pessimistic locking (§13.5-2).
-- **Cross-host writes** — with a store installed, the manager saves each partition with an
-  `If-Match` ETag CAS, so two hosts editing the same partition can't lose an update: the loser's
-  `save()` throws `ConflictException` and its partition stays dirty — reload and retry. Note that
-  eviction's save-then-evict writes unconditionally; under a store, prefer `REFUSE_DIRTY` eviction
-  (or `save()` before eviction) so every write goes through the CAS.
+- **Cross-host writes (optimistic)** — with a store installed, the manager saves each partition
+  with an `If-Match` ETag CAS, so two hosts editing the same partition can't lose an update: the
+  loser's `save()` throws `ConflictException` and its partition stays dirty — reload and retry.
+  Eviction's `SAVE_THEN_EVICT` uses the same CAS, so it keeps a conflicting partition resident
+  instead of clobbering the concurrent write.
+- **Cross-host writes (pessimistic)** — when a partition is so contended that optimistic retries
+  thrash, take a fleet-exclusive lease first (§13.5-2):
+  ```java
+  manager.installLockService(new ObjectStoreLeaseLockService(s3, "locks", hostId));
+  try (var lease = manager.lockPartition(partitionId, Duration.ofSeconds(30), Duration.ofSeconds(5))) {
+      // load, edit, save — no other host holds this partition; renew for long edits
+  }
+  ```
+  The lock lives on the object store itself (conditional PUT), or use a coordination service; the
+  TTL frees a crashed holder's lock.
+- **Request cost** — object stores are request-priced; the `RequestCostHarness` (experiment #10)
+  meters GET/PUT/HEAD per granularity. Finer partitions mean more round-trips to build and
+  traverse, so favour coarser aggregates on a remote store (§2, §13.5-1).
 - **Cost & latency** — object stores are request-priced and every proxy resolution can be a
   round-trip, so favour **coarser aggregates** and enable the eviction cache as a network cache
   (§1, §13.5-1).
