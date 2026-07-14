@@ -245,7 +245,43 @@ Why this is safe on a live model:
 boundaries* and re-cutting an already-partitioned model is **not** a live operation.
 `manager.setStrategy(...)` only sets the boundaries used by the *initial* `partition(monolith)`
 walk; calling it on a live model does **not** re-fragment existing partitions. To change the global
-scheme, rebuild: load the model whole and re-run `partition()` offline.
+scheme, rebuild the model offline.
+
+**Procedure — re-cutting the whole model (offline rebuild).** Runnable and tested in
+[`RepartitionWholeModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java):
+
+1. **Load the model whole.** Attach it and resolve every partition so the entire object graph is in
+   memory:
+   ```java
+   Library whole = (Library) loader.attachModel(rootId).root();
+   for (var it = whole.eAllContents(); it.hasNext(); ) it.next();   // touch all → load all
+   ```
+2. **Consolidate into one document.** A deep copy collapses the cross-document containment back into
+   a single tree and fixes up internal cross-references:
+   ```java
+   Library consolidated = EcoreUtil.copy(whole);
+   ```
+3. **Re-partition with the new strategy**, into a *fresh* location (build the new set beside the old,
+   don't mutate it in place):
+   ```java
+   DefaultPartitionManager v2 = new DefaultPartitionManager(newBase);
+   v2.resourceSet().getPackageRegistry().put(pkg.getNsURI(), pkg);
+   v2.setStrategy(PartitioningStrategy.newBuilder()
+           .fragmentOn(pkg.getLibrary_Branches())
+           .fragmentOn(pkg.getLibrary_Books())     // the new, finer boundary
+           .build());
+   Resource rebuilt = v2.resourceSet().createResource(newBase.appendSegment("source.xmi"));
+   rebuilt.getContents().add(consolidated);
+   v2.partition(rebuilt);
+   ```
+4. **Swap.** Point the application (and peers) at `newBase`; retire the old partition set once nothing
+   references it. Building beside the old set keeps the switch atomic and reversible.
+
+Re-cutting the sample this way takes it from **5 partitions** (per branch) to **17** (per branch and
+per book) with cross-partition references intact. Notes: the deep copy **regenerates ids** (a re-cut
+is a new layout), so any *external* referrers-by-id must be redirected; and because it materializes
+the whole model in memory, run it as a maintenance job, not on the request path — for very large
+models, stage the rebuild through a monolithic file instead of a single in-memory copy.
 
 **Operational caveats:**
 

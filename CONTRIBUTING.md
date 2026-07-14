@@ -52,7 +52,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
 | `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) + `*Harness` experiments |
 | `workload` | §12 | extended-library metamodel (`ExtendedLibraryMetamodel` ← `extlibrary.ecore`), `LibraryDataGenerator` (seeded, skewed), `WorkloadDriver` (concurrent multi-host op-mix), `LibraryVerifier` (correctness oracle), `WorkloadHarness` |
-| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`). Regenerate with `mvn -Pcodegen compile exec:java` (`ExtlibCodegen` under `src/codegen/java`). |
+| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen compile exec:java` (`ExtlibCodegen` under `src/codegen/java`). |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
 
 `DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,
