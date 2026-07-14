@@ -87,11 +87,11 @@ java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.demo.Te
 
 ```
 === 2. Query cold - partitions load on access ===
-  Resident partitions after cold start: 1 (only the pinned root).
+  Resident partitions after cold start: 1 (only the root).
   Touched 'Branch-0' -> resident now: 2.
   Followed a cross-partition reference: 'Book-0.0.0' -> 'Book-4.0.0' (resident: 3).
 === 3. Bound memory with LRU eviction ===
-  Visited all 5 branches with budget 2 -> resident: 3 (bounded, not 6).
+  Visited all 5 branches with budget 2 -> resident: 2 (bounded, not 6).
 ```
 
 ## Benchmark

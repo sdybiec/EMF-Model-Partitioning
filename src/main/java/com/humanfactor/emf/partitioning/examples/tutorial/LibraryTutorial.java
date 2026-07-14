@@ -98,7 +98,8 @@ public final class LibraryTutorial {
         unloadAllExcept(root);
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(budget);
-        eviction.pin(root); // never evict the pinned root — it holds the branch proxies
+        // The model's root is auto-protected while the model is in use — it holds the branch
+        // proxies, so it stays resident with no manual pin (see DefaultEvictionManager.setProtectRoots).
         manager.installEviction(eviction);
 
         Library system = (Library) root.root();

@@ -140,8 +140,9 @@ public final class AdvancedLibraryTutorial {
         int budget = 2;
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(budget);
-        eviction.pin(root);
         manager.installEviction(eviction);
+        // No pin needed: the model's root is auto-protected while the model is in use, so the
+        // navigation hub stays resident through the traversal (see setProtectRoots).
 
         Library system = (Library) root.root();
         int books = 0;

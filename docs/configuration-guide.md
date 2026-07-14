@@ -146,8 +146,11 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   resident memory still tracks the working set, not the fleet (§5). Disable with
   `DefaultEvictionManager.setProtectRoots(false)` for pure LRU. Budget for one protected root per
   concurrently-navigated model.
-- **Pins** — a pinned partition is never evicted. Pin only what an in-flight transaction needs,
-  and `unpin` promptly. Keep `Σ(pinned sizes)` well under budget.
+- **Pins** — a pinned partition is never evicted. With roots auto-protected, you generally do *not*
+  pin the root; reach for `pin`/`unpin` to hold a **non-root** hot aggregate you are actively working
+  with, to keep a partition resident under an in-flight transaction, or to keep an *idle* model's
+  root warm (auto-protection releases it once the model has no other resident partition). Pin
+  narrowly and `unpin` promptly; keep `Σ(pinned sizes)` well under budget.
 - **Floors / quotas** — with `FairEvictionManager` floors are additive (`groups × floor`); bound
   them. With `WeightedEvictionManager` quotas are *shares of the budget*, so they are
   self-bounding — prefer it for a hard-cap deployment (§3).

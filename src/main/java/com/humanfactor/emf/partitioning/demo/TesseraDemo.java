@@ -54,7 +54,7 @@ public final class TesseraDemo {
 
         section("2. Query cold - partitions load on access");
         unloadAllExcept(mgr, root);
-        System.out.printf("  Resident partitions after cold start: %d (only the pinned root).%n", resident(mgr));
+        System.out.printf("  Resident partitions after cold start: %d (only the root).%n", resident(mgr));
         @SuppressWarnings("unchecked")
         List<EObject> branchList = (List<EObject>) library.eGet(model.branches);
         EObject branch0 = branchList.get(0);            // resolves -> loads Branch 0's partition
@@ -71,17 +71,14 @@ public final class TesseraDemo {
         unloadAllExcept(mgr, root);
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(2);
-        eviction.pin(root);
+        mgr.installEviction(eviction);                  // auto-bounds memory on every load
+        // The in-use model root is auto-protected (it holds the branch proxies) — no manual pin.
         for (EObject branch : branchList) {
-            model.getName(branch);                      // resolve -> load the branch's partition
-            Partition p = mgr.partitionOf(branch);
-            if (p != null) {
-                eviction.touch(p);
-                eviction.onMemoryPressure();
-            }
+            model.getName(branch);                      // resolve -> load; the manager evicts past budget as we go
         }
         System.out.printf("  Visited all %d branches with budget 2 -> resident: %d (bounded, not %d).%n",
                 BRANCHES, resident(mgr), BRANCHES + 1);
+        mgr.installEviction(null);                      // detach; the next step runs unbounded
 
         section("4. Edit and re-partition incrementally");
         int before = countPartitionFiles(workdir);

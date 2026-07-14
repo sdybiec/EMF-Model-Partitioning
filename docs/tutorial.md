@@ -67,7 +67,7 @@ Each branch is now its own `.xmi` under `partitions/`, and the root file referen
 
 ## 2. Query cold — partitions load on access
 
-Start cold (only the pinned root resident) and navigate with plain getters. Each boundary crossing
+Start cold (only the root resident) and navigate with plain getters. Each boundary crossing
 loads exactly one partition — never the whole model:
 
 ```java
@@ -83,19 +83,20 @@ transparent.
 
 ## 3. Bound memory with eviction
 
-Install an LRU budget and pin the root. Visiting every branch keeps the resident set bounded to the
-budget instead of growing to the whole model:
+Install an LRU budget. Visiting every branch keeps the resident set bounded to the budget instead of
+growing to the whole model. You don't pin the root: a model's root is **auto-protected while the
+model is in use** (it's the navigation hub and holds the branch proxies), so it stays resident on its
+own:
 
 ```java
 DefaultEvictionManager eviction = new DefaultEvictionManager();
 eviction.setResidentBudget(2);
-eviction.pin(root);                 // the root holds the branch proxies — never evict it
-manager.installEviction(eviction);
+manager.installEviction(eviction);  // the in-use model root is auto-protected — no manual pin
 
 for (Library branch : system.getBranches()) {
     branch.getName();               // resolve → load; the manager evicts past the budget as it goes
 }
-// resident stays ~3 (budget + pinned root), not 7
+// resident stays within the budget (root + a rotating branch), not 7
 ```
 
 Budget can be a partition count (shown) or a byte budget — see the
@@ -186,8 +187,7 @@ the budget, so the resident set stays bounded no matter how large the model:
 ```java
 DefaultEvictionManager eviction = new DefaultEvictionManager();
 eviction.setResidentBudget(2);
-eviction.pin(root);
-manager.installEviction(eviction);
+manager.installEviction(eviction);  // the in-use model root is auto-protected — no manual pin
 
 for (Library branch : system.getBranches()) {
     for (Book book : branch.getBooks()) {
@@ -196,6 +196,9 @@ for (Library branch : system.getBranches()) {
 }
 // visits all 40 books (and resolves all 40 cross-partition authors) with peak resident = 2
 ```
+
+The root stays resident throughout without a pin (it's auto-protected while you're traversing);
+`pin`/`unpin` remain for holding a *non-root* hot aggregate, or for keeping an idle model's root warm.
 
 ## 8. Observe and tune
 
