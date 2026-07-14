@@ -46,6 +46,8 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Access-ordered set: iteration head is least-recently-used, tail most-recent. */
     private final LinkedHashSet<Partition> resident = new LinkedHashSet<>();
     private final Set<Partition> pinned = new LinkedHashSet<>();
+    /** Operands held resident for the duration of a structural move (§14.5); see {@link #holdResident}. */
+    private final Set<Partition> heldForOperation = new LinkedHashSet<>();
     private final Object lock = new Object();
 
     private volatile long residentBudget = Long.MAX_VALUE;
@@ -137,6 +139,27 @@ public class DefaultEvictionManager implements EvictionManager {
         synchronized (lock) {
             resident.remove(partition);
             pinned.remove(partition);
+            heldForOperation.remove(partition);
+        }
+    }
+
+    /**
+     * Hold {@code partition} resident for the duration of an in-flight structural move (spec §14.5):
+     * a promote/inline that creates or reloads other partitions must not let a mid-operation eviction
+     * pass unload its own operands (the source aggregate, the new partition, a referrer being
+     * rewritten) out from under it. This is separate from {@link #pin} — it never disturbs a caller's
+     * pins — and is cleared en masse by {@link #releaseHeld}. Nesting is additive.
+     */
+    public void holdResident(Partition partition) {
+        synchronized (lock) {
+            heldForOperation.add(partition);
+        }
+    }
+
+    /** Release every partition held by {@link #holdResident} once the structural move completes. */
+    public void releaseHeld() {
+        synchronized (lock) {
+            heldForOperation.clear();
         }
     }
 
@@ -181,7 +204,8 @@ public class DefaultEvictionManager implements EvictionManager {
 
     private Partition firstEvictable(Set<Partition> exclude) {
         for (Partition partition : resident) {
-            if (exclude.contains(partition) || pinned.contains(partition)) {
+            if (exclude.contains(partition) || pinned.contains(partition)
+                    || heldForOperation.contains(partition)) {
                 continue;
             }
             if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {

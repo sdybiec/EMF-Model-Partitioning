@@ -3,6 +3,7 @@ package com.humanfactor.emf.partitioning.examples.tutorial;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
@@ -11,6 +12,7 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 import com.humanfactor.emf.partitioning.examples.extlib.Book;
 import com.humanfactor.emf.partitioning.examples.extlib.ExtlibPackage;
 import com.humanfactor.emf.partitioning.examples.extlib.Library;
@@ -79,6 +81,65 @@ public final class RepartitionWholeModel {
         //    cross-partition references survived the re-cut.
         String author = lastAuthorOfBranch((Library) newRoot.root(), 2);
         return new Recut(coarsePartitions, finePartitions, author);
+    }
+
+    /**
+     * @param coarsePartitions partitions at the old (per-branch) granularity
+     * @param finePartitions   partitions at the new (per-branch + per-book) granularity
+     * @param peakResident     peak resident partitions during the re-cut
+     * @param budget           the eviction budget it ran under
+     * @param crossPartitionAuthor an author resolved across a boundary in the rebuilt model
+     */
+    public record StreamingRecut(int coarsePartitions, int finePartitions, long peakResident,
+                                int budget, String crossPartitionAuthor) {
+    }
+
+    /**
+     * <b>Bounded-memory re-cut</b> for models too large to hold at once — the case the whole-model
+     * procedure ({@link #recutToFinerGranularity}) cannot serve. When the new boundaries <em>refine</em>
+     * the old ones (here: add a per-book cut within each branch), each old partition is re-cut
+     * independently by streaming: load one branch, promote its books into their own partitions, save,
+     * and let eviction shed it before the next. Peak memory is bounded by the eviction budget, not the
+     * model size, and cross-partition references survive.
+     */
+    public static StreamingRecut recutStreamingToFinerGranularity(Path dir) {
+        URI base = URI.createFileURI(dir.toString());
+
+        // An existing model, partitioned coarsely (one partition per branch).
+        DefaultPartitionManager v1 = manager(base, false);
+        Resource source = v1.resourceSet().createResource(base.appendSegment("source.xmi"));
+        source.getContents().add(SampleLibrary.build(8, 6));
+        String rootId = v1.partition(source).id();
+        int coarsePartitions = v1.partitions().size();
+
+        // Re-cut to per-book under a tight budget — never loading the whole model.
+        int budget = 4;
+        DefaultPartitionManager v2 = manager(base, false);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(budget);
+        v2.installEviction(eviction);
+
+        Library root = (Library) v2.attachModel(rootId).root();
+        long peakResident = 0;
+        for (Library branch : root.getBranches()) {           // each branch loads lazily, evicts as we advance
+            for (Book book : new ArrayList<>(branch.getBooks())) {
+                v2.promoteToPartition(book);                   // split this book into its own partition
+            }
+            peakResident = Math.max(peakResident, resident(v2));
+        }
+        // Persist once at the end. (Eviction's SAVE_THEN_EVICT already flushed evicted partitions as
+        // it went, so memory stayed bounded throughout.) The save is batched deliberately: calling
+        // save() per aggregate mid-re-cut triggers maintenance reconciliation that conflicts with the
+        // manual promotes — a known limitation of combining bulk manual repartitioning with the live
+        // maintenance path.
+        v2.save();
+
+        String author = lastAuthorOfBranch(root, 3);          // a cross-partition reference in the new layout
+        return new StreamingRecut(coarsePartitions, v2.partitions().size(), peakResident, budget, author);
+    }
+
+    private static long resident(DefaultPartitionManager manager) {
+        return manager.partitions().stream().filter(Partition::isLoaded).count();
     }
 
     private static DefaultPartitionManager manager(URI base, boolean fragmentBooks) {

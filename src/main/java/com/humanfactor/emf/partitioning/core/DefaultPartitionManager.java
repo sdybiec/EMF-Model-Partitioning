@@ -27,6 +27,7 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
@@ -500,25 +501,62 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public Partition promoteToPartition(EObject object) {
         return locked(() -> {
-            DefaultPartition existing = partitionsByRoot.get(object);
+            // Resolve a proxy operand (e.g. its partition was evicted between the caller reading it
+            // and this call) so we never move a proxy shell into a new partition (§14.5).
+            EObject target = object.eIsProxy() ? resolveOperand(object) : object;
+            DefaultPartition existing = partitionsByRoot.get(target);
             if (existing != null) {
                 return existing; // already its own partition
             }
-            EObject container = object.eContainer();
-            Resource parentResource = container != null ? container.eResource() : object.eResource();
+            EObject container = target.eContainer();
+            Resource parentResource = container != null ? container.eResource() : target.eResource();
+            DefaultPartition source = partitionsByResource.get(parentResource);
 
-            DefaultPartition[] holder = new DefaultPartition[1];
-            access.write(() -> {
-                Map<EObject, String> capturedIds = captureIds(object); // preserve ids across the move (§9.3)
-                holder[0] = materializePartition(object, capturedIds, modelIdOf(object)); // same model
-                if (parentResource != null) {
-                    parentResource.setModified(true); // parent now references via href
-                }
-                updateReferrers(object); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-            });
-            enforceMemoryBudget(); // a new partition became resident (§7.3)
-            return holder[0];
+            // Hold the aggregate being re-cut resident: creating the new partition (and loading any
+            // referrers) drives eviction, which must not unload our own operands mid-move (§14.5).
+            holdOperand(source);
+            try {
+                DefaultPartition[] holder = new DefaultPartition[1];
+                access.write(() -> {
+                    Map<EObject, String> capturedIds = captureIds(target); // preserve ids across the move (§9.3)
+                    holder[0] = materializePartition(target, capturedIds, modelIdOf(target)); // same model
+                    holdOperand(holder[0]);
+                    if (parentResource != null) {
+                        parentResource.setModified(true); // parent now references via href
+                    }
+                    updateReferrers(target); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+                });
+                enforceMemoryBudget(); // a new partition became resident (§7.3)
+                return holder[0];
+            } finally {
+                releaseHeldOperands();
+            }
         });
+    }
+
+    /** Resolve a proxy operand to its live object, failing fast if it cannot be resolved (§14.5). */
+    private EObject resolveOperand(EObject object) {
+        EObject resolved = EcoreUtil.resolve(object, resourceSet);
+        if (resolved.eIsProxy()) {
+            throw new IllegalStateException("cannot repartition an unresolvable proxy: "
+                    + ((org.eclipse.emf.ecore.InternalEObject) object).eProxyURI());
+        }
+        return resolved;
+    }
+
+    /** Hold a partition resident for the current structural move, if an eviction manager is installed. */
+    private void holdOperand(DefaultPartition partition) {
+        if (partition != null
+                && eviction instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+            dem.holdResident(partition);
+        }
+    }
+
+    /** Release the operands held for the just-completed structural move. */
+    private void releaseHeldOperands() {
+        if (eviction instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+            dem.releaseHeld();
+        }
     }
 
     /**
@@ -533,14 +571,25 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
         Resource parentResource = container.eResource();
-        locked(() -> access.write(() -> {
-            Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
-            partition.resource().getContents().remove(root); // reverts to parent's resource
-            reapplyIds(root, capturedIds);
-            parentResource.setModified(true);
-            updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-            deletePartition((DefaultPartition) partition);
-        }));
+        DefaultPartition parent = partitionsByResource.get(parentResource);
+        locked(() -> {
+            // Hold the parent (the inline target) and the partition being merged resident so a
+            // mid-operation eviction cannot unload our operands (§14.5).
+            holdOperand(parent);
+            holdOperand((DefaultPartition) partition);
+            try {
+                access.write(() -> {
+                    Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
+                    partition.resource().getContents().remove(root); // reverts to parent's resource
+                    reapplyIds(root, capturedIds);
+                    parentResource.setModified(true);
+                    updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+                    deletePartition((DefaultPartition) partition);
+                });
+            } finally {
+                releaseHeldOperands();
+            }
+        });
     }
 
     /** Re-set preserved ids on {@code root}'s subtree in whatever resource it now lives (§9.3). */
@@ -609,8 +658,16 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private void rewriteProxies(Resource resource, String targetId, URI newUri) {
-        for (var it = resource.getAllContents(); it.hasNext(); ) {
-            EObject source = it.next();
+        // Traverse WITHOUT resolving proxies: a resolving getAllContents() would load this resource's
+        // cross-document containment children (defeating lazy loading) and, worse, structurally modify
+        // the containment list mid-iteration (ConcurrentModificationException). We only rewrite proxy
+        // references among this resource's own loaded objects; unloaded children belong to — and are
+        // fixed via — their own partitions. Snapshot as belt-and-suspenders.
+        List<EObject> contents = new ArrayList<>();
+        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
+            contents.add((EObject) it.next());
+        }
+        for (EObject source : contents) {
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
                     continue;

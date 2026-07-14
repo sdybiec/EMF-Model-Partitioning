@@ -25,4 +25,17 @@ class RepartitionWholeModelTest {
         assertEquals("Author B0", r.crossPartitionAuthor(),
                 "the cross-partition author reference survived the re-cut");
     }
+
+    @Test
+    void streamingRecutStaysBoundedAndKeepsCrossPartitionReferences(@TempDir Path tmp) {
+        RepartitionWholeModel.StreamingRecut r = RepartitionWholeModel.recutStreamingToFinerGranularity(tmp);
+
+        assertEquals(9, r.coarsePartitions(), "per-branch: root + 8 branches");
+        assertTrue(r.finePartitions() > 50, "per-book fragmentation yields many partitions: " + r.finePartitions());
+        assertTrue(r.peakResident() <= r.budget() + 3,
+                "peak resident stays near the budget, not the whole model: peak " + r.peakResident()
+                        + " of " + r.finePartitions() + " (budget " + r.budget() + ")");
+        assertEquals("Author B0", r.crossPartitionAuthor(),
+                "cross-partition references survive a bounded, eviction-driven re-cut");
+    }
 }
