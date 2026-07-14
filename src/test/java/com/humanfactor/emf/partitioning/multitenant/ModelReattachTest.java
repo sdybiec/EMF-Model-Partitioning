@@ -119,6 +119,50 @@ class ModelReattachTest {
         assertEquals(4, fresh.partitions().size(), "navigated partitions are now managed in the fresh manager");
     }
 
+    /**
+     * Observing a re-attached model must not eagerly load it. The plain maintenance adapter adapts
+     * <b>on resolve</b>, so {@code attachModel} loads only the root; partitions load lazily as they
+     * are navigated, and edits made afterwards are still observed (the adapter attaches to each
+     * partition as it resolves).
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void attachLoadsLazilyYetStillObservesLaterEdits() {
+        URI base = URI.createFileURI(tmp.toString());
+        MultiTenantModels models = new MultiTenantModels(base);
+        LibraryMetamodel mm = models.mm;
+        EObject m1 = models.buildModel("m1", 4);
+        models.mgr.partition(m1.eResource());
+        Partition root = models.mgr.partitionOf(m1);
+        String rootId = root.id();
+        models.mgr.save();
+        int partitionsBefore = models.mgr.modelPartitions(root).size(); // root + 4 branches
+        models.mgr.releaseModel(root);
+
+        // Re-attach: only the root loads — the branches stay cold (adapt-on-resolve, not eager).
+        Partition reRoot = models.mgr.attachModel(rootId);
+        assertEquals(1, loaded(models.mgr), "attach loads only the root, not the whole model");
+
+        // Navigating loads exactly one partition.
+        EObject library = reRoot.root();
+        List<EObject> branches = (List<EObject>) library.eGet(mm.branches);
+        branches.get(1).eGet(mm.shelves);
+        assertEquals(2, loaded(models.mgr), "one navigation loads one partition, lazily");
+
+        // Maintenance still works after a lazy attach: an edit is observed and re-partitions on save.
+        EObject newBranch = mm.create(mm.branch);
+        mm.setName(newBranch, "m1-B-new");
+        mm.add(library, mm.branches, newBranch);
+        assertTrue(models.mgr.hasPendingMaintenance(), "the edit after a lazy attach was observed");
+        models.mgr.save();
+        assertEquals(partitionsBefore + 1, models.mgr.modelPartitions(reRoot).size(),
+                "the new branch materialized — maintenance works after a lazy attach");
+    }
+
+    private static long loaded(DefaultPartitionManager mgr) {
+        return mgr.partitions().stream().filter(Partition::isLoaded).count();
+    }
+
     private int partitionFileCount() {
         File dir = new File(tmp.toFile(), "partitions");
         File[] files = dir.listFiles((d, n) -> n.endsWith(".xmi"));

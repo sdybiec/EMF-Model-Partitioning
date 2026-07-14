@@ -326,6 +326,8 @@ Maintenance splits into a strategy-neutral **core** and a strategy-supplied **ch
 
 Both feed the same core, so both produce identical partitioning (verified by the equivalence cross-check, §11.4).
 
+The plain `EContentAdapter` adapts **on resolve**, not eagerly: it attaches only to already-loaded objects and adapts each partition as it is actually resolved (via EMF's `RESOLVE` notification). So attaching the change source — e.g. re-attaching a model with `attachModel` to observe its edits — loads only the root and preserves lazy loading (§7); an object cannot be edited without first resolving, and thereby adapting, its partition, so no delta is missed.
+
 ### 6.2 Events → actions
 
 Mechanism-neutral: each row is a **delta** the core reacts to, whether delivered eagerly (plain) or batched (transaction).

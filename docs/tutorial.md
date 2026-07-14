@@ -158,10 +158,11 @@ Two managers sharing one store are two "hosts." Both edit the same partition; sa
 `ConflictException` instead of silently clobbering the first. Re-read fresh and re-apply:
 
 ```java
-hostA...setTitle("A-edit"); hostA.save();          // wins
-hostB...setTitle("B-edit");
+Book staleBook = hostB...getBooks().get(0);         // host B reads the partition (its CAS baseline)
+hostA...setTitle("A-edit"); hostA.save();           // host A wins, advancing the ETag
+staleBook.setTitle("B-edit");
 try {
-    hostB.save();                                   // loses the CAS
+    hostB.save();                                   // loses the CAS — its baseline is stale
 } catch (ConflictException conflict) {
     hostB.refresh(hostB.partitionOf(staleBook));    // reload just the contended partition
     Book fresh = systemB.getBranches().get(1).getBooks().get(0);  // re-navigate to fresh objects

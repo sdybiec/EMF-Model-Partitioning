@@ -88,14 +88,16 @@ public final class AdvancedLibraryTutorial {
         register(hostB);
         Partition rootB = hostB.attachModel(root.id());
         Library systemB = (Library) rootB.root();
+        // Host B reads branch 1 now — this is the version its later save is checked against.
+        Library branchB = systemB.getBranches().get(1);
+        branchB.getBooks().get(0).getTitle();
 
-        // Host A edits branch 1's first book and saves — wins.
+        // Host A edits the same book and saves — wins, advancing that partition's ETag.
         Library systemA = (Library) root.root();
         systemA.getBranches().get(1).getBooks().get(0).setTitle("A-edit");
         hostA.save();
 
-        // Host B edits the SAME book from its now-stale copy and saves — loses the CAS.
-        Library branchB = systemB.getBranches().get(1);
+        // Host B edits its now-stale copy and saves — loses the CAS.
         branchB.getBooks().get(0).setTitle("B-edit");
         boolean conflictDetected = false;
         boolean retrySucceeded = false;

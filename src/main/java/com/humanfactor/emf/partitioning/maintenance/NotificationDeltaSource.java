@@ -27,6 +27,21 @@ public final class NotificationDeltaSource extends EContentAdapter implements De
         listeners.add(listener);
     }
 
+    /**
+     * Adapt <em>on resolve</em>, not eagerly (spec §7). {@link EContentAdapter} normally resolves
+     * every proxy when it attaches to a model, which would force a cold, partitioned model to load
+     * <b>all</b> its partitions the moment maintenance starts (e.g. on {@code attachModel}) — the
+     * opposite of lazy loading. Returning {@code false} means the adapter attaches only to
+     * already-loaded objects and then adapts each partition as it is actually resolved (EMF fires a
+     * {@link Notification#RESOLVE} that {@code EContentAdapter} handles), so observing a model no
+     * longer loads it. Edits still fire notifications from loaded objects, so no delta is missed —
+     * an object cannot be edited without first resolving (and thereby adapting) its partition.
+     */
+    @Override
+    protected boolean resolve() {
+        return false;
+    }
+
     @Override
     public void notifyChanged(Notification notification) {
         super.notifyChanged(notification); // keep EContentAdapter tracking sub-trees

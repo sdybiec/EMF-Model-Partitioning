@@ -279,7 +279,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (121 tests default; 124 with the
+- **All 9 component interfaces now have implementations** (122 tests default; 125 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
   a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
@@ -328,9 +328,11 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 - **Re-attach & concurrent edits.** A released or cold-reloaded model comes back under full
   management the moment it is touched: a persisted `partitionId → modelId` catalog re-registers
   each partition as it loads (register-on-load), `attachModel` revives a model lazily, and
-  `deleteModel` cleans even never-loaded partitions via the catalog. Concurrent content edits to
-  distinct partitions record maintenance deltas thread-safely, so every new fragment root is
-  reconciled at save without loss. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+  `deleteModel` cleans even never-loaded partitions via the catalog. **Observing is lazy**: the
+  plain maintenance change source adapts *on resolve*, so `attachModel` loads only the root and each
+  partition is adapted as it is navigated — re-attaching to observe edits never force-loads the whole
+  model. Concurrent content edits to distinct partitions record maintenance deltas thread-safely, so
+  every new fragment root is reconciled at save without loss. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
   runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain
