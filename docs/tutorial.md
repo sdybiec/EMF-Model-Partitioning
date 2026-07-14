@@ -171,7 +171,12 @@ Two managers sharing one store are two "hosts." Both edit the same partition; sa
 `ConflictException` instead of silently clobbering the first. Re-read fresh and re-apply:
 
 ```java
-Book staleBook = hostB...getBooks().get(0);         // host B reads the partition (its CAS baseline)
+// Two managers over one store = two hosts. Host B attaches the same model by id and gets its
+// own object graph — that independent view (systemB) is what races against host A.
+Partition rootB = hostB.attachModel(root.id());
+Library systemB = (Library) rootB.root();           // host B's own root of the shared model
+
+Book staleBook = systemB.getBranches().get(1).getBooks().get(0);  // host B's CAS baseline
 hostA...setTitle("A-edit"); hostA.save();           // host A wins, advancing the ETag
 staleBook.setTitle("B-edit");
 try {
@@ -189,6 +194,12 @@ try {
 > whole model. After it returns, re-navigate from a live root to reach the reloaded objects. For
 > heavy contention where retries thrash, take a **pessimistic lease** instead
 > (`manager.lockPartition(id, ttl, wait)`, [configuration guide §4](configuration-guide.md)).
+>
+> There is **no silent last-write-wins**: the compare-and-set is always applied, so a stale save
+> raises `ConflictException` rather than clobbering the winner. To make *your* write win, either
+> retry on conflict (above — you re-apply on fresh state, so nothing is lost) or take a lease up
+> front so writers serialize and the race never happens. The `ConcurrencyPolicy` choices are
+> `OPTIMISTIC` (shown), `PESSIMISTIC` (locks), and `HYBRID` — none disables conflict detection.
 
 ## 7. Traverse the whole model within a memory budget
 
