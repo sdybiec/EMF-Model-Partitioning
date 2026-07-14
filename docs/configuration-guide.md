@@ -303,10 +303,30 @@ To change the global scheme, rebuild the model offline.
    references it. Building beside the old set keeps the switch atomic and reversible.
 
 Re-cutting the sample this way takes it from **5 partitions** (per branch) to **17** (per branch and
-per book) with cross-partition references intact. Notes: the deep copy **regenerates ids** (a re-cut
-is a new layout), so any *external* referrers-by-id must be redirected; and because it materializes
-the whole model in memory, run it as a maintenance job, not on the request path — for very large
-models, stage the rebuild through a monolithic file instead of a single in-memory copy.
+per book) with cross-partition references intact. The deep copy **regenerates ids** (a re-cut is a
+new layout), so any *external* referrers-by-id must be redirected.
+
+> **⚠️ This procedure requires the whole model to fit in memory.** Both the `EcoreUtil.copy`
+> consolidation *and* `partition(monolith)` itself (which loads and walks the entire source before
+> saving) are O(model-size) in memory — there is no streaming through a monolithic file, since
+> `partition` would just load it back whole. Use this only when the model comfortably fits.
+
+**Out-of-core re-cut (models larger than memory).** The whole reason to partition is to handle
+models too big to hold at once, so those are exactly the models a re-cut should not have to
+materialize. The design principle is that partitioning's memory floor is the **largest single
+partition**, not the whole model — so a correct re-cut *streams* one aggregate at a time. When the
+new boundaries **refine** the old ones (add finer cuts within existing partitions), each old
+partition can be re-cut independently — `promoteToPartition` the new sub-roots within it, `save`,
+and let eviction shed it before the next — with peak memory ≈ the largest single aggregate. A
+**coarsening** re-cut is the inverse (`inlinePartition` per parent), and an arbitrary
+**cross-cutting** re-layout (new aggregates drawing from many old partitions) needs an
+external-sort-style regroup that has no turnkey support today.
+
+> **⚠️ Known limitation.** The streaming per-aggregate path is memory-bounded but **not yet correct
+> under eviction**: promoting a partition while a partition it cross-references is *unloaded* leaves
+> the reference an unresolvable proxy. Until that is fixed, an out-of-core re-cut is not supported —
+> keep re-cuts to models that fit in memory (the procedure above), or do the granularity change at
+> the *initial* `partition()` and rebuild upstream.
 
 ---
 

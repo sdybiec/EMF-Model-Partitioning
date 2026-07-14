@@ -22,6 +22,10 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  * This shows the procedure end to end: load the existing partitioned model whole, consolidate it
  * into one document, and re-partition it with the new strategy into a fresh location (which the
  * application then swaps to). Cross-partition references survive the re-cut.
+ *
+ * <p><b>This procedure requires the whole model to fit in memory</b> (both the consolidating copy and
+ * {@code partition(monolith)} are O(model-size)). Out-of-core re-cutting — streaming one aggregate at
+ * a time — is a documented known limitation (configuration guide §2.2).
  */
 public final class RepartitionWholeModel {
 
