@@ -139,6 +139,13 @@ low-water mark, so it runs in bursts and leaves headroom before the next admissi
 
 Eviction can only reach the budget if what it cannot evict fits under it:
 
+- **In-use model roots (automatic).** By default a model's *root* partition is held resident while
+  the model is in use (any other partition of it is resident) — it is the navigation hub and holds
+  the child proxies, so evicting it under a live traversal thrashes. **You no longer need to pin the
+  root manually.** It is scoped to in-use models, so an idle model's lone root stays evictable and
+  resident memory still tracks the working set, not the fleet (§5). Disable with
+  `DefaultEvictionManager.setProtectRoots(false)` for pure LRU. Budget for one protected root per
+  concurrently-navigated model.
 - **Pins** — a pinned partition is never evicted. Pin only what an in-flight transaction needs,
   and `unpin` promptly. Keep `Σ(pinned sizes)` well under budget.
 - **Floors / quotas** — with `FairEvictionManager` floors are additive (`groups × floor`); bound
@@ -505,6 +512,7 @@ an object store) or `PartitionStore` directly.
 | Resident budget | `DefaultEvictionManager.setResidentBudget` | unbounded | §1.4 |
 | Low-water mark | `DefaultEvictionManager.setLowWaterMark` | = budget | §1.4 |
 | Dirty policy | `DefaultEvictionManager.setDirtyPolicy` | `SAVE_THEN_EVICT` | §1.5, §3 |
+| Protect in-use roots | `DefaultEvictionManager.setProtectRoots` | on | §1.5 |
 | Pinning | `EvictionManager.pin` / `unpin` | — | §1.5 |
 | Fair floor | `FairEvictionManager.setMinResidentPerGroup` | 0 | §3 |
 | Weighted quotas | `new WeightedEvictionManager(classifier, weightOf)` | — | §3 |

@@ -60,6 +60,7 @@ class EvictionFairnessTest {
         MultiTenantModels models = threeModels();
         FairEvictionManager eviction = new FairEvictionManager(p -> models.partitionToModel.get(p.id()));
         eviction.setResidentBudget(7);
+        eviction.setProtectRoots(false); // isolate the fairness floor from automatic root protection
         eviction.setMinResidentPerGroup(2);
 
         touchColdestFirst(models, eviction);
@@ -81,6 +82,7 @@ class EvictionFairnessTest {
         MultiTenantModels models = threeModels();
         FairEvictionManager eviction = new FairEvictionManager(p -> models.partitionToModel.get(p.id()));
         eviction.setResidentBudget(1);          // far below groups × floor
+        eviction.setProtectRoots(false); // isolate the fairness floor from automatic root protection
         eviction.setMinResidentPerGroup(2);
 
         touchColdestFirst(models, eviction);

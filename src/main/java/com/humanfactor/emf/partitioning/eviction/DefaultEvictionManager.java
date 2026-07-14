@@ -29,6 +29,11 @@ import com.humanfactor.emf.partitioning.core.Partition;
  *       proportional to a weight). Protection composes with either budget unit (§7.3, §10.5).</li>
  * </ul>
  *
+ * <p>By default an <b>in-use model's root</b> is held resident automatically (a model's navigation
+ * hub, so evicting it under an active traversal thrashes) — see {@link #setProtectRoots}. This is
+ * scoped to in-use models, so idle roots stay evictable and resident memory still tracks the working
+ * set, not the fleet (§10.5).
+ *
  * <p>A <b>low-water mark</b> gives hysteresis: eviction triggers when resident load exceeds
  * the budget (high-water) and then frees down to the low-water mark, so eviction runs in
  * bursts rather than on every marginal admission, and leaves a margin under the budget.
@@ -48,6 +53,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
     private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
+    private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
 
     @Override
     public void setResidentBudget(long budget) {
@@ -76,6 +82,22 @@ public class DefaultEvictionManager implements EvictionManager {
     @Override
     public void setDirtyPolicy(DirtyPolicy policy) {
         this.dirtyPolicy = Objects.requireNonNull(policy, "policy");
+    }
+
+    /**
+     * Whether to hold a model's <b>root</b> partition resident while that model is <em>in use</em> —
+     * i.e. while any other partition of the same model is resident (default {@code true}, spec §7.3).
+     *
+     * <p>A model's root is its navigation hub and holds the proxies to its children, so evicting it
+     * during an active traversal causes reload churn (it reloads on the next top-level access). This
+     * removes that footgun without requiring a manual {@link #pin} — forgetting to pin the root is no
+     * longer a silent performance cliff. It is deliberately scoped to <em>in-use</em> models: a fully
+     * idle model (only its root resident) stays evictable, so this does not pin the roots of an entire
+     * fleet resident (§10.5) — resident memory still tracks the working set. Set {@code false} to
+     * restore pure LRU with no root protection.
+     */
+    public void setProtectRoots(boolean protectRoots) {
+        this.protectRoots = protectRoots;
     }
 
     /**
@@ -165,12 +187,34 @@ public class DefaultEvictionManager implements EvictionManager {
             if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {
                 continue;
             }
+            if (protectRoots && isInUseModelRoot(partition)) {
+                continue; // hold a model's root while the model is being navigated (§7.3)
+            }
             if (isProtected(partition)) {
                 continue; // fairness/policy hold (§7.3) — e.g. a per-model floor
             }
             return partition;
         }
         return null;
+    }
+
+    /**
+     * Whether {@code partition} is a model root <em>and</em> its model is currently in use — i.e. at
+     * least one other partition of the same model is resident. A partition is a model root when its
+     * id is the model id it heads (§10.5). An idle model (only its root resident) returns {@code
+     * false}, so its root remains evictable.
+     */
+    private boolean isInUseModelRoot(Partition partition) {
+        String modelId = partition.modelId();
+        if (modelId == null || !modelId.equals(partition.id())) {
+            return false; // not a model root
+        }
+        for (Partition other : resident) {
+            if (other != partition && modelId.equals(other.modelId())) {
+                return true; // a sibling partition is resident — the model is in use
+            }
+        }
+        return false;
     }
 
     /**

@@ -279,7 +279,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (126 tests default; 129 with the
+- **All 9 component interfaces now have implementations** (128 tests default; 131 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
   a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
@@ -310,7 +310,10 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 - **Automatic memory bounding** (§7.3): `installEviction` wires the eviction manager into the
   manager's load path, so resident memory is capped on every load with no manual calls — with a
   byte-budget (`EvictionEstimators.heapBytes`), a low-water mark for hysteresis, and any fair or
-  weighted policy. See the [configuration guide](docs/configuration-guide.md).
+  weighted policy. An **in-use model's root is protected automatically** (the navigation hub, so
+  evicting it under a live traversal thrashes) — no manual pin needed; scoped to in-use models, so
+  idle roots stay evictable and resident memory still tracks the working set, not the fleet
+  (`setProtectRoots(false)` opts out). See the [configuration guide](docs/configuration-guide.md).
 - **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
   `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
   touches another), namespace separation (distinct files; a colliding fragment-root id is

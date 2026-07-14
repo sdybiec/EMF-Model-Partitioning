@@ -43,6 +43,7 @@ class EvictionPolicyTest {
                 p -> models.partitionToModel.get(p.id()),
                 group -> weight.getOrDefault(group, 0.0));
         eviction.setResidentBudget(6); // quotas: m0=3, m1=2, m2=1
+        eviction.setProtectRoots(false); // isolate the weighted quota from automatic root protection
 
         touchAll(models, eviction);
         eviction.onMemoryPressure();
@@ -80,6 +81,7 @@ class EvictionPolicyTest {
                 group -> weight.getOrDefault(group, 0.0));
         eviction.setSizeEstimator(p -> BYTES_EACH);
         eviction.setResidentBudget(600); // 600 bytes: quotas m0=300B(3), m1=200B(2), m2=100B(1)
+        eviction.setProtectRoots(false); // isolate the weighted byte quota from automatic root protection
 
         touchAll(models, eviction);
         eviction.onMemoryPressure();

@@ -1,6 +1,7 @@
 package com.humanfactor.emf.partitioning.eviction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -77,6 +78,7 @@ class EvictionTest {
         Fixture f = partitioned(3); // root + 3 branches = 4 partitions
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(1);
+        eviction.setProtectRoots(false); // isolate the dirty-save-conflict mechanic from root protection
         eviction.setDirtyPolicy(DirtyPolicy.SAVE_THEN_EVICT);
 
         // Simulate a store CAS conflict on one partition: its save returns false (must stay).
@@ -99,6 +101,7 @@ class EvictionTest {
         Fixture f = partitioned(3);
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(0); // evict everything possible
+        eviction.setProtectRoots(false); // isolate pinning from root protection
 
         Partition pinned = f.mgr.partitions().stream()
                 .filter(p -> !p.id().equals(f.root.id()))
@@ -111,6 +114,42 @@ class EvictionTest {
 
         assertTrue(pinned.isLoaded(), "pinned partition never evicted");
         assertEquals(1, loadedCount(f), "only the pinned partition stays resident");
+    }
+
+    @Test
+    void inUseModelRootIsProtectedByDefaultButIdleRootIsNot() {
+        Fixture f = partitioned(4); // root + 4 branches
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        // NOTE: no pin(root) — protection is automatic (setProtectRoots defaults to true).
+
+        // Root touched first so it is the LRU (the eviction candidate); branches most-recent.
+        eviction.touch(f.root);
+        f.mgr.partitions().stream().filter(p -> !p.id().equals(f.root.id())).forEach(eviction::touch);
+
+        eviction.onMemoryPressure();
+        assertTrue(f.root.isLoaded(),
+                "an in-use model's root stays resident without pinning, even as the LRU");
+        assertEquals(1, loadedCount(f), "everything but the protected root evicted to budget");
+
+        // Now the model is idle (only its root resident): the root is no longer protected, so a
+        // fleet server can still reclaim it — resident tracks the working set, not the fleet (§10.5).
+        eviction.setResidentBudget(0);
+        eviction.onMemoryPressure();
+        assertFalse(f.root.isLoaded(), "an idle model's lone root is evictable, not pinned");
+    }
+
+    @Test
+    void protectRootsCanBeDisabled() {
+        Fixture f = partitioned(4);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(0);
+        eviction.setProtectRoots(false); // opt out → pure LRU, the root is a normal candidate
+
+        f.mgr.partitions().forEach(eviction::touch);
+        eviction.onMemoryPressure();
+
+        assertEquals(0, loadedCount(f), "with protection off, even an in-use root is evicted");
     }
 
     // --- fixture ------------------------------------------------------------
