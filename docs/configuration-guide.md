@@ -5,11 +5,75 @@ running deployment. It complements the [specification](emf-model-partitioning-sp
 "why"); this document is the "how". Section references like *(§7.3)* point into the spec.
 
 **Audience shortcuts**
+- *"How do I put my existing model on this?"* → [Integrating an existing model](#integrating-an-existing-model).
 - *"How do I stop the process from running out of memory?"* → [§1 Bounding in-memory footprint](#1-bounding-in-memory-footprint).
 - *"How big should a partition be?"* → [§2 Choosing partition granularity](#2-choosing-partition-granularity).
 - *"Many models on one server"* → [§5 Running a multi-model server](#5-running-a-multi-model-server).
 - *"What should I graph / alert on?"* → [§6 Observability & tuning](#6-observability--tuning).
 - Every knob in one place → [Appendix: knob reference](#appendix-knob-reference).
+
+---
+
+## Integrating an existing model
+
+**Key fact:** a `DefaultPartitionManager` **creates and owns its own `ResourceSet`** (wired with a
+UUID XMI resource factory, a register-on-load callback, the reverse-reference index, and the
+maintenance adapter). There is no constructor that adopts an existing `ResourceSet`, and
+`partition(Resource)` requires the resource to already live in the manager's `ResourceSet`. So you
+don't hand the manager your `ResourceSet` — **you bring your model into the manager's**, then drive
+through the manager. Common setup:
+
+```java
+DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI("/data/mymodel"));
+manager.resourceSet().getPackageRegistry().put(MyPackage.eNS_URI, MyPackage.eINSTANCE); // your metamodel
+manager.installStore(new S3PartitionStore(s3));        // optional: persist to an object store (§7)
+manager.setStrategy(PartitioningStrategy.newBuilder()
+        .fragmentOn(MyPackage.eINSTANCE.getContainer_Children())
+        .build());
+// carry over any custom URIHandlers you rely on:
+manager.resourceSet().getURIConverter().getURIHandlers().add(0, myAuthUriHandler);
+```
+
+Then get your model into that `ResourceSet` — the path affects object identity. All three below are
+runnable and tested in
+[`IntegrateExistingModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java):
+
+- **A — load an on-disk model (recommended).** Load the file *through the manager*, so its UUID XMI
+  reader populates its id map from your `xmi:id`s — **identities are preserved** (each fragment
+  keeps its original id):
+  ```java
+  Resource monolith = manager.resourceSet().getResource(URI.createFileURI("/path/mymodel.xmi"), true);
+  manager.partition(monolith);
+  ```
+- **B — adopt a model already loaded in another `ResourceSet`.** Move its root into a fresh resource
+  in the manager's `ResourceSet`, then partition. Cross-references are preserved; ids are regenerated
+  (EMF's id map is per-resource), which is fine unless you depend on specific ids:
+  ```java
+  Resource monolith = manager.resourceSet().createResource(URI.createURI("mymodel:/source"));
+  monolith.getContents().add(existingRoot);   // detaches it from your old resource
+  manager.partition(monolith);
+  ```
+- **C — re-open a model already partitioned on the store** (a previous run persisted it):
+  ```java
+  Partition root = manager.attachModel(rootId);   // loads only the root; the rest stays lazy
+  ```
+
+From then on, work through `manager.resourceSet()`: navigate with ordinary getters, edit, and call
+`manager.save()`.
+
+**Constraints & gotchas**
+
+- **Stable, globally-unique ids (§9.3).** Partition files are addressed by fragment-root id; a
+  colliding id is rejected fail-fast. Path A honors existing UUID `xmi:id`s.
+- **Generated metamodels must be fragmentable.** A generated model needs `containmentProxies="true"`
+  in its genmodel on the containment you fragment, or partitioning fails fast (see the
+  [tutorial](tutorial.md) §0).
+- **The model now lives in the manager's `ResourceSet`.** `ResourceSet`-level adapters/listeners you
+  had don't move (per-`EObject` `eAdapters` do); re-attach any you need. Don't override the manager's
+  `.xmi`/default resource factories.
+- **Threading.** A manager's `ResourceSet` is single-threaded-access (like a DB connection); scale
+  with multiple managers/hosts over a shared store (§4).
+- **Many models, one manager.** Register every `EPackage`, add each root, `partition()` each (§5).
 
 ---
 

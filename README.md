@@ -279,7 +279,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (122 tests default; 125 with the
+- **All 9 component interfaces now have implementations** (125 tests default; 128 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
   a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
