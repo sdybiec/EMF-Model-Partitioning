@@ -29,6 +29,7 @@
 
     <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
+    <jacoco-maven-plugin.version>0.8.15</jacoco-maven-plugin.version>
   </properties>
 
   <dependencyManagement>
@@ -81,6 +82,41 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${maven-surefire-plugin.version}</version>
+      </plugin>
+      <!--
+        Line/branch coverage. `mvn test` writes target/jacoco.exec and, after the
+        tests run, an HTML/CSV/XML report under target/site/jacoco. The generated
+        typed EMF model (examples.extlib) and the demo/benchmark/workload harnesses
+        are excluded: they are illustrative scaffolding and generated code, not the
+        framework under test, so counting them would understate real coverage.
+      -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco-maven-plugin.version}</version>
+        <configuration>
+          <excludes>
+            <exclude>com/humanfactor/emf/partitioning/examples/extlib/**</exclude>
+            <exclude>com/humanfactor/emf/partitioning/demo/**</exclude>
+            <exclude>com/humanfactor/emf/partitioning/benchmark/**</exclude>
+            <exclude>com/humanfactor/emf/partitioning/workload/**</exclude>
+          </excludes>
+        </configuration>
+        <executions>
+          <execution>
+            <id>jacoco-prepare-agent</id>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>jacoco-report</id>
+            <phase>test</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
