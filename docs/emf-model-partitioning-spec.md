@@ -872,6 +872,26 @@ Once split, the parent **holds a proxy for the promoted child** (the child now l
 
 Provide a pluggable `GranularityController` that watches size/contention metrics, uses **largest-subtree promotion guarded by a co-access/cohesion check**, applies splits/merges through the existing move + Layer-2 commit under locking with copy-on-write, and relies on self-describing proxies for durable boundaries — with hysteresis to prevent thrashing. **Ship it off by default**; good static aggregate sizing (validated by §12) may make it unnecessary.
 
+### 14.8 Implementation status & live-model semantics
+
+The framework implements adaptive granularity as a controller over the existing move + reference-rewrite path (`DefaultGranularityController`, `manager.promoteToPartition` / `inlinePartition`). What holds today, and where the implementation is narrower than §14.1–§14.6:
+
+**Supported on a live, loaded, request-serving model:**
+
+- **Instance-level split** (largest-subtree promotion, §14.4-1) and **merge** (inline back into parent, §14.3). Both preserve object identity via stable ids (§9.3) and rewrite crossing references to proxies for the new layout — **including referrers in *unloaded* partitions**, resolved through the persisted reverse-reference index (§9.4), so the rest of the model stays cold.
+- **Atomicity against concurrent work on the same manager:** split/merge execute under the manager's structural lock (§10.5), the same lock that serializes saves and proxy-resolving loads, so no reader observes a half-moved model.
+- **Anti-thrash:** cohesion-gated split (§14.4), a split/merge dead band, and a per-partition cooldown.
+
+**Not yet implemented / narrower than the design above:**
+
+- **No copy-on-write background build + brief manifest flip (§14.5).** The move happens *inside* the structural lock rather than off a snapshot with a short critical section, so the lock is held for the whole operation. This is correct and safe, but coarser-grained than the aspirational mechanics — appropriate for occasional adjustment, not high-frequency repartitioning.
+- **`REBALANCE` / re-home to a sibling (§14.3) is not implemented** — `RepartitionAction.REBALANCE` throws `UnsupportedOperationException`. Only `SPLIT`, `MERGE`, `NONE`.
+- **No autonomous scheduler.** The controller is driven (`observe` → `evaluate` → `apply`); the host application decides when to tick it.
+- **Feature-level global re-fragmentation (§14.1) is not a live operation.** `setStrategy` designates boundaries for the *initial* `partition(monolith)` walk only; it does not re-cut an already-partitioned live model. Changing the global scheme means an offline rebuild (load whole, re-`partition()`).
+- **Cross-host coordination gap.** Split/merge is coordinated only within one manager. Across hosts, the store's `If-Match` CAS (§13.5) prevents lost writes, but no protocol notifies peers of a layout change; a peer picks up the new boundaries only on cold reload. Recommended practice: perform structural repartitioning from a single designated host, optionally under a `lockPartition` lease (§13.5-2), and let peers observe the new layout on reload. A coordinated multi-host re-fragmentation (re-cut + lease + a scheme-version stamp peers check on load) is future work.
+
+See the [configuration guide §2.1](configuration-guide.md) for the operational how-to.
+
 ---
 
 ## 15. Cross-Cutting Requirements

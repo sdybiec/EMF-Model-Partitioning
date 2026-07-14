@@ -257,6 +257,10 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
   commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
   cohesion-gated controller that splits a hot partition or merges a small one at runtime.
+  Runtime repartitioning is **incremental and live** (one partition at a time, on a
+  request-serving model, identity- and reference-preserving via stable ids + the reverse
+  index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
+  [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
 - **All 9 component interfaces now have implementations** (111 tests default; 114 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Cross-host coordination** (§13.5-2): a `coordination` package adds TTL-bounded **lease locks**

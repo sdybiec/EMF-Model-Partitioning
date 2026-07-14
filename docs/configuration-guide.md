@@ -128,7 +128,67 @@ Granularity is the primary performance and memory lever (§4, §12).
   domain aggregates), and split along boundaries that are *navigated across but rarely together*.
 - **Runtime adaptivity (§14):** the `GranularityController` can split a hot partition that grew
   too large or merge a small cold one. Enable it with hysteresis so it does not thrash, and give
-  it a byte ceiling that agrees with the eviction headroom (§1.6).
+  it a byte ceiling that agrees with the eviction headroom (§1.6). See §2.1 for exactly what can
+  and cannot change at runtime.
+
+### 2.1 Runtime repartitioning of a live model
+
+The partitioning scheme can be adjusted **while the model is loaded and serving requests** — but
+only *incrementally* (one partition at a time), not by re-cutting the whole model. Know which one
+you need.
+
+**Supported live — incremental split / merge (§14).** These change the scheme at the margin and
+are safe to run against a live model:
+
+```java
+Partition p = manager.promoteToPartition(child);  // SPLIT: subtree → its own partition
+manager.inlinePartition(existing);                 // MERGE: partition → folded back into parent
+```
+
+or drive them from live metrics via the controller (`observe` → `evaluate` → `apply`):
+
+```java
+DefaultGranularityController g = new DefaultGranularityController(manager);
+g.setSplitThreshold(2 * 1024 * 1024);   // bytes; split above this…
+g.setMergeThreshold(64 * 1024);         // …merge below this (dead band prevents thrash)
+g.setCohesionCeiling(0.6);              // only split a *separable* partition (§14.4)
+g.setCooldownTicks(3);                  // per-partition anti-thrash cooldown
+g.setEnabled(true);
+// then, per metrics tick:
+g.observe(p, metrics);
+g.apply(p, g.evaluate(p));
+```
+
+Why this is safe on a live model:
+
+- **Atomic against other work on the host.** Split/merge run under the manager's structural lock —
+  the same lock that serializes saves and proxy-resolving loads — so no request thread observes a
+  half-moved model. The lock is **coarse**: for the duration, other structural work on that manager
+  blocks. Fine for occasional adjustment; not for high-frequency churn.
+- **References survive.** The moved subtree keeps its stable ids (§9.3), and every referrer's proxy
+  is rewritten to the new partition — **including referrers in *unloaded* partitions**, located via
+  the persisted reverse-reference index. Nothing dangles, and the rest of the model stays cold.
+- **Lazy loading preserved.** Only the partitions that actually reference the moved objects are
+  loaded to fix their hrefs.
+
+**Not supported live — wholesale re-fragmentation.** Changing *which containment features are
+boundaries* and re-cutting an already-partitioned model is **not** a live operation.
+`manager.setStrategy(...)` only sets the boundaries used by the *initial* `partition(monolith)`
+walk; calling it on a live model does **not** re-fragment existing partitions. To change the global
+scheme, rebuild: load the model whole and re-run `partition()` offline.
+
+**Operational caveats:**
+
+- **No autonomous scheduler.** The controller is *driven* — you (or a ticker you wire) must call
+  `observe`/`evaluate`/`apply`. Nothing repartitions on its own.
+- **`REBALANCE` is not implemented** — only `SPLIT`, `MERGE`, and `NONE`. Re-homing children to a
+  *sibling* partition throws `UnsupportedOperationException`.
+- **Cross-host coordination is the sharp edge.** Split/merge is coordinated only *within* one
+  manager. Across hosts (the multi-host S3 model, §7.1) the store's `If-Match` CAS still prevents
+  lost writes, but there is no protocol that notifies *peers* that a partition was split or merged;
+  a peer holding the old layout learns of it only on its next cold load. **Run structural
+  repartitioning from a single designated host** (optionally under a `lockPartition` lease, §4), and
+  let peers pick up the new layout on reload.
 
 ---
 
