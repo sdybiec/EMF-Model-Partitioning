@@ -113,26 +113,140 @@ manager.hasPendingMaintenance();    // true
 manager.save();                     // partitions: 7 → 8, one new file
 ```
 
-## Where to go next
-
 You now have the core loop: **designate → partition → query lazily → bound memory → edit/maintain.**
-The framework goes further; each of these is a short next step from here:
-
-- **Concurrency & multi-host** — many hosts over one store, coordinated by compare-and-set;
-  see the [configuration guide §4](configuration-guide.md) and the
-  [`workload` harness](../src/main/java/com/humanfactor/emf/partitioning/workload) for a concurrent,
-  multi-host driver over this same metamodel.
-- **Remote / S3 backend** — the same code over an `s3://` base URI
-  ([configuration guide §7](configuration-guide.md)).
-- **Adaptive granularity** — split hot partitions / merge cold ones at runtime
-  ([configuration guide §2.1](configuration-guide.md)).
-- **Observability** — `manager.statistics()` and the tuning report
-  ([configuration guide §6](configuration-guide.md)).
-
-Run the whole walkthrough end to end:
+Run it end to end:
 
 ```bash
 mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
 java -cp "target/classes:$(cat cp.txt)" \
     com.humanfactor.emf.partitioning.examples.tutorial.LibraryTutorial
 ```
+
+---
+
+# Part 2 — Advanced
+
+The core loop runs on your laptop's disk. Part 2 takes it the rest of the way: onto a remote object
+store, correct under concurrent writers, traversable within a memory budget, observable, re-shapeable
+at runtime, and measurable. Each chapter is a tested method in
+[`AdvancedLibraryTutorial`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/AdvancedLibraryTutorial.java)
+(run them all with its `main`), exercised by
+[`AdvancedLibraryTutorialTest`](../src/test/java/com/humanfactor/emf/partitioning/examples/tutorial/AdvancedLibraryTutorialTest.java).
+
+## 5. Run over a remote object store (S3)
+
+Partitioning is **backend-agnostic** — the proxy URIs are self-describing, so only the base URI and
+one `installStore(...)` change. The domain code is identical to Part 1. An in-memory S3 stands in for
+AWS (no credentials); a counting decorator meters the requests.
+
+```java
+CountingS3Api s3 = new CountingS3Api(new InMemoryS3Api("library"));
+URI base = URI.createURI("s3://library/catalog");
+DefaultPartitionManager manager = new DefaultPartitionManager(base);
+manager.installStore(new S3PartitionStore(s3));      // <-- the only backend wiring
+// ... register package + strategy, then partition() and navigate exactly as before
+```
+
+A cold read of one book over S3 costs a handful of requests (one GET per partition loaded, plus a
+HEAD to capture the ETag for compare-and-set). Point at real AWS, MinIO, or a test server by changing
+the `S3Api` implementation — nothing else moves. See the [configuration guide §7](configuration-guide.md).
+
+## 6. Stay correct under concurrent writers
+
+Two managers sharing one store are two "hosts." Both edit the same partition; saves are guarded by an
+**optimistic compare-and-set** on the partition's ETag, so the second save loses and gets a
+`ConflictException` instead of silently clobbering the first. Re-read fresh and re-apply:
+
+```java
+hostA...setTitle("A-edit"); hostA.save();          // wins
+hostB...setTitle("B-edit");
+try {
+    hostB.save();                                   // loses the CAS
+} catch (ConflictException conflict) {
+    hostB.releaseModel(rootB);                      // shed the stale copy
+    Library fresh = (Library) hostB.attachModel(rootId).root();   // re-read from the store
+    fresh...setTitle("B-edit");                     // re-apply on fresh state
+    hostB.save();                                   // now succeeds — no lost update
+}
+```
+
+> **Note.** Re-reading here re-attaches the whole model (`releaseModel` + `attachModel`) to refresh
+> the store token, because the manager captures a partition's CAS token only on first load. For
+> heavy contention where retries thrash, take a **pessimistic lease** instead
+> (`manager.lockPartition(id, ttl, wait)`, [configuration guide §4](configuration-guide.md)).
+
+## 7. Traverse the whole model within a memory budget
+
+Whole-model work — reporting, validation, migration — must not load everything at once. Install a
+small eviction budget and traverse with ordinary getters; partitions load on access and evict past
+the budget, so the resident set stays bounded no matter how large the model:
+
+```java
+DefaultEvictionManager eviction = new DefaultEvictionManager();
+eviction.setResidentBudget(2);
+eviction.pin(root);
+manager.installEviction(eviction);
+
+for (Library branch : system.getBranches()) {
+    for (Book book : branch.getBooks()) {
+        book.getAuthor();          // cross-partition, resolves on demand
+    }
+}
+// visits all 40 books (and resolves all 40 cross-partition authors) with peak resident = 2
+```
+
+## 8. Observe and tune
+
+`manager.statistics()` returns a **load-safe** snapshot (it forces no loads) — cache-hit ratio,
+on-disk bytes, and per-partition rows — and `StatisticsReport` renders it with advisory tuning hints.
+This is how you locate the granularity sweet spot in practice:
+
+```java
+PartitioningStatistics stats = manager.statistics();
+stats.cacheHitRatio();          // fraction of boundary crossings served without a reload
+stats.largestPartitions(3);     // split candidates
+System.out.println(StatisticsReport.text(stats));   // summary + rankings + advice
+```
+
+## 9. Split and merge partitions live
+
+Adjust the partitioning at runtime on a live, request-serving model — promote a hot object into its
+own partition, or inline a cold one back. Identity and cross-partition references survive both moves
+(stable ids + the reverse-reference index):
+
+```java
+Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition
+manager.save();
+manager.inlinePartition(promoted);                          // MERGE: −1 partition
+manager.save();
+// hotBook.getAuthor() still resolves to the same writer throughout
+```
+
+This is *incremental* repartitioning; changing the global boundary set is a rebuild — next chapter.
+See [configuration guide §2.1](configuration-guide.md) for the full runtime-repartitioning story
+(including the cross-host caveat).
+
+## 10. Re-partition at a different granularity, and benchmark it
+
+Granularity is the main performance lever, and it's an empirical choice — so measure it. Changing the
+boundary set is an offline rebuild (load whole, re-`partition()` with a new strategy). Cutting the
+same model two ways and reading `statistics()` shows the trade-off directly:
+
+| granularity | strategy | partitions | avg partition | loads to reach one book |
+|---|---|--:|--:|--:|
+| **coarse** | `fragmentOn(branches)` | 6 | ~1,280 B | 1 |
+| **fine** | `fragmentOn(branches, books)` | 26 | ~550 B | 2 |
+
+Finer partitioning means many more, smaller files and more loads (and, on a request-priced store,
+more requests) to reach the same object — the economics behind "prefer larger aggregates." Pick the
+granularity your access pattern and backend justify, then confirm it with the numbers.
+
+Run all of Part 2:
+
+```bash
+java -cp "target/classes:$(cat cp.txt)" \
+    com.humanfactor.emf.partitioning.examples.tutorial.AdvancedLibraryTutorial
+```
+
+For a standalone, consumer's-eye version of the core loop in its own project, see
+[`samples/project-tracker`](../samples/project-tracker).

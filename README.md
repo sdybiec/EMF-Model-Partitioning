@@ -64,7 +64,10 @@ step — against a **generated**, typed extended-library model (real getters lik
 partition → query cold with lazy loading → bound memory → edit and re-partition. Each snippet is a
 real, tested method in the `examples.tutorial` package, and the metamodel is generated from
 `extlibrary.ecore` (regenerate with `mvn -Pcodegen compile exec:java`). It also documents the one
-genmodel setting (`containmentProxies="true"`) that makes a generated model fragmentable.
+genmodel setting (`containmentProxies="true"`) that makes a generated model fragmentable. **Part 2**
+goes advanced: running over an S3 object store, optimistic concurrency with conflict/retry,
+bounded whole-model traversal, observability/tuning, live partition split & merge, and re-partitioning
+at a different granularity with a measured trade-off.
 
 For the **consumer's-eye view** — a separate project with its own metamodel that pulls Tessera in as
 an ordinary Maven dependency — see [`samples/project-tracker`](samples/project-tracker) (install the
@@ -276,7 +279,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (114 tests default; 117 with the
+- **All 9 component interfaces now have implementations** (120 tests default; 123 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
   a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
