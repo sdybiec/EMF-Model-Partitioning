@@ -47,9 +47,15 @@ navigate later.
 ## 1. Partition a monolithic model
 
 Register the generated package, designate `Library.branches` as the partition boundary, and hand
-the manager a monolithic resource. It fragments the model into one file per branch plus a root:
+the manager a monolithic resource. It fragments the model into one file per branch plus a root.
+
+`base` is the **storage root** — the URI under which the manager reads and writes every file it
+manages (the monolith you hand in, and the fragmented partitions beneath it). Here it's a local
+directory; Section 5 swaps in an S3 URI without changing anything else:
 
 ```java
+URI base = URI.createFileURI("/path/to/workdir");   // storage root for this model's files
+
 DefaultPartitionManager manager = new DefaultPartitionManager(base);
 manager.resourceSet().getPackageRegistry().put(ExtlibPackage.eNS_URI, ExtlibPackage.eINSTANCE);
 manager.setStrategy(PartitioningStrategy.newBuilder()
@@ -83,10 +89,16 @@ transparent.
 
 ## 3. Bound memory with eviction
 
-Install an LRU budget. Visiting every branch keeps the resident set bounded to the budget instead of
-growing to the whole model. You don't pin the root: a model's root is **auto-protected while the
-model is in use** (it's the navigation hub and holds the branch proxies), so it stays resident on its
-own:
+Eviction is **opt-in**: the manager installs none by default. Lazy loading (Sections 1–2) and
+eviction are independent — without an eviction manager you still load one partition per boundary
+crossing, but nothing sheds them again, so resident memory grows monotonically toward the whole
+model as you navigate. Installing an eviction manager is what turns "loads on demand" into "loads on
+demand *and* sheds the cold ones to stay within a budget."
+
+You create and install it yourself. Visiting every branch then keeps the resident set bounded to the
+budget instead of growing to the whole model. You don't pin the root: a model's root is
+**auto-protected while the model is in use** (it's the navigation hub and holds the branch proxies),
+so it stays resident on its own:
 
 ```java
 DefaultEvictionManager eviction = new DefaultEvictionManager();
