@@ -1,5 +1,6 @@
 package com.humanfactor.emf.partitioning.store;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -170,6 +171,49 @@ class S3BackedManagerTest {
         DefaultPartitionManager m3 = managerOverStore();
         EObject m3BranchA = ((List<EObject>) m3.attachModel(rootId).root().eGet(mm.branches)).get(0);
         assertEquals("edited-by-host1", mm.getName(m3BranchA), "the winning host's write is the store's truth");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void conflictRecoversByRefreshingTheContendedPartition() {
+        // Host 1 partitions a one-branch model to S3.
+        DefaultPartitionManager m1 = managerOverStore();
+        Resource mono = m1.resourceSet().createResource(base.appendSegment("source.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject branchA = mm.create(mm.branch);
+        mm.setName(branchA, "A");
+        EObject shelfA = mm.create(mm.shelf);
+        mm.add(shelfA, mm.books, mm.create(mm.book));
+        mm.add(branchA, mm.shelves, shelfA);
+        mm.add(library, mm.branches, branchA);
+        mono.getContents().add(library);
+        String rootId = m1.partition(mono).id();
+
+        // Host 2 attaches and loads branch A at the current version.
+        DefaultPartitionManager m2 = managerOverStore();
+        EObject m2Root = m2.attachModel(rootId).root();
+        EObject m2BranchA = ((List<EObject>) m2Root.eGet(mm.branches)).get(0);
+        m2BranchA.eGet(mm.shelves); // force branch A's partition to load
+
+        // Host 1 edits and commits — the ETag advances.
+        mm.setName(branchA, "edited-by-host1");
+        m1.save();
+
+        // Host 2's stale save loses the CAS.
+        mm.setName(m2BranchA, "edited-by-host2");
+        assertThrows(ConflictException.class, m2::save);
+
+        // Recover: refresh only the contended partition, re-apply on the fresh state, save.
+        EObject fresh = m2.refresh(m2.partitionOf(m2BranchA));
+        assertEquals("edited-by-host1", mm.getName(fresh), "refresh returns the store's current version");
+        EObject m2BranchAfresh = ((List<EObject>) m2Root.eGet(mm.branches)).get(0);
+        mm.setName(m2BranchAfresh, "edited-by-host2");
+        assertDoesNotThrow(m2::save, "after refresh the CAS baseline is current, so the retry commits");
+
+        // Host 2's retried write is now the store's truth — no lost update, no whole-model re-attach.
+        DefaultPartitionManager m3 = managerOverStore();
+        EObject m3BranchA = ((List<EObject>) m3.attachModel(rootId).root().eGet(mm.branches)).get(0);
+        assertEquals("edited-by-host2", mm.getName(m3BranchA), "the refreshed retry is durable");
     }
 
     @Test

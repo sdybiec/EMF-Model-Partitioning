@@ -245,6 +245,12 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
 - **Optimistic version stamps (§10.2).** `verifyAndBump` rejects a stale save with
   `ConflictException`; retry with the fresh version. Choose `ConcurrencyPolicy.PESSIMISTIC`,
   `OPTIMISTIC`, or a hybrid via `configure`.
+- **Recovering from a conflict (§13.5).** On a `ConflictException`, call
+  `manager.refresh(manager.partitionOf(edited))` to reload just the contended partition from the
+  store — discarding the failed local edit and refreshing its compare-and-set token — then
+  re-navigate from a live root, re-apply, and `save()` again. This is a single-partition operation;
+  it does not re-attach the whole model. (A reload also refreshes the token, so an evicted-then-
+  reloaded partition won't spuriously conflict after another host wrote it.)
 - **Manager thread-safety (§10.5).** Structural operations, saves, and proxy-resolving loads are
   serialized by an internal lock, so many request threads can share one manager. Concurrent
   *content edits to distinct partitions* are safe; serialize edits to the *same* partition with

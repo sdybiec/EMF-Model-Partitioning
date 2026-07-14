@@ -279,7 +279,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (120 tests default; 123 with the
+- **All 9 component interfaces now have implementations** (121 tests default; 124 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
 - **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
   a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
@@ -302,8 +302,11 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   reverse-reference/catalog sidecars — so a fresh manager re-attaches models and resolves across
   partitions entirely from S3. Saves use an **`If-Match` ETag CAS**, so two managers on different
   hosts editing the same partition can't lose an update (the loser gets a `ConflictException`).
-  Verified with an in-memory S3, an embedded S3 server over real sockets, end-to-end manager
-  round-trips, a cross-host conflict test, and an env-gated integration test.
+  The loser recovers with `manager.refresh(partition)` — reload just the contended partition,
+  re-apply, and save again, no whole-model re-attach (a reload also refreshes the CAS token, so an
+  evicted-then-reloaded partition won't spuriously conflict). Verified with an in-memory S3, an
+  embedded S3 server over real sockets, end-to-end manager round-trips, a cross-host conflict test,
+  a refresh-and-retry recovery test, and an env-gated integration test.
 - **Automatic memory bounding** (§7.3): `installEviction` wires the eviction manager into the
   manager's load path, so resident memory is capped on every load with no manual calls — with a
   byte-budget (`EvictionEstimators.heapBytes`), a low-water mark for hysteresis, and any fair or

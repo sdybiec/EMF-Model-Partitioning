@@ -163,15 +163,16 @@ hostB...setTitle("B-edit");
 try {
     hostB.save();                                   // loses the CAS
 } catch (ConflictException conflict) {
-    hostB.releaseModel(rootB);                      // shed the stale copy
-    Library fresh = (Library) hostB.attachModel(rootId).root();   // re-read from the store
-    fresh...setTitle("B-edit");                     // re-apply on fresh state
+    hostB.refresh(hostB.partitionOf(staleBook));    // reload just the contended partition
+    Book fresh = systemB.getBranches().get(1).getBooks().get(0);  // re-navigate to fresh objects
+    fresh.setTitle("B-edit");                       // re-apply on the reloaded state
     hostB.save();                                   // now succeeds — no lost update
 }
 ```
 
-> **Note.** Re-reading here re-attaches the whole model (`releaseModel` + `attachModel`) to refresh
-> the store token, because the manager captures a partition's CAS token only on first load. For
+> **Note.** `refresh(Partition)` reloads one partition from the store, discarding the failed local
+> edit and refreshing its compare-and-set token — so the retry commits without re-attaching the
+> whole model. After it returns, re-navigate from a live root to reach the reloaded objects. For
 > heavy contention where retries thrash, take a **pessimistic lease** instead
 > (`manager.lockPartition(id, ttl, wait)`, [configuration guide §4](configuration-guide.md)).
 

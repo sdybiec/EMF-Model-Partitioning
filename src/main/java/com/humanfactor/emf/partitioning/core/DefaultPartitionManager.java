@@ -460,6 +460,39 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Reload one partition fresh from the store, discarding any unsaved local edits and refreshing
+     * its compare-and-set token to the store's current version (spec §13.5). This is the clean way
+     * to recover from a {@link com.humanfactor.emf.partitioning.concurrency.ConflictException}: the
+     * losing writer refreshes the single contended partition, re-applies its change on the fresh
+     * state, and saves again — without re-attaching the whole model.
+     *
+     * <pre>
+     *   try {
+     *       manager.save();
+     *   } catch (ConflictException conflict) {
+     *       manager.refresh(manager.partitionOf(edited));  // re-read fresh from the store
+     *       // re-navigate to the reloaded objects, re-apply the edit, then:
+     *       manager.save();
+     *   }
+     * </pre>
+     *
+     * <p>After reload the objects the caller held are stale proxies; re-navigate from a live root to
+     * reach the fresh instances. With no store installed this is a plain reload from disk.
+     *
+     * @return the partition's fresh root object, or {@code null} if it has no contents
+     */
+    public EObject refresh(Partition partition) {
+        return locked(() -> {
+            Resource resource = ((DefaultPartition) partition).resource();
+            if (resource.isLoaded()) {
+                resource.unload(); // drop stale content + unsaved edits
+            }
+            ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
+            return resource.getContents().isEmpty() ? null : resource.getContents().get(0);
+        });
+    }
+
+    /**
      * Promote a contained object to its own partition — an instance-level dynamic
      * root (spec §14.1). Reuses the migration mechanics: the object is moved into a
      * new resource via cross-document containment, so its parent keeps the link and
@@ -1039,6 +1072,14 @@ public final class DefaultPartitionManager implements PartitionManager {
             DefaultPartition partition = partitionsByResource.get(resource);
             if (partition != null) {
                 trackResident(partition); // reloaded after eviction — resident again
+                if (store != null) {
+                    // We just read the store's current version, so that ETag is now our CAS
+                    // baseline (§13.5). Refreshing it on every reload lets a losing writer recover
+                    // from a ConflictException by reloading the one contended partition (see
+                    // refresh(Partition)), and prevents a spurious conflict when a partition is
+                    // evicted and reloaded after another host wrote it.
+                    partition.setStoreToken(store.versionToken(resource.getURI()));
+                }
             } else {
                 String modelId = catalog.modelIdOf(id);
                 registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));

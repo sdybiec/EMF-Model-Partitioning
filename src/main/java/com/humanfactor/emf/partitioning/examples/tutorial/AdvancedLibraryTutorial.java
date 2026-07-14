@@ -95,17 +95,17 @@ public final class AdvancedLibraryTutorial {
         hostA.save();
 
         // Host B edits the SAME book from its now-stale copy and saves — loses the CAS.
-        systemB.getBranches().get(1).getBooks().get(0).setTitle("B-edit");
+        Library branchB = systemB.getBranches().get(1);
+        branchB.getBooks().get(0).setTitle("B-edit");
         boolean conflictDetected = false;
         boolean retrySucceeded = false;
         try {
             hostB.save();
         } catch (ConflictException expected) {
             conflictDetected = true;
-            // Re-read the model fresh from the store (shedding the stale copy), re-apply, save.
-            hostB.releaseModel(rootB);
-            Library fresh = (Library) hostB.attachModel(root.id()).root();
-            fresh.getBranches().get(1).getBooks().get(0).setTitle("B-edit");
+            // Refresh just the contended partition from the store, re-apply on the fresh state, save.
+            hostB.refresh(hostB.partitionOf(branchB));
+            systemB.getBranches().get(1).getBooks().get(0).setTitle("B-edit");
             hostB.save();
             retrySucceeded = true;
         }
