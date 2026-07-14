@@ -26,10 +26,23 @@ import com.humanfactor.emf.partitioning.maintenance.NotificationDeltaSource;
 public final class TransactionChangeSource extends ResourceSetListenerImpl implements DeltaSource {
 
     private final List<DeltaListener> listeners = new CopyOnWriteArrayList<>();
+    private int suspendDepth; // >0 → the framework is doing its own repartitioning; don't emit
 
     @Override
     public void subscribe(DeltaListener listener) {
         listeners.add(listener);
+    }
+
+    @Override
+    public void suspend() {
+        suspendDepth++;
+    }
+
+    @Override
+    public void resume() {
+        if (suspendDepth > 0) {
+            suspendDepth--;
+        }
     }
 
     @Override
@@ -39,6 +52,9 @@ public final class TransactionChangeSource extends ResourceSetListenerImpl imple
 
     @Override
     public void resourceSetChanged(ResourceSetChangeEvent event) {
+        if (suspendDepth > 0) {
+            return; // suppressed while the framework repartitions (a promote/inline move is not a user edit)
+        }
         // EMF Transaction's API predates generics; getNotifications() is a raw List.
         for (Object item : event.getNotifications()) {
             NotificationDeltaSource.normalize((Notification) item,

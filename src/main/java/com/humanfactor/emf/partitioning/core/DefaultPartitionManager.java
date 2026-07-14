@@ -117,7 +117,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         // Managed resources call back after load so a partition loaded on demand — by
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
-        installUuidXmiFactory(this.resourceSet, this::onPartitionLoaded);
+        installUuidXmiFactory(this.resourceSet);
         Objects.requireNonNull(baseUri, "baseUri");
         this.resolver = new DefaultPartitionUriResolver(baseUri);
         // Sidecars persist through the ResourceSet's URIConverter, so they live on whatever
@@ -515,6 +515,8 @@ public final class DefaultPartitionManager implements PartitionManager {
             // Hold the aggregate being re-cut resident: creating the new partition (and loading any
             // referrers) drives eviction, which must not unload our own operands mid-move (§14.5).
             holdOperand(source);
+            // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
+            access.changeSource().suspend();
             try {
                 DefaultPartition[] holder = new DefaultPartition[1];
                 access.write(() -> {
@@ -529,6 +531,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 enforceMemoryBudget(); // a new partition became resident (§7.3)
                 return holder[0];
             } finally {
+                access.changeSource().resume();
                 releaseHeldOperands();
             }
         });
@@ -577,6 +580,8 @@ public final class DefaultPartitionManager implements PartitionManager {
             // mid-operation eviction cannot unload our operands (§14.5).
             holdOperand(parent);
             holdOperand((DefaultPartition) partition);
+            // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
+            access.changeSource().suspend();
             try {
                 access.write(() -> {
                     Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
@@ -587,6 +592,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     deletePartition((DefaultPartition) partition);
                 });
             } finally {
+                access.changeSource().resume();
                 releaseHeldOperands();
             }
         });
@@ -717,8 +723,12 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private static boolean referencesAny(Resource resource, Set<EObject> targets) {
-        for (var it = resource.getAllContents(); it.hasNext(); ) {
-            EObject source = it.next();
+        // Traverse WITHOUT resolving proxies: a resolving getAllContents() would load this loaded
+        // resource's cross-document containment children (and, under an eviction budget, thrash
+        // endlessly loading and re-evicting the whole model). We only inspect this resource's own
+        // loaded objects — unloaded referrers are handled via the reverse-reference index (§9.4).
+        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
+            EObject source = (EObject) it.next();
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer()) {
                     continue;
@@ -984,7 +994,10 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2). */
     private void saveAll() {
         try {
-            for (Map.Entry<Resource, DefaultPartition> entry : partitionsByResource.entrySet()) {
+            // Snapshot the entries: persisting a partition can lazily load another (registering it),
+            // which would structurally modify partitionsByResource mid-iteration.
+            for (Map.Entry<Resource, DefaultPartition> entry
+                    : new ArrayList<>(partitionsByResource.entrySet())) {
                 Resource resource = entry.getKey();
                 if (!resource.isLoaded()) {
                     continue; // evicted: unloading a tracking resource marks it modified; never
@@ -1035,8 +1048,11 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** The stable ids of objects this partition references across a boundary (§9.4). */
     private Set<String> interPartitionTargets(Resource resource) {
         Set<String> targets = new HashSet<>();
-        for (var it = resource.getAllContents(); it.hasNext(); ) {
-            EObject source = it.next();
+        // Non-resolving: only this resource's own loaded objects contribute inter-partition targets;
+        // a resolving getAllContents() would load its cross-document children (defeating lazy loading,
+        // and mutating the partition maps mid-save).
+        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
+            EObject source = (EObject) it.next();
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
                     continue;
@@ -1088,7 +1104,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         return "p-" + UUID.randomUUID();
     }
 
-    private static void installUuidXmiFactory(ResourceSet resourceSet, java.util.function.Consumer<Resource> afterLoad) {
+    private void installUuidXmiFactory(ResourceSet resourceSet) {
         Resource.Factory uuidFactory = new XMIResourceFactoryImpl() {
             @Override
             public Resource createResource(URI uri) {
@@ -1100,8 +1116,22 @@ public final class DefaultPartitionManager implements PartitionManager {
 
                     @Override
                     public void load(Map<?, ?> options) throws IOException {
-                        super.load(options);
-                        afterLoad.accept(this); // register-on-load (§10.5)
+                        // Deserializing the graph (and any eviction the register-on-load triggers)
+                        // fires ADD/SET/REMOVE notifications that are framework churn, not user edits.
+                        // Keep them out of the maintenance delta stream (§6.1) — otherwise every lazy
+                        // load floods maintenance, and under eviction reconciliation never converges.
+                        var changeSource = access != null ? access.changeSource() : null;
+                        if (changeSource != null) {
+                            changeSource.suspend();
+                        }
+                        try {
+                            super.load(options);
+                            onPartitionLoaded(this); // register-on-load (§10.5)
+                        } finally {
+                            if (changeSource != null) {
+                                changeSource.resume();
+                            }
+                        }
                     }
                 };
             }

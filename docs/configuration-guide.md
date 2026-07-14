@@ -332,15 +332,13 @@ for (Library branch : root.getBranches()) {        // each loads lazily, evicts 
     for (Book book : new ArrayList<>(branch.getBooks())) {
         manager.promoteToPartition(book);          // split; refs are preserved even when targets are cold
     }
+    manager.save();                            // checkpoint this branch; eviction sheds it next
 }
-manager.save();                             // one batched save at the end (see caveat)
 ```
 
-> **Caveats.** (1) **Batch the save** — calling `save()` per aggregate *during* the re-cut triggers
-> live maintenance reconciliation that conflicts with the manual promotes; save once at the end
-> (eviction's `SAVE_THEN_EVICT` still flushes partitions as it evicts them, so memory stays bounded).
-> (2) An arbitrary **cross-cutting** re-layout (new aggregates drawing from many old partitions) needs
-> an external-sort-style regroup that has no turnkey support yet.
+> **Caveat.** An arbitrary **cross-cutting** re-layout (new aggregates drawing from many old
+> partitions) needs an external-sort-style regroup that has no turnkey support yet. Refinement and
+> coarsening (shown above) are bounded and supported.
 
 ---
 

@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -27,6 +29,7 @@ class RepartitionWholeModelTest {
     }
 
     @Test
+    @Timeout(30) // guards against the maintenance-vs-load reconciliation hang this fix removed
     void streamingRecutStaysBoundedAndKeepsCrossPartitionReferences(@TempDir Path tmp) {
         RepartitionWholeModel.StreamingRecut r = RepartitionWholeModel.recutStreamingToFinerGranularity(tmp);
 

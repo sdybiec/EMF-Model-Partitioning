@@ -17,4 +17,19 @@ public interface DeltaSource {
 
     /** Register a listener (typically the {@link MaintenanceCore}) to receive deltas. */
     void subscribe(DeltaListener listener);
+
+    /**
+     * Temporarily stop emitting deltas. The framework brackets its own structural repartitioning
+     * (a {@code promoteToPartition}/{@code inlinePartition} — spec §14) with
+     * {@link #suspend()}/{@link #resume()}: those moves <em>are</em> partitioning, not user edits,
+     * so feeding them back into maintenance would be circular (and, mid-move under eviction, drive
+     * reconciliation into an unbounded whole-model scan). Nesting-safe via a counter is the
+     * implementor's concern; the framework brackets a single move at a time. Default: no-op.
+     */
+    default void suspend() {
+    }
+
+    /** Resume emitting deltas after {@link #suspend()}. Default: no-op. */
+    default void resume() {
+    }
 }

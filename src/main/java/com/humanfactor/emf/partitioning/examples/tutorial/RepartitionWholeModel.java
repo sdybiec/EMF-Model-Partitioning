@@ -26,8 +26,9 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  * application then swaps to). Cross-partition references survive the re-cut.
  *
  * <p><b>This procedure requires the whole model to fit in memory</b> (both the consolidating copy and
- * {@code partition(monolith)} are O(model-size)). Out-of-core re-cutting — streaming one aggregate at
- * a time — is a documented known limitation (configuration guide §2.2).
+ * {@code partition(monolith)} are O(model-size)). When the model is too large to hold at once and the
+ * new boundaries <em>refine</em> the old ones, use the bounded-memory streaming re-cut instead —
+ * {@link #recutStreamingToFinerGranularity} (configuration guide §2.2).
  */
 public final class RepartitionWholeModel {
 
@@ -125,14 +126,9 @@ public final class RepartitionWholeModel {
             for (Book book : new ArrayList<>(branch.getBooks())) {
                 v2.promoteToPartition(book);                   // split this book into its own partition
             }
+            v2.save();                                        // checkpoint this branch; eviction sheds it next
             peakResident = Math.max(peakResident, resident(v2));
         }
-        // Persist once at the end. (Eviction's SAVE_THEN_EVICT already flushed evicted partitions as
-        // it went, so memory stayed bounded throughout.) The save is batched deliberately: calling
-        // save() per aggregate mid-re-cut triggers maintenance reconciliation that conflicts with the
-        // manual promotes — a known limitation of combining bulk manual repartitioning with the live
-        // maintenance path.
-        v2.save();
 
         String author = lastAuthorOfBranch(root, 3);          // a cross-partition reference in the new layout
         return new StreamingRecut(coarsePartitions, v2.partitions().size(), peakResident, budget, author);

@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import org.eclipse.emf.common.notify.Notification;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EContentAdapter;
 
 /**
@@ -21,10 +22,23 @@ import org.eclipse.emf.ecore.util.EContentAdapter;
 public final class NotificationDeltaSource extends EContentAdapter implements DeltaSource {
 
     private final Collection<DeltaListener> listeners = new CopyOnWriteArrayList<>();
+    private int suspendDepth; // >0 → the framework is doing its own repartitioning; don't emit
 
     @Override
     public void subscribe(DeltaListener listener) {
         listeners.add(listener);
+    }
+
+    @Override
+    public void suspend() {
+        suspendDepth++;
+    }
+
+    @Override
+    public void resume() {
+        if (suspendDepth > 0) {
+            suspendDepth--;
+        }
     }
 
     /**
@@ -44,8 +58,10 @@ public final class NotificationDeltaSource extends EContentAdapter implements De
 
     @Override
     public void notifyChanged(Notification notification) {
-        super.notifyChanged(notification); // keep EContentAdapter tracking sub-trees
-        normalize(notification, this::emit);
+        super.notifyChanged(notification); // keep EContentAdapter tracking sub-trees (adapt-on-resolve)
+        if (suspendDepth == 0) {
+            normalize(notification, this::emit); // suppressed while the framework repartitions
+        }
     }
 
     /**
@@ -58,6 +74,17 @@ public final class NotificationDeltaSource extends EContentAdapter implements De
             return;
         }
         EObject container = notification.getNotifier() instanceof EObject e ? e : null;
+        // Ignore notifications fired while a partition is (de)serializing: the XMI loader
+        // reconstructing the graph, or eviction unloading it, fires ADD/SET/REMOVE that are framework
+        // churn, not user edits. A user edit lands on a fully-loaded resource. Without this guard,
+        // every lazy load floods maintenance with spurious deltas (worse under eviction, where
+        // partitions reload constantly), driving reconciliation into a runaway whole-model scan.
+        if (container != null) {
+            Resource resource = container.eResource();
+            if (resource != null && !resource.isLoaded()) {
+                return;
+            }
+        }
 
         switch (notification.getEventType()) {
             case Notification.ADD -> emitAdd(ref, notification.getNewValue(), container, sink);

@@ -328,6 +328,13 @@ Both feed the same core, so both produce identical partitioning (verified by the
 
 The plain `EContentAdapter` adapts **on resolve**, not eagerly: it attaches only to already-loaded objects and adapts each partition as it is actually resolved (via EMF's `RESOLVE` notification). So attaching the change source — e.g. re-attaching a model with `attachModel` to observe its edits — loads only the root and preserves lazy loading (§7); an object cannot be edited without first resolving, and thereby adapting, its partition, so no delta is missed.
 
+**The change source observes genuine user edits only — never framework churn.** EMF fires `ADD`/`SET`/`REMOVE` notifications not just for edits but whenever the framework itself mutates the object graph: an XMI loader deserializing a partition reconstructs its whole containment tree and cross-references, eviction unloads a resource, and a structural re-partition (`promoteToPartition`/`inlinePartition`, §14) moves a subtree between resources. Feeding these back into maintenance is wrong twice over — they are not user intent, and re-partitioning moves are *already* partitioning, so reconciling them is circular. Under an eviction budget (§7.3) the harm compounds: every lazy reload re-emits its whole tree, and reconciliation never converges (an observed runaway whole-model scan). The change source therefore suppresses two classes of notification:
+
+- **(De)serialization** — notifications whose notifier belongs to a resource that is not yet `isLoaded()` are dropped; a real edit always lands on a fully-loaded resource.
+- **Framework-initiated moves** — the manager brackets its own load, eviction, and `promoteToPartition`/`inlinePartition` operations with `suspend()`/`resume()` on the change source (a nesting-safe counter), so no delta is emitted for the duration. Both change sources (plain and transaction, §11.2) honor the bracket.
+
+Correspondingly, the manager's own membership scans (`referencesAny`, inter-partition target discovery) traverse **without resolving proxies** — inspecting only each resource's already-loaded objects — so observing or saving a partitioned model never forces its neighbors to load; unloaded referrers are reached through the reverse-reference index (§9.4), not by walking into them.
+
 ### 6.2 Events → actions
 
 Mechanism-neutral: each row is a **delta** the core reacts to, whether delivered eagerly (plain) or batched (transaction).
