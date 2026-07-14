@@ -145,11 +145,16 @@ class EquivalenceCrossCheckTest {
         return new Structure(mgr.partitions().size(), signatures, crossRefTarget);
     }
 
-    /** A partition's signature: the sorted names of the named objects it holds (its own resource only). */
+    /** A partition's signature: the sorted names of the named objects its own resource holds. */
     private String membershipSignature(Partition partition) {
         List<String> names = new ArrayList<>();
+        // Filter by resource membership: a non-resolving getAllContents() still traverses already-loaded
+        // fragment children, so restrict to objects this partition's resource actually contains.
         for (var it = EcoreUtil.getAllContents(partition.root(), false); it.hasNext(); ) {
             EObject object = (EObject) it.next();
+            if (object.eResource() != partition.resource()) {
+                continue;
+            }
             String name = nameOf(object);
             if (name != null) {
                 names.add(name);
