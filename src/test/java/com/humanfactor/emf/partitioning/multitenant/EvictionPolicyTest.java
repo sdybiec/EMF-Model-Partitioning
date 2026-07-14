@@ -55,6 +55,23 @@ class EvictionPolicyTest {
         assertEquals(6, totalResident(models), "budget honored");
     }
 
+    /** When every group's weight is zero, no quota protects anyone — the manager degrades to plain LRU. */
+    @Test
+    void zeroWeightsLeaveNoQuotaAndFallBackToLru() {
+        MultiTenantModels models = threeModels();
+        WeightedEvictionManager eviction = new WeightedEvictionManager(
+                p -> models.partitionToModel.get(p.id()),
+                group -> 0.0); // total weight 0 → every quota is 0 → nothing protected
+
+        eviction.setResidentBudget(7);
+        eviction.setProtectRoots(false);
+
+        touchAll(models, eviction);
+        eviction.onMemoryPressure();
+
+        assertEquals(7, totalResident(models), "trimmed straight to the budget with no quota protection");
+    }
+
     /** A byte-budget evicts by summed size, not partition count. */
     @Test
     void byteBudgetEvictsBySize() {

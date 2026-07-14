@@ -54,6 +54,24 @@ class EvictionFairnessTest {
         assertEquals(7, totalResident(models), "trimmed to budget");
     }
 
+    /** With no floor set (the default), the fairness manager degrades to plain LRU — no group is protected. */
+    @Test
+    void withoutAFloorFairEvictionIsPlainLru() {
+        MultiTenantModels models = threeModels();
+        FairEvictionManager eviction = new FairEvictionManager(p -> models.partitionToModel.get(p.id()));
+        eviction.setResidentBudget(7);
+        eviction.setProtectRoots(false);
+        // deliberately no setMinResidentPerGroup → floor stays 0 → isProtected always false
+
+        touchColdestFirst(models, eviction);
+        eviction.onMemoryPressure();
+
+        Map<String, Long> resident = residentByModel(models);
+        assertEquals(0L, resident.getOrDefault("m3", 0L), "with no floor, the coldest model starves just like global LRU");
+        assertEquals(PER_MODEL, resident.getOrDefault("m1", 0L), "the hot model keeps all its partitions");
+        assertEquals(7, totalResident(models), "trimmed to budget");
+    }
+
     /** The fix: a per-model floor keeps every model at least {@code floor} resident. */
     @Test
     void fairEvictionKeepsEachModelAFloor() {

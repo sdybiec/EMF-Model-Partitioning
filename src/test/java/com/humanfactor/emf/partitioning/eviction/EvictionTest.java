@@ -97,6 +97,24 @@ class EvictionTest {
     }
 
     @Test
+    void saveThenEvictWithTheDefaultSaverPersistsAndEvictsDirtyPartitions() {
+        Fixture f = partitioned(3); // root + 3 branches = 4 partitions
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        eviction.setProtectRoots(false); // isolate the save-then-evict mechanic from root protection
+        // Default policy is SAVE_THEN_EVICT and the default saver actually writes to the store (no
+        // custom saver injected) — this exercises the real persist-before-evict path.
+
+        f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true)); // all dirty
+        f.mgr.partitions().forEach(eviction::touch);
+
+        eviction.onMemoryPressure();
+
+        assertEquals(1, loadedCount(f),
+                "the default saver persisted each dirty partition so it could be evicted to budget");
+    }
+
+    @Test
     void pinnedPartitionIsNeverEvicted() {
         Fixture f = partitioned(3);
         DefaultEvictionManager eviction = new DefaultEvictionManager();
