@@ -66,6 +66,11 @@ real, tested method in the `examples.tutorial` package, and the metamodel is gen
 `extlibrary.ecore` (regenerate with `mvn -Pcodegen compile exec:java`). It also documents the one
 genmodel setting (`containmentProxies="true"`) that makes a generated model fragmentable.
 
+For the **consumer's-eye view** — a separate project with its own metamodel that pulls Tessera in as
+an ordinary Maven dependency — see [`samples/project-tracker`](samples/project-tracker) (install the
+framework with `mvn install` first, then `mvn -q package` in the sample). It's a minimal, copyable
+starting point for your own project.
+
 ## Demo
 
 A runnable, narrated end-to-end demo (`demo` package) partitions a sample Library, queries

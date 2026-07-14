@@ -25,7 +25,12 @@ src/main/java/com/humanfactor/emf/partitioning/
 src/test/java/.../partitioning/
   testutil/LibraryMetamodel.java        shared dynamic metamodel fixture
   <package>/<...>Test.java              per-package tests
+samples/project-tracker/               standalone consumer app (own pom, depends on the artifact)
 ```
+
+The `samples/project-tracker` module is **not** part of the reactor — it's a separate project that
+depends on Tessera as an installed artifact (the external-consumer view). Build it with
+`mvn install` at the root, then `mvn -q package` in the sample directory.
 
 Each package has a `package-info.java` cross-referencing its spec sections. Public
 interfaces define contracts; `Default*` / `Local*` classes implement them.

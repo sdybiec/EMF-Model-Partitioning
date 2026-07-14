@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="ASCII"?>
+<genmodel:GenModel xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" xmlns:genmodel="http://www.eclipse.org/emf/2002/GenModel" modelDirectory="/sample/src/main/java" modelPluginID="tracker" modelName="Tracker" containmentProxies="true" complianceLevel="17.0" copyrightFields="false">
+  <foreignModel>tracker.ecore</foreignModel>
+  <genPackages prefix="Tracker" basePackage="com.example" disposableProviderFactory="true">
+    <ecorePackage href="tracker.ecore#/"/>
+    <genClasses>
+      <ecoreClass href="tracker.ecore#//Portfolio"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tracker.ecore#//Portfolio/name"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tracker.ecore#//Portfolio/projects"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tracker.ecore#//Project"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tracker.ecore#//Project/name"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tracker.ecore#//Project/tasks"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tracker.ecore#//Task"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tracker.ecore#//Task/title"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tracker.ecore#//Task/done"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tracker.ecore#//Task/dependsOn"/>
+      </genFeatures>
+    </genClasses>
+  </genPackages>
+</genmodel:GenModel>
