@@ -208,14 +208,15 @@ Granularity is the primary performance and memory lever (§4, §12).
   domain aggregates), and split along boundaries that are *navigated across but rarely together*.
 - **Runtime adaptivity (§14):** the `GranularityController` can split a hot partition that grew
   too large or merge a small cold one. Enable it with hysteresis so it does not thrash, and give
-  it a byte ceiling that agrees with the eviction headroom (§1.6). See §2.1 for exactly what can
-  and cannot change at runtime.
+  it a byte ceiling that agrees with the eviction headroom (§1.6). See §2.1 for live, incremental
+  changes and §2.2 for an offline whole-model re-cut.
 
 ### 2.1 Runtime repartitioning of a live model
 
-The partitioning scheme can be adjusted **while the model is loaded and serving requests** — but
-only *incrementally* (one partition at a time), not by re-cutting the whole model. Know which one
-you need.
+The partitioning scheme can be adjusted **while the model is loaded and serving requests**, but only
+*incrementally* — one partition at a time (split or merge). Re-cutting the whole model at a different
+granularity is a different, **offline** operation covered in
+[§2.2](#22-re-cutting-the-whole-model-offline); know which one you need.
 
 **Supported live — incremental split / merge (§14).** These change the scheme at the margin and
 are safe to run against a live model:
@@ -251,13 +252,27 @@ Why this is safe on a live model:
 - **Lazy loading preserved.** Only the partitions that actually reference the moved objects are
   loaded to fix their hrefs.
 
-**Not supported live — wholesale re-fragmentation.** Changing *which containment features are
-boundaries* and re-cutting an already-partitioned model is **not** a live operation.
-`manager.setStrategy(...)` only sets the boundaries used by the *initial* `partition(monolith)`
-walk; calling it on a live model does **not** re-fragment existing partitions. To change the global
-scheme, rebuild the model offline.
+**Operational caveats (live split/merge):**
 
-**Procedure — re-cutting the whole model (offline rebuild).** Runnable and tested in
+- **No autonomous scheduler.** The controller is *driven* — you (or a ticker you wire) must call
+  `observe`/`evaluate`/`apply`. Nothing repartitions on its own.
+- **`REBALANCE` is not implemented** — only `SPLIT`, `MERGE`, and `NONE`. Re-homing children to a
+  *sibling* partition throws `UnsupportedOperationException`.
+- **Cross-host coordination is the sharp edge.** Split/merge is coordinated only *within* one
+  manager. Across hosts (the multi-host S3 model, §7.1) the store's `If-Match` CAS still prevents
+  lost writes, but there is no protocol that notifies *peers* that a partition was split or merged;
+  a peer holding the old layout learns of it only on its next cold load. **Run structural
+  repartitioning from a single designated host** (optionally under a `lockPartition` lease, §4), and
+  let peers pick up the new layout on reload.
+
+### 2.2 Re-cutting the whole model (offline)
+
+Changing *which containment features are boundaries* and re-cutting an already-partitioned model is
+**not** a live operation. `manager.setStrategy(...)` only sets the boundaries used by the *initial*
+`partition(monolith)` walk; calling it on a live model does **not** re-fragment existing partitions.
+To change the global scheme, rebuild the model offline.
+
+**Procedure.** Runnable and tested in
 [`RepartitionWholeModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java):
 
 1. **Load the model whole.** Attach it and resolve every partition so the entire object graph is in
@@ -292,19 +307,6 @@ per book) with cross-partition references intact. Notes: the deep copy **regener
 is a new layout), so any *external* referrers-by-id must be redirected; and because it materializes
 the whole model in memory, run it as a maintenance job, not on the request path — for very large
 models, stage the rebuild through a monolithic file instead of a single in-memory copy.
-
-**Operational caveats:**
-
-- **No autonomous scheduler.** The controller is *driven* — you (or a ticker you wire) must call
-  `observe`/`evaluate`/`apply`. Nothing repartitions on its own.
-- **`REBALANCE` is not implemented** — only `SPLIT`, `MERGE`, and `NONE`. Re-homing children to a
-  *sibling* partition throws `UnsupportedOperationException`.
-- **Cross-host coordination is the sharp edge.** Split/merge is coordinated only *within* one
-  manager. Across hosts (the multi-host S3 model, §7.1) the store's `If-Match` CAS still prevents
-  lost writes, but there is no protocol that notifies *peers* that a partition was split or merged;
-  a peer holding the old layout learns of it only on its next cold load. **Run structural
-  repartitioning from a single designated host** (optionally under a `lockPartition` lease, §4), and
-  let peers pick up the new layout on reload.
 
 ---
 

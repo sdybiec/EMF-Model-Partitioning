@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Doc-test for the "re-cutting the whole model" procedure in configuration guide §2.1. Verifies the
+ * Doc-test for the "re-cutting the whole model" procedure in configuration guide §2.2. Verifies the
  * offline rebuild: an existing per-branch model is re-cut to per-book granularity, yielding more
  * partitions while cross-partition references survive.
  */

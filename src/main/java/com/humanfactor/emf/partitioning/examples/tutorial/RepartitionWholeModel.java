@@ -17,7 +17,7 @@ import com.humanfactor.emf.partitioning.examples.extlib.Library;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 
 /**
- * Re-cutting a whole model at a different granularity (configuration guide §2.1). Changing which
+ * Re-cutting a whole model at a different granularity (configuration guide §2.2). Changing which
  * containment features are boundaries is <b>not</b> a live operation — it is an offline rebuild.
  * This shows the procedure end to end: load the existing partitioned model whole, consolidate it
  * into one document, and re-partition it with the new strategy into a fresh location (which the
