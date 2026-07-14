@@ -422,12 +422,36 @@ public final class DefaultPartitionManager implements PartitionManager {
             for (EObject child : childrenOf(object, containment)) {
                 if (strategy.isFragmenting(containment)) {
                     materializePartition(child, capturedIds, modelId); // same model, new partition
+                    verifyCrossDocumentLink(object, containment, child);
                 } else {
                     setId(currentResource, child, idFor(child, capturedIds));
                     fragmentChildren(child, currentResource, capturedIds, modelId);
                 }
             }
         }
+    }
+
+    /**
+     * Fragmenting a child moves it into its own resource while keeping its parent link via EMF
+     * <b>cross-document containment</b> (the parent re-serializes it as an {@code href}, §9.2). That
+     * only works if the containment feature's list resolves proxies; a <em>non-resolving</em>
+     * generated list ({@code EObjectContainmentEList} rather than its {@code .Resolving} variant)
+     * detaches the child instead, silently dropping the parent → child link. Detect that here and
+     * fail fast with an actionable message rather than producing an unnavigable model.
+     *
+     * <p>Dynamic models always support cross-document containment; generated models need
+     * {@code containmentProxies="true"} in the genmodel (see {@code docs/tutorial.md}).
+     */
+    private void verifyCrossDocumentLink(EObject parent, EReference containment, EObject child) {
+        if (child.eContainer() == parent) {
+            return; // link preserved as cross-document containment — good
+        }
+        throw new IllegalStateException(
+                "fragmenting containment '" + parent.eClass().getName() + "." + containment.getName()
+                + "' dropped its parent link: the feature's list does not support cross-document "
+                + "containment, so the partition would be unreachable from its parent. If this is a "
+                + "generated EMF model, regenerate with containmentProxies=\"true\" in the genmodel "
+                + "so the feature uses a resolving list; dynamic models support this already.");
     }
 
     @Override

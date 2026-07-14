@@ -56,6 +56,16 @@ from Maven Central. The optional **EMF Transaction** strategy (spec §11) lives 
 the `emf-transaction` Maven profile — EMF Transaction is an Eclipse p2 bundle not
 published on Maven Central, so the default build uses the plain-EMF strategy only.
 
+## Tutorial
+
+New here? The [**developer tutorial**](docs/tutorial.md) partitions your first model step by
+step — against a **generated**, typed extended-library model (real getters like
+`library.getBranches()`, `book.getAuthor()`) — covering the core loop: designate boundaries →
+partition → query cold with lazy loading → bound memory → edit and re-partition. Each snippet is a
+real, tested method in the `examples.tutorial` package, and the metamodel is generated from
+`extlibrary.ecore` (regenerate with `mvn -Pcodegen compile exec:java`). It also documents the one
+genmodel setting (`containmentProxies="true"`) that makes a generated model fragmentable.
+
 ## Demo
 
 A runnable, narrated end-to-end demo (`demo` package) partitions a sample Library, queries
@@ -261,8 +271,15 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   request-serving model, identity- and reference-preserving via stable ids + the reverse
   index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
   [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (111 tests default; 114 with the
+- **All 9 component interfaces now have implementations** (114 tests default; 117 with the
   transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
+- **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
+  a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
+  extended-library model (generated from `extlibrary.ecore` via a checked-in genmodel; regenerate
+  with the `codegen` profile). Fragmenting a *generated* model requires cross-document containment
+  (`containmentProxies="true"` in the genmodel); the manager now **fails fast**, naming the feature
+  and the fix, if a fragmenting containment can't hold a cross-partition child — instead of silently
+  dropping the parent→child link. Dynamic models were already fine.
 - **Cross-host coordination** (§13.5-2): a `coordination` package adds TTL-bounded **lease locks**
   for pessimistic locking when optimistic retries aren't enough — an in-memory service and an
   `ObjectStoreLeaseLockService` that builds the lock on S3 itself via conditional PUT (no separate

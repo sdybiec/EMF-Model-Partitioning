@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="ASCII"?>
+<genmodel:GenModel xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" xmlns:genmodel="http://www.eclipse.org/emf/2002/GenModel" modelDirectory="/tessera/src/main/java" modelPluginID="tutorial" modelName="ExtLibrary" complianceLevel="17.0" containmentProxies="true" copyrightFields="false">
+  <foreignModel>extlibrary.ecore</foreignModel>
+  <genPackages prefix="Extlib" basePackage="com.humanfactor.emf.partitioning.examples" disposableProviderFactory="true">
+    <ecorePackage href="extlibrary.ecore#/"/>
+    <genEnums typeSafeEnumCompatible="false">
+      <ecoreEnum href="extlibrary.ecore#//BookCategory"/>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="extlibrary.ecore#//BookCategory/Mystery"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="extlibrary.ecore#//BookCategory/ScienceFiction"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="extlibrary.ecore#//BookCategory/Biography"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="extlibrary.ecore#//BookCategory/Reference"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="extlibrary.ecore#//BookCategory/Childrens"/>
+      </genEnumLiterals>
+    </genEnums>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Library"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Library/name"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/branches"/>
+      </genFeatures>
+      <genFeatures property="None" notify="false" createChild="false">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/parentBranch"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/writers"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/books"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/employees"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/borrowers"/>
+      </genFeatures>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Library/loans"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Writer"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Writer/name"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Writer/books"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Book"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Book/title"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Book/pages"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Book/copies"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Book/category"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Book/author"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses image="false">
+      <ecoreClass href="extlibrary.ecore#//Person"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Person/firstName"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Person/lastName"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Employee"/>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Employee/manager"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Borrower"/>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Borrower/loans"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="extlibrary.ecore#//Loan"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Loan/checkoutDate"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Loan/dueDate"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="extlibrary.ecore#//Loan/returned"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Loan/item"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="extlibrary.ecore#//Loan/borrower"/>
+      </genFeatures>
+    </genClasses>
+  </genPackages>
+</genmodel:GenModel>

@@ -119,6 +119,12 @@ Granularity is the primary performance and memory lever (§4, §12).
           .fragmentOn(pkg.getBranch_Catalog())
           .build());
   ```
+- **Generated models must enable cross-document containment.** A fragmenting containment holds its
+  child in a separate file, so its list must support EMF *cross-document containment*. Dynamic
+  models (loaded from `.ecore`) do this automatically. **Generated** models only do if the genmodel
+  sets `containmentProxies="true"` — otherwise EMF emits non-resolving lists that detach the child
+  on move. Fragmenting such a feature would silently drop the parent→child link, so the manager
+  **fails fast** (naming the feature and this fix) instead. See the [tutorial](tutorial.md).
 - **Coarser (larger) partitions** — fewer boundary crossings (a cross-partition resolve is
   ~10⁴–10⁵× a pointer hop, experiment #8), fewer files, but more heap per load and less sharing.
 - **Finer (smaller) partitions** — smaller working set and eviction granularity, but more
