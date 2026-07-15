@@ -9,13 +9,20 @@ explains the conventions.
 1. **[The specification](docs/emf-model-partitioning-spec.md)** is the source of truth.
    §0 is a plain-language overview; §1 onward is the engineering design. Every package and
    most methods cite the section they implement (e.g. `(§7.2)`).
-2. **[README](README.md)** — quick pitch, build/run, benchmark and demo results.
-3. **Run the demo** (below) to see the whole lifecycle end to end.
+2. **[Guided code tour](docs/code-tour.md)** — the order to read the source in, following one full
+   runtime lifecycle through the packages. The fastest way in for a new contributor.
+3. **[Architecture Decision Records](docs/adr/)** — *why* the internals are built the way they are,
+   especially where the obvious approach is wrong. Read the relevant record before changing how
+   maintenance, proxies, scans, or commits work — each names what breaks if reversed.
+4. **[README](README.md)** — quick pitch, build/run, benchmark and demo results.
+5. **Run the demo** (below) to see the whole lifecycle end to end.
 
 ## Project layout
 
 ```
 docs/emf-model-partitioning-spec.md   the design spec (§0–§17)
+docs/code-tour.md                     guided reading path through the source
+docs/adr/                             architecture decision records (the "why")
 docs/brand/                           Tessera logo + brand sheet
 pom.xml                               Maven build (Java 17, EMF from Maven Central)
 src/main/java/com/humanfactor/emf/partitioning/

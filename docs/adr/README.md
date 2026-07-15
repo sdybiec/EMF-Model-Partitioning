@@ -1,0 +1,38 @@
+# Architecture Decision Records
+
+An ADR captures **one decision** that shaped Tessera's internals — the context, the choice, and
+its consequences. The [specification](../emf-model-partitioning-spec.md) says *what* the framework
+does; these records say *why it is built the way it is*, especially where the obvious approach is
+wrong. Several of them exist because the obvious approach was tried and produced a real bug.
+
+If you are about to change how maintenance observes edits, how proxies resolve, how partitions are
+scanned on save, or how commits reach the store, **read the relevant record first** — each one
+names what breaks if the decision is reversed.
+
+## Format
+
+Each record is short and follows the classic Nygard shape:
+
+- **Status** — Accepted / Superseded / Deprecated.
+- **Context** — the forces at play; why a decision was needed.
+- **Decision** — what we chose.
+- **Consequences** — what follows, good and bad, and what to *not* do.
+
+Records are immutable once Accepted. To change a decision, add a new record that supersedes the old
+one (and update the old record's Status).
+
+## Index
+
+| # | Decision | Spec |
+|---|---|---|
+| [0001](0001-adapt-on-resolve-maintenance.md) | Maintenance adapts on resolve, never eagerly | §6.1, §7 |
+| [0002](0002-maintenance-ignores-framework-churn.md) | Maintenance observes user edits only, not framework churn | §6.1 |
+| [0003](0003-non-resolving-membership-scans.md) | Membership scans traverse without resolving proxies | §9.4 |
+| [0004](0004-no-global-crossreference-adapter.md) | No global `ECrossReferenceAdapter`; a persisted reverse index instead | §9.4 |
+| [0005](0005-self-describing-proxy-uris.md) | Self-describing proxy URIs — no central resolution catalog | §9.2 |
+| [0006](0006-one-model-access-seam.md) | One `ModelAccessStrategy` seam feeding one normalized delta stream | §11 |
+| [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS | §13.5 |
+| [0008](0008-optimistic-cas-no-last-write-wins.md) | Optimistic CAS with an explicit conflict; no silent last-write-wins | §10.2 |
+
+New to the code? Start with the [guided code tour](../code-tour.md), then read these as you reach
+the subsystem each one governs.
