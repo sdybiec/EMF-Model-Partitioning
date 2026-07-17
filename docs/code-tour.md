@@ -5,7 +5,8 @@ make sense, following one full lifecycle rather than package by package. It comp
 static references — the [package ↔ spec map](../CONTRIBUTING.md#package--spec-map) (what each
 package is) and the [specification](emf-model-partitioning-spec.md) (the design) — by walking the
 *runtime* path through them. Where a step rests on a non-obvious decision, it links the
-[ADR](adr/) that explains why.
+[ADR](adr/) that explains why. For the same flows as **sequence diagrams** (who calls whom), read
+the [architecture guide](architecture.md) alongside this.
 
 Line numbers are approximate — treat them as "look near here," not exact anchors.
 

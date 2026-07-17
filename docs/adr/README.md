@@ -34,5 +34,6 @@ one (and update the old record's Status).
 | [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS | §13.5 |
 | [0008](0008-optimistic-cas-no-last-write-wins.md) | Optimistic CAS with an explicit conflict; no silent last-write-wins | §10.2 |
 
-New to the code? Start with the [guided code tour](../code-tour.md), then read these as you reach
-the subsystem each one governs.
+New to the code? Start with the [guided code tour](../code-tour.md) and the
+[architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as
+you reach the subsystem each one governs.
