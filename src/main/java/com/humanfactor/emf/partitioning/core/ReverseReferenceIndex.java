@@ -30,6 +30,9 @@ import org.eclipse.emf.ecore.resource.URIConverter;
  */
 final class ReverseReferenceIndex {
 
+    /** The sidecar's filename, appended to the model base to locate its on-store properties file. */
+    static final String SIDECAR_FILENAME = "xref-index.properties";
+
     private final URIConverter converter;
     private final URI file;
     private final Map<String, Set<String>> targetsByPartition = new HashMap<>();

@@ -1,8 +1,10 @@
 package com.humanfactor.emf.partitioning.core;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.io.File;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -36,11 +38,16 @@ import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
 import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
 import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
+import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController;
+import com.humanfactor.emf.partitioning.coordination.LeaseLockService;
+import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 import com.humanfactor.emf.partitioning.eviction.EvictionManager;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
 import com.humanfactor.emf.partitioning.observability.PartitionStat;
 import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
+import com.humanfactor.emf.partitioning.store.PartitionStore;
+import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
@@ -75,10 +82,10 @@ public final class DefaultPartitionManager implements PartitionManager {
     private EvictionManager eviction;
 
     /** Optional (spec §13): when installed, partitions persist through the store with ETag CAS. */
-    private com.humanfactor.emf.partitioning.store.PartitionStore store;
+    private PartitionStore store;
 
     /** Optional (spec §13.5-2): cross-host pessimistic lease locks for high-contention sections. */
-    private com.humanfactor.emf.partitioning.coordination.LeaseLockService lockService;
+    private LeaseLockService lockService;
 
     private final ReverseReferenceIndex referenceIndex;
     private final PartitionCatalog catalog;
@@ -124,9 +131,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         // store backs the model (filesystem or an installed object store, §13.3); lazy loading
         // tolerates the store handler being registered after construction.
         this.referenceIndex = new ReverseReferenceIndex(
-                resourceSet.getURIConverter(), baseUri.appendSegment("xref-index.properties"));
+                resourceSet.getURIConverter(), baseUri.appendSegment(ReverseReferenceIndex.SIDECAR_FILENAME));
         this.catalog = new PartitionCatalog(
-                resourceSet.getURIConverter(), baseUri.appendSegment("partition-catalog.properties"));
+                resourceSet.getURIConverter(), baseUri.appendSegment(PartitionCatalog.SIDECAR_FILENAME));
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.onCommitBoundary(this::reconcile);
@@ -160,7 +167,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     public void installEviction(EvictionManager evictionManager) {
         locked(() -> {
             this.eviction = evictionManager;
-            if (evictionManager instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+            if (evictionManager instanceof DefaultEvictionManager dem) {
                 // Persist dirty partitions through the same conditional path as save() so
                 // SAVE_THEN_EVICT honours the store's ETag CAS (§13.5); a conflict keeps the
                 // partition resident rather than clobbering a concurrent write.
@@ -187,7 +194,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 dp.resource().save(Collections.emptyMap());
             }
             return true;
-        } catch (com.humanfactor.emf.partitioning.concurrency.ConflictException conflict) {
+        } catch (ConflictException conflict) {
             return false; // lost-update conflict — keep resident, do not evict/discard
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save partition before eviction", e);
@@ -195,7 +202,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Back this manager's persistence with a {@link com.humanfactor.emf.partitioning.store.PartitionStore}
+     * Back this manager's persistence with a {@link PartitionStore}
      * — e.g. an S3 object store (spec §13.3, §13.7). Registers a store-backed {@code URIHandler}
      * for the base URI's scheme on the {@code ResourceSet}'s {@code URIConverter}, so the
      * unchanged XMI save/load pipeline provisions partition bytes from the store. Call before
@@ -207,22 +214,22 @@ public final class DefaultPartitionManager implements PartitionManager {
      * filesystem path — for a non-file store they remain in-memory for the session
      * (persisting them through the store is a follow-up).
      */
-    public void installStore(com.humanfactor.emf.partitioning.store.PartitionStore store) {
+    public void installStore(PartitionStore store) {
         Objects.requireNonNull(store, "store");
         locked(() -> {
             this.store = store;
             String scheme = resolver.partitionResourceUri("probe").scheme();
             resourceSet.getURIConverter().getURIHandlers()
-                    .add(0, new com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler(scheme, store));
+                    .add(0, new PartitionStoreUriHandler(scheme, store));
         });
     }
 
     /**
-     * Install a cross-host {@link com.humanfactor.emf.partitioning.coordination.LeaseLockService}
+     * Install a cross-host {@link LeaseLockService}
      * for <b>pessimistic</b> locking (spec §13.5-2), for high-contention partitions where
      * optimistic ETag retries (§13.5) waste work. Bracket an edit with {@link #lockPartition}.
      */
-    public void installLockService(com.humanfactor.emf.partitioning.coordination.LeaseLockService lockService) {
+    public void installLockService(LeaseLockService lockService) {
         locked(() -> this.lockService = lockService);
     }
 
@@ -237,9 +244,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      *   }
      * </pre>
      */
-    public com.humanfactor.emf.partitioning.coordination.LeaseLockService.Lease lockPartition(
-            String partitionId, java.time.Duration ttl, java.time.Duration wait) {
-        com.humanfactor.emf.partitioning.coordination.LeaseLockService service = this.lockService;
+    public LeaseLockService.Lease lockPartition(
+            String partitionId, Duration ttl, Duration wait) {
+        LeaseLockService service = this.lockService;
         if (service == null) {
             throw new IllegalStateException("no lock service installed (call installLockService)");
         }
@@ -463,7 +470,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * Reload one partition fresh from the store, discarding any unsaved local edits and refreshing
      * its compare-and-set token to the store's current version (spec §13.5). This is the clean way
-     * to recover from a {@link com.humanfactor.emf.partitioning.concurrency.ConflictException}: the
+     * to recover from a {@link ConflictException}: the
      * losing writer refreshes the single contended partition, re-applies its change on the fresh
      * state, and saves again — without re-attaching the whole model.
      *
@@ -550,14 +557,14 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** Hold a partition resident for the current structural move, if an eviction manager is installed. */
     private void holdOperand(DefaultPartition partition) {
         if (partition != null
-                && eviction instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+                && eviction instanceof DefaultEvictionManager dem) {
             dem.holdResident(partition);
         }
     }
 
     /** Release the operands held for the just-completed structural move. */
     private void releaseHeldOperands() {
-        if (eviction instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+        if (eviction instanceof DefaultEvictionManager dem) {
             dem.releaseHeld();
         }
     }
@@ -617,17 +624,6 @@ public final class DefaultPartitionManager implements PartitionManager {
         return object.eResource() instanceof XMLResource xml ? xml.getID(object) : null;
     }
 
-    /**
-     * Mark every <em>loaded</em> partition that cross-references an object in
-     * {@code moved}'s subtree as dirty, so on save its proxy href is rewritten to
-     * the object's new partition (spec §9.4). Without this, a re-homed object
-     * leaves dangling proxies in the partitions that referenced its old location.
-     *
-     * <p>Only loaded partitions are scanned, and proxies are <em>not</em> resolved,
-     * so this preserves lazy loading. Referrers that are currently unloaded are not
-     * updated here; full coverage across an unloaded model would require a
-     * persisted reverse-reference index (future work).
-     */
     /**
      * After a re-home, rewrite the proxies in every partition that references an
      * object in {@code moved}'s subtree — including <em>unloaded</em> partitions,
@@ -1028,16 +1024,16 @@ public final class DefaultPartitionManager implements PartitionManager {
      * Persist one partition through the store with a compare-and-set on its ETag (spec §13.5,
      * §13.2), giving <b>cross-host</b> optimistic concurrency: the write succeeds only if the
      * object is unchanged since this manager loaded it. A concurrent write from another process
-     * fails the CAS with a {@link com.humanfactor.emf.partitioning.concurrency.ConflictException},
+     * fails the CAS with a {@link ConflictException},
      * and the resource stays dirty so the caller can reload and retry.
      */
     private void saveToStore(Resource resource, DefaultPartition partition) throws IOException {
-        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         resource.save(bytes, Collections.emptyMap()); // XMI serialize + reset isModified
         URI uri = resource.getURI();
         try (var out = store.openConditionalOutput(uri, partition.storeToken())) {
             out.write(bytes.toByteArray());
-        } catch (com.humanfactor.emf.partitioning.concurrency.ConflictException conflict) {
+        } catch (ConflictException conflict) {
             resource.setModified(true); // not persisted — allow a retry after reload
             throw conflict;
         }
@@ -1179,12 +1175,6 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** The fragment-root id if {@code uri} addresses a partition file, else {@code null}. */
     private String partitionIdFromUri(URI uri) {
-        int segments = uri == null ? 0 : uri.segmentCount();
-        if (segments < 2
-                || !"partitions".equals(uri.segment(segments - 2))
-                || !"xmi".equalsIgnoreCase(uri.fileExtension())) {
-            return null;
-        }
-        return resolver.fragmentRootIdOf(uri);
+        return resolver.fragmentRootIdIfPartition(uri);
     }
 }

@@ -98,7 +98,7 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     }
 
     @Override
-    public void startObserving(org.eclipse.emf.ecore.resource.ResourceSet resourceSet) {
+    public void startObserving(ResourceSet resourceSet) {
         // The change source is already registered on the editing domain; nothing to do.
     }
 

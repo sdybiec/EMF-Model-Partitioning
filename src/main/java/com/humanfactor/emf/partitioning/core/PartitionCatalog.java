@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -27,6 +28,9 @@ import org.eclipse.emf.ecore.resource.URIConverter;
  * when the store handler is registered after construction.
  */
 final class PartitionCatalog {
+
+    /** The sidecar's filename, appended to the model base to locate its on-store properties file. */
+    static final String SIDECAR_FILENAME = "partition-catalog.properties";
 
     private final URIConverter converter;
     private final URI file;
@@ -58,7 +62,7 @@ final class PartitionCatalog {
     /** A snapshot of the partition ids belonging to {@code modelId}. */
     Set<String> partitionsOf(String modelId) {
         ensureLoaded();
-        Set<String> ids = new java.util.HashSet<>();
+        Set<String> ids = new HashSet<>();
         modelByPartition.forEach((partitionId, owner) -> {
             if (owner.equals(modelId)) {
                 ids.add(partitionId);

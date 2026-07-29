@@ -35,6 +35,13 @@ public interface PartitionUriResolver {
      */
     String fragmentRootIdOf(URI proxyUri);
 
+    /**
+     * The fragment-root id if {@code uri} addresses a partition file under this resolver's layout
+     * ({@code {base}/partitions/{id}.xmi}), or {@code null} if it does not. Lets callers recognize a
+     * managed partition resource without hard-coding the {@code partitions/} segment or extension.
+     */
+    String fragmentRootIdIfPartition(URI uri);
+
     /** Extract the target object id (the URI fragment) from a proxy URI. */
     String objectIdOf(URI proxyUri);
 }

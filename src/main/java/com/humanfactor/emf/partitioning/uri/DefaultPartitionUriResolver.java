@@ -42,6 +42,17 @@ public final class DefaultPartitionUriResolver implements PartitionUriResolver {
     }
 
     @Override
+    public String fragmentRootIdIfPartition(URI uri) {
+        int segments = uri == null ? 0 : uri.segmentCount();
+        if (segments < 2
+                || !PARTITIONS_SEGMENT.equals(uri.segment(segments - 2))
+                || !EXTENSION.equalsIgnoreCase(uri.fileExtension())) {
+            return null;
+        }
+        return fragmentRootIdOf(uri);
+    }
+
+    @Override
     public String objectIdOf(URI proxyUri) {
         return proxyUri.fragment();
     }
