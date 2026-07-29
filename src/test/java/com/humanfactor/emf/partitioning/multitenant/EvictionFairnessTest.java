@@ -148,17 +148,7 @@ class EvictionFairnessTest {
     // --- fixture / helpers --------------------------------------------------
 
     private MultiTenantModels threeModels() {
-        MultiTenantModels models = new MultiTenantModels(URI.createFileURI(tmp.toString()));
-        // Build every monolith before partitioning any, so maintenance never
-        // observes another model's construction.
-        Map<String, EObject> roots = new HashMap<>();
-        for (String name : NAMES) {
-            roots.put(name, models.buildModel(name, BRANCHES));
-        }
-        for (String name : NAMES) {
-            models.partitionModel(name, roots.get(name));
-        }
-        return models;
+        return MultiTenantModels.threeModels(URI.createFileURI(tmp.toString()), NAMES, BRANCHES);
     }
 
     /** Touch m3's partitions, then m2's, then m1's — so m1 is MRU and m3 LRU. */

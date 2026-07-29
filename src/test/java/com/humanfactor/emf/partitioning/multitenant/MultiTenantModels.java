@@ -14,7 +14,8 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
 
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
-import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.EmfNav;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
@@ -40,9 +41,22 @@ final class MultiTenantModels {
 
     MultiTenantModels(URI base) {
         this.base = base;
-        this.mgr = new DefaultPartitionManager(base);
-        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
-        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        this.mgr = LibraryManagers.branchFragmenting(base, mm);
+    }
+
+    /** Build and partition one branch-fragmenting model per name (each {@code branches} branches). */
+    static MultiTenantModels threeModels(URI base, List<String> names, int branches) {
+        MultiTenantModels models = new MultiTenantModels(base);
+        // Build every monolith before partitioning any, so maintenance never observes another
+        // model's construction.
+        Map<String, EObject> roots = new HashMap<>();
+        for (String name : names) {
+            roots.put(name, models.buildModel(name, branches));
+        }
+        for (String name : names) {
+            models.partitionModel(name, roots.get(name));
+        }
+        return models;
     }
 
     /**
@@ -98,8 +112,7 @@ final class MultiTenantModels {
     }
 
     /** The branch children of a library root. */
-    @SuppressWarnings("unchecked")
     List<EObject> branchesOf(EObject library) {
-        return new ArrayList<>((List<EObject>) library.eGet(mm.branches));
+        return new ArrayList<>(EmfNav.list(library, mm.branches));
     }
 }

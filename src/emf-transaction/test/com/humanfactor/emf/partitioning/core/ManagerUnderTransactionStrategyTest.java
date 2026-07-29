@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.humanfactor.emf.partitioning.access.EmfTransactionModelAccessStrategy;
-import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
@@ -36,9 +36,7 @@ class ManagerUnderTransactionStrategyTest {
         URI base = URI.createFileURI(tmp.toString());
 
         DefaultPartitionManager mgr =
-                new DefaultPartitionManager(base, EmfTransactionModelAccessStrategy::over);
-        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
-        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+                LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
 
         // The resource set is wrapped in a transactional domain, so build the model
         // inside a write transaction.

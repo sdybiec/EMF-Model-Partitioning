@@ -3,6 +3,7 @@ package com.humanfactor.emf.partitioning.eviction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.humanfactor.emf.partitioning.testutil.EmfNav.list;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -13,9 +14,7 @@ import java.util.Set;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
-import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,8 +22,9 @@ import org.junit.jupiter.api.io.TempDir;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.maintenance.PartitionDelta;
-import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.testutil.PartitionStructures;
 
 /**
  * Adversarial eviction/reload churn (spec §7.3) against the guarantees the bulk-re-cut fix restored.
@@ -157,9 +157,7 @@ class EvictionChurnInjectionTest {
         LibraryMetamodel mm = new LibraryMetamodel();
         URI base = URI.createFileURI(tmp.toString());
 
-        DefaultPartitionManager mgr = new DefaultPartitionManager(base);
-        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
-        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        DefaultPartitionManager mgr = LibraryManagers.branchFragmenting(base, mm);
 
         Resource mono = mgr.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
@@ -214,11 +212,6 @@ class EvictionChurnInjectionTest {
         return list(f.library, f.mm.branches);
     }
 
-    @SuppressWarnings("unchecked")
-    private static EList<EObject> list(EObject owner, EStructuralFeature feature) {
-        return (EList<EObject>) owner.eGet(feature);
-    }
-
     /** Resolve branch b's book k from the model root (forces the partition to load). */
     private EObject readBook(Fixture f, int b, int k) {
         EObject branch = branches(f).get(b);            // resolves the branch proxy
@@ -253,21 +246,8 @@ class EvictionChurnInjectionTest {
 
     private void assertNoObjectInTwoPartitions(Fixture f) {
         Set<String> seen = new HashSet<>();
-        for (Partition p : f.mgr.partitions()) {
-            for (var it = EcoreUtil.getAllContents(p.root(), false); it.hasNext(); ) {
-                EObject o = (EObject) it.next();
-                if (o.eResource() != p.resource()) {
-                    continue;
-                }
-                EStructuralFeature nameFeat = o.eClass().getEStructuralFeature("name");
-                if (nameFeat == null) {
-                    continue;
-                }
-                String name = (String) o.eGet(nameFeat);
-                if (name != null) {
-                    assertTrue(seen.add(name), "object '" + name + "' appears in two partitions");
-                }
-            }
+        for (String name : PartitionStructures.allMemberNames(f.mgr.partitions())) {
+            assertTrue(seen.add(name), "object '" + name + "' appears in two partitions");
         }
     }
 }

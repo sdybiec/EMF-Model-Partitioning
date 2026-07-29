@@ -4,26 +4,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.function.Function;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
-import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.humanfactor.emf.partitioning.access.EmfTransactionModelAccessStrategy;
 import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
 import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
-import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.testutil.PartitionStructures;
 
 /**
  * The strategy-equivalence cross-check (spec §11.4, §12): the plain (eager) and EMF Transaction
@@ -75,9 +72,7 @@ class EquivalenceCrossCheckTest {
     private Structure runWorkload(Function<ResourceSet, ModelAccessStrategy> strategy, Path dir) {
         LibraryMetamodel mm = new LibraryMetamodel();
         URI base = URI.createFileURI(dir.toString());
-        DefaultPartitionManager mgr = new DefaultPartitionManager(base, strategy);
-        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
-        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        DefaultPartitionManager mgr = LibraryManagers.branchFragmenting(base, mm, strategy);
 
         // Build a deterministic model: 3 branches (A,B,C), each with one shelf of two named books,
         // and a cross-partition reference A1 -> C2. All inside a write so the transactional domain is
@@ -137,41 +132,14 @@ class EquivalenceCrossCheckTest {
 
     /** Reduce a partitioned model to its id-independent structure. */
     private Structure canonicalize(DefaultPartitionManager mgr, LibraryMetamodel mm, EObject a1) {
-        Set<String> signatures = new TreeSet<>();
-        for (Partition p : mgr.partitions()) {
-            signatures.add(membershipSignature(p));
-        }
-        String crossRefTarget = firstRelatedBookName(mm, a1);
-        return new Structure(mgr.partitions().size(), signatures, crossRefTarget);
-    }
-
-    /** A partition's signature: the sorted names of the named objects its own resource holds. */
-    private String membershipSignature(Partition partition) {
-        List<String> names = new ArrayList<>();
-        // Filter by resource membership: a non-resolving getAllContents() still traverses already-loaded
-        // fragment children, so restrict to objects this partition's resource actually contains.
-        for (var it = EcoreUtil.getAllContents(partition.root(), false); it.hasNext(); ) {
-            EObject object = (EObject) it.next();
-            if (object.eResource() != partition.resource()) {
-                continue;
-            }
-            String name = nameOf(object);
-            if (name != null) {
-                names.add(name);
-            }
-        }
-        names.sort(null);
-        return names.toString(); // e.g. "[C1, C2]" — order-independent, id-independent
-    }
-
-    private static String nameOf(EObject object) {
-        EStructuralFeature name = object.eClass().getEStructuralFeature("name");
-        return name == null ? null : (String) object.eGet(name);
+        return new Structure(mgr.partitions().size(),
+                PartitionStructures.signatures(mgr.partitions()),
+                firstRelatedBookName(mm, a1));
     }
 
     @SuppressWarnings("unchecked")
     private static String firstRelatedBookName(LibraryMetamodel mm, EObject book) {
         List<EObject> related = (List<EObject>) book.eGet(mm.relatedBooks);
-        return related.isEmpty() ? null : nameOf(related.get(0));
+        return related.isEmpty() ? null : PartitionStructures.nameOf(related.get(0));
     }
 }

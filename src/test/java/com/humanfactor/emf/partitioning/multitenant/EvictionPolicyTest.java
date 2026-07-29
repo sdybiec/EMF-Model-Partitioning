@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.emf.common.util.URI;
-import org.eclipse.emf.ecore.EObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -113,15 +112,7 @@ class EvictionPolicyTest {
     // --- fixture / helpers --------------------------------------------------
 
     private MultiTenantModels threeModels() {
-        MultiTenantModels models = new MultiTenantModels(URI.createFileURI(tmp.toString()));
-        Map<String, EObject> roots = new HashMap<>();
-        for (String name : NAMES) {
-            roots.put(name, models.buildModel(name, BRANCHES));
-        }
-        for (String name : NAMES) {
-            models.partitionModel(name, roots.get(name));
-        }
-        return models;
+        return MultiTenantModels.threeModels(URI.createFileURI(tmp.toString()), NAMES, BRANCHES);
     }
 
     private void touchAll(MultiTenantModels models, EvictionManager eviction) {

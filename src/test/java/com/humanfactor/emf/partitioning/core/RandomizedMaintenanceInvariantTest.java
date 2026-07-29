@@ -13,15 +13,15 @@ import java.util.TreeSet;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.testutil.PartitionStructures;
 
 /**
  * A seeded, randomized <b>differential</b> property for the maintenance invariant (spec §6.4): after
@@ -126,29 +126,9 @@ class RandomizedMaintenanceInvariantTest {
     }
 
     private Structure structureOf(DefaultPartitionManager mgr) {
-        Set<String> signatures = new TreeSet<>();
-        List<String> allMembers = new ArrayList<>();
-        for (Partition p : mgr.partitions()) {
-            List<String> names = new ArrayList<>();
-            // Attribute an object to a partition only if this partition's resource actually holds it.
-            // A non-resolving getAllContents() still walks already-loaded cross-resource containment
-            // (fragment children stay wired in memory after a save), so filter by resource membership
-            // to avoid counting a child under both its own partition and its ancestor's.
-            for (var it = EcoreUtil.getAllContents(p.root(), false); it.hasNext(); ) {
-                EObject object = (EObject) it.next();
-                if (object.eResource() != p.resource()) {
-                    continue;
-                }
-                String name = nameOf(object);
-                if (name != null) {
-                    names.add(name);
-                }
-            }
-            names.sort(null);
-            allMembers.addAll(names);
-            signatures.add(names.toString());
-        }
-        return new Structure(mgr.partitions().size(), signatures, allMembers);
+        return new Structure(mgr.partitions().size(),
+                PartitionStructures.signatures(mgr.partitions()),
+                PartitionStructures.allMemberNames(mgr.partitions()));
     }
 
     /** Every named object lands in exactly one partition (disjointness, §6.4). */
@@ -159,16 +139,8 @@ class RandomizedMaintenanceInvariantTest {
         }
     }
 
-    private static String nameOf(EObject object) {
-        EStructuralFeature name = object.eClass().getEStructuralFeature("name");
-        return name == null ? null : (String) object.eGet(name);
-    }
-
     private static DefaultPartitionManager manager(URI base, LibraryMetamodel mm) {
-        DefaultPartitionManager mgr = new DefaultPartitionManager(base);
-        mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
-        mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
-        return mgr;
+        return LibraryManagers.branchFragmenting(base, mm);
     }
 
     /** The live model plus bookkeeping of the objects available to edit. */
