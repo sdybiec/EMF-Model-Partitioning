@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
-import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -65,14 +63,14 @@ public final class TransactionComparisonHarness {
         Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));
         EObject library = model.populate(mono, branches, shelves, books);
 
-        long migrate = time(() -> mgr.partition(mono));
-        long editSave = time(() -> {
+        long migrate = Bench.time(() -> mgr.partition(mono));
+        long editSave = Bench.time(() -> {
             for (int i = 0; i < edits; i++) {
                 BenchmarkModel.add(library, model.branches, model.create(model.branch));
             }
             mgr.save();
         });
-        deleteTree(dir);
+        Bench.deleteTree(dir);
         return new Result("plain", model.objectCount(branches, shelves, books), migrate, editSave);
     }
 
@@ -91,15 +89,15 @@ public final class TransactionComparisonHarness {
             library[0] = model.populate(mono[0], branches, shelves, books);
         });
 
-        long migrate = time(() -> mgr.partition(mono[0]));
-        long editSave = time(() -> {
+        long migrate = Bench.time(() -> mgr.partition(mono[0]));
+        long editSave = Bench.time(() -> {
             for (int i = 0; i < edits; i++) {
                 mgr.accessStrategy().write(() ->
                         BenchmarkModel.add(library[0], model.branches, model.create(model.branch)));
             }
             mgr.save();
         });
-        deleteTree(dir);
+        Bench.deleteTree(dir);
         return new Result("transaction", model.objectCount(branches, shelves, books), migrate, editSave);
     }
 
@@ -113,29 +111,6 @@ public final class TransactionComparisonHarness {
             return Files.createTempDirectory("tessera-cmp");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
-        }
-    }
-
-    private static long time(Runnable action) {
-        long start = System.nanoTime();
-        action.run();
-        return (System.nanoTime() - start) / 1_000_000L;
-    }
-
-    private static void deleteTree(Path dir) {
-        if (!Files.exists(dir)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(dir)) {
-            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // best-effort
-                }
-            });
-        } catch (IOException ignored) {
-            // best-effort
         }
     }
 }

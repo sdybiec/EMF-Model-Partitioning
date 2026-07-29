@@ -76,6 +76,13 @@ final class Bench {
         }
     }
 
+    /** Run {@code action} and return its wall-clock duration in milliseconds. */
+    static long time(Runnable action) {
+        long start = System.nanoTime();
+        action.run();
+        return (System.nanoTime() - start) / 1_000_000L;
+    }
+
     /** Navigate to the first book under the first branch/shelf of {@code library}. */
     @SuppressWarnings("unchecked")
     static EObject firstBook(BenchmarkModel model, EObject library) {

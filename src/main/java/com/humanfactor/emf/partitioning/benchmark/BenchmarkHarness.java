@@ -1,14 +1,10 @@
 package com.humanfactor.emf.partitioning.benchmark;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
-import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -68,7 +64,7 @@ public final class BenchmarkHarness {
             try {
                 System.out.println(runMonolith(monoDir, model, branchCount, shelvesPerBranch, booksPerShelf, reads).toRow());
             } finally {
-                deleteTree(monoDir);
+                Bench.deleteTree(monoDir);
             }
             for (Granularity granularity : Granularity.values()) {
                 Path partDir = Files.createTempDirectory("tessera-part");
@@ -76,7 +72,7 @@ public final class BenchmarkHarness {
                     System.out.println(runPartitioned(partDir, model, branchCount, shelvesPerBranch,
                             booksPerShelf, reads, evictionBudget, granularity).toRow());
                 } finally {
-                    deleteTree(partDir);
+                    Bench.deleteTree(partDir);
                 }
             }
             System.out.println();
@@ -90,16 +86,16 @@ public final class BenchmarkHarness {
 
         ResourceSet rs = newResourceSet(model);
         Resource resource = rs.createResource(uri);
-        long build = time(() -> model.populate(resource, branches, shelves, books));
-        long persist = time(() -> save(resource));
+        long build = Bench.time(() -> model.populate(resource, branches, shelves, books));
+        long persist = Bench.time(() -> Bench.save(resource));
 
         ResourceSet cold = newResourceSet(model);
-        long baseHeap = usedHeap();
-        long read = time(() -> {
+        long baseHeap = Bench.usedHeap();
+        long read = Bench.time(() -> {
             Resource loaded = cold.getResource(uri, true); // loads the whole file
             sink += randomRead(model, loaded.getContents().get(0), reads);
         });
-        long peak = usedHeap() - baseHeap;
+        long peak = Bench.usedHeap() - baseHeap;
         keepAlive(cold);
 
         return new BenchmarkResult("monolith", model.objectCount(branches, shelves, books),
@@ -121,11 +117,11 @@ public final class BenchmarkHarness {
         mgr.setStrategy(builder.build());
 
         Resource mono = mgr.resourceSet().createResource(base.appendSegment("source.xmi"));
-        long build = time(() -> model.populate(mono, branches, shelves, books));
+        long build = Bench.time(() -> model.populate(mono, branches, shelves, books));
         Partition[] rootHolder = new Partition[1];
-        long persist = time(() -> rootHolder[0] = mgr.partition(mono));
+        long persist = Bench.time(() -> rootHolder[0] = mgr.partition(mono));
         Partition root = rootHolder[0];
-        int files = countFiles(dir.resolve("partitions"));
+        int files = Bench.countPartitionFiles(dir);
 
         // Cold start: unload every non-root partition.
         for (Partition p : mgr.partitions()) {
@@ -137,9 +133,9 @@ public final class BenchmarkHarness {
         eviction.setResidentBudget(evictionBudget);
         eviction.pin(root);
 
-        long baseHeap = usedHeap();
-        long read = time(() -> sink += randomReadPartitioned(model, root.root(), mgr, eviction, reads));
-        long peak = usedHeap() - baseHeap;
+        long baseHeap = Bench.usedHeap();
+        long read = Bench.time(() -> sink += randomReadPartitioned(model, root.root(), mgr, eviction, reads));
+        long peak = Bench.usedHeap() - baseHeap;
         keepAlive(mgr);
 
         String mode = "partitioned(" + granularity.label + ")";
@@ -213,64 +209,9 @@ public final class BenchmarkHarness {
         return rs;
     }
 
-    private static void save(Resource resource) {
-        try {
-            resource.save(Map.of());
-        } catch (IOException e) {
-            throw new UncheckedIOException("save failed", e);
-        }
-    }
-
-    private static int countFiles(Path partitionsDir) {
-        if (!Files.isDirectory(partitionsDir)) {
-            return 0;
-        }
-        try (Stream<Path> files = Files.list(partitionsDir)) {
-            return (int) files.filter(p -> p.toString().endsWith(".xmi")).count();
-        } catch (IOException e) {
-            throw new UncheckedIOException("failed to list partitions", e);
-        }
-    }
-
-    private static long time(Runnable action) {
-        long start = System.nanoTime();
-        action.run();
-        return (System.nanoTime() - start) / 1_000_000L;
-    }
-
-    private static long usedHeap() {
-        Runtime runtime = Runtime.getRuntime();
-        for (int i = 0; i < 3; i++) {
-            runtime.gc();
-            try {
-                Thread.sleep(30);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        return runtime.totalMemory() - runtime.freeMemory();
-    }
-
     private static void keepAlive(Object reference) {
         if (reference == null) {
             throw new IllegalStateException("unreachable");
-        }
-    }
-
-    private static void deleteTree(Path dir) {
-        if (!Files.exists(dir)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(dir)) {
-            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // best-effort cleanup
-                }
-            });
-        } catch (IOException ignored) {
-            // best-effort cleanup
         }
     }
 }
