@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -660,11 +661,19 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private void rewriteProxies(Resource resource, String targetId, URI newUri) {
-        // Traverse WITHOUT resolving proxies: a resolving getAllContents() would load this resource's
-        // cross-document containment children (defeating lazy loading) and, worse, structurally modify
-        // the containment list mid-iteration (ConcurrentModificationException). We only rewrite proxy
-        // references among this resource's own loaded objects; unloaded children belong to — and are
-        // fixed via — their own partitions. Snapshot as belt-and-suspenders.
+        forEachCrossReferenceValue(resource, value -> rewriteIfProxy(value, targetId, newUri));
+    }
+
+    /**
+     * Walk every changeable, non-containment reference value of {@code resource}'s own objects
+     * <b>without resolving proxies</b> (spec §9.4), passing each value — or each element of a
+     * many-valued reference — to {@code action}. A resolving {@code getAllContents()} would load the
+     * resource's cross-document containment children (defeating lazy loading) and could mutate the
+     * containment list mid-iteration, so the object list is snapshotted and many-valued references are
+     * read via {@code basicIterator()}. Shared by {@link #rewriteProxies} (proxy rewrite on re-home)
+     * and {@link #interPartitionTargets} (inter-partition target discovery on save).
+     */
+    private static void forEachCrossReferenceValue(Resource resource, Consumer<Object> action) {
         List<EObject> contents = new ArrayList<>();
         for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
             contents.add((EObject) it.next());
@@ -674,13 +683,13 @@ public final class DefaultPartitionManager implements PartitionManager {
                 if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
                     continue;
                 }
-                Object value = source.eGet(ref, false);
+                Object value = source.eGet(ref, false); // do not resolve proxies
                 if (ref.isMany()) {
                     for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
-                        rewriteIfProxy(vit.next(), targetId, newUri);
+                        action.accept(vit.next());
                     }
                 } else {
-                    rewriteIfProxy(value, targetId, newUri);
+                    action.accept(value);
                 }
             }
         }
@@ -1044,25 +1053,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** The stable ids of objects this partition references across a boundary (§9.4). */
     private Set<String> interPartitionTargets(Resource resource) {
         Set<String> targets = new HashSet<>();
-        // Non-resolving: only this resource's own loaded objects contribute inter-partition targets;
-        // a resolving getAllContents() would load its cross-document children (defeating lazy loading,
-        // and mutating the partition maps mid-save).
-        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            EObject source = (EObject) it.next();
-            for (EReference ref : source.eClass().getEAllReferences()) {
-                if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
-                    continue;
-                }
-                Object value = source.eGet(ref, false); // do not resolve proxies
-                if (ref.isMany()) {
-                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
-                        addTarget(vit.next(), resource, targets);
-                    }
-                } else {
-                    addTarget(value, resource, targets);
-                }
-            }
-        }
+        forEachCrossReferenceValue(resource, value -> addTarget(value, resource, targets));
         return targets;
     }
 
