@@ -10,7 +10,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -19,7 +18,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -31,7 +29,6 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
-import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
@@ -70,9 +67,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final PartitionUriResolver resolver;
     private PartitioningStrategy strategy;
 
-    private final Map<Resource, DefaultPartition> partitionsByResource = new LinkedHashMap<>();
-    private final Map<String, DefaultPartition> partitionsById = new LinkedHashMap<>();
-    private final Map<EObject, DefaultPartition> partitionsByRoot = new LinkedHashMap<>();
+    private final PartitionRegistry registry = new PartitionRegistry();
 
     private final DefaultMaintenanceCore maintenanceCore;
     private final ModelAccessStrategy access;
@@ -90,6 +85,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private final ReverseReferenceIndex referenceIndex;
     private final PartitionCatalog catalog;
+    private final CrossReferenceScanner crossReferences;
 
     /**
      * Serializes structural operations (partitioning, split/merge, save, proxy
@@ -135,6 +131,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 resourceSet.getURIConverter(), baseUri.appendSegment(ReverseReferenceIndex.SIDECAR_FILENAME));
         this.catalog = new PartitionCatalog(
                 resourceSet.getURIConverter(), baseUri.appendSegment(PartitionCatalog.SIDECAR_FILENAME));
+        this.crossReferences = new CrossReferenceScanner(resourceSet, registry, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.onCommitBoundary(this::reconcile);
@@ -175,7 +172,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 dem.setDirtySaver(this::saveDirtyForEviction);
             }
             if (evictionManager != null) {
-                for (DefaultPartition partition : partitionsByResource.values()) {
+                for (DefaultPartition partition : registry.all()) {
                     if (partition.isLoaded()) {
                         evictionManager.touch(partition); // account for what is already resident
                     }
@@ -330,7 +327,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds, String modelId) {
         String id = idFor(root, capturedIds);
-        if (partitionsById.containsKey(id)) {
+        if (registry.containsId(id)) {
             // Two fragment roots sharing an id would map to the same partition file
             // (§9.2) and silently overwrite each other — fatal for many models in one
             // store. Fail fast instead (§9.3 requires globally unique ids).
@@ -351,7 +348,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** The model a currently-managed {@code object} belongs to, or {@code null} if unmanaged. */
     private String modelIdOf(EObject object) {
         Resource resource = object.eResource();
-        DefaultPartition partition = resource == null ? null : partitionsByResource.get(resource);
+        DefaultPartition partition = registry.byResource(resource);
         return partition == null ? null : partition.modelId();
     }
 
@@ -400,24 +397,24 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
             }
-            if (partitionsByRoot.containsKey(newRoot)) {
+            if (registry.containsRoot(newRoot)) {
                 continue; // already its own partition
             }
-            DefaultPartition owner = partitionsByResource.get(newRoot.eResource());
+            DefaultPartition owner = registry.byResource(newRoot.eResource());
             if (owner != null && owner.root() == newRoot) {
                 continue; // already the root of a managed partition
             }
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
         }
         for (EObject removed : maintenanceCore.drainRemovals()) {
-            DefaultPartition orphan = partitionsByRoot.get(removed);
+            DefaultPartition orphan = registry.byRoot(removed);
             if (orphan != null) {
                 deletePartition(orphan);
             }
         }
         // A reparent may have changed an object's partition; rewrite referrers' proxies (§9.4).
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
-            markInboundReferencesDirty(reparented);
+            crossReferences.markInboundReferencesDirty(reparented);
         }
     }
 
@@ -465,7 +462,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public Partition partitionOf(EObject object) {
-        return locked(() -> partitionsByResource.get(object.eResource()));
+        return locked(() -> registry.byResource(object.eResource()));
     }
 
     /**
@@ -512,13 +509,13 @@ public final class DefaultPartitionManager implements PartitionManager {
             // Resolve a proxy operand (e.g. its partition was evicted between the caller reading it
             // and this call) so we never move a proxy shell into a new partition (§14.5).
             EObject target = object.eIsProxy() ? resolveOperand(object) : object;
-            DefaultPartition existing = partitionsByRoot.get(target);
+            DefaultPartition existing = registry.byRoot(target);
             if (existing != null) {
                 return existing; // already its own partition
             }
             EObject container = target.eContainer();
             Resource parentResource = container != null ? container.eResource() : target.eResource();
-            DefaultPartition source = partitionsByResource.get(parentResource);
+            DefaultPartition source = registry.byResource(parentResource);
 
             // Hold the aggregate being re-cut resident: creating the new partition (and loading any
             // referrers) drives eviction, which must not unload our own operands mid-move (§14.5).
@@ -534,7 +531,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     if (parentResource != null) {
                         parentResource.setModified(true); // parent now references via href
                     }
-                    updateReferrers(target); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+                    crossReferences.updateReferrers(target); // rewrite proxies in partitions that reference the moved subtree (§9.4)
                 });
                 enforceMemoryBudget(); // a new partition became resident (§7.3)
                 return holder[0];
@@ -550,7 +547,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         EObject resolved = EcoreUtil.resolve(object, resourceSet);
         if (resolved.eIsProxy()) {
             throw new IllegalStateException("cannot repartition an unresolvable proxy: "
-                    + ((org.eclipse.emf.ecore.InternalEObject) object).eProxyURI());
+                    + ((InternalEObject) object).eProxyURI());
         }
         return resolved;
     }
@@ -582,7 +579,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
         Resource parentResource = container.eResource();
-        DefaultPartition parent = partitionsByResource.get(parentResource);
+        DefaultPartition parent = registry.byResource(parentResource);
         locked(() -> {
             // Hold the parent (the inline target) and the partition being merged resident so a
             // mid-operation eviction cannot unload our operands (§14.5).
@@ -596,7 +593,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     partition.resource().getContents().remove(root); // reverts to parent's resource
                     reapplyIds(root, capturedIds);
                     parentResource.setModified(true);
-                    updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+                    crossReferences.updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
                     deletePartition((DefaultPartition) partition);
                 });
             } finally {
@@ -625,85 +622,6 @@ public final class DefaultPartitionManager implements PartitionManager {
         return object.eResource() instanceof XMLResource xml ? xml.getID(object) : null;
     }
 
-    /**
-     * After a re-home, rewrite the proxies in every partition that references an
-     * object in {@code moved}'s subtree — including <em>unloaded</em> partitions,
-     * located via the persisted reverse-reference index (spec §9.4). Only actual
-     * referrers are loaded, so lazy loading is preserved for everything else.
-     */
-    private void updateReferrers(EObject moved) {
-        rewriteReferrersTo(moved);
-        for (var it = moved.eAllContents(); it.hasNext(); ) {
-            rewriteReferrersTo(it.next());
-        }
-    }
-
-    private void rewriteReferrersTo(EObject target) {
-        String targetId = idOf(target);
-        if (targetId == null) {
-            return;
-        }
-        DefaultPartition targetPartition = partitionsByResource.get(target.eResource());
-        if (targetPartition == null) {
-            return;
-        }
-        URI newUri = resolver.proxyUri(targetPartition.id(), targetId);
-        for (String referrerId : referenceIndex.referrers(targetId)) {
-            DefaultPartition referrer = partitionsById.get(referrerId);
-            if (referrer == null || referrer.id().equals(targetPartition.id())) {
-                continue;
-            }
-            Resource resource = referrer.resource();
-            ensureLoaded(resource);
-            rewriteProxies(resource, targetId, newUri);
-            resource.setModified(true); // referrer must be re-saved with the corrected href
-        }
-    }
-
-    private void rewriteProxies(Resource resource, String targetId, URI newUri) {
-        forEachCrossReferenceValue(resource, value -> rewriteIfProxy(value, targetId, newUri));
-    }
-
-    /**
-     * Walk every changeable, non-containment reference value of {@code resource}'s own objects
-     * <b>without resolving proxies</b> (spec §9.4), passing each value — or each element of a
-     * many-valued reference — to {@code action}. A resolving {@code getAllContents()} would load the
-     * resource's cross-document containment children (defeating lazy loading) and could mutate the
-     * containment list mid-iteration, so the object list is snapshotted and many-valued references are
-     * read via {@code basicIterator()}. Shared by {@link #rewriteProxies} (proxy rewrite on re-home)
-     * and {@link #interPartitionTargets} (inter-partition target discovery on save).
-     */
-    private static void forEachCrossReferenceValue(Resource resource, Consumer<Object> action) {
-        List<EObject> contents = new ArrayList<>();
-        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            contents.add((EObject) it.next());
-        }
-        for (EObject source : contents) {
-            for (EReference ref : source.eClass().getEAllReferences()) {
-                if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
-                    continue;
-                }
-                Object value = source.eGet(ref, false); // do not resolve proxies
-                if (ref.isMany()) {
-                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
-                        action.accept(vit.next());
-                    }
-                } else {
-                    action.accept(value);
-                }
-            }
-        }
-    }
-
-    private static void rewriteIfProxy(Object value, String targetId, URI newUri) {
-        if (value instanceof InternalEObject e && e.eIsProxy()) {
-            URI proxyUri = e.eProxyURI();
-            if (proxyUri != null && targetId.equals(proxyUri.fragment())) {
-                e.eSetProxyURI(newUri);
-            }
-        }
-    }
-
     private void ensureLoaded(Resource resource) {
         if (!resource.isLoaded()) {
             try {
@@ -714,59 +632,20 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
     }
 
-    private void markInboundReferencesDirty(EObject moved) {
-        Set<EObject> subtree = new HashSet<>();
-        subtree.add(moved);
-        for (var it = moved.eAllContents(); it.hasNext(); ) {
-            subtree.add(it.next());
-        }
-        for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
-            if (resource.isLoaded() && referencesAny(resource, subtree)) {
-                resource.setModified(true);
-            }
-        }
-    }
-
-    private static boolean referencesAny(Resource resource, Set<EObject> targets) {
-        // Traverse WITHOUT resolving proxies: a resolving getAllContents() would load this loaded
-        // resource's cross-document containment children (and, under an eviction budget, thrash
-        // endlessly loading and re-evicting the whole model). We only inspect this resource's own
-        // loaded objects — unloaded referrers are handled via the reverse-reference index (§9.4).
-        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            EObject source = (EObject) it.next();
-            for (EReference ref : source.eClass().getEAllReferences()) {
-                if (ref.isContainment() || ref.isContainer()) {
-                    continue;
-                }
-                Object value = source.eGet(ref, false); // do not resolve proxies
-                if (ref.isMany()) {
-                    for (Object element : (Collection<?>) value) {
-                        if (element instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
-                            return true;
-                        }
-                    }
-                } else if (value instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     @Override
     public EObject resolve(URI proxyUri) {
         String targetId = resolver.fragmentRootIdOf(proxyUri);
         // Load into the shared ResourceSet under the structural lock — a lazy load
         // mutates EMF state, so concurrent resolves would otherwise race (§10.1).
         return locked(() -> {
-            DefaultPartition target = partitionsById.get(targetId);
+            DefaultPartition target = registry.byId(targetId);
             statResolves.increment();
             if (target == null || !target.resource().isLoaded()) {
                 statResolveMisses.increment(); // will trigger a load
             }
             statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
             EObject resolved = resourceSet.getEObject(proxyUri, true);
-            trackResident(partitionsById.get(targetId)); // update LRU for an already-resident hit
+            trackResident(registry.byId(targetId)); // update LRU for an already-resident hit
             enforceMemoryBudget();
             return resolved;
         });
@@ -781,7 +660,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         List<PartitionStat> rows = new ArrayList<>();
         int resident = 0;
         long totalBytes = 0;
-        for (DefaultPartition partition : partitionsByResource.values()) {
+        for (DefaultPartition partition : registry.all()) {
             long bytes = fileBytesOf(partition);
             boolean loaded = partition.isLoaded();
             if (loaded) {
@@ -821,12 +700,12 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** The partition with the given fragment-root id, if known to this manager. */
     public Partition partitionById(String id) {
-        return locked(() -> partitionsById.get(id));
+        return locked(() -> registry.byId(id));
     }
 
     /** All partitions currently known to this manager (a snapshot). */
     public Collection<Partition> partitions() {
-        return locked(() -> List.copyOf(partitionsByResource.values()));
+        return locked(() -> List.copyOf(registry.all()));
     }
 
     /**
@@ -836,7 +715,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public Collection<Partition> modelPartitions(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
-        return locked(() -> partitionsByResource.values().stream()
+        return locked(() -> registry.all().stream()
                 .filter(p -> p.modelId().equals(modelId))
                 .map(Partition.class::cast)
                 .toList());
@@ -874,7 +753,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(() -> {
             Resource rootResource = resourceSet.getResource(resolver.partitionResourceUri(rootId), true);
             startMaintenance(); // observe edits to the re-attached model
-            return partitionsByResource.get(rootResource);
+            return registry.byResource(rootResource);
         });
     }
 
@@ -924,15 +803,13 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private List<DefaultPartition> membersOf(String modelId) {
-        return partitionsByResource.values().stream()
+        return registry.all().stream()
                 .filter(p -> p.modelId().equals(modelId))
                 .toList();
     }
 
     private void unregister(DefaultPartition partition) {
-        partitionsByResource.remove(partition.resource());
-        partitionsById.remove(partition.id());
-        partitionsByRoot.remove(partition.root());
+        registry.remove(partition);
         statAccess.remove(partition.id());
         concurrency.forget(partition); // release starts a fresh optimistic epoch on re-attach (§10.5)
         if (eviction != null) {
@@ -950,9 +827,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private DefaultPartition register(String id, String modelId, Resource resource, EObject root) {
         DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
-        partitionsByResource.put(resource, partition);
-        partitionsById.put(id, partition);
-        partitionsByRoot.put(root, partition);
+        registry.add(partition);
         statCreated.increment();
         trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
@@ -970,9 +845,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (store != null) {
             partition.setStoreToken(store.versionToken(resource.getURI())); // ETag we are editing against (§13.5)
         }
-        partitionsByResource.put(resource, partition);
-        partitionsById.put(id, partition);
-        partitionsByRoot.put(root, partition);
+        registry.add(partition);
         trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
     }
@@ -983,9 +856,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         } catch (IOException e) {
             throw new UncheckedIOException("failed to delete orphaned partition", e);
         }
-        partitionsByResource.remove(partition.resource());
-        partitionsById.remove(partition.id());
-        partitionsByRoot.remove(partition.root());
+        registry.remove(partition);
         referenceIndex.removePartition(partition.id());
         catalog.remove(partition.id());
         statAccess.remove(partition.id());
@@ -1000,10 +871,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void saveAll() {
         try {
             // Snapshot the entries: persisting a partition can lazily load another (registering it),
-            // which would structurally modify partitionsByResource mid-iteration.
-            for (Map.Entry<Resource, DefaultPartition> entry
-                    : new ArrayList<>(partitionsByResource.entrySet())) {
-                Resource resource = entry.getKey();
+            // which would structurally modify the registry mid-iteration.
+            for (DefaultPartition partition : registry.snapshot()) {
+                Resource resource = partition.resource();
                 if (!resource.isLoaded()) {
                     continue; // evicted: unloading a tracking resource marks it modified; never
                               // persist an unloaded partition or we would overwrite it with an empty file
@@ -1011,14 +881,13 @@ public final class DefaultPartitionManager implements PartitionManager {
                 if (!resource.isModified()) {
                     continue; // not dirty — nothing to persist (§6.3)
                 }
-                DefaultPartition partition = entry.getValue();
                 if (store != null) {
                     saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
                 } else {
                     resource.save(Collections.emptyMap()); // tracking resets isModified to false
                     partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
                 }
-                referenceIndex.setPartitionTargets(partition.id(), interPartitionTargets(resource));
+                referenceIndex.setPartitionTargets(partition.id(), crossReferences.interPartitionTargets(resource));
                 catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 statSaves.increment();
             }
@@ -1048,30 +917,6 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         partition.setStoreToken(store.versionToken(uri));   // the new ETag is the next expected token
         partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
-    }
-
-    /** The stable ids of objects this partition references across a boundary (§9.4). */
-    private Set<String> interPartitionTargets(Resource resource) {
-        Set<String> targets = new HashSet<>();
-        forEachCrossReferenceValue(resource, value -> addTarget(value, resource, targets));
-        return targets;
-    }
-
-    private static void addTarget(Object value, Resource owner, Set<String> targets) {
-        if (!(value instanceof EObject e)) {
-            return;
-        }
-        if (e.eIsProxy()) {
-            URI proxyUri = ((InternalEObject) e).eProxyURI();
-            if (proxyUri != null && proxyUri.fragment() != null) {
-                targets.add(proxyUri.fragment());
-            }
-        } else if (e.eResource() != owner) {
-            String id = idOf(e);
-            if (id != null) {
-                targets.add(id);
-            }
-        }
     }
 
     private static void setId(Resource resource, EObject object, String id) {
@@ -1143,7 +988,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         structuralLock.lock();
         try {
-            DefaultPartition partition = partitionsByResource.get(resource);
+            DefaultPartition partition = registry.byResource(resource);
             if (partition != null) {
                 trackResident(partition); // reloaded after eviction — resident again
                 if (store != null) {

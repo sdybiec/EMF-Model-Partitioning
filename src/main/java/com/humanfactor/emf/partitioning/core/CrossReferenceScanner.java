@@ -1,0 +1,214 @@
+package com.humanfactor.emf.partitioning.core;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+
+import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
+
+/**
+ * Cross-partition reference maintenance (spec §9.4): the self-contained skill of inspecting and
+ * rewriting a resource's inter-partition proxy references <b>without resolving them</b>. Grouped out
+ * of {@link DefaultPartitionManager} because it is a distinct concern built entirely on one delicate
+ * idiom — a non-resolving {@code EcoreUtil.getAllContents(resource, false)} walk plus
+ * {@code eGet(ref, false)} — and depends only on the registry, the resolver, the reverse index, and
+ * the resource set, never mutating the registry itself.
+ *
+ * <p><b>Runs under the manager's structural lock.</b> Its methods are invoked from locked operations
+ * (reconcile, promote/inline, save) and {@link #updateReferrers} may trigger a lazy load via
+ * register-on-load, so — like the {@code ResourceSet} it walks — it must not be used concurrently
+ * (spec §10.1).
+ */
+final class CrossReferenceScanner {
+
+    private final ResourceSet resourceSet;
+    private final PartitionRegistry registry;
+    private final PartitionUriResolver resolver;
+    private final ReverseReferenceIndex index;
+
+    CrossReferenceScanner(ResourceSet resourceSet, PartitionRegistry registry,
+                          PartitionUriResolver resolver, ReverseReferenceIndex index) {
+        this.resourceSet = resourceSet;
+        this.registry = registry;
+        this.resolver = resolver;
+        this.index = index;
+    }
+
+    /**
+     * After a re-home, rewrite the proxies in every partition that references an object in
+     * {@code moved}'s subtree — including <em>unloaded</em> partitions, located via the persisted
+     * reverse-reference index (spec §9.4). Only actual referrers are loaded, so lazy loading is
+     * preserved for everything else.
+     */
+    void updateReferrers(EObject moved) {
+        rewriteReferrersTo(moved);
+        for (var it = moved.eAllContents(); it.hasNext(); ) {
+            rewriteReferrersTo(it.next());
+        }
+    }
+
+    /**
+     * Mark every <em>loaded</em> resource that cross-references anything in {@code moved}'s subtree as
+     * modified, so its href is re-serialized on save. Used for a reparent through a non-fragmenting
+     * reference, whose id EMF reassigns — best-effort over loaded referrers only (spec §9.4).
+     */
+    void markInboundReferencesDirty(EObject moved) {
+        Set<EObject> subtree = new HashSet<>();
+        subtree.add(moved);
+        for (var it = moved.eAllContents(); it.hasNext(); ) {
+            subtree.add(it.next());
+        }
+        for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
+            if (resource.isLoaded() && referencesAny(resource, subtree)) {
+                resource.setModified(true);
+            }
+        }
+    }
+
+    /** The stable ids of objects {@code resource} references across a partition boundary (§9.4). */
+    Set<String> interPartitionTargets(Resource resource) {
+        Set<String> targets = new HashSet<>();
+        forEachCrossReferenceValue(resource, value -> addTarget(value, resource, targets));
+        return targets;
+    }
+
+    private void rewriteReferrersTo(EObject target) {
+        String targetId = idOf(target);
+        if (targetId == null) {
+            return;
+        }
+        DefaultPartition targetPartition = registry.byResource(target.eResource());
+        if (targetPartition == null) {
+            return;
+        }
+        URI newUri = resolver.proxyUri(targetPartition.id(), targetId);
+        for (String referrerId : index.referrers(targetId)) {
+            DefaultPartition referrer = registry.byId(referrerId);
+            if (referrer == null || referrer.id().equals(targetPartition.id())) {
+                continue;
+            }
+            Resource resource = referrer.resource();
+            ensureLoaded(resource);
+            rewriteProxies(resource, targetId, newUri);
+            resource.setModified(true); // referrer must be re-saved with the corrected href
+        }
+    }
+
+    private static void rewriteProxies(Resource resource, String targetId, URI newUri) {
+        forEachCrossReferenceValue(resource, value -> rewriteIfProxy(value, targetId, newUri));
+    }
+
+    private static boolean referencesAny(Resource resource, Set<EObject> targets) {
+        // Traverse WITHOUT resolving proxies: a resolving getAllContents() would load this loaded
+        // resource's cross-document containment children (and, under an eviction budget, thrash
+        // endlessly loading and re-evicting the whole model). We only inspect this resource's own
+        // loaded objects — unloaded referrers are handled via the reverse-reference index (§9.4).
+        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
+            EObject source = (EObject) it.next();
+            for (EReference ref : source.eClass().getEAllReferences()) {
+                if (ref.isContainment() || ref.isContainer()) {
+                    continue;
+                }
+                Object value = source.eGet(ref, false); // do not resolve proxies
+                if (ref.isMany()) {
+                    for (Object element : (Collection<?>) value) {
+                        if (element instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
+                            return true;
+                        }
+                    }
+                } else if (value instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Walk every changeable, non-containment reference value of {@code resource}'s own objects
+     * <b>without resolving proxies</b> (spec §9.4), passing each value — or each element of a
+     * many-valued reference — to {@code action}. A resolving {@code getAllContents()} would load the
+     * resource's cross-document containment children (defeating lazy loading) and could mutate the
+     * containment list mid-iteration, so the object list is snapshotted and many-valued references are
+     * read via {@code basicIterator()}. Shared by {@link #rewriteProxies} (proxy rewrite on re-home)
+     * and {@link #interPartitionTargets} (inter-partition target discovery on save).
+     */
+    private static void forEachCrossReferenceValue(Resource resource, Consumer<Object> action) {
+        List<EObject> contents = new ArrayList<>();
+        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
+            contents.add((EObject) it.next());
+        }
+        for (EObject source : contents) {
+            for (EReference ref : source.eClass().getEAllReferences()) {
+                if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
+                    continue;
+                }
+                Object value = source.eGet(ref, false); // do not resolve proxies
+                if (ref.isMany()) {
+                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
+                        action.accept(vit.next());
+                    }
+                } else {
+                    action.accept(value);
+                }
+            }
+        }
+    }
+
+    private static void rewriteIfProxy(Object value, String targetId, URI newUri) {
+        if (value instanceof InternalEObject e && e.eIsProxy()) {
+            URI proxyUri = e.eProxyURI();
+            if (proxyUri != null && targetId.equals(proxyUri.fragment())) {
+                e.eSetProxyURI(newUri);
+            }
+        }
+    }
+
+    private static void addTarget(Object value, Resource owner, Set<String> targets) {
+        if (!(value instanceof EObject e)) {
+            return;
+        }
+        if (e.eIsProxy()) {
+            URI proxyUri = ((InternalEObject) e).eProxyURI();
+            if (proxyUri != null && proxyUri.fragment() != null) {
+                targets.add(proxyUri.fragment());
+            }
+        } else if (e.eResource() != owner) {
+            String id = idOf(e);
+            if (id != null) {
+                targets.add(id);
+            }
+        }
+    }
+
+    /** Load a referrer resource on demand (register-on-load re-registers it, §10.5). */
+    private void ensureLoaded(Resource resource) {
+        if (!resource.isLoaded()) {
+            try {
+                resource.load(Collections.emptyMap());
+            } catch (IOException e) {
+                throw new UncheckedIOException("failed to load referrer partition", e);
+            }
+        }
+    }
+
+    private static String idOf(EObject object) {
+        return object.eResource() instanceof XMLResource xml ? xml.getID(object) : null;
+    }
+}

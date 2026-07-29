@@ -1,0 +1,72 @@
+package com.humanfactor.emf.partitioning.core;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+
+/**
+ * The manager's partition index: the three lookup maps a {@link DefaultPartition} is keyed under —
+ * by backing {@link Resource}, by fragment-root id, and by fragment-root {@link EObject} — kept in
+ * lock-step. A partition is always present under all three keys or none, so {@link #add} and
+ * {@link #remove} write/clear all three together; centralizing that invariant here means no call site
+ * can register a partition in two maps but forget the third.
+ *
+ * <p><b>Not thread-safe.</b> It holds no lock of its own — every access goes through the manager's
+ * structural lock (spec §10.1), like the {@code ResourceSet} it mirrors. Insertion order is preserved
+ * (backing {@link LinkedHashMap}) so iteration is deterministic.
+ */
+final class PartitionRegistry {
+
+    private final Map<Resource, DefaultPartition> byResource = new LinkedHashMap<>();
+    private final Map<String, DefaultPartition> byId = new LinkedHashMap<>();
+    private final Map<EObject, DefaultPartition> byRoot = new LinkedHashMap<>();
+
+    /** Index {@code partition} under all three keys (resource, id, fragment root). */
+    void add(DefaultPartition partition) {
+        byResource.put(partition.resource(), partition);
+        byId.put(partition.id(), partition);
+        byRoot.put(partition.root(), partition);
+    }
+
+    /** Remove {@code partition} from all three maps. */
+    void remove(DefaultPartition partition) {
+        byResource.remove(partition.resource());
+        byId.remove(partition.id());
+        byRoot.remove(partition.root());
+    }
+
+    DefaultPartition byId(String id) {
+        return byId.get(id);
+    }
+
+    DefaultPartition byResource(Resource resource) {
+        return resource == null ? null : byResource.get(resource);
+    }
+
+    DefaultPartition byRoot(EObject root) {
+        return byRoot.get(root);
+    }
+
+    boolean containsId(String id) {
+        return byId.containsKey(id);
+    }
+
+    boolean containsRoot(EObject root) {
+        return byRoot.containsKey(root);
+    }
+
+    /** A live view of all partitions in insertion order; do not structurally modify while iterating. */
+    Collection<DefaultPartition> all() {
+        return byResource.values();
+    }
+
+    /** A stable snapshot, safe to iterate while a lazy load registers another partition mid-loop. */
+    List<DefaultPartition> snapshot() {
+        return new ArrayList<>(byResource.values());
+    }
+}
