@@ -39,6 +39,11 @@ Two things hold across *all* flows:
 
 ## Component overview
 
+[![Tessera component overview — the manager hub and its collaborators](diagrams/1-component-overview.png)](diagrams/1-component-overview.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
 graph TD
@@ -55,6 +60,8 @@ graph TD
     Store -.-> Backend[("Local FS / S3")]
 ```
 
+</details>
+
 The next five sections trace this graph in motion.
 
 ---
@@ -65,6 +72,11 @@ The next five sections trace this graph in motion.
 The ordering is the whole point: attaching maintenance *after* the migration means the migration's
 own containment moves are never mistaken for user edits
 ([ADR 0002](adr/0002-maintenance-ignores-framework-churn.md)).
+
+[![Flow 1 — initial partitioning sequence diagram](diagrams/2-flow1-partitioning.png)](diagrams/2-flow1-partitioning.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
@@ -99,6 +111,8 @@ sequenceDiagram
     Manager-->>Client: root Partition
 ```
 
+</details>
+
 **Invariants in play.** Duplicate fragment-root ids fail fast in `materializePartition` (they would
 collide on one file — [ADR 0005](adr/0005-self-describing-proxy-uris.md)). `saveAll` records each
 partition's inter-partition targets into the ReverseIndex and its `modelId` into the catalog, so the
@@ -112,6 +126,11 @@ The client navigates with plain getters. Crossing a partition boundary follows a
 the manager resolves by loading exactly one file. The load is bracketed so its deserialization
 notifications never reach maintenance ([ADR 0002](adr/0002-maintenance-ignores-framework-churn.md)),
 and the freshly-loaded partition re-registers itself (§10.5).
+
+[![Flow 2 — cold read (lazy resolve) sequence diagram](diagrams/3-flow2-cold-resolve.png)](diagrams/3-flow2-cold-resolve.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
@@ -142,6 +161,8 @@ sequenceDiagram
     Manager-->>Client: resolved EObject
 ```
 
+</details>
+
 **Invariants in play.** The change source `resolve()`s to `false`
 ([ADR 0001](adr/0001-adapt-on-resolve-maintenance.md)), so attaching maintenance never triggered
 this load in the first place — only a real navigation did. Refreshing the store token on every load
@@ -155,6 +176,11 @@ is what lets a losing writer recover from a conflict by reloading just the conte
 Maintenance is two-phase (§6.3). **Phase A** happens eagerly as the client edits: each notification
 becomes a delta the core accumulates. **Phase B** happens at the commit boundary (`save()`): the
 manager reconciles the accumulated changes into real partitions, then persists.
+
+[![Flow 3 — edit, save, reconcile sequence diagram](diagrams/4-flow3-save-reconcile.png)](diagrams/4-flow3-save-reconcile.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
@@ -193,6 +219,8 @@ sequenceDiagram
     end
 ```
 
+</details>
+
 **Invariants in play.** `reconcile` skips proxies and existing roots — a proxy resolved *under
 observation* (e.g. re-attach navigation) must not look like a new fragment root. `interPartitionTargets`
 traverses non-resolving ([ADR 0003](adr/0003-non-resolving-membership-scans.md)), so a save never
@@ -207,6 +235,11 @@ retries.
 `enforceMemoryBudget()` (reachable from any load, resolve, save, or promote) delegates to the
 installed `EvictionManager`. The LRU loop sheds cold partitions until resident load is within budget,
 saving dirty ones first so nothing is lost.
+
+[![Flow 4 — eviction pass sequence diagram](diagrams/5-flow4-eviction.png)](diagrams/5-flow4-eviction.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
@@ -239,6 +272,8 @@ sequenceDiagram
     end
 ```
 
+</details>
+
 **Invariants in play.** Unloading replaces objects with proxies, so a later access re-resolves
 transparently (Flow 2). A dirty partition whose conditional save conflicts is **kept resident**, not
 clobbered ([ADR 0007](adr/0007-manifest-single-cas-commit.md), [0008](adr/0008-optimistic-cas-no-last-write-wins.md)).
@@ -252,6 +287,11 @@ clobbered ([ADR 0007](adr/0007-manifest-single-cas-commit.md), [0008](adr/0008-o
 Splitting one aggregate into its own partition (§14) is a *framework-initiated* move, not a user
 edit — so it holds its operands resident, suspends the change source, preserves ids, and fixes up
 referrers through the persisted reverse index.
+
+[![Flow 5 — promoteToPartition sequence diagram](diagrams/6-flow5-promote.png)](diagrams/6-flow5-promote.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"primaryColor":"#F5E6C8","primaryBorderColor":"#E8A33D","primaryTextColor":"#2E3440","lineColor":"#7B8494","secondaryColor":"#D8EDEB","tertiaryColor":"#F7F5F0","fontFamily":"Segoe UI, Helvetica, Arial, sans-serif"}}}%%
@@ -281,6 +321,8 @@ sequenceDiagram
     Manager->>Eviction: releaseHeldOperands()
     Manager-->>Client: new Partition
 ```
+
+</details>
 
 **Invariants in play.** The `suspend`/`resume` bracket is the same one that keeps loads and evictions
 out of maintenance ([ADR 0002](adr/0002-maintenance-ignores-framework-churn.md)); without it, a bulk
