@@ -6,7 +6,7 @@
 
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <packaging>jar</packaging>
 
   <name>Tessera</name>
@@ -21,9 +21,9 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
     <!-- EMF (Eclipse Modeling Framework) — versions confirmed on Maven Central -->
-    <emf-common.version>2.45.0</emf-common.version>
-    <emf-ecore.version>2.42.0</emf-ecore.version>
-    <emf-ecore-xmi.version>2.40.0</emf-ecore-xmi.version>
+    <emf-common.version>2.43.0</emf-common.version>
+    <emf-ecore.version>2.40.0</emf-ecore.version>
+    <emf-ecore-xmi.version>2.39.0</emf-ecore-xmi.version>
 
     <junit.version>5.14.4</junit.version>
 
@@ -46,8 +46,26 @@
     </dependencies>
   </dependencyManagement>
 
+
+	<repositories>
+		<repository>
+			<id>emf-p2-mirror</id>
+			<name>Local EMF p2 mirror (Central-shaped)</name>
+			<url>
+				file://S:/repos/emf-maven-repo/repository</url>
+			<releases>
+				<enabled>true</enabled>
+				<updatePolicy>never</updatePolicy>
+			</releases>
+			<snapshots>
+				<enabled>false</enabled>
+			</snapshots>
+		</repository>
+	</repositories>
+
+
   <dependencies>
-    <!-- Core EMF: ecore.xmi transitively brings ecore and common, but declared
+		<!-- Core EMF: ecore.xmi transitively brings ecore and common, but declared
          explicitly since the framework builds directly on all three. -->
     <dependency>
       <groupId>org.eclipse.emf</groupId>
@@ -65,7 +83,7 @@
       <version>${emf-ecore-xmi.version}</version>
     </dependency>
 
-    <!-- Tests -->
+		<!-- Tests -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -85,7 +103,7 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${maven-surefire-plugin.version}</version>
       </plugin>
-      <!--
+			<!--
         Line/branch coverage. `mvn test` writes target/jacoco.exec and, after the
         tests run, an HTML/CSV/XML report under target/site/jacoco. The generated
         typed EMF model (examples.extlib) and the demo/benchmark/workload harnesses
@@ -124,7 +142,7 @@
   </build>
 
   <profiles>
-    <!--
+		<!--
       Optional EMF Transaction strategy (spec §11, EmfTransactionModelAccessStrategy).
       Activate with `-Pemf-transaction` to compile AND test the transaction-only
       sources under src/emf-transaction. The default build never touches these, so
@@ -212,7 +230,7 @@
       </build>
     </profile>
 
-    <!--
+		<!--
       Mutation testing (PIT). Grades whether the tests actually catch injected faults, not just
       execute lines. Scoped to the maintenance + eviction packages — the framework-churn machinery
       hardened by the delta-source and churn-injection tests — so a run is fast enough to iterate on.
@@ -258,7 +276,7 @@
       </build>
     </profile>
 
-    <!--
+		<!--
       Tutorial code generation (docs/tutorial.md). The tutorial's typed EMF model
       (src/main/java/.../examples/extlib) is generated from src/main/resources/extlibrary.ecore
       via extlibrary.genmodel and CHECKED IN, so the default build just compiles it. Activate
