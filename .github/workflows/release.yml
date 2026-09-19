@@ -1,22 +1,30 @@
 name: Release
 
-# Cutting a release is a tag push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-# This workflow then builds + tests, publishes the JAR to GitHub Packages, and
-# creates the GitHub Release for the tag with generated notes + the built jars.
+# Two ways to cut a release, both ending in the same place (package on GitHub
+# Packages + a GitHub Release):
+#   * push a tag:            git tag v1.0.0 && git push origin v1.0.0
+#   * run this manually:     Actions → Release → Run workflow → version = 1.0.0
+# On manual dispatch the workflow creates the tag itself (at the chosen ref).
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. 1.0.0 (must equal the POM version)'
+        required: true
+        type: string
 
 permissions:
-  contents: write   # create the GitHub Release for the tag
+  contents: write   # create the tag + GitHub Release
   packages: write   # publish the artifact to GitHub Packages
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the tagged commit
+      - name: Check out
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -27,15 +35,22 @@ jobs:
           cache: maven
           server-id: github   # maps <distributionManagement><id>github</id> to the token below
 
-      - name: Verify tag matches the POM version
+      - name: Resolve version and tag
+        id: ver
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION#v}"
           POM_VERSION=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          echo "POM=$POM_VERSION tag=$TAG_VERSION"
-          if [ "$POM_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match POM version $POM_VERSION"
+          echo "resolved version=$VERSION, POM=$POM_VERSION"
+          if [ "$VERSION" != "$POM_VERSION" ]; then
+            echo "::error::Release version $VERSION does not match POM version $POM_VERSION"
             exit 1
           fi
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build, test, and publish to GitHub Packages
         run: mvn -B deploy
@@ -45,5 +60,6 @@ jobs:
       - name: Create the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
           generate_release_notes: true
           files: target/*.jar
