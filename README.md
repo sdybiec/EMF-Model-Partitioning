@@ -56,6 +56,31 @@ from Maven Central. The optional **EMF Transaction** strategy (spec §11) lives 
 the `emf-transaction` Maven profile — EMF Transaction is an Eclipse p2 bundle not
 published on Maven Central, so the default build uses the plain-EMF strategy only.
 
+### Releases
+
+Tagged releases are published to **GitHub Packages**. Depend on a published version by
+adding the repository (authenticated with a GitHub token that has `read:packages`) and
+the dependency:
+
+```xml
+<repositories>
+  <repository>
+    <id>github</id>
+    <url>https://maven.pkg.github.com/sdybiec/EMF-Model-Partitioning</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.humanfactor.emf</groupId>
+  <artifactId>partitioning</artifactId>
+  <version>1.0.0</version>
+</dependency>
+```
+
+Cutting a release is a tag push (`git tag v1.0.0 && git push origin v1.0.0`); the
+[release workflow](.github/workflows/release.yml) then builds, publishes the artifact,
+and creates the GitHub Release.
+
 ## Tutorial
 
 New here? The [**developer tutorial**](docs/tutorial.md) partitions your first model step by

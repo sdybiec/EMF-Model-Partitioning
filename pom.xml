@@ -34,6 +34,16 @@
     <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
   </properties>
 
+  <!-- Publish releases to GitHub Packages (the `github` server id is supplied by the release
+       workflow via actions/setup-java; see .github/workflows/release.yml). -->
+  <distributionManagement>
+    <repository>
+      <id>github</id>
+      <name>GitHub Packages</name>
+      <url>https://maven.pkg.github.com/sdybiec/EMF-Model-Partitioning</url>
+    </repository>
+  </distributionManagement>
+
   <dependencyManagement>
     <dependencies>
       <dependency>
