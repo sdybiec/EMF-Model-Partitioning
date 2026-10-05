@@ -11,6 +11,15 @@ import org.eclipse.emf.ecore.EObject;
  * Custom providers can fold/namespace directories or target a remote store
  * backend (§13) — the self-describing URI scheme (§9.2) is backend-agnostic, so
  * only the scheme/authority changes.
+ *
+ * <p><b>A provider is half of a pair.</b> It is the write side; the read side is the
+ * {@link PartitionUriResolver}, which is all a load has to go on, because a partition's location is
+ * derived from its fragment-root id and not recorded anywhere (ADR 0005). So a provider must name
+ * exactly {@code resolver.partitionResourceUri(stableId(fragmentRoot))} — install the two together
+ * (see {@code DefaultPartitionManager}'s four-argument constructor), which checks they agree on every
+ * partition it creates. Two consequences worth stating: a custom layout is a change to the resolver
+ * that the provider follows, not the other way round; and no provider can put two fragment roots in
+ * one resource, because §9.2 names the file after the target root's own id.
  */
 public interface PartitionUriProvider {
 

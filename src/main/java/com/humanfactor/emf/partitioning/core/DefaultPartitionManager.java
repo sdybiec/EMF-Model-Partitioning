@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -47,7 +48,9 @@ import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
 import com.humanfactor.emf.partitioning.store.PartitionStore;
 import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriProvider;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
+import com.humanfactor.emf.partitioning.uri.PartitionUriProvider;
 import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
 
 /**
@@ -65,6 +68,24 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private final ResourceSet resourceSet;
     private final PartitionUriResolver resolver;
+
+    /**
+     * Write-side naming of partition resources (spec §9.1, second bullet). Every partition file
+     * this manager creates gets its URI from here, and {@link #createPartitionResource} checks the
+     * answer against {@link #resolver} — the two are a pair and must agree (ADR 0005), because the
+     * read paths ({@link #attachModel}, {@link #resolve}, {@link #deleteUnregisteredPartition}) have
+     * only an id and so can only go through the resolver.
+     */
+    private final PartitionUriProvider uriProvider;
+
+    /**
+     * The id this manager has just decided for a fragment root that is not yet in its partition
+     * resource. {@link #idOf} reads the id back off the XMI resource, and a root being created has
+     * not joined one yet, so the default provider's id function reads it from here instead. Written
+     * and cleared inside {@link #materializePartition}, which runs under {@link #structuralLock}.
+     */
+    private final Map<EObject, String> decidedIds = new IdentityHashMap<>();
+
     private PartitioningStrategy strategy;
 
     private final PartitionRegistry registry = new PartitionRegistry();
@@ -106,24 +127,68 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final LongAdder statDeleted = new LongAdder();
     private final Map<String, LongAdder> statAccess = new ConcurrentHashMap<>();
 
-    /** Uses the plain-EMF access strategy (spec §11). */
+    /** Uses the plain-EMF access strategy (spec §11) and the default partition layout (§9.1). */
     public DefaultPartitionManager(URI baseUri) {
         this(baseUri, resourceSet -> new PlainModelAccessStrategy());
     }
 
     /**
+     * Uses the default partition layout — {@code {base}/partitions/{rootId}.xmi} (spec §9.1, first
+     * bullet).
+     *
      * @param accessStrategyFactory builds the transaction-support strategy over the
      *        manager's resource set (§11) — e.g. {@code rs -> new PlainModelAccessStrategy()}
      *        or {@code EmfTransactionModelAccessStrategy::over}
      */
     public DefaultPartitionManager(URI baseUri, Function<ResourceSet, ModelAccessStrategy> accessStrategyFactory) {
+        this(baseUri, accessStrategyFactory,
+                new DefaultPartitionUriResolver(Objects.requireNonNull(baseUri, "baseUri")),
+                DefaultPartitionUriProvider::new);
+    }
+
+    /**
+     * Installs a custom partition layout (spec §9.1, second bullet): a caller that wants its
+     * partition files foldered, extensioned or addressed differently — a prefix-folded
+     * {@code partitions/ab/cd/{id}.xmi} to keep directories small, or a remote store's
+     * scheme/authority (§13) — supplies the pair that implements it.
+     *
+     * <p><b>The pair must agree.</b> A partition's file is <em>derived, not stored</em> (ADR 0005):
+     * the catalog records {@code partitionId -> modelId} and nothing about where the bytes live, and
+     * the read paths ({@link #attachModel}, {@link #resolve}, {@link #deleteModel}) hold only an id,
+     * so they can only ask {@code resolver}. A provider that puts a partition anywhere other than
+     * {@code resolver.partitionResourceUri(id)} writes a file nothing can load again. That is checked
+     * on every partition this manager creates, and an inconsistent pair fails there rather than
+     * silently producing an unreadable model — which is why this constructor takes both and not just
+     * one.
+     *
+     * <p>Within that constraint the layout is free in exactly one dimension: the id-to-URI mapping,
+     * which both halves must spell the same way. It cannot put two fragment roots in one resource —
+     * the proxy URI form of §9.2 names the file after the <em>target</em> fragment root's id, so
+     * co-location is not expressible and a provider attempting it is rejected by the same check.
+     *
+     * @param resolver builds and parses partition and proxy URIs (§9.2); must be a bijection between
+     *        fragment-root ids and partition resource URIs
+     * @param providerFactory given that resolver and this manager's stable-id function, returns the
+     *        write-side naming — {@code DefaultPartitionUriProvider::new} for the resolver's own
+     *        layout. The id function is the manager's, not the caller's: it answers with the id the
+     *        manager has decided for a root, including one not yet in a resource.
+     */
+    public DefaultPartitionManager(URI baseUri,
+                                   Function<ResourceSet, ModelAccessStrategy> accessStrategyFactory,
+                                   PartitionUriResolver resolver,
+                                   BiFunction<PartitionUriResolver, Function<EObject, String>,
+                                           PartitionUriProvider> providerFactory) {
         this.resourceSet = new ResourceSetImpl();
         // Managed resources call back after load so a partition loaded on demand — by
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
         installUuidXmiFactory(this.resourceSet);
         Objects.requireNonNull(baseUri, "baseUri");
-        this.resolver = new DefaultPartitionUriResolver(baseUri);
+        this.resolver = Objects.requireNonNull(resolver, "resolver");
+        this.uriProvider = Objects.requireNonNull(
+                Objects.requireNonNull(providerFactory, "providerFactory")
+                        .apply(this.resolver, this::stableIdOf),
+                "providerFactory returned no PartitionUriProvider");
         // Sidecars persist through the ResourceSet's URIConverter, so they live on whatever
         // store backs the model (filesystem or an installed object store, §13.3); lazy loading
         // tolerates the store handler being registered after construction.
@@ -337,7 +402,15 @@ public final class DefaultPartitionManager implements PartitionManager {
         // A null modelId means this root starts its own model (§10.5): it becomes the
         // model id its whole partition subtree shares.
         String effectiveModel = modelId != null ? modelId : id;
-        Resource resource = createPartitionResource(id);
+        // The root is not in a resource yet, so idOf cannot read its id back; park the decided id
+        // where the default provider's id function will find it (§9.1).
+        decidedIds.put(root, id);
+        Resource resource;
+        try {
+            resource = createPartitionResource(root, id);
+        } finally {
+            decidedIds.remove(root);
+        }
         resource.getContents().add(root); // cross-document containment (§7.2)
         setId(resource, root, id);
         DefaultPartition partition = register(id, effectiveModel, resource, root);
@@ -819,10 +892,52 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     // --- helpers ------------------------------------------------------------
 
-    private Resource createPartitionResource(String fragmentRootId) {
-        Resource resource = resourceSet.createResource(resolver.partitionResourceUri(fragmentRootId));
+    /**
+     * The resource that will hold {@code fragmentRoot}'s partition, named by the installed
+     * {@link PartitionUriProvider} (spec §9.1).
+     *
+     * <p>The naming pair is checked here, on every partition created, because here is where both
+     * halves are in hand. A provider that answers anything other than the resolver's URI for the
+     * same id has written a file that no read path can find again — {@link #attachModel},
+     * {@link #resolve} and {@link #deleteModel} all hold an id and nothing else, and ADR 0005 is
+     * explicit that a partition's location is derived from that id rather than recorded anywhere.
+     * One URI construction per partition created is a cheap price for turning that prose contract
+     * into something that fails at the write rather than at a load months later.
+     */
+    private Resource createPartitionResource(EObject fragmentRoot, String fragmentRootId) {
+        URI expected = resolver.partitionResourceUri(fragmentRootId);
+        URI named = uriProvider.resourceUriFor(fragmentRoot);
+        if (!expected.equals(named)) {
+            throw new IllegalStateException(
+                    "partition naming pair disagrees for fragment root '" + fragmentRootId
+                            + "': the PartitionUriProvider names <" + named
+                            + "> but the PartitionUriResolver reads the id back from <" + expected
+                            + ">. A partition's location is derived from its fragment-root id, not"
+                            + " stored (ADR 0005), so the read paths can only look where the resolver"
+                            + " says: install a resolver whose partitionResourceUri agrees with the"
+                            + " provider, or drop the custom provider.");
+        }
+        Resource resource = resourceSet.createResource(named);
         resource.setTrackingModification(true); // so isModified reflects edits (§6.3, §10.2)
         return resource;
+    }
+
+    /**
+     * The stable id of {@code object} as this manager knows it (spec §9.3). This is the id function
+     * the installed {@link PartitionUriProvider} is built over, so a custom provider names partitions
+     * from the manager's ids and never invents its own.
+     *
+     * <p>A decided id wins over the one the object's resource currently reports, and the order
+     * matters. {@link #idOf} reads the id back off an XMI resource, and for a fragment root
+     * mid-creation that is either nothing — the root has not joined its partition yet, or came from a
+     * monolith that is not an XMI resource at all — or, worse, a UUID EMF assigned when the object
+     * attached, which {@link #setId} is about to overwrite with the id chosen here. Reading the
+     * resource first would name the partition file after that transient UUID while every later lookup
+     * used the decided id.
+     */
+    private String stableIdOf(EObject object) {
+        String decided = decidedIds.get(object);
+        return decided != null ? decided : idOf(object);
     }
 
     private DefaultPartition register(String id, String modelId, Resource resource, EObject root) {

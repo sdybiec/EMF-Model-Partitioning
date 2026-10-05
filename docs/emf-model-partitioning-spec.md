@@ -474,6 +474,15 @@ One file per partition. The partition URI/filename is derived by **either**:
 - **From fragment-root ID** — `partitions/{rootId}.xmi` (default, deterministic, catalog-free), or
 - **Programmatic API** — caller supplies a `PartitionURIProvider` for custom naming/foldering.
 
+The provider is the **write** side and is installed together with the `PartitionUriResolver` that
+reads the same layout back, because a load has only an id to go on (§8.3): both halves must agree on
+`id -> partition URI`, and the implementation checks that on every partition it creates rather than
+letting a mismatch produce a file no load can find. Two things follow. A custom layout is a resolver
+change that the provider follows — prefix-folded directories, a different extension, a remote
+scheme/authority (§13) — and not an independent naming scheme. And no provider can place two
+fragment roots in one resource: §9.2 names the file after the *target* root's own id, so a shared
+file is not addressable, and the check refuses it.
+
 The root partition has a well-known name (e.g., `model.root.xmi`).
 
 ### 9.2 Self-describing proxy URIs

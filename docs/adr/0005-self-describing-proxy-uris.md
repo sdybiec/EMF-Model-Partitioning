@@ -33,7 +33,12 @@ reloads and moves.
   its id (`captureIds` / `setId`).
 - The URI encodes the *fragment root's* id, not an arbitrary path — so where a partition file lives
   is derived, not stored. Changing the file-naming scheme means changing the resolver
-  (`DefaultPartitionUriResolver`) and the provider together.
+  (`DefaultPartitionUriResolver`) and the provider together. That is now enforced rather than merely
+  written down: `DefaultPartitionManager` takes the pair, asks the `PartitionUriProvider` for the URI
+  of every partition it creates, and refuses a provider whose answer the resolver would not read the
+  same id back from. The refusal catches the one layout a client is most likely to reach for and this
+  decision forecloses — several fragment roots bucketed into one file — because the URI above has
+  nowhere to say *which* root in that file it means.
 - A separate `PartitionCatalog` (`partitionId → modelId`) exists, but only for *register-on-load*
   (grouping a loaded partition under its model, §10.5) — **not** for reference resolution. Don't
   conflate the two.
