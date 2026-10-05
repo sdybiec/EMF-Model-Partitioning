@@ -1,0 +1,269 @@
+package com.humanfactor.emf.partitioning.core;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.URIConverter;
+
+/**
+ * A {@code key -> value} sidecar spread over 256 shard files, loaded and written one shard at a time.
+ *
+ * <p>The sidecars this backs — the partition catalog (§10.5) and the reverse-reference index (§9.4) —
+ * are both accessed almost entirely one key at a time: a partition loads and asks which model it
+ * belongs to; a partition saves and records the targets it references. Held in a single properties
+ * file, each of those costs the whole file. Measured on a 50,327-object model fragmented into 25,312
+ * partitions, the two sidecars are <b>1.2 MB and 2.5 MB</b>, and:
+ *
+ * <ul>
+ *   <li><b>a cold open read the whole catalog</b> to answer one lookup for the root partition, which
+ *       put 129 bytes an object — 40% of cold residency — into a map a cold start has no use for; and
+ *   <li><b>every {@code save()} rewrote both files in full</b>, including a save with nothing dirty,
+ *       because {@code save} loads before it stores.
+ * </ul>
+ *
+ * <p>The second of those contradicts something the spec already promises. §6.3 is persist-only-dirty
+ * and §13.6 calls the result <em>blast-radius containment</em> — "one model's edit re-saves only its
+ * own partitions". The partitions, yes; the sidecars beside them were rewritten whole. So this is not
+ * a new design decision, it is the implementation catching up with one already recorded.
+ *
+ * <p>Sharded, a point lookup or a point write touches <b>one file of 256</b>, and a save writes only
+ * the shards that changed — none, when nothing did. Whole-sidecar operations still exist and are
+ * still whole: {@code PartitionCatalog.partitionsOf} (a reverse lookup, used when deleting a model)
+ * and {@code ReverseReferenceIndex.referrers} (used when an object is re-homed) call {@link #entries}
+ * and read all 256. Both are rare, both are per-model-lifecycle rather than per-save, and leaving
+ * them whole is the right trade: sharding a reverse lookup means persisting the inverse direction too,
+ * which doubles the writes on the common path to speed up the rare one.
+ *
+ * <p><b>The shard of a key is {@code String.hashCode()} and that is a deliberate choice of a
+ * specified function.</b> It is fixed by the Java Language Specification, so a store written by one
+ * JVM is readable by another and by a later release — which an unspecified hash, {@code Object}'s
+ * included, would not guarantee. The ids being sharded are random (§9.3), so the low byte spreads
+ * evenly; taking the id's leading characters would not, since a generated id begins {@code p-}.
+ *
+ * <p><b>Shard count is a constant and the arithmetic is worth seeing.</b> 256 shards over the 25,312
+ * partitions above is 48 bytes a partition, so about 5 KB a shard. The same model at a million tracks
+ * is roughly 3.2 million partitions, 152 MB of catalog, and <b>580 KB a shard</b> — 256 times better
+ * and still linear in the library. Sharding moves the constant; it does not change the shape. A store
+ * that needs it to can raise {@link #SHARD_COUNT}, at the cost of reading the old layout (see below).
+ *
+ * <p><b>An existing store still opens.</b> A single unsharded {@code <prefix>.properties} written by
+ * an earlier version is read on first access, its contents are spread across the shards, and every
+ * shard is marked dirty so the next save writes the new layout and deletes the old file. That costs
+ * one whole-file read, once, for a store that has one — and it is the only path on which this class
+ * reads everything without being asked to.
+ */
+final class ShardedSidecar {
+
+    /**
+     * Shards per sidecar. Two hex characters of the key's hash, matching the 256-way split a
+     * partition store uses for its own directories, so a human looking at both sees one scheme.
+     */
+    static final int SHARD_COUNT = 256;
+
+    private final URIConverter converter;
+    private final URI directory;
+    private final String prefix;
+
+    /** Loaded shards, by shard name. A shard absent from here has not been read. */
+    private final Map<String, Map<String, String>> shards = new HashMap<>();
+
+    /** Shards changed since the last save. */
+    private final Set<String> dirty = new HashSet<>();
+
+    private boolean legacyChecked;
+    private boolean everything;
+
+    ShardedSidecar(URIConverter converter, URI directory, String prefix) {
+        this.converter = converter;
+        this.directory = directory;
+        this.prefix = prefix;
+    }
+
+    /** Whether anything persists at all; an in-memory sidecar has no converter or no directory. */
+    private boolean persistent() {
+        return converter != null && directory != null;
+    }
+
+    String get(String key) {
+        return shardFor(key).get(key);
+    }
+
+    void put(String key, String value) {
+        String name = shardName(key);
+        shard(name).put(key, value);
+        dirty.add(name);
+    }
+
+    void remove(String key) {
+        String name = shardName(key);
+        if (shard(name).remove(key) != null) {
+            dirty.add(name);
+        }
+    }
+
+    /**
+     * Every entry, which means reading all 256 shards.
+     *
+     * <p>The one operation this class cannot make cheap, and callers should treat it as the whole-file
+     * read it is: it belongs on a reverse lookup or a whole-model operation, not on a save or a load.
+     */
+    Map<String, String> entries() {
+        loadEverything();
+        Map<String, String> all = new LinkedHashMap<>();
+        for (Map<String, String> shard : shards.values()) {
+            all.putAll(shard);
+        }
+        return all;
+    }
+
+    /**
+     * Writes the shards that changed, and nothing when none did.
+     *
+     * @return how many shard files were written, which is the figure the tests assert on. A count
+     *         rather than a timestamp or a length: rewriting a shard with the same bytes changes
+     *         neither of those, so neither can witness the write that this class exists to avoid.
+     */
+    int save() {
+        if (!persistent() || dirty.isEmpty()) {
+            return 0;
+        }
+        int written = 0;
+        for (String name : new ArrayList<>(dirty)) {
+            URI file = directory.appendSegment(name);
+            Map<String, String> shard = shards.getOrDefault(name, Map.of());
+            if (shard.isEmpty()) {
+                deleteQuietly(file); // an emptied shard leaves no file behind
+                written++;           // a delete is a write to the store as much as a store is
+                continue;
+            }
+            Properties props = new Properties();
+            shard.forEach(props::setProperty);
+            try (OutputStream out = converter.createOutputStream(file, Map.of())) {
+                props.store(out, "Tessera " + prefix + " shard " + name);
+                written++;
+            } catch (IOException e) {
+                throw new UncheckedIOException("failed to save sidecar shard " + name, e);
+            }
+        }
+        dirty.clear();
+        // The legacy single file is superseded only once the shards are on the store, so a crash
+        // mid-migration leaves the old file to be read again rather than a store with neither.
+        deleteQuietly(legacyFile());
+        return written;
+    }
+
+    private Map<String, String> shardFor(String key) {
+        return shard(shardName(key));
+    }
+
+    private Map<String, String> shard(String name) {
+        migrateLegacy();
+        Map<String, String> loaded = shards.get(name);
+        if (loaded != null) {
+            return loaded;
+        }
+        Map<String, String> entries = read(directory == null ? null : directory.appendSegment(name));
+        shards.put(name, entries);
+        return entries;
+    }
+
+    private void loadEverything() {
+        if (everything) {
+            return;
+        }
+        everything = true;
+        migrateLegacy();
+        for (int i = 0; i < SHARD_COUNT; i++) {
+            shard(String.format("%s-%02x.properties", prefix, i));
+        }
+    }
+
+    /**
+     * Reads a pre-shard {@code <prefix>.properties} once, if one is there.
+     *
+     * <p>Everything it holds is spread over the shards and every touched shard marked dirty, so the
+     * next save writes the new layout; the old file is removed at the end of that save rather than
+     * here, so an interrupted migration re-reads it instead of losing it.
+     */
+    private void migrateLegacy() {
+        if (legacyChecked) {
+            return;
+        }
+        legacyChecked = true;
+        if (!persistent()) {
+            return;
+        }
+        URI legacy = legacyFile();
+        if (!converter.exists(legacy, Map.of())) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : read(legacy).entrySet()) {
+            String name = shardName(entry.getKey());
+            shards.computeIfAbsent(name, n -> new HashMap<>()).put(entry.getKey(), entry.getValue());
+            dirty.add(name);
+        }
+        // Every shard is now known from the legacy file, so none needs reading from the store.
+        for (int i = 0; i < SHARD_COUNT; i++) {
+            shards.computeIfAbsent(String.format("%s-%02x.properties", prefix, i), n -> new HashMap<>());
+        }
+        everything = true;
+    }
+
+    private Map<String, String> read(URI file) {
+        Map<String, String> entries = new HashMap<>();
+        if (!persistent() || file == null || !converter.exists(file, Map.of())) {
+            return entries;
+        }
+        Properties props = new Properties();
+        try (InputStream in = converter.createInputStream(file, Map.of())) {
+            props.load(in);
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to load sidecar " + file.lastSegment(), e);
+        }
+        for (String key : props.stringPropertyNames()) {
+            entries.put(key, props.getProperty(key));
+        }
+        return entries;
+    }
+
+    private void deleteQuietly(URI file) {
+        if (!persistent() || file == null || !converter.exists(file, Map.of())) {
+            return;
+        }
+        try {
+            converter.delete(file, Map.of());
+        } catch (IOException e) {
+            // A sidecar shard that will not delete is not worth failing a commit for: the shards that
+            // matter are written, and a stale empty file is read back as empty.
+        }
+    }
+
+    private URI legacyFile() {
+        return directory == null ? null : directory.appendSegment(prefix + ".properties");
+    }
+
+    String shardName(String key) {
+        return String.format("%s-%02x.properties", prefix, shardOf(key));
+    }
+
+    /** The shard a key belongs to: the low byte of its specified {@code String} hash. */
+    static int shardOf(String key) {
+        return (key == null ? 0 : key.hashCode()) & (SHARD_COUNT - 1);
+    }
+
+    /** Shard names that have been read, for the tests that assert how little a lookup touches. */
+    List<String> loadedShardsForTesting() {
+        return new ArrayList<>(shards.keySet());
+    }
+}

@@ -60,8 +60,9 @@ class UnloadedReferrerTest {
         Partition branchCPartition = mgr.partitionOf(branchC);
         String branchCId = branchCPartition.id();
 
-        // The reverse-reference index is persisted.
-        assertTrue(new File(tmp.toFile(), "xref-index.properties").exists(), "index persisted");
+        // The reverse-reference index is persisted. By prefix, not by filename: it is sharded 256
+        // ways and which shard a partition lands in follows its random id.
+        assertTrue(indexShards() > 0, "index persisted");
 
         // Evict the referrer, THEN re-home bookA by promoting its shelf.
         branchCPartition.resource().unload();
@@ -81,5 +82,12 @@ class UnloadedReferrerTest {
 
         assertFalse(reBookA.eIsProxy(), "unloaded referrer's proxy was rewritten to bookA's new partition (§9.4)");
         assertEquals("A", mm.getName(reBookA));
+    }
+
+    /** How many reverse-reference index shards exist on disk. */
+    private int indexShards() {
+        File[] files = tmp.toFile().listFiles(
+                (dir, name) -> name.startsWith("xref-index-") && name.endsWith(".properties"));
+        return files == null ? 0 : files.length;
     }
 }

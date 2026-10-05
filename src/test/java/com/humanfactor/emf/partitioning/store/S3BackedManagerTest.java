@@ -121,9 +121,16 @@ class S3BackedManagerTest {
         Partition root = mgr.partition(mono);
         String rootId = root.id();
 
-        // The catalog and reverse-reference index sidecars now live in S3, not on local disk.
-        assertTrue(s3.head("models/lib/partition-catalog.properties").isPresent(), "catalog persisted to S3");
-        assertTrue(s3.head("models/lib/xref-index.properties").isPresent(), "reverse-ref index persisted to S3");
+        // The catalog and reverse-reference index sidecars now live in S3, not on local disk. Asserted
+        // by prefix rather than by filename because each is sharded 256 ways and which shard a
+        // partition lands in follows its random id -- and because what matters here is that they
+        // reached the store at all, not what they are called.
+        assertFalse(s3.list("models/lib/partition-catalog-").isEmpty(), "catalog persisted to S3");
+        assertFalse(s3.list("models/lib/xref-index-").isEmpty(), "reverse-ref index persisted to S3");
+        // Sharding is only worth anything if a save writes a few shards rather than all of them.
+        assertTrue(s3.list("models/lib/partition-catalog-").size() <= 3,
+                "one save touched a handful of catalog shards, not 256: "
+                        + s3.list("models/lib/partition-catalog-").size());
 
         // A fresh manager re-attaches the model from the S3 catalog and regroups it correctly.
         DefaultPartitionManager reloaded = managerOverStore();

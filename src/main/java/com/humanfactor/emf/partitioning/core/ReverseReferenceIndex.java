@@ -1,14 +1,9 @@
 package com.humanfactor.emf.partitioning.core;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
@@ -24,46 +19,62 @@ import org.eclipse.emf.ecore.resource.URIConverter;
  * <p>Persisted as {@code partitionId = comma-separated target ids} through the
  * {@code ResourceSet}'s {@link URIConverter}, so it lives on whatever store backs the
  * model — the local filesystem for {@code file:} URIs, or an object store when one is
- * installed (§13.3). A {@code null} converter/URI makes it in-memory only. Loading is
- * lazy (first access) so it works even when the store handler is registered after
- * construction.
+ * installed (§13.3). A {@code null} converter/URI makes it in-memory only.
+ *
+ * <p><b>Two directions, stored once.</b> The forward map — what a partition references — is what
+ * every save writes, one partition at a time, so it is spread over 256 shards
+ * ({@link ShardedSidecar}) and a save touches the one shard it changed. The reverse map — who
+ * references a target — is what {@link #referrers} answers, and it cannot be read from one shard
+ * because it asks by target while the file is keyed by partition. So it is <b>derived, once, on first
+ * use, and kept</b>: a session that never re-homes an object never builds it, and a session that does
+ * pays the same whole-index read the previous implementation paid unconditionally. Persisting the
+ * inverse as well would shard both lookups, at the cost of a second write on every save to make a
+ * per-model-lifecycle operation faster — the wrong way round.
+ *
+ * <p>What that replaces: one 2.5 MB file on a 25,312-partition model, read in full by the first save
+ * or load that touched it, and <b>rewritten in full by every {@code save()} including one with
+ * nothing dirty</b>, since saving loaded first. §6.3 is persist-only-dirty and §13.6 calls the result
+ * blast-radius containment; this sidecar was the part that did not have it.
  */
 final class ReverseReferenceIndex {
 
-    /** The sidecar's filename, appended to the model base to locate its on-store properties file. */
-    static final String SIDECAR_FILENAME = "xref-index.properties";
+    /** The sidecar's name; shards are {@code xref-index-<hh>.properties} beside the partitions. */
+    static final String SIDECAR_PREFIX = "xref-index";
 
-    private final URIConverter converter;
-    private final URI file;
-    private final Map<String, Set<String>> targetsByPartition = new HashMap<>();
-    private final Map<String, Set<String>> referrersByTarget = new HashMap<>();
-    private boolean loaded;
+    private final ShardedSidecar sidecar;
 
-    ReverseReferenceIndex(URIConverter converter, URI file) {
-        this.converter = converter;
-        this.file = file;
+    /** Target id to referring partition ids. Null until something asks a reverse question. */
+    private Map<String, Set<String>> referrersByTarget;
+
+    ReverseReferenceIndex(URIConverter converter, URI directory) {
+        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
     }
 
     /** Record the full set of inter-partition targets referenced by {@code partitionId}. */
     void setPartitionTargets(String partitionId, Set<String> targetIds) {
-        ensureLoaded();
-        Set<String> previous = targetsByPartition.remove(partitionId);
-        if (previous != null) {
-            for (String target : previous) {
-                Set<String> referrers = referrersByTarget.get(target);
-                if (referrers != null) {
-                    referrers.remove(partitionId);
-                    if (referrers.isEmpty()) {
-                        referrersByTarget.remove(target);
-                    }
+        Set<String> previous = targetsOf(partitionId);
+        if (previous.equals(targetIds)) {
+            return; // nothing changed: do not dirty the shard, so a clean save writes nothing
+        }
+        if (targetIds.isEmpty()) {
+            sidecar.remove(partitionId);
+        } else {
+            sidecar.put(partitionId, String.join(",", targetIds));
+        }
+        if (referrersByTarget == null) {
+            return; // no reverse map built, so nothing to keep in step
+        }
+        for (String target : previous) {
+            Set<String> referrers = referrersByTarget.get(target);
+            if (referrers != null) {
+                referrers.remove(partitionId);
+                if (referrers.isEmpty()) {
+                    referrersByTarget.remove(target);
                 }
             }
         }
-        if (!targetIds.isEmpty()) {
-            targetsByPartition.put(partitionId, new HashSet<>(targetIds));
-            for (String target : targetIds) {
-                referrersByTarget.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
-            }
+        for (String target : targetIds) {
+            referrersByTarget.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
         }
     }
 
@@ -71,45 +82,41 @@ final class ReverseReferenceIndex {
         setPartitionTargets(partitionId, Set.of());
     }
 
-    /** Partitions that reference {@code targetId} (a copy). */
+    /**
+     * Partitions that reference {@code targetId} (a copy).
+     *
+     * <p>Builds the reverse map from every shard the first time it is asked, and keeps it after. The
+     * one caller is a re-home ({@code CrossReferenceScanner.markInboundReferencesDirty}), so a
+     * session that only reads and saves never reaches this.
+     */
     Set<String> referrers(String targetId) {
-        ensureLoaded();
+        if (referrersByTarget == null) {
+            referrersByTarget = new HashMap<>();
+            sidecar.entries().forEach((partitionId, csv) -> {
+                for (String target : split(csv)) {
+                    referrersByTarget.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
+                }
+            });
+        }
         Set<String> referrers = referrersByTarget.get(targetId);
         return referrers == null ? Set.of() : new HashSet<>(referrers);
     }
 
+    /** Writes the shards that changed, and nothing at all when none did. */
     void save() {
-        if (converter == null || file == null) {
-            return;
-        }
-        ensureLoaded();
-        Properties props = new Properties();
-        targetsByPartition.forEach((partition, targets) -> props.setProperty(partition, String.join(",", targets)));
-        try (OutputStream out = converter.createOutputStream(file, Map.of())) {
-            props.store(out, "Tessera reverse-reference index");
-        } catch (IOException e) {
-            throw new UncheckedIOException("failed to save reverse-reference index", e);
-        }
+        sidecar.save();
     }
 
-    private void ensureLoaded() {
-        if (loaded) {
-            return;
-        }
-        loaded = true; // set first so re-entrant setPartitionTargets during load does not recurse
-        if (converter == null || file == null || !converter.exists(file, Map.of())) {
-            return;
-        }
-        Properties props = new Properties();
-        try (InputStream in = converter.createInputStream(file, Map.of())) {
-            props.load(in);
-        } catch (IOException e) {
-            throw new UncheckedIOException("failed to load reverse-reference index", e);
-        }
-        for (String partition : props.stringPropertyNames()) {
-            String csv = props.getProperty(partition);
-            Set<String> targets = csv.isEmpty() ? Set.of() : new HashSet<>(Arrays.asList(csv.split(",")));
-            setPartitionTargets(partition, targets);
-        }
+    private Set<String> targetsOf(String partitionId) {
+        String csv = sidecar.get(partitionId);
+        return csv == null ? Set.of() : split(csv);
+    }
+
+    private static Set<String> split(String csv) {
+        return csv == null || csv.isEmpty() ? Set.of() : new HashSet<>(Arrays.asList(csv.split(",")));
+    }
+
+    ShardedSidecar sidecarForTesting() {
+        return sidecar;
     }
 }

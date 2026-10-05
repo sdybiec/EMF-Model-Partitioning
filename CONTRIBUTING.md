@@ -51,7 +51,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 |---|---|---|
 | `strategy` | §4 | `PartitioningStrategy` (+`Builder`), `PartitioningAnnotations` |
 | `uri` | §9 | `PartitionUriResolver`, `PartitionUriProvider` |
-| `core` | §3, §5, §9.4, §10.5 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex`, `PartitionCatalog` (re-attach) |
+| `core` | §3, §5, §9.4, §10.5 | `Partition`, `PartitionManager` (façade + migration walk), `ReverseReferenceIndex`, `PartitionCatalog` (re-attach), `ShardedSidecar` (both of those, 256 shards, ADR 0009) |
 | `maintenance` | §6 | `PartitionDelta`, `DeltaSource`, `MaintenanceCore`, `NotificationDeltaSource` |
 | `access` | §11 | `ModelAccessStrategy`, `AccessMode`, `PlainModelAccessStrategy` |
 | `eviction` | §7.3 | `EvictionManager`, `DirtyPolicy`, `FairEvictionManager` (equal floor), `WeightedEvictionManager` (weighted quotas), byte-budgets via `setSizeEstimator` |
