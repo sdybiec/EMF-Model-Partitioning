@@ -396,3 +396,7 @@ the build/test/demo/benchmark commands, and lists the design invariants to prese
 the internals, start with the [guided code tour](docs/code-tour.md) and the
 [architecture guide](docs/architecture.md) (sequence diagrams of the core runtime flows), and read
 the [Architecture Decision Records](docs/adr/) for *why* the design is the way it is.
+
+Cutting a release: [RELEASING.md](RELEASING.md). It is two commands —
+`mvn -Pbump -Dnewversion=X.Y.Z validate` then `java tools/VersionGate.java --tag vX.Y.Z` — and
+they are the same two that release this project's sibling libraries.
