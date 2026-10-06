@@ -35,8 +35,8 @@ jobs:
       # on the one commit where being wrong cannot be undone has been executed once, badly.
       - name: Check that every stated version agrees
         run: |
-          python3 tools/version-gate.py --self-test
-          python3 tools/version-gate.py
+          java tools/VersionGate.java --self-test
+          java tools/VersionGate.java
 
       # `install` and not `verify`: the sample below resolves the framework from the local
       # repository, exactly as the external consumer it stands in for would resolve it from a

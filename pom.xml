@@ -324,6 +324,98 @@
         </plugins>
       </build>
     </profile>
+    <!--
+      THE VERSION BUMP, matching Sonoteca's, Vellum's and Cambium's so that one command bumps any
+      of the four:
+
+          mvn -Pbump -Dnewversion=1.0.1 validate
+
+      Tessera states its version in two places that must agree, and they cannot be one property:
+      this pom's own <version>, and the <version> of the standalone sample's dependency on
+      `partitioning`. The sample is deliberately NOT a module of this reactor (it is the view an
+      external developer gets), so no reactor-wide version plugin can reach it, and nothing fails
+      when it is left behind: the previous release still resolves, so the sample keeps building and
+      keeps demonstrating the old version. That is the whole reason this profile exists for what
+      looked like a two-edit bump.
+
+      DELIBERATELY NOT BUMPED: the sample's own <version>. It is a separate product with its own
+      groupId and its own cadence; coupling the two would invent a rule nobody asked for.
+    -->
+    <profile>
+      <id>bump</id>
+      <build>
+        <plugins>
+          <!--
+            ANTRUN ALONE, AND THE GUARDS FIRST INSIDE IT. Sonoteca's and Vellum's profiles pair
+            antrun with versions-maven-plugin; Tessera cannot, because versions-maven-plugin is not
+            in this machine's local repository and a bump that needs the network is not a bump an
+            offline maintainer can run. It loses nothing: the one anchored rule below already owns
+            this pom's own version, which is the only surface the plugin would have set.
+
+            Within the single target, every guard precedes the first write, so a refused bump (a
+            missing -Dnewversion, or one that is already this version) leaves both poms untouched
+            rather than complaining after it has rewritten them.
+          -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <version>3.1.0</version>
+            <inherited>false</inherited>
+            <executions>
+              <execution>
+                <id>bump-what-no-plugin-owns</id>
+                <phase>validate</phase>
+                <goals><goal>run</goal></goals>
+                <configuration>
+                  <target>
+                    <fail message="Pass the new version: -Dnewversion=X.Y.Z (e.g. -Dnewversion=1.0.1)."
+                          unless="newversion"/>
+                    <!-- A no-op bump would otherwise report success while changing nothing, which is
+                         how a forgotten -Dnewversion becomes a release nobody notices is unbumped. -->
+                    <fail message="newversion (${newversion}) is already this project's version - nothing to bump.">
+                      <condition><equals arg1="${newversion}" arg2="${project.version}" trim="true"/></condition>
+                    </fail>
+                    <!-- An escaped arrow, not a bare `>`: a bare one is legal XML in an attribute
+                         value and some pom rewriters refuse to parse a pom that contains one. -->
+                    <echo message="Bumping ${project.version} &gt; ${newversion}"/>
+
+                    <!--
+                      The standalone sample's pin on this framework. Anchored on the ARTIFACT and not
+                      on the groupId. Today that makes no difference, and the sweep established as
+                      much: neither pom names any com.humanfactor.emf artifact except partitioning
+                      itself, so a groupId anchor would hit exactly these two places. It is the form
+                      that stays right later. com.humanfactor.emf is the groupId of three sibling
+                      products (partitioning, repository-*, emodel) on their own version lines, so
+                      the first time the sample depends on one of the others, a groupId anchor
+                      renumbers it to this framework's version without saying so.
+                    -->
+                    <replaceregexp flags="g"
+                                   match="(&lt;artifactId&gt;partitioning&lt;/artifactId&gt;\s*&lt;version&gt;)[^&lt;]*(&lt;/version&gt;)"
+                                   replace="\1${newversion}\2">
+                      <!--
+                        BOTH surfaces by ONE rule. This pom's own <version> sits directly after its
+                        <artifactId>, and so does the sample's pin, so a single anchored expression
+                        moves them together: two mechanisms for two surfaces is how they diverge.
+
+                        NOT a guarantee, though, and the sweep is why that is spelled out rather than
+                        implied. Reorder either dependency element so <version> precedes
+                        <artifactId> and this rule silently matches one file and not the other, with
+                        a successful build and no warning. The guarantee is the gate, which caught
+                        exactly that case and exited 1. So: this profile saves the edits, and
+                        `java tools/VersionGate.java` is what makes a wrong version unreleasable.
+                      -->
+                      <fileset dir="${project.basedir}" includes="pom.xml,samples/project-tracker/pom.xml"/>
+                    </replaceregexp>
+
+                    <echo message="Done. Check with: java tools/VersionGate.java"/>
+                  </target>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
   </profiles>
 
 </project>
