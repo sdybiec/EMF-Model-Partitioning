@@ -35,7 +35,7 @@ jobs:
           cache: maven
           server-id: github   # maps <distributionManagement><id>github</id> to the token below
 
-      - name: Resolve version and tag
+      - name: Resolve the version
         id: ver
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -44,13 +44,17 @@ jobs:
             VERSION="${GITHUB_REF_NAME}"
           fi
           VERSION="${VERSION#v}"
-          POM_VERSION=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
-          echo "resolved version=$VERSION, POM=$POM_VERSION"
-          if [ "$VERSION" != "$POM_VERSION" ]; then
-            echo "::error::Release version $VERSION does not match POM version $POM_VERSION"
-            exit 1
-          fi
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The gate runs its own self-test first: a gate that has never fired is a gate nobody has
+      # verified, and this is the one job where being wrong is least recoverable. It subsumes the
+      # tag/POM comparison that used to live inline here, and adds the one that was missing --
+      # the standalone sample's pin on the framework, which drifts without failing anything
+      # (the older release still resolves, so the sample quietly demonstrates it).
+      - name: Check that every stated version agrees
+        run: |
+          python3 tools/version-gate.py --self-test
+          python3 tools/version-gate.py --tag "${{ steps.ver.outputs.tag }}"
 
       - name: Build, test, and publish to GitHub Packages
         run: mvn -B deploy

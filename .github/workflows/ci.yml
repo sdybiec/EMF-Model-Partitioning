@@ -1,0 +1,59 @@
+name: CI
+
+# The ordinary build. Tessera had none: `release.yml` was the only workflow, so nothing built the
+# standalone sample and nothing ran the version gate until the irreversible moment of a release.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ matrix.java }}
+          distribution: temurin
+          cache: maven
+
+      # Run the release gate on every ordinary build, not only at release time, and run its
+      # self-test with it. That is the whole reason the check is a script: logic only ever executed
+      # on the one commit where being wrong cannot be undone has been executed once, badly.
+      - name: Check that every stated version agrees
+        run: |
+          python3 tools/version-gate.py --self-test
+          python3 tools/version-gate.py
+
+      # `install` and not `verify`: the sample below resolves the framework from the local
+      # repository, exactly as the external consumer it stands in for would resolve it from a
+      # registry.
+      - name: Build and test the framework
+        run: mvn -B -ntp install
+
+      # The sample is deliberately NOT a module of this reactor (it is the view an external
+      # developer gets), so the reactor build above does not touch it. Building it here is what
+      # makes that independence tested rather than merely asserted.
+      - name: Build and test the standalone sample
+        run: mvn -B -ntp -f samples/project-tracker/pom.xml verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports-jdk${{ matrix.java }}
+          path: '**/target/surefire-reports/*.txt'
+          if-no-files-found: ignore
