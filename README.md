@@ -400,3 +400,9 @@ the [Architecture Decision Records](docs/adr/) for *why* the design is the way i
 Cutting a release: [RELEASING.md](RELEASING.md). It is two commands —
 `mvn -Pbump -Dnewversion=X.Y.Z validate` then `java tools/VersionGate.java --tag vX.Y.Z` — and
 they are the same two that release this project's sibling libraries.
+
+## License
+
+Tessera is licensed under the **[Eclipse Public License 2.0](LICENSE)** (EPL-2.0) — the same
+license as Eclipse EMF, which it builds on. See [`LICENSE`](LICENSE) for the full text; the
+SPDX identifier is `EPL-2.0`.

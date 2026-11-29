@@ -28,6 +28,14 @@
   <name>Tessera Sample — Project Tracker</name>
   <description>A minimal standalone app that partitions its own EMF model with Tessera.</description>
 
+  <licenses>
+    <license>
+      <name>Eclipse Public License 2.0</name>
+      <url>https://www.eclipse.org/legal/epl-2.0/</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

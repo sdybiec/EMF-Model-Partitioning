@@ -15,6 +15,14 @@
     on demand. Base package: com.humanfactor.emf.partitioning.</description>
   <url>https://github.com/sdybiec/EMF-Model-Partitioning</url>
 
+  <licenses>
+    <license>
+      <name>Eclipse Public License 2.0</name>
+      <url>https://www.eclipse.org/legal/epl-2.0/</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
