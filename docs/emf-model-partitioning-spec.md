@@ -218,6 +218,7 @@ EAnnotation source = "http://humanfactor.com/emf/partitioning"
 ```
 
 Optional keys:
+
 - `strategy` — named strategy override for this feature.
 - `granularity` — hint (e.g., `aggregate`, `object`) for tuning.
 
@@ -286,7 +287,7 @@ function partition(rootResource, strategy):
 ```
 
 - `newPartitionFor(obj)` creates an `XMIResource` whose URI is derived from `obj`'s ID (§9.1) and moves `obj` into it. Because the container edge is proxy-resolving containment, moving the child does **not** detach it from its parent.
-  - This requires the fragmenting containment's list to support **cross-document containment**. Dynamic models (loaded from `.ecore`) always do. **Generated** models only do when the genmodel sets `containmentProxies="true"` (EMF then emits the `.Resolving` list variant); without it the list is non-resolving and the move detaches the child, silently dropping the parent→child link. The implementation therefore **verifies the link survives each fragmenting move and fails fast** — naming the feature and the `containmentProxies` fix — rather than producing an unnavigable model. See [tutorial](tutorial.md) §0.
+    - This requires the fragmenting containment's list to support **cross-document containment**. Dynamic models (loaded from `.ecore`) always do. **Generated** models only do when the genmodel sets `containmentProxies="true"` (EMF then emits the `.Resolving` list variant); without it the list is non-resolving and the move detaches the child, silently dropping the parent→child link. The implementation therefore **verifies the link survives each fragmenting move and fails fast** — naming the feature and the `containmentProxies` fix — rather than producing an unnavigable model. See [tutorial](tutorial.md) §0.
 - Inter-partition **cross-references** are left as proxies pointing at the target's partition URI + fragment.
 
 ### 5.3 Complexity

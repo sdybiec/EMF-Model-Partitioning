@@ -1,0 +1,130 @@
+# The Tessera documentation site: MkDocs + Material for MkDocs.
+#
+#   python3 -m venv .venv && .venv/bin/pip install -r requirements-docs.txt
+#   mvn -q javadoc:javadoc        # optional locally: the API reference under api/
+#   .venv/bin/mkdocs serve        # live preview on http://127.0.0.1:8000
+#   .venv/bin/mkdocs build --strict
+#
+# The pages are the repository's own Markdown, written to read on GitHub first;
+# tools/mkdocs/hooks.py adapts them for the site (root pages, repository links, live diagrams,
+# the Javadoc, the version). The palette and type come from docs/brand/brand-sheet.html.
+
+site_name: Tessera
+site_description: Large EMF models, one tile at a time. Scalable partitioning for EMF/XMI models.
+repo_url: https://github.com/sdybiec/EMF-Model-Partitioning
+repo_name: EMF-Model-Partitioning
+edit_uri: edit/claude/emf-xmi-partitioning-spec-g0cwuk/docs/
+copyright: Tessera is licensed under the Eclipse Public License 2.0.
+
+theme:
+  name: material
+  logo: brand/tessera-mark.svg
+  favicon: brand/tessera-mark.svg
+  font: false # the brand uses system fonts; no web-font requests
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - content.action.view
+
+extra_css:
+  - stylesheets/extra.css
+
+hooks:
+  - tools/mkdocs/hooks.py
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Overview: overview.md
+      - Tutorial: tutorial.md
+  - Guides:
+      - Configuration & operations: configuration-guide.md
+      - Code tour: code-tour.md
+  - Reference:
+      - Architecture: architecture.md
+      - Specification: emf-model-partitioning-spec.md
+      - Decision records:
+          - adr/README.md
+          - adr/0001-adapt-on-resolve-maintenance.md
+          - adr/0002-maintenance-ignores-framework-churn.md
+          - adr/0003-non-resolving-membership-scans.md
+          - adr/0004-no-global-crossreference-adapter.md
+          - adr/0005-self-describing-proxy-uris.md
+          - adr/0006-one-model-access-seam.md
+          - adr/0007-manifest-single-cas-commit.md
+          - adr/0008-optimistic-cas-no-last-write-wins.md
+          - adr/0009-sharded-sidecars.md
+      - API reference (Javadoc): api/index.html
+  - Project:
+      - Contributing: contributing.md
+      - Releasing: releasing.md
+      - License: license.md
+
+not_in_nav: |
+  diagrams/README.md
+
+# Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's heading anchors, so the docs' #links work on both GitHub and the site.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.magiclink
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true

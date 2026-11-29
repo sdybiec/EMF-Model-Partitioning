@@ -85,6 +85,25 @@ java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
   com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
 ```
 
+## Docs site
+
+The Markdown under `docs/` (plus the root README, CONTRIBUTING and RELEASING) also builds a docs
+site with [MkDocs](https://www.mkdocs.org/) and Material for MkDocs ([`mkdocs.yml`](mkdocs.yml)):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-docs.txt
+mvn -q javadoc:javadoc               # optional locally: the API reference under api/
+.venv/bin/mkdocs serve               # live preview on http://127.0.0.1:8000
+.venv/bin/mkdocs build --strict      # what CI runs
+```
+
+Keep writing for GitHub first: relative links to other docs, to `../src/...` and to root files all
+work on both. [`tools/mkdocs/hooks.py`](tools/mkdocs/hooks.py) adapts them for the site and turns
+the PNG + folded mermaid diagrams in `architecture.md` into live ones. The strict build fails on a
+broken link, a missing anchor or a link to a repository file that does not exist, and the **Docs**
+workflow runs it on every push. Two Python-Markdown habits differ from GitHub: put a blank line
+before a list, and indent a nested list by four spaces.
+
 ## Regenerating the tutorial model
 
 The typed model in `examples.extlib` (and the sample's `com.example.tracker`) is generated from its

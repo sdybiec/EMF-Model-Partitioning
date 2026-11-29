@@ -14,7 +14,7 @@ import org.eclipse.emf.common.util.URI;
  *
  * <p>The {@code versionToken} maps to the store's native concurrency token
  * (ETag / version), which backs the optimistic version stamp (§10.2). A
- * conditional {@link #write} performs the compare-and-set (§13.5).
+ * conditional write ({@link #openConditionalOutput}) performs the compare-and-set (§13.5).
  */
 public interface PartitionStore {
 

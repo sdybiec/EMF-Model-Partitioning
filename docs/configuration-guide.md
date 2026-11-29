@@ -5,6 +5,7 @@ running deployment. It complements the [specification](emf-model-partitioning-sp
 "why"); this document is the "how". Section references like *(§7.3)* point into the spec.
 
 **Audience shortcuts**
+
 - *"How do I put my existing model on this?"* → [Integrating an existing model](#integrating-an-existing-model).
 - *"How do I stop the process from running out of memory?"* → [§1 Bounding in-memory footprint](#1-bounding-in-memory-footprint).
 - *"How big should a partition be?"* → [§2 Choosing partition granularity](#2-choosing-partition-granularity).

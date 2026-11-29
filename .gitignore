@@ -16,6 +16,10 @@ dependency-reduced-pom.xml
 hs_err_pid*
 replay_pid*
 
+# Docs site (mkdocs.yml)
+site/
+.venv/
+
 # IDEs
 .idea/
 *.iml

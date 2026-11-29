@@ -1,0 +1,6 @@
+# The docs-site toolchain (mkdocs.yml). Pinned so every build renders the same site:
+#   python3 -m venv .venv && .venv/bin/pip install -r requirements-docs.txt
+# Material for MkDocs supports MkDocs 1.x only; do not move mkdocs to 2.x.
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+pymdown-extensions==13.1.2

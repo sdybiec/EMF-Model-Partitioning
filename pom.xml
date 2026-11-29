@@ -92,6 +92,51 @@
   </dependencies>
 
   <build>
+    <pluginManagement>
+      <plugins>
+        <!--
+          The API reference on the docs site (mkdocs.yml). Not bound to any phase: the docs build
+          runs `mvn javadoc:javadoc`, which writes target/reports/apidocs, and
+          tools/mkdocs/hooks.py publishes that under api/.
+        -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>3.12.0</version>
+          <configuration>
+            <doctitle>Tessera ${project.version} API</doctitle>
+            <windowtitle>Tessera ${project.version} API</windowtitle>
+            <bottom>Tessera is licensed under the Eclipse Public License 2.0.</bottom>
+            <!-- On the docs site the Javadoc sits at api/, so its parent is the site's home page. -->
+            <top><![CDATA[<div style="padding:.45em 1em;background:#FAFBFB;border-bottom:1px solid #DCE1E1;font:14px system-ui,sans-serif"><a href="{@docRoot}/../index.html" style="color:#2A7A73;text-decoration:none">&larr; Tessera documentation</a></div>]]></top>
+            <quiet>true</quiet>
+            <!-- Report broken references and bad HTML, not every undocumented member. -->
+            <doclint>all,-missing</doclint>
+            <!-- EMF's markers in the generated example model; JMerge reads them, readers need not. -->
+            <tags>
+              <tag><name>generated</name><placement>X</placement></tag>
+              <tag><name>model</name><placement>X</placement></tag>
+              <tag><name>ordered</name><placement>X</placement></tag>
+            </tags>
+            <groups>
+              <group>
+                <title>Partitioning framework</title>
+                <packages>com.humanfactor.emf.partitioning:com.humanfactor.emf.partitioning.access:com.humanfactor.emf.partitioning.concurrency:com.humanfactor.emf.partitioning.coordination:com.humanfactor.emf.partitioning.core:com.humanfactor.emf.partitioning.eviction:com.humanfactor.emf.partitioning.granularity:com.humanfactor.emf.partitioning.maintenance:com.humanfactor.emf.partitioning.observability:com.humanfactor.emf.partitioning.store:com.humanfactor.emf.partitioning.strategy:com.humanfactor.emf.partitioning.uri</packages>
+              </group>
+              <group>
+                <title>Tutorial and example model</title>
+                <packages>com.humanfactor.emf.partitioning.examples*</packages>
+              </group>
+              <group>
+                <!-- No comma: the plugin double-escapes one in a group title. -->
+                <title>Demo and benchmark tooling</title>
+                <packages>com.humanfactor.emf.partitioning.demo:com.humanfactor.emf.partitioning.benchmark:com.humanfactor.emf.partitioning.workload</packages>
+              </group>
+            </groups>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
