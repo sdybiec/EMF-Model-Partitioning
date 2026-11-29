@@ -37,7 +37,11 @@ model), and finally grows the model and saves just the new partition.
 1. **Depend on the artifact** — the single dependency in [`pom.xml`](pom.xml).
 2. **Bring your metamodel** — `model/tracker.ecore`. The generated code under
    `src/main/java/com/example/tracker` is checked in (standard EMF practice), produced from
-   `model/tracker.genmodel`.
+   `model/tracker.genmodel`. After editing the `.ecore`, regenerate with
+   `mvn -q -Pcodegen generate-sources`, which runs the
+   [ModelForge](https://github.com/sdybiec/ModelForge) Maven plugin. It is on GitHub Packages, so it
+   needs a `read:packages` token in `~/.m2/settings.xml` under the server id `github-modelforge`
+   (see [CONTRIBUTING.md](../../CONTRIBUTING.md#regenerating-the-tutorial-model)).
    - The genmodel sets **`containmentProxies="true"`**. This is required for any *generated* model
      you intend to fragment: it makes containment references cross-document-capable so a child can
      live in its own partition file while its parent keeps a resolvable link. Without it Tessera

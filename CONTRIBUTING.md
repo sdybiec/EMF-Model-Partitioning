@@ -62,7 +62,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
 | `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) + `*Harness` experiments |
 | `workload` | §12 | extended-library metamodel (`ExtendedLibraryMetamodel` ← `extlibrary.ecore`), `LibraryDataGenerator` (seeded, skewed), `WorkloadDriver` (concurrent multi-host op-mix), `LibraryVerifier` (correctness oracle), `WorkloadHarness` |
-| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen compile exec:java` (`ExtlibCodegen` under `src/codegen/java`). |
+| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen generate-sources` (ModelForge; see *Regenerating the tutorial model*). |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
 
 `DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,
@@ -84,6 +84,38 @@ java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.demo.Te
 java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
   com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
 ```
+
+## Regenerating the tutorial model
+
+The typed model in `examples.extlib` (and the sample's `com.example.tracker`) is generated from its
+`.genmodel` and checked in. After editing the `.ecore`, regenerate with the `codegen` profile:
+
+```bash
+mvn -q -Pcodegen generate-sources                                 # examples.extlib
+(cd samples/project-tracker && mvn -q -Pcodegen generate-sources)  # the sample's model
+```
+
+The profile runs [ModelForge](https://github.com/sdybiec/ModelForge)'s `modelforge:generate`. It
+merges into `src/main/java` with JMerge, so `@generated NOT` edits survive. It then deletes the
+Eclipse-plugin scaffolding EMF writes beside the code (`plugin.xml`, `META-INF/MANIFEST.MF`, …).
+
+ModelForge is published to GitHub Packages, which needs a token **even to read**. Create a personal
+access token with the `read:packages` scope and add it to `~/.m2/settings.xml` once, under the id the
+profile's `<pluginRepository>` uses:
+
+```xml
+<settings>
+  <servers>
+    <server>
+      <id>github-modelforge</id>
+      <username>YOUR_GITHUB_LOGIN</username>
+      <password>${env.GITHUB_TOKEN}</password>
+    </server>
+  </servers>
+</settings>
+```
+
+Only `-Pcodegen` reads that registry; the default build, the tests and CI never need the token.
 
 ## Design invariants to preserve (§6.4)
 
@@ -176,7 +208,7 @@ Tessera is [EPL-2.0](LICENSE). Every Java file carries an SPDX identifier on its
   `tracker.genmodel` set `copyrightText="SPDX-License-Identifier: EPL-2.0"`, which the generator
   writes as the file comment. Don't hand-edit it. Note that JMerge **keeps an existing file's
   header** when regenerating, so changing `copyrightText` later only reaches files the generator
-  creates fresh; to restamp existing ones, generate into an empty directory and copy over.
+  creates fresh; to restamp existing ones, delete the generated files and rerun `-Pcodegen`.
 
 ## EMF Transaction strategy (opt-in)
 

@@ -276,58 +276,84 @@
       </build>
     </profile>
 
-		<!--
+    <!--
       Tutorial code generation (docs/tutorial.md). The tutorial's typed EMF model
       (src/main/java/.../examples/extlib) is generated from src/main/resources/extlibrary.ecore
       via extlibrary.genmodel and CHECKED IN, so the default build just compiles it. Activate
       this profile only to regenerate after editing the metamodel:
 
-        mvn -q -Pcodegen compile exec:java
+        mvn -q -Pcodegen generate-sources
 
-      It adds the EMF code generator (an Eclipse-side dependency not needed at runtime) and the
-      one-off generator driver under src/codegen/java.
+      Generation runs through ModelForge (https://github.com/sdybiec/ModelForge), the headless EMF
+      code generator packaged as a Maven plugin; the plugin carries the EMF codegen dependencies
+      itself, so this project declares none. ModelForge is published to GitHub Packages, which needs
+      a token even to read: give ~/.m2/settings.xml a <server> with id github-modelforge and a
+      read:packages token (CONTRIBUTING.md, "Regenerating the tutorial model"). The default build
+      never reads that registry.
     -->
     <profile>
       <id>codegen</id>
-      <dependencies>
-        <dependency>
-          <groupId>org.eclipse.emf</groupId>
-          <artifactId>org.eclipse.emf.codegen.ecore</artifactId>
-          <version>2.43.0</version>
-        </dependency>
-      </dependencies>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>github-modelforge</id>
+          <url>https://maven.pkg.github.com/sdybiec/ModelForge</url>
+        </pluginRepository>
+      </pluginRepositories>
       <build>
         <plugins>
           <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>build-helper-maven-plugin</artifactId>
-            <version>3.6.0</version>
+            <groupId>com.humanfactor.modelforge</groupId>
+            <artifactId>modelforge-maven-plugin</artifactId>
+            <version>1.0.3</version>
             <executions>
               <execution>
-                <id>add-codegen-source</id>
-                <phase>generate-sources</phase>
+                <id>generate-extlib</id>
                 <goals>
-                  <goal>add-source</goal>
+                  <goal>generate</goal>
                 </goals>
                 <configuration>
-                  <sources>
-                    <source>src/codegen/java</source>
-                  </sources>
+                  <genmodel>${project.basedir}/src/main/resources/extlibrary.genmodel</genmodel>
+                  <!-- Merge (JMerge) into the checked-in sources, not target/generated-sources. -->
+                  <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
+                  <addCompileSourceRoot>false</addCompileSourceRoot>
+                  <!-- An explicit regeneration always runs, whatever the timestamps after a checkout. -->
+                  <checkStaleness>false</checkStaleness>
                 </configuration>
               </execution>
             </executions>
           </plugin>
           <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>exec-maven-plugin</artifactId>
-            <version>3.5.0</version>
-            <configuration>
-              <mainClass>com.humanfactor.emf.partitioning.examples.codegen.ExtlibCodegen</mainClass>
-              <arguments>
-                <argument>src/main/resources/extlibrary.genmodel</argument>
-                <argument>${project.basedir}</argument>
-              </arguments>
-            </configuration>
+            <!-- EMF's model-project generation also writes Eclipse-plugin scaffolding (plugin.xml,
+                 plugin.properties, build.properties, META-INF/MANIFEST.MF) at the output root. This
+                 is a Maven project, not an Eclipse plugin, so delete it straight after generating
+                 (same phase, declared after the generator, so it runs second). -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-clean-plugin</artifactId>
+            <version>3.4.0</version>
+            <executions>
+              <execution>
+                <id>remove-eclipse-scaffolding</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>clean</goal>
+                </goals>
+                <configuration>
+                  <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                  <filesets>
+                    <fileset>
+                      <directory>${project.basedir}/src/main/java</directory>
+                      <includes>
+                        <include>plugin.xml</include>
+                        <include>plugin.properties</include>
+                        <include>build.properties</include>
+                        <include>META-INF/**</include>
+                        <include>META-INF</include>
+                      </includes>
+                    </fileset>
+                  </filesets>
+                </configuration>
+              </execution>
+            </executions>
           </plugin>
         </plugins>
       </build>

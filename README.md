@@ -88,7 +88,8 @@ step — against a **generated**, typed extended-library model (real getters lik
 `library.getBranches()`, `book.getAuthor()`) — covering the core loop: designate boundaries →
 partition → query cold with lazy loading → bound memory → edit and re-partition. Each snippet is a
 real, tested method in the `examples.tutorial` package, and the metamodel is generated from
-`extlibrary.ecore` (regenerate with `mvn -Pcodegen compile exec:java`). It also documents the one
+`extlibrary.ecore` (regenerate with `mvn -Pcodegen generate-sources`, which runs the
+[ModelForge](https://github.com/sdybiec/ModelForge) EMF code generator). It also documents the one
 genmodel setting (`containmentProxies="true"`) that makes a generated model fragmentable. **Part 2**
 goes advanced: running over an S3 object store, optimistic concurrency with conflict/retry,
 bounded whole-model traversal, observability/tuning, live partition split & merge, and re-partitioning

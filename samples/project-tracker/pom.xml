@@ -79,4 +79,83 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!--
+      Regenerating the model code. The typed model under src/main/java/com/example/tracker (all but
+      app/) is generated from model/tracker.genmodel and CHECKED IN, so a normal build just compiles
+      it. After editing model/tracker.ecore, regenerate with:
+
+          mvn -q -Pcodegen generate-sources
+
+      This runs ModelForge (https://github.com/sdybiec/ModelForge), the EMF code generator as a
+      Maven plugin. It is published to GitHub Packages, which needs a token even to read: give
+      ~/.m2/settings.xml a <server> with id github-modelforge and a read:packages token.
+    -->
+    <profile>
+      <id>codegen</id>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>github-modelforge</id>
+          <url>https://maven.pkg.github.com/sdybiec/ModelForge</url>
+        </pluginRepository>
+      </pluginRepositories>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.humanfactor.modelforge</groupId>
+            <artifactId>modelforge-maven-plugin</artifactId>
+            <version>1.0.3</version>
+            <executions>
+              <execution>
+                <id>generate-tracker</id>
+                <goals>
+                  <goal>generate</goal>
+                </goals>
+                <configuration>
+                  <genmodel>${project.basedir}/model/tracker.genmodel</genmodel>
+                  <!-- Merge (JMerge) into the checked-in sources, not target/generated-sources. -->
+                  <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
+                  <addCompileSourceRoot>false</addCompileSourceRoot>
+                  <checkStaleness>false</checkStaleness>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <!-- EMF also writes Eclipse-plugin scaffolding (plugin.xml, plugin.properties,
+                 build.properties, META-INF/MANIFEST.MF) at the output root; this is a plain Maven
+                 project, so delete it straight after generating. -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-clean-plugin</artifactId>
+            <version>3.4.0</version>
+            <executions>
+              <execution>
+                <id>remove-eclipse-scaffolding</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>clean</goal>
+                </goals>
+                <configuration>
+                  <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                  <filesets>
+                    <fileset>
+                      <directory>${project.basedir}/src/main/java</directory>
+                      <includes>
+                        <include>plugin.xml</include>
+                        <include>plugin.properties</include>
+                        <include>build.properties</include>
+                        <include>META-INF/**</include>
+                        <include>META-INF</include>
+                      </includes>
+                    </fileset>
+                  </filesets>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

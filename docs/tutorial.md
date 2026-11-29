@@ -24,8 +24,15 @@ generated sources are **checked in** (standard EMF practice) under
 after editing the metamodel:
 
 ```bash
-mvn -q -Pcodegen compile exec:java
+mvn -q -Pcodegen generate-sources
 ```
+
+The `codegen` profile runs [ModelForge](https://github.com/sdybiec/ModelForge), the EMF code
+generator packaged as a Maven plugin: no Eclipse, and no codegen dependencies in this project. It
+merges with JMerge, so `@generated NOT` edits survive regeneration. ModelForge is published to
+GitHub Packages, which needs a token even to read; set one up once as described in
+[CONTRIBUTING.md](../CONTRIBUTING.md#regenerating-the-tutorial-model). Nothing else in the build
+needs it.
 
 > **⚠️ One setting makes a model fragmentable: `containmentProxies`.**
 > A generated model is only splittable across resources if its genmodel sets
