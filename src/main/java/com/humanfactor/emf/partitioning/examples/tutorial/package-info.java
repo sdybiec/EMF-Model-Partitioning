@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Developer tutorial (see {@code docs/tutorial.md}). A runnable, narrated walkthrough of Tessera's
  * core loop — partition a monolithic model, query it cold with lazy cross-partition loading, bound

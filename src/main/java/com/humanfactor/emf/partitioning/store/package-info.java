@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Pluggable persistence — local filesystem and remote/distributed backends
  * (spec §13).

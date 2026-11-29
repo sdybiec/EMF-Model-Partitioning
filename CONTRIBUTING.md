@@ -166,6 +166,18 @@ Two properties that are easy to break and worth guarding:
 4. Add a test (interface contract + a reload-verified integration case where relevant).
 5. Update the README status list and, if behavior changes, the spec.
 
+## License headers
+
+Tessera is [EPL-2.0](LICENSE). Every Java file carries an SPDX identifier on its first lines:
+
+- **Hand-written** files start with `// SPDX-License-Identifier: EPL-2.0` and a blank line, above
+  the `package` line (and above the Javadoc, in a `package-info.java`).
+- **Generated** files get the header from EMF itself: `extlibrary.genmodel` and the sample's
+  `tracker.genmodel` set `copyrightText="SPDX-License-Identifier: EPL-2.0"`, which the generator
+  writes as the file comment. Don't hand-edit it. Note that JMerge **keeps an existing file's
+  header** when regenerating, so changing `copyrightText` later only reaches files the generator
+  creates fresh; to restamp existing ones, generate into an empty directory and copy over.
+
 ## EMF Transaction strategy (opt-in)
 
 The `EMF_TRANSACTION` `access` strategy (§11) is implemented in

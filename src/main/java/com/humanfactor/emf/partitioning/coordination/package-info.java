@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Cross-host coordination for pessimistic locking (spec §13.5-2). {@link
  * com.humanfactor.emf.partitioning.coordination.LeaseLockService} provides exclusive,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Statistics for performance-tuning the partitioning scheme (spec §12, §14).
  *

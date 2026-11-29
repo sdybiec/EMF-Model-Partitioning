@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Partition-boundary designation (spec §4).
  *

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 package com.humanfactor.emf.partitioning.workload;
 
 import java.io.IOException;

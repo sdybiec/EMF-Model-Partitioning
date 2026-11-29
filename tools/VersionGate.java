@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Concurrent access across threads and processes (spec §10).
  *

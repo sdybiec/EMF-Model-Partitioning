@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Self-describing partition proxy URIs (spec §9.2).
  *

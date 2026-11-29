@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Adaptive granularity (spec §14) — optional, off by default.
  *

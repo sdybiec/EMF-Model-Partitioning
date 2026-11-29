@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Core partitioning model and façade (spec §3, §5).
  *

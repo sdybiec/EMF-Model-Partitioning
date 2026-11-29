@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 package com.humanfactor.emf.partitioning.concurrency;
 
 import com.humanfactor.emf.partitioning.core.Partition;

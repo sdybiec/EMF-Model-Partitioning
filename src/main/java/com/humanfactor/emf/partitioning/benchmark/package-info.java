@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Benchmark harness (spec §12) comparing monolithic XMI against Tessera
  * partitioning.

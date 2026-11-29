@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 package com.humanfactor.emf.partitioning.access;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

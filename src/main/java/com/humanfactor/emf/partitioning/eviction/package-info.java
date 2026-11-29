@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EPL-2.0
+
 /**
  * Memory-bounding via LRU eviction (spec §7.3).
  *
