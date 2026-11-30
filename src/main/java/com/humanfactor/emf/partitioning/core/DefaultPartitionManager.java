@@ -32,6 +32,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
@@ -480,7 +481,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
         }
         for (EObject removed : maintenanceCore.drainRemovals()) {
-            DefaultPartition orphan = registry.byRoot(removed);
+            DefaultPartition orphan = partitionRootedAt(removed);
             if (orphan != null) {
                 deletePartition(orphan);
             }
@@ -616,6 +617,32 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /** Resolve a proxy operand to its live object, failing fast if it cannot be resolved (§14.5). */
+    /**
+     * Resolves a partition root's in-place proxy where its parent holds it, so the reloaded root takes the proxy's
+     * place in the parent's containment list and has that parent as its container. ({@link EcoreUtil#resolve}
+     * loads the object but leaves the list holding the proxy.) Falls back to {@link #resolveOperand} for a proxy
+     * with no container, the root of a model.
+     */
+    private EObject resolveInContainer(EObject proxy) {
+        InternalEObject container = ((InternalEObject) proxy).eInternalContainer();
+        if (container == null) {
+            return resolveOperand(proxy);
+        }
+        EReference containment = proxy.eContainmentFeature(); // reads the container's class; never resolves
+        EObject parent = container.eIsProxy() ? resolveInContainer(container) : container;
+        if (containment.isMany()) {
+            @SuppressWarnings("unchecked")
+            InternalEList<EObject> children = (InternalEList<EObject>) parent.eGet(containment, false);
+            int index = children.basicIndexOf(proxy);
+            if (index >= 0) {
+                return children.get(index); // the resolving get: loads, and replaces the proxy in the list
+            }
+        } else if (parent.eGet(containment, false) == proxy) {
+            return (EObject) parent.eGet(containment, true);
+        }
+        return resolveOperand(proxy);
+    }
+
     private EObject resolveOperand(EObject object) {
         EObject resolved = EcoreUtil.resolve(object, resourceSet);
         if (resolved.eIsProxy()) {
@@ -646,7 +673,13 @@ public final class DefaultPartitionManager implements PartitionManager {
      * {@link #save()} to persist the parent's now-inline content.
      */
     public void inlinePartition(Partition partition) {
-        EObject root = partition.root();
+        // An evicted partition is loaded first, through its parent: its root is moved out of its contents, which
+        // an unloaded resource does not have, and only resolving it in its container's list reconnects the
+        // reloaded root to that container.
+        EObject root = locked(() -> {
+            EObject current = partition.root();
+            return current.eIsProxy() ? resolveInContainer(current) : current;
+        });
         EObject container = root.eContainer();
         if (container == null) {
             throw new IllegalStateException("cannot inline the top-level root partition");
@@ -943,6 +976,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private DefaultPartition register(String id, String modelId, Resource resource, EObject root) {
         DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
         registry.add(partition);
+        linkResource(partition);
         statCreated.increment();
         trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
@@ -961,8 +995,32 @@ public final class DefaultPartitionManager implements PartitionManager {
             partition.setStoreToken(store.versionToken(resource.getURI())); // ETag we are editing against (§13.5)
         }
         registry.add(partition);
+        linkResource(partition);
         trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
+    }
+
+    /**
+     * The partition whose root {@code object} is, or null. An unloaded partition's root is a proxy the root index
+     * does not hold (§7.3), so a proxy is looked up by its URI, and accepted only if it is that partition's root.
+     */
+    private DefaultPartition partitionRootedAt(EObject object) {
+        DefaultPartition partition = registry.byRoot(object);
+        if (partition == null && object.eIsProxy()) {
+            String id = resolver.fragmentRootIdIfPartition(((InternalEObject) object).eProxyURI().trimFragment());
+            DefaultPartition candidate = id != null ? registry.byId(id) : null;
+            if (candidate != null && candidate.root() == object) {
+                partition = candidate;
+            }
+        }
+        return partition;
+    }
+
+    /** Lets the partition's resource tell it, on unload, which proxy now stands for its root. */
+    private static void linkResource(DefaultPartition partition) {
+        if (partition.resource() instanceof ManagedResource managed) {
+            managed.partition = partition;
+        }
     }
 
     private void deletePartition(DefaultPartition partition) {
@@ -1055,38 +1113,104 @@ public final class DefaultPartitionManager implements PartitionManager {
         Resource.Factory uuidFactory = new XMIResourceFactoryImpl() {
             @Override
             public Resource createResource(URI uri) {
-                return new XMIResourceImpl(uri) {
-                    @Override
-                    protected boolean useUUIDs() {
-                        return true;
-                    }
-
-                    @Override
-                    public void load(Map<?, ?> options) throws IOException {
-                        // Deserializing the graph (and any eviction the register-on-load triggers)
-                        // fires ADD/SET/REMOVE notifications that are framework churn, not user edits.
-                        // Keep them out of the maintenance delta stream (§6.1) — otherwise every lazy
-                        // load floods maintenance, and under eviction reconciliation never converges.
-                        var changeSource = access != null ? access.changeSource() : null;
-                        if (changeSource != null) {
-                            changeSource.suspend();
-                        }
-                        try {
-                            super.load(options);
-                            onPartitionLoaded(this); // register-on-load (§10.5)
-                        } finally {
-                            if (changeSource != null) {
-                                changeSource.resume();
-                            }
-                        }
-                    }
-                };
+                return new ManagedResource(uri);
             }
         };
         Map<String, Object> extensionToFactory =
                 resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap();
         extensionToFactory.put("xmi", uuidFactory);
         extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
+    }
+
+    /**
+     * A partition's resource: UUID XMI, registered on load (§10.5), and released on unload (§7.3).
+     */
+    private final class ManagedResource extends XMIResourceImpl {
+
+        /** The partition this resource backs, once registered; read without the structural lock. */
+        private volatile DefaultPartition partition;
+
+        ManagedResource(URI uri) {
+            super(uri);
+        }
+
+        @Override
+        protected boolean useUUIDs() {
+            return true;
+        }
+
+        @Override
+        public void load(Map<?, ?> options) throws IOException {
+            // Deserializing the graph (and any eviction the register-on-load triggers)
+            // fires ADD/SET/REMOVE notifications that are framework churn, not user edits.
+            // Keep them out of the maintenance delta stream (§6.1) — otherwise every lazy
+            // load floods maintenance, and under eviction reconciliation never converges.
+            var changeSource = access != null ? access.changeSource() : null;
+            if (changeSource != null) {
+                changeSource.suspend();
+            }
+            try {
+                super.load(options);
+                onPartitionLoaded(this); // register-on-load (§10.5)
+            } finally {
+                if (changeSource != null) {
+                    changeSource.resume();
+                }
+            }
+        }
+
+        /**
+         * EMF's unload turns this partition's objects into proxies <em>in place</em>, contents and all, so the
+         * two things that still point at its root - the parent's containment list, and this partition's record -
+         * would keep the whole unloaded tree in memory, however many partitions were evicted. Point both at a
+         * fresh, empty proxy with the same URI instead (§7.3). The old tree itself is left as EMF leaves it, so
+         * code still walking it (a traversal that triggered the eviction) carries on, and it becomes garbage
+         * when that code lets go. Runs on whichever thread unloads, so it takes no manager lock.
+         */
+        @Override
+        protected void doUnload() {
+            List<EObject> roots = new ArrayList<>(getContents());
+            super.doUnload();
+            for (EObject root : roots) {
+                EObject stub = EcoreUtil.create(root.eClass());
+                ((InternalEObject) stub).eSetProxyURI(((InternalEObject) root).eProxyURI());
+                replaceInContainer(root, stub);
+                DefaultPartition owner = partition;
+                if (owner != null) {
+                    owner.unloaded(stub);
+                }
+            }
+        }
+    }
+
+    /**
+     * Puts {@code replacement} where {@code object} sits in its container. A set, not a remove and add, so an
+     * iterator over that list stays valid; and with the container's delivery off, so neither maintenance (§6.1)
+     * nor modification tracking sees it: the container's serialized form, an {@code href} to the same URI, does
+     * not change.
+     */
+    private static void replaceInContainer(EObject object, EObject replacement) {
+        InternalEObject container = ((InternalEObject) object).eInternalContainer();
+        if (container == null) {
+            return;
+        }
+        EReference containment = object.eContainmentFeature(); // reads the container's class; never resolves
+        boolean deliver = container.eDeliver();
+        container.eSetDeliver(false);
+        try {
+            if (containment.isMany()) {
+                @SuppressWarnings("unchecked")
+                InternalEList<EObject> children = (InternalEList<EObject>) container.eGet(containment, false);
+                int index = children.basicIndexOf(object);
+                if (index >= 0) {
+                    children.setUnique(index, replacement);
+                }
+            } else if (container.eGet(containment, false) == object) {
+                container.eSet(containment, replacement);
+            }
+        } finally {
+            container.eSetDeliver(deliver);
+        }
     }
 
     /**
@@ -1105,6 +1229,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         try {
             DefaultPartition partition = registry.byResource(resource);
             if (partition != null) {
+                registry.rekeyRoot(partition); // the reload brought back a new root object
                 trackResident(partition); // reloaded after eviction — resident again
                 if (store != null) {
                     // We just read the store's current version, so that ETag is now our CAS

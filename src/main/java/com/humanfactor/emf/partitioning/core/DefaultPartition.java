@@ -13,13 +13,20 @@ import org.eclipse.emf.ecore.resource.Resource;
  *
  * <p>Load and dirty state are read from the resource; the version stamp (§10.2)
  * is a placeholder until the concurrency component is implemented.
+ *
+ * <p><b>The root follows the resource.</b> Unloading a resource (eviction, §7.3) turns its objects into proxies
+ * in place, and a reload brings back <em>new</em> objects. So {@link #root()} is the resource's content while it
+ * is loaded, and while it is not, the small proxy the manager's resource put in the root's place on unload (the
+ * same one its parent's containment list now holds), which resolves to the reloaded root. A root captured once at
+ * registration would instead have kept the whole unloaded tree in memory, and stayed a dead proxy after a reload.
  */
 final class DefaultPartition implements Partition {
 
     private final String id;
     private final String modelId;
     private final Resource resource;
-    private final EObject root;
+    /** The root last seen loaded; while unloaded, the proxy that stands for it (see {@link #unloaded}). */
+    private volatile EObject root;
     private final AtomicLong version = new AtomicLong();
     private volatile String storeToken; // the store's native token (ETag) last observed, §13.2
 
@@ -47,7 +54,19 @@ final class DefaultPartition implements Partition {
 
     @Override
     public EObject root() {
+        if (resource.isLoaded() && !resource.getContents().isEmpty()) {
+            EObject current = resource.getContents().get(0);
+            if (current != root) {
+                root = current; // reloaded: a new object
+            }
+            return current;
+        }
         return root;
+    }
+
+    /** Called on unload with the empty proxy that now stands for the root, so the old tree is not kept. */
+    void unloaded(EObject rootProxy) {
+        root = rootProxy;
     }
 
     @Override
@@ -57,7 +76,10 @@ final class DefaultPartition implements Partition {
 
     @Override
     public boolean isDirty() {
-        return resource.isModified();
+        // An unloaded partition has no edits in memory to lose. Unloading a modification-tracking resource
+        // marks it modified (it removes the contents), and treating that as dirty made SAVE_THEN_EVICT save the
+        // now-empty resource over the partition's file.
+        return resource.isLoaded() && resource.isModified();
     }
 
     @Override
