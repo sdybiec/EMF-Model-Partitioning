@@ -21,6 +21,12 @@ partitions so that:
 - **Memory is bounded** — unused partitions are evicted under a configurable budget.
 - **Applications don't change** — partition layout is transparent to ordinary EMF code.
 
+**Documentation:** browse the docs site at
+**[sdybiec.github.io/EMF-Model-Partitioning](https://sdybiec.github.io/EMF-Model-Partitioning/)**:
+the tutorial, the configuration guide, the architecture and specification, and the
+[API reference](https://sdybiec.github.io/EMF-Model-Partitioning/api/) (Javadoc). Every code example
+on it is generated from tested code.
+
 ## Specification
 
 The full design lives in
