@@ -1,0 +1,9 @@
+{#-
+  SPDX-License-Identifier: EPL-2.0
+
+  Material for MkDocs shows a repository widget in the header and the navigation drawer, and
+  fetches the repository's stars, forks and latest release from api.github.com on every visit.
+  For a private repository that API answers 404 for every reader. This empty override removes
+  the widget, and with it the request; repo_url stays set for the pages' view and edit buttons.
+  docs/stylesheets/extra.css hides the containers the widget leaves behind.
+-#}

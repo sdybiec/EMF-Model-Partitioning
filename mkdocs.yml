@@ -12,18 +12,18 @@
 
 site_name: Tessera
 site_description: Large EMF models, one tile at a time. Scalable partitioning for EMF/XMI models.
+# repo_url feeds the pages' view/edit buttons and the hook's links to source files. Material's
+# repository widget, which would call the GitHub API, is removed (tools/mkdocs/overrides).
 repo_url: https://github.com/sdybiec/EMF-Model-Partitioning
-repo_name: EMF-Model-Partitioning
 edit_uri: edit/claude/emf-xmi-partitioning-spec-g0cwuk/docs/
 copyright: Tessera is licensed under the Eclipse Public License 2.0.
 
 theme:
   name: material
+  custom_dir: tools/mkdocs/overrides
   logo: brand/tessera-mark.svg
   favicon: brand/tessera-mark.svg
   font: false # the brand uses system fonts; no web-font requests
-  icon:
-    repo: fontawesome/brands/github
   palette:
     - media: "(prefers-color-scheme)"
       toggle:

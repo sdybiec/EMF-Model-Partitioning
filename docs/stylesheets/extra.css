@@ -63,6 +63,13 @@
   opacity: 1;
 }
 
+/* No repository widget (tools/mkdocs/overrides/partials/source.html): hide the containers it would
+   fill, so the header and the navigation drawer keep no empty gap. */
+.md-header__source,
+.md-nav--primary .md-nav__source {
+  display: none;
+}
+
 /* Search: a light field on the light header, not Material's grey. */
 @media screen and (min-width: 60em) {
   [data-md-color-scheme="default"] .md-search__input {
