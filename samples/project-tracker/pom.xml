@@ -9,16 +9,13 @@
     domain metamodel) that depends on the framework as an ordinary Maven artifact — the view an
     external developer gets. It is intentionally NOT a module of the framework reactor.
 
-    Tessera is not on Maven Central yet, so install it into your local repository first:
+    The released Tessera it depends on resolves from Maven Central, so build and run it with:
 
-        cd ../..            # the framework root
-        mvn -q install -DskipTests
-
-    then build and run this sample:
-
-        cd samples/project-tracker
         mvn -q package
         mvn -q exec:java     # runs com.example.tracker.app.TrackerApp
+
+    Between a version bump and its release, the pin below names a version Central does not have
+    yet; install the framework from this checkout first (from the root: mvn -q install -DskipTests).
   -->
   <groupId>com.example</groupId>
   <artifactId>tessera-project-tracker</artifactId>
@@ -46,7 +43,7 @@
     <dependency>
       <groupId>com.humanfactor.emf</groupId>
       <artifactId>partitioning</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
     </dependency>
 
     <dependency>
@@ -89,23 +86,16 @@
           mvn -q -Pcodegen generate-sources
 
       This runs ModelForge (https://github.com/sdybiec/ModelForge), the EMF code generator as a
-      Maven plugin. It is published to GitHub Packages, which needs a token even to read: give
-      ~/.m2/settings.xml a <server> with id github-modelforge and a read:packages token.
+      Maven plugin, resolved from Maven Central.
     -->
     <profile>
       <id>codegen</id>
-      <pluginRepositories>
-        <pluginRepository>
-          <id>github-modelforge</id>
-          <url>https://maven.pkg.github.com/sdybiec/ModelForge</url>
-        </pluginRepository>
-      </pluginRepositories>
       <build>
         <plugins>
           <plugin>
             <groupId>com.humanfactor.modelforge</groupId>
             <artifactId>modelforge-maven-plugin</artifactId>
-            <version>1.0.3</version>
+            <version>1.0.5</version>
             <executions>
               <execution>
                 <id>generate-tracker</id>

@@ -142,23 +142,9 @@ The profile runs [ModelForge](https://github.com/sdybiec/ModelForge)'s `modelfor
 merges into `src/main/java` with JMerge, so `@generated NOT` edits survive. It then deletes the
 Eclipse-plugin scaffolding EMF writes beside the code (`plugin.xml`, `META-INF/MANIFEST.MF`, …).
 
-ModelForge is published to GitHub Packages, which needs a token **even to read**. Create a personal
-access token with the `read:packages` scope and add it to `~/.m2/settings.xml` once, under the id the
-profile's `<pluginRepository>` uses:
-
-```xml
-<settings>
-  <servers>
-    <server>
-      <id>github-modelforge</id>
-      <username>YOUR_GITHUB_LOGIN</username>
-      <password>${env.GITHUB_TOKEN}</password>
-    </server>
-  </servers>
-</settings>
-```
-
-Only `-Pcodegen` reads that registry; the default build, the tests and CI never need the token.
+ModelForge resolves from Maven Central like any other plugin, so the profile needs no token or
+`settings.xml` entry. Check that a regeneration you did not intend to change anything leaves
+`git status` clean.
 
 ## Design invariants to preserve (§6.4)
 

@@ -53,9 +53,8 @@ only when it is touched.
 
 ## Add it to your build
 
-Tessera builds with Maven on Java 17+, on Eclipse EMF from Maven Central. Releases are published
-to GitHub Packages, which needs a token with `read:packages` even to read; the
-[overview](overview.md#releases) shows the repository entry.
+Tessera builds with Maven on Java 17+, on Eclipse EMF. Releases are published to Maven Central,
+so the dependency is all you add: no repository entry, no token.
 
 ```xml
 <dependency>
