@@ -22,13 +22,13 @@ import com.sun.net.httpserver.HttpServer;
  * single-page ListObjectsV2, with ETag and {@code If-Match}/{@code If-None-Match} conditional
  * writes. It does not verify SigV4 (the signer is validated separately against the AWS vector).
  */
-final class EmbeddedS3 implements AutoCloseable {
+public final class EmbeddedS3 implements AutoCloseable {
 
     private final HttpServer server;
     private final String bucket;
     private final ConcurrentMap<String, byte[]> objects = new ConcurrentHashMap<>();
 
-    EmbeddedS3(String bucket) {
+    public EmbeddedS3(String bucket) {
         this.bucket = bucket;
         try {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -39,7 +39,7 @@ final class EmbeddedS3 implements AutoCloseable {
         server.start();
     }
 
-    String endpoint() {
+    public String endpoint() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 

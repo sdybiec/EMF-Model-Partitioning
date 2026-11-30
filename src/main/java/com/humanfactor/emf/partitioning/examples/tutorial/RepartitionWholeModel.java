@@ -62,22 +62,36 @@ public final class RepartitionWholeModel {
 
         // === Offline rebuild to the new granularity ===
 
+        // (The "// snippet:" comments mark the code docs/configuration-guide.md §2.2 shows.)
+
         // 1. Load the whole model from the store (resolve every partition).
         DefaultPartitionManager loader = manager(oldBase, false);
+        // snippet:start load-whole
         Library whole = (Library) loader.attachModel(rootId).root();
         for (var it = whole.eAllContents(); it.hasNext(); ) {
             it.next(); // touch every object → every partition loads
         }
+        // snippet:end load-whole
 
         // 2. Consolidate into a single document. A deep copy collapses the cross-document
         //    containment back into one tree and fixes up internal cross-references.
+        // snippet:start consolidate
         Library consolidated = EcoreUtil.copy(whole);
+        // snippet:end consolidate
 
         // 3. Re-partition with the NEW strategy into a fresh location.
-        DefaultPartitionManager v2 = manager(newBase, /*fragmentBooks*/ true);
+        ExtlibPackage pkg = ExtlibPackage.eINSTANCE;
+        // snippet:start rebuild
+        DefaultPartitionManager v2 = new DefaultPartitionManager(newBase);
+        v2.resourceSet().getPackageRegistry().put(pkg.getNsURI(), pkg);
+        v2.setStrategy(PartitioningStrategy.newBuilder()
+                .fragmentOn(pkg.getLibrary_Branches())
+                .fragmentOn(pkg.getLibrary_Books())     // the new, finer boundary
+                .build());
         Resource rebuilt = v2.resourceSet().createResource(newBase.appendSegment("source.xmi"));
         rebuilt.getContents().add(consolidated);
         Partition newRoot = v2.partition(rebuilt);
+        // snippet:end rebuild
         int finePartitions = v2.partitions().size();
 
         // 4. The application now points at newBase. The rebuilt model is navigable and its
@@ -116,24 +130,26 @@ public final class RepartitionWholeModel {
         int coarsePartitions = v1.partitions().size();
 
         // Re-cut to per-book under a tight budget — never loading the whole model.
-        int budget = 4;
-        DefaultPartitionManager v2 = manager(base, false);
+        DefaultPartitionManager manager = manager(base, false);   // a fresh manager over the stored model
+        // snippet:start streaming
+        int budget = 4;                                     // peak memory ≈ this, regardless of model size
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(budget);
-        v2.installEviction(eviction);
+        manager.installEviction(eviction);
 
-        Library root = (Library) v2.attachModel(rootId).root();
-        long peakResident = 0;
-        for (Library branch : root.getBranches()) {           // each branch loads lazily, evicts as we advance
+        Library root = (Library) manager.attachModel(rootId).root();
+        long peakResident = 0;                                         // snippet:hide
+        for (Library branch : root.getBranches()) {        // each loads lazily, evicts as you advance
             for (Book book : new ArrayList<>(branch.getBooks())) {
-                v2.promoteToPartition(book);                   // split this book into its own partition
+                manager.promoteToPartition(book);          // split; refs are preserved even when targets are cold
             }
-            v2.save();                                        // checkpoint this branch; eviction sheds it next
-            peakResident = Math.max(peakResident, resident(v2));
+            manager.save();                                // checkpoint this branch; eviction sheds it next
+            peakResident = Math.max(peakResident, resident(manager));  // snippet:hide
         }
+        // snippet:end streaming
 
         String author = lastAuthorOfBranch(root, 3);          // a cross-partition reference in the new layout
-        return new StreamingRecut(coarsePartitions, v2.partitions().size(), peakResident, budget, author);
+        return new StreamingRecut(coarsePartitions, manager.partitions().size(), peakResident, budget, author);
     }
 
     private static long resident(DefaultPartitionManager manager) {
