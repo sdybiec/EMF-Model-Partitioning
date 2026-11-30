@@ -104,6 +104,12 @@ broken link, a missing anchor or a link to a repository file that does not exist
 workflow runs it on every push. Two Python-Markdown habits differ from GitHub: put a blank line
 before a list, and indent a nested list by four spaces.
 
+The site serves its own copy of [Mermaid](https://mermaid.js.org/), so readers' browsers fetch
+nothing from a CDN. The first build downloads the pinned release from the npm registry into
+`~/.cache/tessera-docs` and every build checks it against npm's integrity hash; later builds work
+offline. To upgrade, change `MERMAID_VERSION` and `MERMAID_INTEGRITY` in the hook (it explains how);
+stay on 11.x, which is what Material for MkDocs 9 drives.
+
 ## Regenerating the tutorial model
 
 The typed model in `examples.extlib` (and the sample's `com.example.tracker`) is generated from its

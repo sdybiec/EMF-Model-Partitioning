@@ -7,7 +7,8 @@
 #
 # The pages are the repository's own Markdown, written to read on GitHub first;
 # tools/mkdocs/hooks.py adapts them for the site (root pages, repository links, live diagrams,
-# the Javadoc, the version). The palette and type come from docs/brand/brand-sheet.html.
+# the Javadoc, the version) and self-hosts a pinned Mermaid, so the site makes no CDN requests.
+# The palette and type come from docs/brand/brand-sheet.html.
 
 site_name: Tessera
 site_description: Large EMF models, one tile at a time. Scalable partitioning for EMF/XMI models.

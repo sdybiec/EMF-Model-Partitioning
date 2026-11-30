@@ -21,15 +21,26 @@ below it. These hooks build a site from the same files without changing how they
    published under api/. Without it, api/ is a placeholder page that says how to build it.
 5. **Version.** ``{{ tessera_version }}`` in a page becomes the project version from pom.xml, so a
    version shown on the site cannot drift from the build.
+6. **Self-hosted Mermaid.** Material for MkDocs renders diagrams with Mermaid, which it otherwise
+   loads from unpkg in the reader's browser, at a floating version. The site ships a pinned
+   release instead: the npm tarball is downloaded once into a cache, checked against npm's
+   integrity hash on every build, and its ``mermaid.min.js`` (with its LICENSE) published under
+   javascripts/. Pages that draw a diagram load it, and Material then finds Mermaid already
+   present and fetches nothing.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
+import io
 import logging
 import os
 import posixpath
 import re
+import tarfile
+import urllib.request
 import xml.etree.ElementTree as ElementTree
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -54,6 +65,15 @@ APIDOCS = "target/reports/apidocs"  # where maven-javadoc-plugin 3.x writes java
 API_DIR = "api"
 
 VERSION_TOKEN = "{{ tessera_version }}"
+
+# Mermaid, self-hosted. Material for MkDocs 9.x drives the Mermaid 11 API (its own fallback loads
+# mermaid@11), so stay on 11.x. To upgrade, change the version and paste npm's integrity for it:
+#   npm view mermaid@<version> dist.integrity
+MERMAID_VERSION = "11.17.2"
+MERMAID_INTEGRITY = "sha512-V6K3C8EBdEsPFZXSKMJe6ppQOENxuHARr9GvHX4hh47lAbhMRD9qf4oEK7LoaRQxULMa80/qt5gHO73aCleBBg=="
+MERMAID_TARBALL = f"https://registry.npmjs.org/mermaid/-/mermaid-{MERMAID_VERSION}.tgz"
+MERMAID_SCRIPT = f"javascripts/mermaid-{MERMAID_VERSION}.min.js"
+MERMAID_LICENSE = f"javascripts/mermaid-{MERMAID_VERSION}.LICENSE.txt"
 
 # "[![alt](x.png)](x.png)", a blank line, then <details><summary>Mermaid source</summary> holding a
 # ```mermaid fence: the GitHub-first way architecture.md embeds a diagram.
@@ -155,6 +175,10 @@ def on_files(files, config):
     else:
         files.append(File.generated(config, f"{API_DIR}/index.html", content=_PLACEHOLDER))
         log.info("API reference: no %s, so %s/ is a placeholder (run `mvn javadoc:javadoc` first)", APIDOCS, API_DIR)
+
+    script, license_text = _mermaid_package()
+    files.append(File.generated(config, MERMAID_SCRIPT, content=script))
+    files.append(File.generated(config, MERMAID_LICENSE, content=license_text))
     return files
 
 
@@ -168,6 +192,70 @@ def on_page_markdown(markdown, page, config, files):
     markdown = markdown.replace(VERSION_TOKEN, _state.version)
     markdown = _outside_fences(markdown, lambda text: _raw_image_urls(text, page, files))
     return _live_diagrams(markdown, src_uri)
+
+
+def on_post_page(output, page, config):
+    # Like Material's own loader, load Mermaid only where a diagram is drawn. With
+    # navigation.instant, pages are swapped without a reload, so every page must carry it.
+    instant = "navigation.instant" in (config.theme.get("features") or [])
+    if not instant and 'class="mermaid"' not in output:
+        return output
+    end = output.rfind("</body>")
+    if end < 0:
+        log.warning("%s draws a diagram but has no </body> to load Mermaid before", page.file.src_uri)
+        return output
+    script = f'<script src="{get_relative_url(MERMAID_SCRIPT, page.url)}"></script>\n'
+    return output[:end] + script + output[end:]
+
+
+# --- Self-hosted Mermaid ----------------------------------------------------------------------
+
+_mermaid_cache = {}
+
+
+def _mermaid_package():
+    """The pinned release's ``(mermaid.min.js, LICENSE)``, from a cached, integrity-checked tarball."""
+    if MERMAID_VERSION in _mermaid_cache:
+        return _mermaid_cache[MERMAID_VERSION]
+    cache_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "tessera-docs")
+    tarball = os.path.join(cache_dir, f"mermaid-{MERMAID_VERSION}.tgz")
+
+    data = None
+    if os.path.isfile(tarball):
+        with open(tarball, "rb") as cached:
+            data = cached.read()
+        if not _mermaid_integrity_ok(data):
+            log.info("Mermaid: the cached %s fails its integrity check; downloading it again", tarball)
+            data = None
+    if data is None:
+        log.info("Mermaid: downloading %s", MERMAID_TARBALL)
+        try:
+            with urllib.request.urlopen(MERMAID_TARBALL, timeout=120) as response:
+                data = response.read()
+        except OSError as error:
+            raise PluginError(
+                f"cannot download {MERMAID_TARBALL} ({error}). The site self-hosts Mermaid, so the "
+                f"first build needs the npm registry; later builds use the copy cached in {cache_dir}."
+            ) from error
+        if not _mermaid_integrity_ok(data):
+            raise PluginError(f"{MERMAID_TARBALL} does not match the pinned integrity {MERMAID_INTEGRITY}")
+        os.makedirs(cache_dir, exist_ok=True)
+        partial = tarball + ".part"
+        with open(partial, "wb") as out:
+            out.write(data)
+        os.replace(partial, tarball)
+
+    # Verified above, and read in memory: nothing from the archive is written to disk.
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        package = (archive.extractfile("package/dist/mermaid.min.js").read(),
+                   archive.extractfile("package/LICENSE").read())
+    _mermaid_cache[MERMAID_VERSION] = package
+    return package
+
+
+def _mermaid_integrity_ok(data):
+    algorithm, _, expected = MERMAID_INTEGRITY.partition("-")
+    return base64.b64encode(hashlib.new(algorithm, data).digest()).decode("ascii") == expected
 
 
 # --- Repository links -----------------------------------------------------------------------

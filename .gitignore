@@ -19,6 +19,7 @@ replay_pid*
 # Docs site (mkdocs.yml)
 site/
 .venv/
+__pycache__/
 
 # IDEs
 .idea/
