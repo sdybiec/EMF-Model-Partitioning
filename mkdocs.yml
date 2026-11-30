@@ -12,6 +12,9 @@
 
 site_name: Tessera
 site_description: Large EMF models, one tile at a time. Scalable partitioning for EMF/XMI models.
+# Where GitHub Pages publishes the site (.github/workflows/docs.yml). The 404 page links its styles
+# and scripts from here, and `mkdocs serve` serves the preview under the same path.
+site_url: https://sdybiec.github.io/EMF-Model-Partitioning/
 # repo_url feeds the pages' view/edit buttons and the hook's links to source files. Material's
 # repository widget, which would call the GitHub API, is removed (tools/mkdocs/overrides).
 repo_url: https://github.com/sdybiec/EMF-Model-Partitioning
