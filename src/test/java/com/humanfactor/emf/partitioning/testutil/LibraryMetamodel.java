@@ -91,6 +91,13 @@ public final class LibraryMetamodel {
         ((java.util.List<org.eclipse.emf.ecore.EObject>) owner.eGet(reference)).add(child);
     }
 
+    /** The live list of a many-valued reference of {@code owner}. */
+    @SuppressWarnings("unchecked")
+    public java.util.List<org.eclipse.emf.ecore.EObject> many(org.eclipse.emf.ecore.EObject owner,
+                                                             EReference reference) {
+        return (java.util.List<org.eclipse.emf.ecore.EObject>) owner.eGet(reference);
+    }
+
     /** Add the fragmenting {@code EAnnotation} (spec §4.1) to a containment reference. */
     public void annotateFragmenting(EReference containmentReference) {
         EAnnotation annotation = F.createEAnnotation();

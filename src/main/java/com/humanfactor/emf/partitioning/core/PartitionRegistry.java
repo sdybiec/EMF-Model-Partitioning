@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -26,7 +27,14 @@ final class PartitionRegistry {
 
     private final Map<Resource, DefaultPartition> byResource = new LinkedHashMap<>();
     private final Map<String, DefaultPartition> byId = new LinkedHashMap<>();
-    private final Map<EObject, DefaultPartition> byRoot = new LinkedHashMap<>();
+    /**
+     * Keyed by the root <em>object</em>, which unloading and reloading replace ({@link DefaultPartition#root()}):
+     * {@link #rekeyRoot} adds the reloaded root, and the keys are held weakly, so an old root, which still holds
+     * its whole unloaded tree, is never kept alive by this index. (The unload itself runs without the manager's
+     * lock, so it cannot remove the key.) While a partition is unloaded its root is a proxy that is not a key;
+     * the manager finds such a partition by the proxy's URI.
+     */
+    private final Map<EObject, DefaultPartition> byRoot = new WeakHashMap<>();
 
     /** Index {@code partition} under all three keys (resource, id, fragment root). */
     void add(DefaultPartition partition) {
@@ -39,7 +47,13 @@ final class PartitionRegistry {
     void remove(DefaultPartition partition) {
         byResource.remove(partition.resource());
         byId.remove(partition.id());
-        byRoot.remove(partition.root());
+        byRoot.values().removeIf(each -> each == partition); // under whichever root object it was keyed
+    }
+
+    /** Index {@code partition} under its current root, after a reload replaced the root object (§7.3). */
+    void rekeyRoot(DefaultPartition partition) {
+        byRoot.values().removeIf(each -> each == partition);
+        byRoot.put(partition.root(), partition);
     }
 
     DefaultPartition byId(String id) {

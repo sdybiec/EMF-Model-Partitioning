@@ -262,6 +262,12 @@ public class DefaultEvictionManager implements EvictionManager {
     }
 
     private boolean evict(Partition partition) {
+        if (!partition.isLoaded()) {
+            // Already unloaded (by a caller's own resource().unload(), or a refresh): nothing to free, and above
+            // all nothing to save - its resource is empty now. Just stop counting it.
+            resident.remove(partition);
+            return true;
+        }
         if (partition.isDirty() && dirtyPolicy == DirtyPolicy.SAVE_THEN_EVICT
                 && !dirtySaver.trySave(partition)) {
             return false; // could not persist (e.g. a store CAS conflict) — keep it resident (§13.5)
