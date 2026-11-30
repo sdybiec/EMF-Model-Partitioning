@@ -1,0 +1,671 @@
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+
+# Experiment plan: does Tessera's cost track the working set?
+
+**Status:** plan, awaiting decisions (see [Open questions](#open-questions)). No experiment code exists
+yet. Once approved, the commit that adds this file is the **pre-registration**: hypotheses, primary
+metrics, thresholds and analysis are fixed by it, and any later change is logged in a
+`docs/research/deviations.md` with its reason, before the data it affects is collected.
+
+## The claim under test
+
+> With Tessera, the cost of ordinary EMF operations (memory, load, save) tracks the **working set**,
+> not the model's **total size**.
+
+"Tracks" is made testable here as a scaling statement: at a fixed working set, the cost's growth with
+model size has a log–log slope near zero, and any size-dependent component is small, identified and
+explained. The plan separates two claims a reviewer will want kept apart:
+
+1. **Partitioning** makes cost track the working set. This is tested against a hand-written EMF split
+   (workstream 1).
+2. **Tessera** delivers that with acceptable overhead and without changing application semantics. This
+   is tested by Tessera's overhead over that hand-written split, and by the equivalence test
+   (workstream 5).
+
+## Why the current evidence is not enough
+
+The numbers in the README ([Benchmark](../../README.md#benchmark),
+[Experiments](../../README.md#experiments)) come from the harnesses in
+[`benchmark/`](../../src/main/java/com/humanfactor/emf/partitioning/benchmark/). They are honest about
+being indicative, and these are the specific reasons a reviewer would reject them:
+
+| Issue | Where | Consequence |
+|---|---|---|
+| One run per configuration, all in **one JVM**, configurations run back to back | `BenchmarkHarness.main` and the `*Harness` mains | JIT state, heap state and GC ergonomics carry over between modes; there is no variance estimate |
+| "Peak heap" is `totalMemory − freeMemory` after three `System.gc()` calls, minus a baseline | `Bench.usedHeap()` | It is retained heap, not peak; it is a single sample; GC timing is uncontrolled |
+| The monolith saves **without** IDs (plain `XMIResourceFactoryImpl`), while Tessera's partitions use UUID XMI | `BenchmarkHarness.newResourceSet`, `DefaultPartitionManager` | The two modes do not serialize the same information |
+| Eviction is driven by hand (`touch` + `onMemoryPressure` after each read), not by `installEviction` | `BenchmarkHarness.randomReadPartitioned`, `EvictionBudgetHarness.run` | It does not measure what an application configuring Tessera would get |
+| `BenchmarkModel` never sets `relatedBooks` (only `ReferenceCostHarness` chains one edge per branch) and has no IDs | `BenchmarkModel.populate` | There are no cross-partition references, which are the thing partitioning makes expensive |
+| The largest model has 36,001 objects | `branchCounts = {50, 200, 800}` | The sizes span 1.2 decades, too few to show scaling |
+| The only comparator is one monolithic XMI resource | all harnesses | It cannot separate "partitioning helps" from "Tessera helps" |
+
+## Definitions
+
+| Symbol | Meaning |
+|---|---|
+| **N** | Total model objects (all `EObject`s in the containment tree) |
+| **P** | Number of partitions (resources) the model is split into |
+| **s** | Partition size, in objects per partition (≈ N/P) |
+| **W** | Working set: the number of distinct partitions a workload touches |
+| **B** | Eviction budget: the maximum number of resident partitions (count), or bytes where stated |
+| **H** | Session history: the number of distinct partitions touched since the session opened (H ≥ W once anything has been evicted) |
+| **R** | Objects the application itself holds references to |
+| **k** | Partitions changed between two saves |
+
+**Modes** (the same three in every size-sensitive experiment):
+
+- **Monolith**: one XMI resource holding the whole model.
+- **Hand-split**: plain EMF resources and proxies, with no Tessera classes (workstream 1).
+- **Tessera**: `DefaultPartitionManager` with eviction installed through `installEviction`.
+
+## Hypotheses
+
+| ID | Hypothesis | Primary prediction |
+|---|---|---|
+| **H1** | Memory tracks the working set | At fixed W, Tessera's live heap is flat in N (log–log slope ≈ 0); the monolith's grows linearly (slope ≈ 1) |
+| **H2** | Save cost tracks changed partitions | At fixed k and fixed changed-partition size, save time and bytes written are flat in N |
+| **H3** | Aggregate-sized partitions beat fine ones | At equal resident **bytes**, partitions of about 100–1,000 objects beat per-object partitions on persist cost and workload latency, and there is an interior optimum in s |
+| **H4** | Partitioning is invisible to application code | The same edit sequence produces the same model, compared by persistent ID, monolithic or partitioned, at every checkpoint |
+
+**Size-dependent terms predicted from reading the code.** The plan exists to measure these, not to
+hide them. Each is a place where H1 or H2 could partly fail, and each gets its own measurement:
+
+1. **The root aggregate.** The root partition holds the `Library.branches` list, with one entry (object
+   or proxy) per branch partition, so it grows with P. With
+   [`LibraryDataGenerator`](../../src/main/java/com/humanfactor/emf/partitioning/workload/LibraryDataGenerator.java)'s
+   defaults it also holds the 20 shared ("system") writers. A book whose author is cross-partition
+   (probability 0.2) points at one of them, and `Writer.books` is the opposite of `Book.author`
+   (`extlibrary.ecore`). So the root's writers accumulate about 0.2 × (books) references, an O(N) term
+   in a partition that is always resident.
+2. **The registry scan on save.** `DefaultPartitionManager.saveAll()` iterates every *registered*
+   partition (`registry.snapshot()`) to find the dirty ones. That is O(partitions registered), not
+   O(k). In a session that built the model, every partition is registered.
+3. **Handles left by eviction.** Eviction calls `resource.unload()`. The `Resource` stays in the
+   `ResourceSet`, and its `DefaultPartition` stays in the registry. Memory for these handles grows with
+   session history H, not W. A hand-written split has the same `ResourceSet` behaviour unless it
+   removes resources.
+4. **Sidecar shards.** The partition catalog and the reverse-reference index are spread over 256 shard
+   files (`ShardedSidecar`), loaded lazily, each holding about P/256 entries. Once W reaches the
+   hundreds, nearly every catalog shard is resident, an O(P) term the class documents at about 48 bytes
+   per partition.
+5. **Fan-out traversals.** `WorkloadDriver`'s `TRAVERSE` operation walks `author.books`. For a system
+   writer, that list spans books in many branches, so its working set is not fixed. It is excluded
+   from the fixed-W conditions and studied as a separate fan-out condition.
+
+## Shared design
+
+### Model generator
+
+Pending your decision: see [Open question 1](#open-questions), which recommends an extension of
+`LibraryDataGenerator`. The design below assumes that recommendation and its parameters:
+
+- **Deterministic IDs.** Every object gets an `xmi:id` derived from the seed before partitioning.
+  `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes, and every fork, carry
+  identical IDs.
+- **Hub policy.** `ROOT`: shared writers in the root, as today. `SHARDED`: shared writers in their own
+  partitions, grouped in regions of fixed size. Both are run, so the root-aggregate term can be
+  measured and then controlled for.
+- **Partition size.** Objects per branch are a parameter, which H3 needs. Per-branch content stays
+  fixed while N grows by adding branches, so k and W keep the same meaning at every N.
+- **Cross-partition density.** `crossPartitionProbability` ∈ {0, 0.2, 0.5}, applied to branch-to-branch
+  references, not only references to the root.
+- **Object implementation.** Dynamic EMF (`DynamicEObjectImpl`, from `extlibrary.ecore`) and the
+  generated `examples.extlib` classes, which are generated from the same `.ecore` with
+  `containmentProxies="true"`. Generated objects store features in fields, dynamic ones in a settings
+  array, so their per-object memory differs.
+
+With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25 loans: 89 objects) and
+21 root objects, N = 21 + 89 × branches.
+
+| Target N | Branches | Books |
+|--:|--:|--:|
+| 10,000 | 112 | 4,480 |
+| 30,000 | 337 | 13,480 |
+| 100,000 | 1,123 | 44,920 |
+| 300,000 | 3,371 | 134,840 |
+| 1,000,000 | 11,236 | 449,440 |
+| 3,000,000 (exploratory: hand-split and Tessera only) | 33,708 | 1,348,320 |
+
+### What is held equal across modes
+
+| Factor | Value for all three modes |
+|---|---|
+| Metamodel | `extlibrary.ecore` (dynamic), or `examples.extlib` (generated); one per run, recorded |
+| Generator, seed, generator parameters | Identical; the generator's version is recorded |
+| Object IDs | Identical, derived from the seed |
+| XMI resource implementation | `XMIResourceImpl` with `useUUIDs() == true`, as Tessera's partition resources use |
+| XMI save and load options | The empty options map Tessera passes (`Collections.emptyMap()`) |
+| Partition layout (hand-split and Tessera) | Same partition boundaries and identical file names (see workstream 1) |
+| JVM flags | Identical per experiment: `-Xms = -Xmx`, `-XX:+UseG1GC`, `-XX:+AlwaysPreTouch`, GC logging |
+| Eviction budget (hand-split and Tessera) | Identical B in the same unit; the monolith has no budget, and that is listed |
+| Dirty-partition policy on eviction | Save, then evict: Tessera's default `SAVE_THEN_EVICT`, and the same in the hand-split |
+| Storage | Same filesystem, same directory depth, fresh directory per fork |
+
+Any factor that cannot be held equal is listed under [Threats to validity](#threats-to-validity).
+
+### Measurement methods
+
+- **Time.** `System.nanoTime()` around the operation in a forked JVM. Time to build data and write it
+  to disk is a separate *prepare* step, never inside a measured region.
+- **Live heap.** Heap used after a full GC at a defined checkpoint. Two `System.gc()` calls under G1,
+  without `-XX:+ExplicitGCInvokesConcurrent`, are full collections. The reading comes from the GC log
+  and is cross-checked against `MemoryMXBean`.
+- **Peak heap.** The maximum heap occupancy during the operation window, from the GC log. It depends
+  on allocation rate and is reported as secondary.
+- **Minimum heap.** The smallest `-Xmx` at which the workload completes, with GC time ≤ 25% of wall
+  time. It is found by bisection from 32 MB to 16 GB, to a resolution of 8 MB or 5%, whichever is
+  larger. This is the most reviewer-proof memory metric, because it needs no attribution or sampling.
+- **Process memory.** `VmRSS` and `VmHWM` from `/proc/self/status`, as context.
+- **I/O.** Every mode's `ResourceSet` gets the same counting `URIHandler`, added from outside the
+  framework to the front of its `URIConverter`. It counts files and bytes read and written. Tessera's
+  sidecars also go through that converter, so they are counted on the same footing.
+- **Not in timed regions.** `DefaultPartitionManager.statistics()` stats every registered partition's
+  file, an O(P) filesystem walk. It is called only at checkpoints, outside timed regions.
+
+### Statistics
+
+- **Per cell.** Median, IQR, minimum, maximum and n. The 95% confidence interval of the median is a
+  bootstrap (BCa, 10,000 resamples) over forks.
+- **Between modes.** Ratios of medians, with bootstrap CIs.
+- **Scaling.** The slope β of log(metric) against log(N) is estimated by Theil–Sen over per-fork values,
+  with a bootstrap CI. β ≈ 0 is flat, β ≈ 1 is linear.
+- **No outlier removal.** A fork that fails (out of memory, timeout or error) is a row with a status,
+  never deleted.
+- **Outcomes.** Each hypothesis has one pre-registered **primary outcome**. Everything else is reported
+  as **exploratory**, so the paper does not have to correct for dozens of comparisons.
+- **Manipulation checks.** Each experiment checks that it measured what it meant to:
+  - the monolith's memory slope is about 1, or the memory measurement is broken;
+  - the eviction count is above 0 when W > B;
+  - the equivalence test actually exercised unloads and reloads.
+- **Pilot.** Before the main runs, a pilot of 30 forks at two cells (N = 10⁴ and N = 10⁶, W = 8)
+  estimates variance. Fork counts are then raised above the floors given below if needed, to reach a
+  CI half-width of 5% of the median for time and 2% for memory, up to a cap of 50 forks.
+
+## Workstream 1: hand-split EMF baseline
+
+**Goal.** A baseline that represents what a competent team writes by hand: the same model and the same
+resource layout as Tessera, using only EMF API.
+
+**Design.**
+
+- **Resources.**
+  - One `ResourceSet` with a UUID XMI resource factory.
+  - Each branch is added to the contents of its own `XMIResource` while staying in its parent's
+    `branches` list. This is EMF cross-document containment; the containment reference resolves
+    proxies.
+  - Opening the root resource and navigating loads branch resources on demand, through EMF's own proxy
+    resolution.
+- **Layout parity.**
+  - Files go to `partitions/` under the same names Tessera's default `DefaultPartitionUriResolver`
+    gives the same IDs. The baseline re-implements that naming function, a threat noted below.
+  - **Gate:** after the initial split, the set of file names is identical, and every partition file is
+    **byte-identical** to Tessera's (Tessera's sidecars excluded). If they are not byte-identical, each
+    difference is listed as a threat before any comparison is published.
+- **Eviction.** A hand-written LRU of branch resources (`LinkedHashMap` in access order). When over
+  budget, it saves the coldest resource if dirty, then calls `unload()`. The root is pinned. Both the
+  touch on navigation and the eviction pass are explicit calls in the baseline's access path. That is
+  what hand-written code would do, and it is reported as code burden.
+- **Save.** Tracking modification is on. Save every loaded resource whose `isModified()` is true.
+- **What it deliberately lacks.** Partition catalog, reverse-reference index, incremental maintenance
+  (re-homing objects whose partition boundary moves), concurrency control and statistics. Workloads
+  that need one of these, such as a move across partitions, are excluded from three-mode comparisons
+  or run with documented manual handling. Which one is a per-workload decision, recorded in the design
+  table.
+- **Fairness review.** The baseline's code is reviewed for competence before data collection, ideally
+  by an EMF developer outside the project ([Open question 4](#open-questions)).
+
+| | |
+|---|---|
+| **Hypotheses** | Attribution for H1 and H2 (partitioning versus Tessera); a code-burden reference for H4 |
+| **Metrics** | All workstream 3 metrics in hand-split mode; baseline size in non-blank, non-comment lines, and the number of places application code must call into the split logic |
+| **Independent variables** | As workstream 3 (the baseline is one level of the mode factor) |
+| **Forks and iterations** | As workstream 3 |
+| **Against the hypothesis** | Not a test by itself. If hand-split matches Tessera on memory and I/O, the paper must credit partitioning, not Tessera, for H1 and H2. If hand-split beats Tessera by more than 25% on a primary outcome at N = 10⁶, Tessera's overhead becomes a headline finding, and the term responsible must be identified from workstream 4 |
+| **Deliverables** | The baseline in the experiments module, the byte-identity gate as a test, and a short design note listing every deliberate omission |
+
+## Workstream 2: repeated-run experiment runner
+
+**Goal.** Every measurement runs in a fresh forked JVM, several forks per cell, with the environment
+recorded and the raw data written once.
+
+**Design.**
+
+- **Two tools.**
+  - **JMH** for microbenchmarks that fit it: intra-partition hop versus cross-partition resolve, and
+    warm point reads. It uses `@Fork`, warmup and measurement iterations, `Mode.SampleTime` or
+    `Mode.SingleShotTime`, and `@Param` for N and mode.
+  - **A custom orchestrator** for macro experiments (size sweeps to 10⁶, cold opens, minimum heap,
+    heap dumps), which JMH does not fit. It launches one child `java` process per (cell, fork), with
+    fixed flags.
+- **The orchestrator's job.**
+  - It reads the **design table** (`design.csv`: one row per cell).
+  - It **randomizes run order** across modes and sizes, in blocks, so that drift over the day falls on
+    all modes, not on whichever ran last.
+  - It enforces a per-fork timeout, and collects each child's result rows.
+- **Prepare and measure are separate.**
+  - A *prepare* fork generates, splits and writes a model once per (generator config, seed, N, mode,
+    layout) into a cache directory, with a checksum.
+  - *Measure* forks copy it to a fresh directory and open it cold. Build cost is measured in its own
+    cells.
+- **Page cache.** Two conditions:
+  - *warm*: one untimed read of every file before the measured fork;
+  - *cold*: `drop_caches` before each fork.
+
+  Cold needs root. Without it, only warm is reported, and that is stated.
+- **Environment record.** One `environment.csv` per run, as `key,value` rows:
+  - **Platform:**
+    - JDK vendor, version and build;
+    - the GC in use, and the full JVM argument list (heap flags included);
+    - CPU model, physical and logical cores, CPU frequency governor and turbo state;
+    - RAM, OS and kernel, transparent-huge-pages setting, and whether it runs in a VM or container.
+  - **Storage:** filesystem type, mount options and device for the data directory.
+  - **Software:** EMF artifact versions (`common`, `ecore`, `ecore.xmi`, from the classpath), the Tessera
+    version, the Maven version, and generator version and parameters.
+  - **Run:** git commit, dirty-tree flag, random seed, start and end time, and load average at start.
+  - **Never** a hostname or user name.
+- **Dirty tree.** The runner refuses to write under `docs/research/results/raw/` from a dirty working
+  tree. Exploratory runs write to `target/` instead.
+- **Seeds.** One data seed per N, the same across forks, so fork variance is measurement variance. Three
+  additional data seeds run at N = 10⁵ and N = 10⁶ to check robustness to the data itself. The per-fork
+  RNG seed for the workload is derived from (run seed, cell, fork).
+
+| | |
+|---|---|
+| **Hypotheses** | None directly; this is the instrument all of them depend on |
+| **Metrics** | The runner's own validation: re-running the existing `SmallUpdateHarness` and `ColdStartHarness` scenarios through it at the README's sizes. The aim is a variance estimate for the README tables, not to reproduce them exactly |
+| **Independent variables** | None (instrument) |
+| **Forks and iterations** | Floors (raised by the pilot): **memory** 5 forks per cell; **minimum heap** 3 forks per bisection probe (success means 3 of 3); **cold single-shot timings** 20 forks; **warm steady-state timings** 10 forks × (5 warmup + 20 measured iterations); **heap dumps** 3 forks per cell |
+| **Against** | If the pilot's between-fork spread for a primary metric exceeds 20% of the median at N = 10⁶, the environment is not fit for purpose: a noisy host, or an uncontrolled GC or page cache. That must be fixed before any confirmatory run |
+| **Deliverables** | The orchestrator, the environment recorder, CSV writers, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
+
+## Workstream 3: size-sensitive experiments in three modes, to 10⁶ objects
+
+**Goal.** Every experiment whose result depends on N, run in monolith, hand-split and Tessera modes,
+from 10⁴ to 10⁶ objects.
+
+**Workloads.**
+
+| Workload | Description | Hypothesis |
+|---|---|---|
+| **Cold open + first access** | Open from disk and read one attribute in each of W partitions | H1 |
+| **Steady-state read mix** | 10,000 operations of `POINT_READ`, `BROWSE` and `QUERY` over a hot set of W branches; no fan-out | H1 |
+| **Fan-out traversal** | `TRAVERSE` through `author.books` (shared writers); W is not fixed | H1, exploratory |
+| **Full traversal** | Visit every object once with eviction on; time ∝ N in every mode; memory should be bounded by B | H1, exploratory |
+| **Small update + save** | Edit k partitions, then save (change kinds below) | H2 |
+| **Build + persist** | Generate and write the split model | Context, H3 |
+| **Partition-size sweep** | Same N, different s (below) | H3 |
+
+**H2 change kinds.**
+
+- **A:** an attribute edit inside a branch.
+- **X:** a cross-partition reference edit with no opposite (`Loan.item` to another branch's book).
+- **O:** an opposite-maintaining edit across partitions (`Book.author` moved between writers in two
+  branches). It dirties both, plus the root under hub policy `ROOT`.
+- **S:** a structural add (a new loan), and a new branch, which is a new partition.
+
+**H2 session types.**
+
+- **Cold-open:** only touched partitions are registered.
+- **Build-session:** every partition is registered. This exposes the registry scan.
+
+**Independent variables and values.**
+
+| Variable | Values |
+|---|---|
+| Mode | monolith, hand-split, Tessera |
+| N | 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶ (3·10⁶ exploratory, hand-split and Tessera only) |
+| W | 1, 8, 64, 256 |
+| B | 64 partitions (so W = 256 > B tests that eviction bounds memory by B) |
+| k (H2) | 1, 4, 16, 64 |
+| Change kind (H2) | A, X, O, S |
+| Session type (H2) | cold-open, build-session |
+| Hub policy | `ROOT`, `SHARDED` |
+| Partition size s (H3) | 1 (per book), ~10, ~100, ~1,000, ~10,000 objects, at N = 10⁵ and N = 10⁶, subject to the [fine-partition cap](#fine-grained-partitions-cap) |
+| H3 budget | A **byte** budget (`DefaultEvictionManager.setSizeEstimator`), equal across s. A count budget would favour small partitions |
+| Cross-partition probability (H3) | 0, 0.2, 0.5 |
+| Object implementation | dynamic for the full grid; generated `examples.extlib` for the primary-outcome cells |
+
+**Metrics.** Live heap, minimum heap, peak heap, RSS, operation time, and files and bytes read and
+written. For Tessera also resident partition count, resolves and resolve misses, and saves, from
+`statistics()` at checkpoints.
+
+**Primary outcomes.**
+
+- **H1:** the Tessera live-heap slope β over N ∈ [10⁴, 10⁶] at W = 8, B = 64, hub policy `SHARDED`,
+  steady-state read mix. Its minimum-heap slope is reported alongside.
+- **H2:** the Tessera save-time slope β over N at k = 1, change kind A, cold-open session.
+- **H3:** steady-state read-mix p95 latency and persist time against s, at N = 10⁶ and an equal byte
+  budget.
+
+**Forks and iterations.** As in workstream 2: memory 5, minimum heap 3 per probe, cold timings 20, warm
+timings 10 × (5 + 20).
+
+**What counts against the hypotheses** (thresholds proposed; confirm in
+[Open question 5](#open-questions)):
+
+- **H1.**
+  - The primary β's 95% CI lower bound is above 0.10, **or**
+  - Tessera's median live heap at N = 10⁶ exceeds 1.5× its value at N = 10⁴ (same W, B and hub policy).
+
+  Under hub policy `ROOT` a positive slope is *predicted*, from the root aggregate. It does not count
+  against H1 if workstream 4 attributes it to the root aggregate and the paper scopes the claim
+  accordingly, and it must be reported either way.
+- **H2.**
+  - The primary β's 95% CI lower bound is above 0.10, **or** bytes written per save grows with N at
+    fixed k.
+
+  In build-sessions, a slope explained by the registry scan is reported with its per-partition cost
+  (ns per registered partition). It does not count against H2 only if that cost stays below 10% of the
+  save time at N = 10⁶.
+- **H3.**
+  - No interior optimum: the smallest s allowed by the cap has the best p95 latency **and** the lowest
+    persist time at equal bytes, **or**
+  - aggregate sizes (s ≥ 100) are within measurement noise (CIs overlapping) of the finest level on
+    every primary metric.
+- **Manipulation check:** the monolith's live-heap slope must have a 95% CI that includes 1 and
+  excludes 0.5. If not, the memory instrument is not measuring the model, and no H1 conclusion is
+  drawn.
+
+### Fine-grained partitions: cap
+
+**Proposal: at most 10⁵ partitions per model in confirmatory runs.** The per-book level (s = 1) then
+runs at N ≤ 2.4·10⁵ (about 98,000 book partitions plus branches), and s ≈ 10 runs up to N = 10⁶
+(P ≈ 10⁵). At N = 10⁶, s = 1 would be about 460,000 files. It runs at most once, as a single-fork
+feasibility probe reported as exploratory.
+
+**Why this cap:**
+
+1. **H3 does not need s = 1 at 10⁶.** H3 compares granularities at equal N. Overlap across
+   N = 10⁴ … 2.4·10⁵, more than a decade, is enough to estimate every level's slope.
+2. **Past about 10⁵ files, the default flat layout measures the filesystem, not granularity.** All
+   files go into one `partitions/` directory, so directory lookup, dentry cache and inode allocation
+   costs dominate. The custom-layout constructor (a prefix-folded resolver) could avoid that, but
+   making it a factor would double the matrix.
+3. **Cost and footprint.** Each small XMI file takes at least one 4 KiB block, so 460,000 files is about
+   2 GB of allocation per copy. Repeated across modes, forks, prepare caches and fresh directories,
+   that exceeds a sensible local disk.
+4. **The sidecars' own documentation puts the catalog at about 48 bytes per partition.** At 4.6·10⁵
+   partitions that is a measurable, already-known term that would swamp the comparison.
+
+## Workstream 4: memory split into four terms
+
+**Goal.** Say which part of the heap grows with N at a fixed working set.
+
+**The four terms.** Every live object at a checkpoint is assigned to exactly one term, by first-match
+rules applied to a heap dump. Dumps come from `HotSpotDiagnosticMXBean.dumpHeap(file, live = true)` and
+are analysed offline with Eclipse MAT in headless mode. The dominator tree attributes shared objects to
+their common owner, so nothing is counted twice.
+
+| Term | What it contains | Measured as |
+|---|---|---|
+| **1. JVM runtime** | Classes, the metamodel (`EPackage` and its contents), the EMF and JDK runtime, and the harness itself before any model is opened | Live heap at a checkpoint taken after loading classes and registering the metamodel, before opening the model (same fork) |
+| **2. Tessera metadata** | `PartitionRegistry` maps and `DefaultPartition` objects; `Resource` handles of **unloaded** partitions; resident `ShardedSidecar` shards (catalog, reverse index); `statAccess` counters; concurrency-controller and eviction-manager structures; change adapters | Retained size of objects dominated by `com.humanfactor.emf.partitioning.*` instances, minus terms 3 and 4. Hand-split's equivalent (its LRU map and its unloaded `Resource` handles) is measured the same way |
+| **3. Resident partition objects** | Model `EObject`s in loaded partitions; their feature storage (settings arrays, `EList`s, attribute values); each loaded resource's ID maps and UUID strings; proxies held inside loaded partitions (the root's branch list included) | Retained size of all instances of the metamodel's classes plus what they dominate, and loaded resources' ID maps |
+| **4. Objects held by the application** | Objects reachable *only* through the application's holder, notably `EObject`s from partitions that have since been evicted (an unloaded proxy keeps its old subtree) | Retained size of the harness's application-holder object |
+
+**Experimental conditions.**
+
+- Mode (hand-split, Tessera; the monolith for terms 1 and 3 only).
+- N ∈ {10⁴, 10⁵, 10⁶}, W ∈ {1, 64}, B = 64, hub policy `ROOT` and `SHARDED`.
+- Session history H ∈ {W, 10·W}: touching more distinct partitions over the session at the same W, to
+  separate the handle term from the working set.
+- Application-held R ∈ {0, 1,000 objects}: the application keeps references to the last 1,000 objects
+  it read, across evictions.
+
+**Predictions to confirm or refute, per term.**
+
+1. Constant in N.
+2. Grows with H and, through catalog shards, with P once W is in the hundreds. It does not grow with N
+   at fixed P.
+3. Constant in N under `SHARDED`. Grows with N under `ROOT`, from the root aggregate.
+4. Zero at R = 0. At R = 1,000 it can grow with the size of the evicted partitions those objects came
+   from. This holds in hand-split and Tessera alike: it is how a partial-loading application can defeat
+   eviction, and the paper should say so.
+
+**Accessors.** None are needed for the primary analysis: heap-dump attribution works by class and
+dominator, without framework hooks, and `statistics()` already exposes the registered and resident
+partition counts. If dump attribution of the sidecar maps proves ambiguous, propose **one read-only,
+documented addition** to `PartitioningStatistics`: the number of resident sidecar shards and the entries
+they hold, with no behaviour change. It would be justified by term 2. It is a separate, reviewed change
+in `src/main`, made before data collection and noted in the deviations log.
+
+| | |
+|---|---|
+| **Hypotheses** | H1 (explains *which* term breaks flatness, if any) |
+| **Metrics** | Bytes per term per checkpoint; per-term slope β over N; per-term slope over H |
+| **Independent variables** | Above |
+| **Forks and iterations** | 3 forks per cell (heap dumps are deterministic up to GC and allocation order; the spread is reported). Dump forks are never used for timing |
+| **Against H1** | Term 2 or term 3 at fixed W, H, R and hub policy `SHARDED` has a slope whose 95% CI lower bound is above 0.10, or terms 2 + 3 at N = 10⁶ exceed 1.5× their value at N = 10⁴ |
+| **Deliverables** | The dump-and-classify procedure (MAT queries checked into the experiments module), `memory-decomposition.csv`, and one stacked-area figure per mode |
+
+## Workstream 5: equivalence test
+
+**Goal.** Show that the same edits give the same model, monolithic or partitioned. This is the hard
+gate the spec already requires before any performance comparison is trusted
+([§12.5](../emf-model-partitioning-spec.md#125-reporting)).
+
+**Design.**
+
+- **Two arms.**
+  - A monolithic UUID XMI model and a Tessera model, generated from the same seed, with the same IDs.
+  - Optional third arm: the hand-split, for the operations it supports.
+- **Operations.** Weighted and seeded, in a stateful property-based test (jqwik `ActionSequence`, which
+  shrinks a failing sequence to a minimal one), or a custom seeded generator with delta-debugging if
+  jqwik is not used.
+  - Set an attribute: title, pages, copies, category, loan dates, returned.
+  - Add or remove a book; add or remove a loan; add a borrower.
+  - **Move a book between branches**, which crosses partitions and exercises Tessera's re-homing.
+  - **Change a book's author**: local or shared writer, across partitions, maintaining the opposite.
+  - Point a loan's item at a book in another branch.
+  - Reorder within a list.
+  - Add a branch, which is a new partition. Remove a branch, only after removing inbound references,
+    with the same semantics in both arms.
+  - Save.
+  - **Evict now**: Tessera with B = 1–2, so that partitions unload and reload constantly. A no-op for the
+    monolith.
+  - **Reopen**: both arms closed and reopened from disk in a fresh `ResourceSet` and a fresh manager.
+- **Addressing.** Operations name objects by **persistent ID**. Before each operation both arms look the
+  object up afresh, by walking the containment path of IDs from the root, using only the EMF API.
+  No `EObject` handle is kept across operations in the default condition.
+- **Checkpoints.**
+  - Every 10 operations, both arms produce a **canonical dump**: one line per object, sorted by ID.
+    Each line holds the object's class; container ID, containment feature and index; every attribute as
+    a canonical string; and every reference as the ordered list of target IDs.
+  - Every 50 operations, both arms save, reopen cold from disk and dump again. This catches persistence
+    bugs that the in-memory comparison would miss.
+- **Stale-handle condition**, reported separately. The test keeps `EObject` handles across operations,
+  including across eviction, and compares the values read through them. This is plain EMF
+  partial-loading behaviour (an unloaded object becomes a proxy), not necessarily a Tessera defect. The
+  paper must state the result and scope H4 to it.
+- **Determinism check.** Every seed runs in two separate forks, which must produce identical dumps.
+  That catches iteration-order nondeterminism, for example over `HashMap`s.
+
+| | |
+|---|---|
+| **Hypotheses** | H4 |
+| **Metrics** | Sequences, operations and checkpoints compared; divergences (count, and first divergence with seed, operation log and diff); coverage per operation type; counts of partition loads, unloads, re-homes and cross-partition opposite updates. The last are manipulation checks: if no unloads happened, the run does not count |
+| **Independent variables** | Model size (N ≈ 2·10³ and N ≈ 10⁵); B ∈ {1, 2, 64}; hub policy; handle condition (fresh lookup, stale handle) |
+| **Forks and iterations** | Quick tier: 1,000 sequences × 100 operations at N ≈ 2·10³ on every pull request. Deep tier: 200 sequences × 1,000 operations at N ≈ 10⁵ with B = 1, nightly or before a results run. Each sequence runs in 2 forks (determinism) |
+| **Against H4** | Any divergence in the fresh-lookup condition that reproduces from its seed and is not a harness bug. A divergence in the stale-handle condition limits H4's scope; it does not refute it, but it must be published |
+| **Deliverables** | The equivalence suite in the experiments module, `equivalence.csv`, and the minimal failing sequence of any divergence, filed as an issue |
+
+## Guardrails
+
+1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
+   behaviour for the sake of a benchmark. If a measurement truly needs an accessor:
+   - propose a narrowly scoped, read-only, documented one, saying why dump-based measurement cannot
+     answer the question;
+   - land it as its own reviewed change before data collection;
+   - log it in the deviations file.
+
+   The only candidate identified is the sidecar-shard count in workstream 4, and it may not be needed.
+2. **Benchmark-only dependencies stay out of the published artifact.** JMH, JOL, jqwik and Eclipse MAT
+   live in a **standalone `experiments/` Maven project**, outside the reactor like
+   `samples/project-tracker`. It depends on `com.humanfactor.emf:partitioning` installed from the
+   commit under test.
+   - It cannot leak into the published jar, and it consumes Tessera the way an external user does.
+   - Code it needs from today's `benchmark`/`workload` packages (some of it package-private) is
+     re-implemented there, not exported from `src/main`.
+   - The extended generator lives there too, with a test proving that at today's default parameters it
+     generates the same model as `LibraryDataGenerator`.
+   - A Maven profile adding a second source root is the fallback, if a separate project is unwanted.
+
+   The existing `benchmark` and `workload` packages are already in the published jar. Moving them out
+   is out of scope for this plan; it is a candidate cleanup.
+3. **Parity across modes.** All three modes use the same metamodel, generator, seed, IDs, XMI resource
+   implementation and save options, JVM flags and eviction budget (see
+   [What is held equal](#what-is-held-equal-across-modes)). Any difference is listed under
+   [Threats to validity](#threats-to-validity).
+4. **Raw results are immutable.**
+   - Raw results go under `docs/research/results/raw/<YYYY-MM-DD>-<short-commit>/` as CSV, written only
+     by the runner and **never edited by hand**.
+   - A `sha256.csv` beside them lists every file's checksum.
+   - Derived tables and figures go under `docs/research/results/derived/`, produced by checked-in
+     scripts from the raw files.
+   - Heap dumps are too large to commit. Their classified output (`memory-decomposition.csv`) is
+     committed, and the dumps are archived elsewhere ([Open question 6](#open-questions)).
+5. **Fine-grained partitions are capped** at 10⁵ partitions per model in confirmatory runs (see
+   [Fine-grained partitions: cap](#fine-grained-partitions-cap)).
+6. **The equivalence gate comes first.** No performance result is published from a commit whose
+   workstream 5 deep tier has an unexplained divergence.
+7. **The README's indicative numbers stay** until confirmatory results replace them, and are then
+   replaced from derived tables, not retyped.
+
+## Threats to validity
+
+**Internal**
+
+- **Dynamic versus generated objects** differ in memory per object. Mitigation: the primary-outcome
+  cells run on both.
+- **Hand-split naming.** The hand-split re-implements Tessera's file-naming function. Mitigation: the
+  byte-identity gate.
+- **Eviction implementations differ.** Tessera's LRU (with root protection and pinning) and the
+  hand-written LRU are not the same code. Mitigation: the same budget, unit and dirty policy, and a
+  check that the eviction counts are similar for the same access trace.
+- **Tessera does work the hand-split does not**: the catalog, the reverse index and maintenance. This is
+  measured by design, not hidden. It must not be described as noise.
+- **The monolith has no eviction budget.** That is inherent to the mode and stated in every table.
+- **Generator structure confounds memory.** The root aggregate and hub writers make part of memory
+  depend on N. Mitigation: hub policy is a factor, and workstream 4 attributes the effect.
+- **Measurement perturbs timing.** Full GCs and heap dumps disturb timings. Mitigation: separate memory,
+  dump and timing forks.
+- **`statistics()` is O(P).** Mitigation: never called in a timed region.
+
+**Construct**
+
+- **What "memory" means.** Live heap after a full GC is not peak heap, and neither is RSS. All three are
+  reported, with minimum heap as the primary cross-check.
+- **Saves go to the page cache.** EMF writes files without `fsync`, so a save measures writes into the
+  page cache. Saves are reported as "save returns", and one exploratory condition adds a
+  `FileChannel.force` through the counting handler to approximate a durable save.
+- **The workload is synthetic.** The operation mix and skew parameters are invented. Mitigation:
+  parameters are published, and sensitivity is checked at three skew values.
+
+**External**
+
+- **One machine type, OS, filesystem and JDK family.** Mitigation: the environment is recorded, and the
+  primary cells are repeated on a second JDK (17 and 21).
+- **The flat partition directory at large P.** Mitigation: the cap; results are not extrapolated beyond
+  it.
+- **One metamodel family.** The extended library is realistic but small in class count. This is a
+  limitation, stated as such.
+
+**Statistical conclusion**
+
+- **Many cells.** Mitigation: one pre-registered primary outcome per hypothesis; the rest is
+  exploratory.
+- **Fork variance from a noisy host.** Mitigation: the pilot gates the main runs, and a dedicated
+  machine is used ([Open question 3](#open-questions)).
+
+**Researcher**
+
+- **The authors test their own framework.** Mitigation: pre-registration, an external review of the
+  baseline, and publishing the raw data, runner and analysis scripts.
+
+## Results layout
+
+```text
+docs/research/
+  experiment-plan.md            this file (the pre-registration)
+  deviations.md                 every change to the plan after approval, with reasons
+  results/
+    raw/<YYYY-MM-DD>-<short-commit>/
+      environment.csv           key,value
+      design.csv                cell_id, workstream, mode, n, w, b, k, change_kind, session, hub, s,
+                                cross_p, impl, cache, jvm_args, forks, iterations
+      measurements.csv          cell_id, fork, iteration, metric, value, unit, status
+      min-heap.csv              cell_id, probe_xmx_mb, fork, completed, gc_time_fraction, status
+      memory-decomposition.csv  cell_id, fork, term, bytes
+      equivalence.csv           tier, seed, fork, ops, checkpoints, divergences, first_divergence_op, coverage...
+      failures.csv              cell_id, fork, status, message
+      sha256.csv                file, sha256
+    derived/<same id>/          tables and figures generated from raw/ by checked-in scripts
+```
+
+## Order of work
+
+| Step | Work | Depends on |
+|---|---|---|
+| 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
+| 1 | Workstream 2: runner, environment record, CSV writers; pilot on the existing small-update and cold-start scenarios | 0 |
+| 2 | Extended generator (in `experiments/`), with its equivalence-to-today test | 0 |
+| 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
+| 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |
+| 5 | Workstream 3: sweeps (pilot first, then confirmatory) | 1, 3, 4 |
+| 6 | Workstream 4: heap-dump decomposition | 1, 5 |
+| 7 | Analysis, figures, paper tables; README numbers replaced from derived tables | 5, 6 |
+
+**Compute estimate**, to be replaced by the pilot's measurement. The workstream 3 grid is roughly 3
+modes × 5 sizes × 4 working sets for H1, plus the H2 and H3 sub-grids. That is a few hundred cells,
+most of them under a minute per fork below N = 10⁶, and a few minutes per fork at 10⁶ (generation,
+cold open and minimum-heap bisection dominate). Expect about 1–3 machine-days for one confirmatory
+pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
+
+## Open questions
+
+1. **Which model generator should the experiments use?** `BenchmarkModel`, `LibraryDataGenerator`, or
+   an extension of one?
+
+   **Recommendation: extend `LibraryDataGenerator`**, as a re-implementation in `experiments/` that is
+   proven identical at today's defaults. Reasons:
+
+   - **It has cross-partition references, `BenchmarkModel` has none.** `BenchmarkModel` declares
+     `relatedBooks` but never sets it. Its model therefore has no cross-partition references, which are
+     what partitioning makes expensive, what H2's change kinds X and O need, and what H4's opposite
+     maintenance needs. `LibraryDataGenerator` has `Book.author ↔ Writer.books` (an opposite),
+     `Loan.item`, `Loan.borrower ↔ Borrower.loans`, and a tunable cross-partition probability.
+   - **It is already seeded and skewed**, and it has a correctness oracle (`LibraryVerifier`) and a
+     workload driver whose operations map onto the workloads above.
+   - **It has a generated-code twin.** Its metamodel, `extlibrary.ecore`, is the same file the
+     generated `examples.extlib` classes come from, so the dynamic-versus-generated threat can be
+     tested rather than only stated. `BenchmarkModel` is a four-class dynamic toy with one attribute.
+   - **The extensions are needed either way:**
+     - **Deterministic IDs**, which the equivalence test needs; neither generator has them.
+     - **A hub policy**, because today's shared writers make the root grow with N, and H1 cannot be
+       tested cleanly without controlling it.
+     - **A partition-size parameter**, for H3.
+     - **Branch-to-branch cross-references**: today every cross-partition author points into the root.
+
+     `BenchmarkModel` would need all of these plus references and IDs. `LibraryDataGenerator` needs
+     only these.
+   - **What is lost.** `BenchmarkModel`'s shelf level, which gave the README its three granularities.
+     H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
+     `BenchmarkModel` through the new runner keeps continuity with the published README tables.
+
+   **This plan is waiting on your answer before anything else is built.**
+2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
+   with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
+   today's generator behaviour, be the headline?
+3. **Hardware.** A dedicated bare-metal machine, or a fixed-size non-burstable cloud instance? Will the
+   runner have root, so the cold-page-cache condition can run?
+4. **Baseline review.** Who reviews the hand-split baseline for competence and fairness? Ideally an EMF
+   developer outside the project.
+5. **Thresholds.** Do you accept the proposed thresholds as the pre-registered decision rules? They
+   are: a slope CI lower bound above 0.10, a 1.5× ratio from 10⁴ to 10⁶, the 10% registry-scan
+   allowance, and the 25% hand-split margin.
+6. **Heap dumps.** Where should heap dumps be archived (they are too large for git), and for how long?
+7. **Scope extras.** Should the object-store backend (S3 request counts and costs) and the EMF
+   Transaction access strategy be included as factors, or left to a follow-up paper? This plan leaves
+   both out of the confirmatory grid.
+8. **Publication of this plan.** It is on the docs site but not in its navigation. Should it be linked
+   from the navigation, or kept unlisted until the paper is out?
