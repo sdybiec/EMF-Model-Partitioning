@@ -1,0 +1,116 @@
+name: Publish to Maven Central
+
+# Publishes a released Tessera (com.humanfactor.emf:partitioning) to Maven Central through the
+# Central Portal (central.sonatype.com), signed, with sources and javadoc jars: the pom's `central`
+# profile. See RELEASING.md, "Publish to Maven Central", for the one-time setup and the four secrets
+# this needs.
+#
+# Run it on a release tag (Actions → Publish to Maven Central → Use workflow from: Tags → vX.Y.Z),
+# after the Release workflow has published that tag. It publishes exactly what the tag says, and
+# only once VersionGate agrees with it. By default the validated deployment waits in the Portal
+# until you click "Publish" there; tick auto_publish to publish as soon as it validates. Central
+# versions are permanent: they can never be changed or deleted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      auto_publish:
+        description: "Publish as soon as Central validates it (otherwise click Publish in the Central Portal)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  central:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+    steps:
+      # Fail with the reason before anything is built or signed.
+      - name: Check the ref and the publishing secrets
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ] || ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Run this on a release tag vX.Y.Z (Use workflow from: Tags), not '${REF_NAME}'. Central versions are permanent, so only a tagged release is published."
+            exit 1
+          fi
+          MISSING=()
+          for NAME in CENTRAL_TOKEN_USERNAME CENTRAL_TOKEN_PASSWORD GPG_PRIVATE_KEY GPG_PASSPHRASE; do
+            [ -n "${!NAME}" ] || MISSING+=("$NAME")
+          done
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "::error::Missing repository secrets: ${MISSING[*]}. See RELEASING.md, \"Publish to Maven Central\"."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          # A settings.xml <server id="central"> from the Portal user token, matching the central
+          # profile's publishingServerId, and the signing key imported into the runner's keyring.
+          server-id: central
+          server-username: CENTRAL_TOKEN_USERNAME
+          server-password: CENTRAL_TOKEN_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      # The same gate as the Release workflow: every place the project states a version agrees
+      # with the tag.
+      - name: Check that every stated version agrees with the tag
+        run: |
+          java tools/VersionGate.java --self-test
+          java tools/VersionGate.java --tag "${{ github.ref_name }}"
+
+      - name: Publish
+        env:
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          AUTO_PUBLISH: ${{ inputs.auto_publish }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+
+          # Skip, rather than fail, when this version is already on Central. 200 means published;
+          # 404 means not (yet) synced to repo1, which can lag a publish by up to 30 minutes. Any
+          # other answer stops the run. repo1 rate-limits busy addresses with 429, so retry (curl
+          # honours Retry-After) before deciding.
+          POM="https://repo1.maven.org/maven2/com/humanfactor/emf/partitioning/${VERSION}/partitioning-${VERSION}.pom"
+          CODE=$(curl -sS --retry 6 --retry-all-errors --retry-max-time 180 -o /dev/null -w '%{http_code}' "$POM" || echo "000")
+          case "$CODE" in
+            200) echo "partitioning:${VERSION} is already on Maven Central; nothing to publish."; exit 0 ;;
+            404) echo "partitioning:${VERSION} is not on Maven Central." ;;
+            *)   echo "::error::Could not tell whether partitioning:${VERSION} is on Maven Central (HTTP ${CODE}); not publishing."; exit 1 ;;
+          esac
+
+          WAIT_UNTIL=VALIDATED
+          if [ "$AUTO_PUBLISH" = "true" ]; then
+            WAIT_UNTIL=PUBLISHED
+          fi
+          echo "Publishing ${VERSION} to Maven Central (autoPublish=${AUTO_PUBLISH}, waiting until ${WAIT_UNTIL})."
+
+          # The Release workflow built and tested this tag; the Central build skips the tests.
+          mvn -B -ntp -Dstyle.color=never -Pcentral -DskipTests \
+              -Dcentral.autoPublish="$AUTO_PUBLISH" -Dcentral.waitUntil="$WAIT_UNTIL" \
+              deploy
+
+          if [ "$AUTO_PUBLISH" != "true" ]; then
+            echo "::notice::Validated. Open https://central.sonatype.com/publishing/deployments and click Publish on 'Tessera ${VERSION}'."
+          fi

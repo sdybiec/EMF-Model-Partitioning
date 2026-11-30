@@ -23,6 +23,23 @@
     </license>
   </licenses>
 
+  <!-- Maven Central requires developers and scm in every published pom (RELEASING.md,
+       "Publish to Maven Central"). -->
+  <developers>
+    <developer>
+      <id>sdybiec</id>
+      <name>Human Factor</name>
+      <organization>Human Factor</organization>
+      <url>https://github.com/sdybiec</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <url>https://github.com/sdybiec/EMF-Model-Partitioning</url>
+    <connection>scm:git:https://github.com/sdybiec/EMF-Model-Partitioning.git</connection>
+    <developerConnection>scm:git:https://github.com/sdybiec/EMF-Model-Partitioning.git</developerConnection>
+  </scm>
+
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -403,6 +420,91 @@
         </plugins>
       </build>
     </profile>
+
+    <!--
+      Maven Central (RELEASING.md, "Publish to Maven Central"). Adds what Central requires beyond
+      the jar, namely a sources jar, a javadoc jar and GPG signatures, and replaces the deploy to
+      GitHub Packages with an upload to the Central Portal:
+
+        mvn -Pcentral -DskipTests deploy
+
+      The Central workflow (.github/workflows/central.yml) runs this on a release tag, with the
+      Portal token as server `central` and the signing key in the runner's keyring. To build and
+      sign the bundle without uploading it, add -DskipUpload=true; it lands in
+      target/central-publishing. Central versions are permanent.
+    -->
+    <profile>
+      <id>central</id>
+      <properties>
+        <!-- false: a validated deployment waits in the Central Portal until "Publish" is clicked
+             there. true: it is published as soon as it validates. -->
+        <central.autoPublish>false</central.autoPublish>
+        <!-- How far the build waits: VALIDATED, or PUBLISHED with autoPublish. -->
+        <central.waitUntil>VALIDATED</central.waitUntil>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <!-- The same Javadoc as the docs site's API reference (the pluginManagement entry). -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <!-- Read the passphrase from MAVEN_GPG_PASSPHRASE and hand it to gpg directly
+                       (no pinentry), which is what a CI runner needs. -->
+                  <bestPractices>true</bestPractices>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>${central.autoPublish}</autoPublish>
+              <waitUntil>${central.waitUntil}</waitUntil>
+              <deploymentName>Tessera ${project.version}</deploymentName>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
     <!--
       THE VERSION BUMP, matching Sonoteca's, Vellum's and Cambium's so that one command bumps any
       of the four:

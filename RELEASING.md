@@ -65,3 +65,55 @@ skipped on the one commit where being wrong cannot be undone.
 
 A published release version is immutable on GitHub Packages. If a release is
 wrong, the fix is `X.Y.Z+1`, never a re-push of `X.Y.Z`.
+
+## Publish to Maven Central
+
+Once the Release workflow has published a tag, the same version can go to **Maven
+Central**, where anyone resolves it with no repository entry and no token. Run
+**Publish to Maven Central** (Actions → Publish to Maven Central → Run workflow)
+and pick the release's tag `vX.Y.Z` under *Use workflow from → Tags*. It refuses
+any ref that is not a `vX.Y.Z` tag, runs the same VersionGate as the Release
+workflow, skips a version Central already has, and builds the pom's `central`
+profile: the jar plus a sources jar, a javadoc jar and GPG signatures, uploaded
+through the Central Portal (<https://central.sonatype.com>) with
+`central-publishing-maven-plugin`.
+
+The validated deployment then waits in the Portal: open *Publishing →
+Deployments* and click **Publish** on "Tessera X.Y.Z". Tick the workflow's
+`auto_publish` to skip that click. It reaches `repo1.maven.org` within about 30
+minutes.
+
+**Central versions are permanent**, more so than GitHub Packages: a published
+version can never be changed, deleted or re-published. **The sources jar makes
+the source public**, whatever the repository's visibility.
+
+### One-time setup
+
+The groupId `com.humanfactor.emf` publishes under the **`com.humanfactor`**
+namespace, which is already verified for ModelForge, so the Portal account,
+namespace, user token and signing key are ModelForge's (its RELEASING.md,
+"Publish to Maven Central"). Tessera only needs the four repository secrets
+(Settings → Secrets and variables → Actions), with the same values as
+ModelForge's:
+
+| Secret | Value |
+| --- | --- |
+| `CENTRAL_TOKEN_USERNAME` | the Portal user token's username (not your Portal login) |
+| `CENTRAL_TOKEN_PASSWORD` | the Portal user token's password |
+| `GPG_PRIVATE_KEY` | `gpg --armor --export-secret-keys KEY_ID` |
+| `GPG_PASSPHRASE` | that key's passphrase |
+
+The workflow checks all four first and names any that are missing.
+
+### Rehearse without uploading
+
+To see exactly what would be uploaded, build and sign the bundle locally with
+your own key and no upload:
+
+```sh
+mvn -Pcentral -DskipTests -DskipUpload=true deploy
+unzip -l target/central-publishing/central-bundle.zip
+```
+
+The plugin wants a `<server>` with id `central` in `~/.m2/settings.xml` even
+then; dummy credentials do.
