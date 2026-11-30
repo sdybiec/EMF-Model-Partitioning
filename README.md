@@ -280,9 +280,12 @@ or the `granularity` controller decides whether to act): a low hit ratio suggest
 eviction budget or coarser partitions; an over-large *hot* partition is a split candidate (§14);
 a cluster of tiny, un-accessed partitions are merge candidates.
 
+<!-- snippet: src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/AdvancedLibraryTutorial.java#observe -->
 ```java
-PartitioningStatistics stats = manager.statistics();   // cheap; forces no loads
-System.out.println(StatisticsReport.text(stats));       // summary + rankings + advice
+PartitioningStatistics stats = manager.statistics();              // load-safe: forces no loads
+double hitRatio = stats.cacheHitRatio();     // fraction of boundary crossings served without a reload
+List<PartitionStat> splitCandidates = stats.largestPartitions(3);  // the largest partitions
+String report = StatisticsReport.text(stats);                      // summary + rankings + advice
 ```
 
 ## Status
