@@ -50,6 +50,27 @@ jobs:
       - name: Build and test the standalone sample
         run: mvn -B -ntp -f samples/project-tracker/pom.xml verify
 
+      # The step above builds the sample against the framework this run just installed. This one
+      # builds it the way its README says a user does: from Maven Central, in an empty local
+      # repository, with no repository entry and no token. Between a version bump and its release
+      # the pinned version is not on Central yet, so the step says so and skips; any other answer
+      # from Central is a warning, not a failure, since Central's availability is not this
+      # commit's.
+      - name: Build and test the sample against Maven Central
+        if: matrix.java == '17'
+        run: |
+          VERSION=$(mvn -B -q -N help:evaluate -Dexpression=project.version -DforceStdout)
+          POM="https://repo.maven.apache.org/maven2/com/humanfactor/emf/partitioning/${VERSION}/partitioning-${VERSION}.pom"
+          CODE=$(curl -sS --retry 6 --retry-all-errors --retry-max-time 180 -o "$RUNNER_TEMP/central.pom" -w '%{http_code}' "$POM" || echo "000")
+          case "$CODE" in
+            200) ;;
+            404) echo "::notice::partitioning:${VERSION} is not on Maven Central yet (unreleased); skipping."; exit 0 ;;
+            *)   echo "::warning::Could not reach partitioning:${VERSION} on Maven Central (HTTP ${CODE}); skipping."; exit 0 ;;
+          esac
+          echo '<settings/>' > "$RUNNER_TEMP/empty-settings.xml"
+          mvn -B -ntp -s "$RUNNER_TEMP/empty-settings.xml" -Dmaven.repo.local="$RUNNER_TEMP/central-m2" \
+              -f samples/project-tracker/pom.xml clean verify
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
