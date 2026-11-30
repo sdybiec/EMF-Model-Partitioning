@@ -4,6 +4,13 @@ Practical guidance for **developers** integrating Tessera and **administrators**
 running deployment. It complements the [specification](emf-model-partitioning-spec.md) (the
 "why"); this document is the "how". Section references like *(§7.3)* point into the spec.
 
+Its code blocks are generated from tested examples —
+[`ConfigurationGuideExamples`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java),
+[`IntegrateExistingModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java),
+[`RepartitionWholeModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java)
+and the tutorial's classes — and the docs build checks them against that code, so what you read
+here compiles and runs. The configuration values (budgets, thresholds) are the ones the examples use.
+
 **Audience shortcuts**
 
 - *"How do I put my existing model on this?"* → [Integrating an existing model](#integrating-an-existing-model).
@@ -24,12 +31,13 @@ maintenance adapter). There is no constructor that adopts an existing `ResourceS
 don't hand the manager your `ResourceSet` — **you bring your model into the manager's**, then drive
 through the manager. Common setup:
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#setup -->
 ```java
-DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI("/data/mymodel"));
-manager.resourceSet().getPackageRegistry().put(MyPackage.eNS_URI, MyPackage.eINSTANCE); // your metamodel
+DefaultPartitionManager manager = new DefaultPartitionManager(base);
+manager.resourceSet().getPackageRegistry().put(ExtlibPackage.eNS_URI, ExtlibPackage.eINSTANCE); // your metamodel
 manager.installStore(new S3PartitionStore(s3));        // optional: persist to an object store (§7)
 manager.setStrategy(PartitioningStrategy.newBuilder()
-        .fragmentOn(MyPackage.eINSTANCE.getContainer_Children())
+        .fragmentOn(ExtlibPackage.eINSTANCE.getLibrary_Branches())
         .build());
 // carry over any custom URIHandlers you rely on:
 manager.resourceSet().getURIConverter().getURIHandlers().add(0, myAuthUriHandler);
@@ -42,21 +50,24 @@ runnable and tested in
 - **A — load an on-disk model (recommended).** Load the file *through the manager*, so its UUID XMI
   reader populates its id map from your `xmi:id`s — **identities are preserved** (each fragment
   keeps its original id):
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#from-file -->
   ```java
-  Resource monolith = manager.resourceSet().getResource(URI.createFileURI("/path/mymodel.xmi"), true);
+  Resource monolith = manager.resourceSet().getResource(file, true);
   manager.partition(monolith);
   ```
 - **B — adopt a model already loaded in another `ResourceSet`.** Move its root into a fresh resource
   in the manager's `ResourceSet`, then partition. Cross-references are preserved; ids are regenerated
   (EMF's id map is per-resource), which is fine unless you depend on specific ids:
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#adopt -->
   ```java
-  Resource monolith = manager.resourceSet().createResource(URI.createURI("mymodel:/source"));
+  Resource monolith = manager.resourceSet().createResource(base.appendSegment("adopted.xmi"));
   monolith.getContents().add(existingRoot);   // detaches it from your old resource
-  manager.partition(monolith);
+  Partition root = manager.partition(monolith);
   ```
 - **C — re-open a model already partitioned on the store** (a previous run persisted it):
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#reattach -->
   ```java
-  Partition root = manager.attachModel(rootId);   // loads only the root; the rest stays lazy
+  Partition root = reopened.attachModel(rootId);   // loads only the root; the rest stays lazy
   ```
 
 From then on, work through `manager.resourceSet()`: navigate with ordinary getters, edit, and call
@@ -91,9 +102,10 @@ Memory used = Σ (heap footprint of each **resident** partition). Bounding it is
 By default the manager loads partitions lazily but never unloads them. Install an eviction
 manager so the manager bounds memory **on every load/access** — no manual calls (§7.3):
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#eviction -->
 ```java
-DefaultPartitionManager manager = new DefaultPartitionManager(baseUri);
-// … register packages, setStrategy …
+DefaultPartitionManager manager = new DefaultPartitionManager(base);
+register(manager);   // … register packages, setStrategy …
 
 DefaultEvictionManager eviction = new DefaultEvictionManager();
 eviction.setSizeEstimator(EvictionEstimators.heapBytes(6.0)); // bytes, calibrated (see 1.3)
@@ -188,10 +200,11 @@ Granularity is the primary performance and memory lever (§4, §12).
 
 - **Designate boundaries** by marking containment references as fragmenting — by annotation
   (`@partition fragments=true`, `PartitioningAnnotations`) or programmatically:
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#boundaries -->
   ```java
   manager.setStrategy(PartitioningStrategy.newBuilder()
           .fragmentOn(pkg.getLibrary_Branches())
-          .fragmentOn(pkg.getBranch_Catalog())
+          .fragmentOn(pkg.getLibrary_Books())
           .build());
   ```
 - **Generated models must enable cross-document containment.** A fragmenting containment holds its
@@ -222,13 +235,24 @@ granularity is a different, **offline** operation covered in
 **Supported live — incremental split / merge (§14).** These change the scheme at the margin and
 are safe to run against a live model:
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/AdvancedLibraryTutorial.java#split-merge -->
 ```java
-Partition p = manager.promoteToPartition(child);  // SPLIT: subtree → its own partition
-manager.inlinePartition(existing);                 // MERGE: partition → folded back into parent
+Book hotBook = system.getBranches().get(0).getBooks().get(0);
+Writer authorBefore = hotBook.getAuthor();
+
+Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition
+manager.save();
+
+manager.inlinePartition(promoted);                          // MERGE: −1 partition
+manager.save();
+
+// The book's cross-partition author still resolves to the same live writer after both moves.
+boolean consistent = hotBook.getAuthor() == authorBefore && !hotBook.getAuthor().eIsProxy();
 ```
 
 or drive them from live metrics via the controller (`observe` → `evaluate` → `apply`):
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#controller -->
 ```java
 DefaultGranularityController g = new DefaultGranularityController(manager);
 g.setSplitThreshold(2 * 1024 * 1024);   // bytes; split above this…
@@ -238,7 +262,8 @@ g.setCooldownTicks(3);                  // per-partition anti-thrash cooldown
 g.setEnabled(true);
 // then, per metrics tick:
 g.observe(p, metrics);
-g.apply(p, g.evaluate(p));
+RepartitionAction action = g.evaluate(p);   // SPLIT, MERGE or NONE
+g.apply(p, action);
 ```
 
 Why this is safe on a live model:
@@ -278,17 +303,22 @@ To change the global scheme, rebuild the model offline.
 
 1. **Load the model whole.** Attach it and resolve every partition so the entire object graph is in
    memory:
+   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#load-whole -->
    ```java
    Library whole = (Library) loader.attachModel(rootId).root();
-   for (var it = whole.eAllContents(); it.hasNext(); ) it.next();   // touch all → load all
+   for (var it = whole.eAllContents(); it.hasNext(); ) {
+       it.next(); // touch every object → every partition loads
+   }
    ```
 2. **Consolidate into one document.** A deep copy collapses the cross-document containment back into
    a single tree and fixes up internal cross-references:
+   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#consolidate -->
    ```java
    Library consolidated = EcoreUtil.copy(whole);
    ```
 3. **Re-partition with the new strategy**, into a *fresh* location (build the new set beside the old,
    don't mutate it in place):
+   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#rebuild -->
    ```java
    DefaultPartitionManager v2 = new DefaultPartitionManager(newBase);
    v2.resourceSet().getPackageRegistry().put(pkg.getNsURI(), pkg);
@@ -298,7 +328,7 @@ To change the global scheme, rebuild the model offline.
            .build());
    Resource rebuilt = v2.resourceSet().createResource(newBase.appendSegment("source.xmi"));
    rebuilt.getContents().add(consolidated);
-   v2.partition(rebuilt);
+   Partition newRoot = v2.partition(rebuilt);
    ```
 4. **Swap.** Point the application (and peers) at `newBase`; retire the old partition set once nothing
    references it. Building beside the old set keeps the switch atomic and reversible.
@@ -324,16 +354,19 @@ shed it (persisting it) before the next, so peak memory ≈ the largest single a
 — it re-cuts a model to per-book granularity under a fixed eviction budget with **peak resident
 equal to the budget**, not the model size, and cross-partition references intact.
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#streaming -->
 ```java
+int budget = 4;                                     // peak memory ≈ this, regardless of model size
 DefaultEvictionManager eviction = new DefaultEvictionManager();
-eviction.setResidentBudget(4);              // peak memory ≈ this, regardless of model size
+eviction.setResidentBudget(budget);
 manager.installEviction(eviction);
+
 Library root = (Library) manager.attachModel(rootId).root();
 for (Library branch : root.getBranches()) {        // each loads lazily, evicts as you advance
     for (Book book : new ArrayList<>(branch.getBooks())) {
         manager.promoteToPartition(book);          // split; refs are preserved even when targets are cold
     }
-    manager.save();                            // checkpoint this branch; eviction sheds it next
+    manager.save();                                // checkpoint this branch; eviction sheds it next
 }
 ```
 
@@ -358,6 +391,7 @@ All policies build on `DefaultEvictionManager` via two composable axes (§7.3):
 **Fair (equal floor)** — every model keeps at least *N* most-recently-used partitions, so a hot
 model cannot starve a cold one:
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#fair -->
 ```java
 FairEvictionManager e = new FairEvictionManager(Partition::modelId);
 e.setMinResidentPerGroup(2);
@@ -367,6 +401,7 @@ e.setMinResidentPerGroup(2);
 important model keeps a larger share. Quotas are shares of the budget, so they compose with a
 byte-budget:
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#weighted -->
 ```java
 Map<String, Double> weight = Map.of(rootIdA, 3.0, rootIdB, 1.0);
 WeightedEvictionManager e = new WeightedEvictionManager(
@@ -436,9 +471,12 @@ Hosting many domain models in one `ResourceSet` behind one manager (§10.5):
 `manager.statistics()` returns a **load-safe** snapshot (it never forces a load), suitable for a
 hot loop, a dashboard, or an alert (§12):
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/AdvancedLibraryTutorial.java#observe -->
 ```java
-PartitioningStatistics stats = manager.statistics();
-System.out.println(StatisticsReport.text(stats)); // summary + rankings + advice
+PartitioningStatistics stats = manager.statistics();              // load-safe: forces no loads
+double hitRatio = stats.cacheHitRatio();     // fraction of boundary crossings served without a reload
+List<PartitionStat> splitCandidates = stats.largestPartitions(3);  // the largest partitions
+String report = StatisticsReport.text(stats);                      // summary + rankings + advice
 ```
 
 Watch these signals:
@@ -474,24 +512,30 @@ The store is an interface (`PartitionStore` + `ManifestCommit`); two backends sh
 single manifest object for atomic multi-partition commit. The client is dependency-free (JDK
 HTTP + SigV4), so no AWS SDK is pulled in.
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#s3-client -->
 ```java
 S3Api s3 = new HttpS3Api(
-        "https://s3.us-east-1.amazonaws.com",   // or http://localhost:8000 for a test server
+        endpoint,                                // e.g. https://s3.us-east-1.amazonaws.com
         "my-bucket", "us-east-1",
         System.getenv("AWS_ACCESS_KEY_ID"),      // null ⇒ anonymous endpoint
         System.getenv("AWS_SECRET_ACCESS_KEY"));
 PartitionStore store = new S3PartitionStore(s3);
 ManifestCommit commit = new S3ManifestCommit(s3, "models/library");
+commit.stage(partitionA, contentA);              // staged: not yet visible to readers
+commit.stage(partitionB, contentB);
+commit.commit();                                 // one If-Match PUT of the manifest publishes both
 ```
 
 Back the **manager** with the store so it persists partitions to S3 through the `URIHandler`
 seam (§13.3) — use an `s3://` base URI and call `installStore` before partitioning:
 
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#s3-manager -->
 ```java
 URI base = URI.createURI("s3://my-bucket/models/library");
 DefaultPartitionManager manager = new DefaultPartitionManager(base);
-manager.installStore(new S3PartitionStore(s3)); // route s3:// I/O to the store
-// … register packages, setStrategy … then partition(); partitions save to and load from S3.
+manager.installStore(store);                     // route s3:// I/O to the store
+register(manager);                               // … register packages, setStrategy …
+Partition root = manager.partition(monolith);    // partitions save to and load from S3
 ```
 
 Partition objects **and** the reverse-reference index / partition-catalog sidecars persist to
@@ -512,10 +556,13 @@ partitions entirely from S3.
   instead of clobbering the concurrent write.
 - **Cross-host writes (pessimistic)** — when a partition is so contended that optimistic retries
   thrash, take a fleet-exclusive lease first (§13.5-2):
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#lease -->
   ```java
   manager.installLockService(new ObjectStoreLeaseLockService(s3, "locks", hostId));
   try (var lease = manager.lockPartition(partitionId, Duration.ofSeconds(30), Duration.ofSeconds(5))) {
       // load, edit, save — no other host holds this partition; renew for long edits
+      branch.setName("Edited under lease");
+      manager.save();
   }
   ```
   The lock lives on the object store itself (conditional PUT), or use a coordination service; the

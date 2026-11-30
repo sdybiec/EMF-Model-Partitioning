@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.URIHandler;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.xmi.XMIResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
@@ -22,6 +23,8 @@ import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.examples.extlib.ExtlibPackage;
 import com.humanfactor.emf.partitioning.examples.extlib.Library;
+import com.humanfactor.emf.partitioning.store.S3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 
 /**
@@ -50,6 +53,27 @@ public final class IntegrateExistingModel {
     public record Reopened(int residentAfterAttach, String crossPartitionAuthor) {
     }
 
+    // The "// snippet:" comments mark the code docs/configuration-guide.md shows (tools/mkdocs/snippets.py).
+
+    /**
+     * <b>The common setup</b> before any of the three paths: a manager over the model's storage root,
+     * the metamodel registered, (optionally) an object store, the strategy, and any custom
+     * {@code URIHandler}s your application already relies on.
+     */
+    public static DefaultPartitionManager commonSetup(URI base, S3Api s3, URIHandler myAuthUriHandler) {
+        // snippet:start setup
+        DefaultPartitionManager manager = new DefaultPartitionManager(base);
+        manager.resourceSet().getPackageRegistry().put(ExtlibPackage.eNS_URI, ExtlibPackage.eINSTANCE); // your metamodel
+        manager.installStore(new S3PartitionStore(s3));        // optional: persist to an object store (§7)
+        manager.setStrategy(PartitioningStrategy.newBuilder()
+                .fragmentOn(ExtlibPackage.eINSTANCE.getLibrary_Branches())
+                .build());
+        // carry over any custom URIHandlers you rely on:
+        manager.resourceSet().getURIConverter().getURIHandlers().add(0, myAuthUriHandler);
+        // snippet:end setup
+        return manager;
+    }
+
     /**
      * <b>Path A — load an on-disk model into the manager's {@code ResourceSet}.</b> The manager's
      * UUID XMI reader populates its id map from the file's {@code xmi:id}s, so identities survive:
@@ -64,8 +88,10 @@ public final class IntegrateExistingModel {
 
         // Bring it under management: register the package, set a strategy, load, partition.
         DefaultPartitionManager manager = manager(base);
+        // snippet:start from-file
         Resource monolith = manager.resourceSet().getResource(file, true);
         manager.partition(monolith);
+        // snippet:end from-file
 
         Set<String> partitionIds = manager.partitions().stream()
                 .map(Partition::id).collect(Collectors.toSet());
@@ -87,14 +113,16 @@ public final class IntegrateExistingModel {
         mine.getPackageRegistry().put(ExtlibPackage.eNS_URI, ExtlibPackage.eINSTANCE);
         mine.getResourceFactoryRegistry().getExtensionToFactoryMap().put("*", new XMIResourceFactoryImpl());
         Resource myResource = mine.createResource(base.appendSegment("mine.xmi"));
-        Library system = SampleLibrary.build(4, 3);
-        myResource.getContents().add(system);
+        Library existingRoot = SampleLibrary.build(4, 3);
+        myResource.getContents().add(existingRoot);
 
         // Bring it under management: move the root into the manager's ResourceSet, then partition.
         DefaultPartitionManager manager = manager(base);
+        // snippet:start adopt
         Resource monolith = manager.resourceSet().createResource(base.appendSegment("adopted.xmi"));
-        monolith.getContents().add(system); // detaches it from myResource
+        monolith.getContents().add(existingRoot);   // detaches it from your old resource
         Partition root = manager.partition(monolith);
+        // snippet:end adopt
 
         Library managed = (Library) root.root();
         String author = lastAuthorOfBranch(managed, 2); // cross-partition reference resolves
@@ -115,7 +143,9 @@ public final class IntegrateExistingModel {
 
         // A new process: a brand-new manager over the same store re-opens the model.
         DefaultPartitionManager reopened = manager(base);
-        Partition root = reopened.attachModel(rootId);
+        // snippet:start reattach
+        Partition root = reopened.attachModel(rootId);   // loads only the root; the rest stays lazy
+        // snippet:end reattach
         int residentAfterAttach = (int) reopened.partitions().stream().filter(Partition::isLoaded).count();
 
         Library managed = (Library) root.root();
