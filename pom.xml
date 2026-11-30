@@ -348,25 +348,16 @@
 
       Generation runs through ModelForge (https://github.com/sdybiec/ModelForge), the headless EMF
       code generator packaged as a Maven plugin; the plugin carries the EMF codegen dependencies
-      itself, so this project declares none. ModelForge is published to GitHub Packages, which needs
-      a token even to read: give ~/.m2/settings.xml a <server> with id github-modelforge and a
-      read:packages token (CONTRIBUTING.md, "Regenerating the tutorial model"). The default build
-      never reads that registry.
+      itself, so this project declares none. It resolves from Maven Central like any other plugin.
     -->
     <profile>
       <id>codegen</id>
-      <pluginRepositories>
-        <pluginRepository>
-          <id>github-modelforge</id>
-          <url>https://maven.pkg.github.com/sdybiec/ModelForge</url>
-        </pluginRepository>
-      </pluginRepositories>
       <build>
         <plugins>
           <plugin>
             <groupId>com.humanfactor.modelforge</groupId>
             <artifactId>modelforge-maven-plugin</artifactId>
-            <version>1.0.3</version>
+            <version>1.0.5</version>
             <executions>
               <execution>
                 <id>generate-extlib</id>

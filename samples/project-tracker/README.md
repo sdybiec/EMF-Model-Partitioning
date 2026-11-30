@@ -15,18 +15,17 @@ cross-partition reference.
 
 ## Build & run
 
-Tessera isn't on Maven Central yet, so install it into your local repository first, then build here:
+The sample depends on a released Tessera, which Maven resolves from Maven Central, so it builds as
+is:
 
 ```bash
-# 1. install the framework artifact (from the repo root)
-cd ../..
-mvn -q install -DskipTests
-
-# 2. build, test, and run the sample (from this directory)
-cd samples/project-tracker
 mvn -q package        # compiles + runs TrackerAppTest
 mvn -q exec:java      # runs com.example.tracker.app.TrackerApp
 ```
+
+The pinned version moves with every release bump, so between the bump and the release it names a
+version Central does not have yet. To build against the framework in this checkout, install it
+into your local repository first: `(cd ../.. && mvn -q install -DskipTests)`.
 
 `TrackerApp` partitions the model to disk, reads it back **cold** (only the partitions it touches
 load — resolving a cross-project dependency pulls in just the two projects involved, not the whole
@@ -39,8 +38,7 @@ model), and finally grows the model and saves just the new partition.
    `src/main/java/com/example/tracker` is checked in (standard EMF practice), produced from
    `model/tracker.genmodel`. After editing the `.ecore`, regenerate with
    `mvn -q -Pcodegen generate-sources`, which runs the
-   [ModelForge](https://github.com/sdybiec/ModelForge) Maven plugin. It is on GitHub Packages, so it
-   needs a `read:packages` token in `~/.m2/settings.xml` under the server id `github-modelforge`
+   [ModelForge](https://github.com/sdybiec/ModelForge) Maven plugin, resolved from Maven Central
    (see [CONTRIBUTING.md](../../CONTRIBUTING.md#regenerating-the-tutorial-model)).
    - The genmodel sets **`containmentProxies="true"`**. This is required for any *generated* model
      you intend to fragment: it makes containment references cross-document-capable so a child can

@@ -64,28 +64,22 @@ published on Maven Central, so the default build uses the plain-EMF strategy onl
 
 ### Releases
 
-Tagged releases are published to **GitHub Packages**. Depend on a published version by
-adding the repository (authenticated with a GitHub token that has `read:packages`) and
-the dependency:
+Releases from 1.1.0 on are published to **Maven Central**, so a published version
+needs only the dependency, with no repository entry and no token:
 
 ```xml
-<repositories>
-  <repository>
-    <id>github</id>
-    <url>https://maven.pkg.github.com/sdybiec/EMF-Model-Partitioning</url>
-  </repository>
-</repositories>
-
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
 </dependency>
 ```
 
-Cutting a release is a tag push (`git tag v1.0.0 && git push origin v1.0.0`); the
-[release workflow](.github/workflows/release.yml) then builds, publishes the artifact,
-and creates the GitHub Release.
+Every release is also on GitHub Packages, which needs a token with `read:packages`
+even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
+[release workflow](.github/workflows/release.yml) publishes a tag to GitHub Packages
+and creates the GitHub Release, and the
+[Central workflow](.github/workflows/central.yml) publishes it to Maven Central.
 
 ## Tutorial
 
