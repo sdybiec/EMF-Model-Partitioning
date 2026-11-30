@@ -1,5 +1,6 @@
 ---
-title: Tessera
+# The browser tab reads "<title> - Tessera"; "Tessera" here would repeat the site name.
+title: Large EMF models, one tile at a time
 description: Large EMF models, one tile at a time.
 hide:
   - navigation
