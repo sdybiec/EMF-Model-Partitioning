@@ -2,10 +2,23 @@
 
 # Experiment plan: does Tessera's cost track the working set?
 
-**Status:** plan, awaiting decisions (see [Open questions](#open-questions)). No experiment code exists
-yet. Once approved, the commit that adds this file is the **pre-registration**: hypotheses, primary
-metrics, thresholds and analysis are fixed by it, and any later change is logged in a
+**Status:** plan, partly decided (see [Decisions](#decisions) and [Open questions](#open-questions)).
+Workstream 2's runner exists ([how to run it](README.md)); no confirmatory data has been collected.
+Once the open questions are answered, this file as committed is the **pre-registration**: hypotheses,
+primary metrics, thresholds and analysis are fixed by it, and any later change is logged in a
 `docs/research/deviations.md` with its reason, before the data it affects is collected.
+
+## Decisions
+
+| Date | Decision |
+|---|---|
+| 2026-11-30 | **Generator:** the experiments use an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)). Until it exists, ported scenarios keep the model their harness used. |
+| 2026-11-30 | **Runner location:** test-scoped code in `src/experiments/java` (added as a test source root), not a standalone project. It always measures the commit it was built from, can reuse the package-private benchmark classes, and cannot reach the published jar ([guardrail 2](#guardrails)). |
+| 2026-11-30 | **JMH** goes in a Maven profile (`jmh`), test-scoped, in a later session. The runner's core does not depend on it. |
+| 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
+| 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
+| 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
+| 2026-11-30 | **Memory method:** settled heap via repeated `System.gc()` and `MemoryMXBean`, GC deltas from `GarbageCollectorMXBean`s, and RSS where available ([Measurement methods](#measurement-methods)). `-XX:+AlwaysPreTouch` is dropped, because it makes RSS track the heap size. |
 
 ## The claim under test
 
@@ -96,8 +109,8 @@ hide them. Each is a place where H1 or H2 could partly fail, and each gets its o
 
 ### Model generator
 
-Pending your decision: see [Open question 1](#open-questions), which recommends an extension of
-`LibraryDataGenerator`. The design below assumes that recommendation and its parameters:
+Decided: an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)), with these
+parameters:
 
 - **Deterministic IDs.** Every object gets an `xmi:id` derived from the seed before partitioning.
   `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes, and every fork, carry
@@ -136,7 +149,7 @@ With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25
 | XMI resource implementation | `XMIResourceImpl` with `useUUIDs() == true`, as Tessera's partition resources use |
 | XMI save and load options | The empty options map Tessera passes (`Collections.emptyMap()`) |
 | Partition layout (hand-split and Tessera) | Same partition boundaries and identical file names (see workstream 1) |
-| JVM flags | Identical per experiment: `-Xms = -Xmx`, `-XX:+UseG1GC`, `-XX:+AlwaysPreTouch`, GC logging |
+| JVM flags | Identical per experiment: `-Xms = -Xmx`, `-XX:+UseG1GC`; the runner records the forks' actual flags and checks they match |
 | Eviction budget (hand-split and Tessera) | Identical B in the same unit; the monolith has no budget, and that is listed |
 | Dirty-partition policy on eviction | Save, then evict: Tessera's default `SAVE_THEN_EVICT`, and the same in the hand-split |
 | Storage | Same filesystem, same directory depth, fresh directory per fork |
@@ -147,11 +160,27 @@ Any factor that cannot be held equal is listed under [Threats to validity](#thre
 
 - **Time.** `System.nanoTime()` around the operation in a forked JVM. Time to build data and write it
   to disk is a separate *prepare* step, never inside a measured region.
-- **Live heap.** Heap used after a full GC at a defined checkpoint. Two `System.gc()` calls under G1,
-  without `-XX:+ExplicitGCInvokesConcurrent`, are full collections. The reading comes from the GC log
-  and is cross-checked against `MemoryMXBean`.
-- **Peak heap.** The maximum heap occupancy during the operation window, from the GC log. It depends
-  on allocation rate and is reported as secondary.
+- **Settled heap.** At each checkpoint:
+  - Call `System.gc()`, pause 50 ms, and read heap used from `MemoryMXBean`.
+  - Repeat until two consecutive readings each differ from the previous one by at most 1% or 256 KiB,
+    for at most 10 rounds. The rounds taken and whether it settled are recorded with every reading.
+  - The runner refuses `-XX:+DisableExplicitGC` and `-XX:+ExplicitGCInvokesConcurrent`, under which
+    `System.gc()` would not run a full collection.
+- **GC activity.** Collection counts and accumulated times from every `GarbageCollectorMXBean`, as
+  deltas over the measured window. Pause collectors are reported separately from concurrent-cycle
+  collectors (G1's `G1 Concurrent GC`).
+- **Peak heap.** The maximum heap occupancy during the operation window, from a GC log. It depends on
+  allocation rate and is reported as secondary. It is not implemented yet: settled heap does not
+  capture it.
+- **Limits of the memory method.** The README's [Memory method and its limits](README.md#memory-method-and-its-limits)
+  covers them in full:
+  - `System.gc()` is a request;
+  - settled heap is the live set, not the peak;
+  - small differences are noise;
+  - the baseline includes the JVM and the runner;
+  - collector time is not pure pause time;
+  - RSS includes native memory and is Linux-only;
+  - the page cache is not controlled.
 - **Minimum heap.** The smallest `-Xmx` at which the workload completes, with GC time ≤ 25% of wall
   time. It is found by bisection from 32 MB to 16 GB, to a resolution of 8 MB or 5%, whichever is
   larger. This is the most reviewer-proof memory metric, because it needs no attribution or sampling.
@@ -221,50 +250,63 @@ resource layout as Tessera, using only EMF API.
 | **Independent variables** | As workstream 3 (the baseline is one level of the mode factor) |
 | **Forks and iterations** | As workstream 3 |
 | **Against the hypothesis** | Not a test by itself. If hand-split matches Tessera on memory and I/O, the paper must credit partitioning, not Tessera, for H1 and H2. If hand-split beats Tessera by more than 25% on a primary outcome at N = 10⁶, Tessera's overhead becomes a headline finding, and the term responsible must be identified from workstream 4 |
-| **Deliverables** | The baseline in the experiments module, the byte-identity gate as a test, and a short design note listing every deliberate omission |
+| **Deliverables** | The baseline in `src/experiments/java`, the byte-identity gate as a test, and a short design note listing every deliberate omission |
 
 ## Workstream 2: repeated-run experiment runner
 
 **Goal.** Every measurement runs in a fresh forked JVM, several forks per cell, with the environment
 recorded and the raw data written once.
 
-**Design.**
+**Design.** Built so far: the scenario runner, the environment record, the CSV outputs and the smoke
+test. Usage and file formats are in [README.md](README.md). Still planned: JMH, design tables, block
+randomization and the page-cache conditions, each marked below.
 
 - **Two tools.**
-  - **JMH** for microbenchmarks that fit it: intra-partition hop versus cross-partition resolve, and
-    warm point reads. It uses `@Fork`, warmup and measurement iterations, `Mode.SampleTime` or
-    `Mode.SingleShotTime`, and `@Param` for N and mode.
-  - **A custom orchestrator** for macro experiments (size sweeps to 10⁶, cold opens, minimum heap,
-    heap dumps), which JMH does not fit. It launches one child `java` process per (cell, fork), with
-    fixed flags.
-- **The orchestrator's job.**
-  - It reads the **design table** (`design.csv`: one row per cell).
-  - It **randomizes run order** across modes and sizes, in blocks, so that drift over the day falls on
-    all modes, not on whichever ran last.
-  - It enforces a per-fork timeout, and collects each child's result rows.
-- **Prepare and measure are separate.**
-  - A *prepare* fork generates, splits and writes a model once per (generator config, seed, N, mode,
-    layout) into a cache directory, with a checksum.
-  - *Measure* forks copy it to a fresh directory and open it cold. Build cost is measured in its own
-    cells.
-- **Page cache.** Two conditions:
+  - **JMH** (planned, in a test-scoped Maven profile `jmh`) for microbenchmarks that fit it:
+    - small-update save, intra-partition hop versus cross-partition resolve, and warm point reads;
+    - it uses `@Fork`, warmup and measurement iterations, `Mode.SampleTime` or `Mode.SingleShotTime`,
+      and `@Param` for N and mode;
+    - JMH's per-iteration raw results are converted into the runner's `measurements.csv` rows.
+  - **The scenario runner** (built: `ExperimentRunner`) for macro experiments that JMH does not fit:
+    size sweeps to 10⁶, cold opens, minimum heap and heap dumps. It launches one child `java` per
+    (configuration, fork), with exactly the configured flags. Variables in the environment that would
+    add flags (`JAVA_TOOL_OPTIONS` and the like) are removed, and named in `environment.json`.
+- **The runner's job.**
+  - **Built:**
+    - It expands each scenario's configurations for the selected profile (`smoke` or `full`).
+    - It **shuffles the measurement forks** from a recorded seed.
+    - It enforces a per-fork timeout.
+    - It records every failed or timed-out fork in `failures.csv`, instead of dropping it.
+  - **Planned:** a `design.csv` input, and blocked rather than plain randomization.
+- **Prepare and measure are separate** (built).
+  - A *prepare* fork builds and writes each configuration's model once into a cache directory.
+  - *Measure* forks copy it to a fresh directory per iteration and open it cold. Build cost is
+    measured in its own cells.
+  - Inside a fork: warmup iterations (discarded), then measured iterations, each one recorded. Cold
+    scenarios default to 0 warmup and 1 measured iteration, so every sample is a JVM that has never
+    opened a model.
+- **Page cache** (planned). Two conditions:
   - *warm*: one untimed read of every file before the measured fork;
   - *cold*: `drop_caches` before each fork.
 
   Cold needs root. Without it, only warm is reported, and that is stated.
-- **Environment record.** One `environment.csv` per run, as `key,value` rows:
-  - **Platform:**
-    - JDK vendor, version and build;
-    - the GC in use, and the full JVM argument list (heap flags included);
-    - CPU model, physical and logical cores, CPU frequency governor and turbo state;
-    - RAM, OS and kernel, transparent-huge-pages setting, and whether it runs in a VM or container.
-  - **Storage:** filesystem type, mount options and device for the data directory.
-  - **Software:** EMF artifact versions (`common`, `ecore`, `ecore.xmi`, from the classpath), the Tessera
-    version, the Maven version, and generator version and parameters.
-  - **Run:** git commit, dirty-tree flag, random seed, start and end time, and load average at start.
-  - **Never** a hostname or user name.
-- **Dirty tree.** The runner refuses to write under `docs/research/results/raw/` from a dirty working
-  tree. Exploratory runs write to `target/` instead.
+- **Environment record** (built): one **`environment.json`** per run, beside the results.
+  - **Recorded:**
+    - JDK vendor and version, and the forks' actual JVM flags (`-Xms`, `-Xmx` and the GC chosen
+      included), checked to be identical across forks, plus the collector names;
+    - CPU model, logical processors, total RAM, OS, version and release;
+    - the filesystem type of the work and results directories;
+    - EMF bundle versions read from the jars' manifests, and the Tessera version;
+    - git commit, the dirty flag and dirty paths, every seed, and start and end time.
+  - **Planned:** CPU frequency governor and turbo state, transparent huge pages, VM or container
+    detection, mount options, and load average at start.
+  - **Never** a host name, a user name or an absolute path.
+- **Dirty tree** (built). The **full** profile refuses to run from a dirty working tree (exit 2) unless
+  `--allow-dirty` is given. An allowed run's directory ends in `-dirty`, and `environment.json`
+  records the override and the dirty paths. Smoke runs and exploratory runs write to `target/`.
+- **Output** (built): `measurements.csv` (one row per measured iteration and metric), `summary.csv`
+  (count, median, quartiles, min, max and a 95% percentile-bootstrap CI for the median, per
+  configuration and metric), `failures.csv`, `environment.json` and `sha256.csv`.
 - **Seeds.** One data seed per N, the same across forks, so fork variance is measurement variance. Three
   additional data seeds run at N = 10⁵ and N = 10⁶ to check robustness to the data itself. The per-fork
   RNG seed for the workload is derived from (run seed, cell, fork).
@@ -274,9 +316,9 @@ recorded and the raw data written once.
 | **Hypotheses** | None directly; this is the instrument all of them depend on |
 | **Metrics** | The runner's own validation: re-running the existing `SmallUpdateHarness` and `ColdStartHarness` scenarios through it at the README's sizes. The aim is a variance estimate for the README tables, not to reproduce them exactly |
 | **Independent variables** | None (instrument) |
-| **Forks and iterations** | Floors (raised by the pilot): **memory** 5 forks per cell; **minimum heap** 3 forks per bisection probe (success means 3 of 3); **cold single-shot timings** 20 forks; **warm steady-state timings** 10 forks × (5 warmup + 20 measured iterations); **heap dumps** 3 forks per cell |
+| **Forks and iterations** | The runner defaults to 5 forks per configuration (`--forks` changes it). Confirmatory runs use these floors, raised by the pilot: **memory** 5 forks per cell; **minimum heap** 3 forks per bisection probe (success means 3 of 3); **cold single-shot timings** 20 forks; **warm steady-state timings** 10 forks × (5 warmup + 20 measured iterations); **heap dumps** 3 forks per cell |
 | **Against** | If the pilot's between-fork spread for a primary metric exceeds 20% of the median at N = 10⁶, the environment is not fit for purpose: a noisy host, or an uncontrolled GC or page cache. That must be fixed before any confirmatory run |
-| **Deliverables** | The orchestrator, the environment recorder, CSV writers, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
+| **Deliverables** | Built: the runner, the environment recorder, the CSV and summary writers, the cold-start scenario port, and the smoke test. To come: JMH microbenchmarks, the remaining scenario ports, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
 
 ## Workstream 3: size-sensitive experiments in three modes, to 10⁶ objects
 
@@ -436,7 +478,7 @@ in `src/main`, made before data collection and noted in the deviations log.
 | **Independent variables** | Above |
 | **Forks and iterations** | 3 forks per cell (heap dumps are deterministic up to GC and allocation order; the spread is reported). Dump forks are never used for timing |
 | **Against H1** | Term 2 or term 3 at fixed W, H, R and hub policy `SHARDED` has a slope whose 95% CI lower bound is above 0.10, or terms 2 + 3 at N = 10⁶ exceed 1.5× their value at N = 10⁴ |
-| **Deliverables** | The dump-and-classify procedure (MAT queries checked into the experiments module), `memory-decomposition.csv`, and one stacked-area figure per mode |
+| **Deliverables** | The dump-and-classify procedure (MAT queries checked into `src/experiments/java`), `memory-decomposition.csv`, and one stacked-area figure per mode |
 
 ## Workstream 5: equivalence test
 
@@ -487,7 +529,7 @@ gate the spec already requires before any performance comparison is trusted
 | **Independent variables** | Model size (N ≈ 2·10³ and N ≈ 10⁵); B ∈ {1, 2, 64}; hub policy; handle condition (fresh lookup, stale handle) |
 | **Forks and iterations** | Quick tier: 1,000 sequences × 100 operations at N ≈ 2·10³ on every pull request. Deep tier: 200 sequences × 1,000 operations at N ≈ 10⁵ with B = 1, nightly or before a results run. Each sequence runs in 2 forks (determinism) |
 | **Against H4** | Any divergence in the fresh-lookup condition that reproduces from its seed and is not a harness bug. A divergence in the stale-handle condition limits H4's scope; it does not refute it, but it must be published |
-| **Deliverables** | The equivalence suite in the experiments module, `equivalence.csv`, and the minimal failing sequence of any divergence, filed as an issue |
+| **Deliverables** | The equivalence suite in `src/experiments/java`, `equivalence.csv`, and the minimal failing sequence of any divergence, filed as an issue |
 
 ## Guardrails
 
@@ -499,16 +541,18 @@ gate the spec already requires before any performance comparison is trusted
    - log it in the deviations file.
 
    The only candidate identified is the sidecar-shard count in workstream 4, and it may not be needed.
-2. **Benchmark-only dependencies stay out of the published artifact.** JMH, JOL, jqwik and Eclipse MAT
-   live in a **standalone `experiments/` Maven project**, outside the reactor like
-   `samples/project-tracker`. It depends on `com.humanfactor.emf:partitioning` installed from the
-   commit under test.
-   - It cannot leak into the published jar, and it consumes Tessera the way an external user does.
-   - Code it needs from today's `benchmark`/`workload` packages (some of it package-private) is
-     re-implemented there, not exported from `src/main`.
-   - The extended generator lives there too, with a test proving that at today's default parameters it
-     generates the same model as `LibraryDataGenerator`.
-   - A Maven profile adding a second source root is the fallback, if a separate project is unwanted.
+2. **Benchmark-only code and dependencies stay out of the published artifact.** (Decided
+   2026-11-30, replacing the earlier proposal of a standalone `experiments/` project.)
+   - Experiment code lives in **`src/experiments/java`**, added as a **test** source root. It compiles
+     only into `target/test-classes`, so it cannot reach the published jar, and it always measures the
+     commit it was built from.
+   - Benchmark-only dependencies (JMH, JOL, jqwik and the like) are **test-scoped and added only by a
+     Maven profile** (`jmh` for JMH), so the default build never resolves them. The runner itself needs
+     none.
+   - Code it needs from today's `benchmark`/`workload` packages is used in place, from the same
+     package, not exported from `src/main`.
+   - The extended generator lives in `src/experiments/java` too, with a test proving that at today's
+     default parameters it generates the same model as `LibraryDataGenerator`.
 
    The existing `benchmark` and `workload` packages are already in the published jar. Moving them out
    is out of scope for this plan; it is a candidate cleanup.
@@ -517,8 +561,9 @@ gate the spec already requires before any performance comparison is trusted
    [What is held equal](#what-is-held-equal-across-modes)). Any difference is listed under
    [Threats to validity](#threats-to-validity).
 4. **Raw results are immutable.**
-   - Raw results go under `docs/research/results/raw/<YYYY-MM-DD>-<short-commit>/` as CSV, written only
-     by the runner and **never edited by hand**.
+   - Raw results of full runs go under `docs/research/results/raw/<YYYY-MM-DD>-<short-commit>/`, as CSV
+     plus `environment.json`, written only by the runner and **never edited by hand**. Smoke runs write
+     under `target/` and are never committed.
    - A `sha256.csv` beside them lists every file's checksum.
    - Derived tables and figures go under `docs/research/results/derived/`, produced by checked-in
      scripts from the raw files.
@@ -584,21 +629,27 @@ gate the spec already requires before any performance comparison is trusted
 
 ## Results layout
 
+The runner writes the first five files today (formats in [README.md](README.md#output)). The rest
+arrive with the workstreams that produce them, and extra configuration columns (W, k, change kind,
+hub policy and so on) are added to the rows as those workstreams need them.
+
 ```text
 docs/research/
+  README.md                     how to run experiments; output formats; memory method and its limits
   experiment-plan.md            this file (the pre-registration)
   deviations.md                 every change to the plan after approval, with reasons
   results/
-    raw/<YYYY-MM-DD>-<short-commit>/
-      environment.csv           key,value
-      design.csv                cell_id, workstream, mode, n, w, b, k, change_kind, session, hub, s,
-                                cross_p, impl, cache, jvm_args, forks, iterations
-      measurements.csv          cell_id, fork, iteration, metric, value, unit, status
-      min-heap.csv              cell_id, probe_xmx_mb, fork, completed, gc_time_fraction, status
-      memory-decomposition.csv  cell_id, fork, term, bytes
+    raw/<YYYY-MM-DD>-<short-commit>[-dirty][-N]/
+      measurements.csv          experiment, mode, model_size_objects, granularity, eviction_budget,
+                                fork, iteration, metric, value, unit                      (built)
+      summary.csv               per configuration and metric: count, median, p25, p75, min, max,
+                                ci95_low, ci95_high                                       (built)
+      failures.csv              configuration, fork, phase, exit_code, message            (built)
+      environment.json          machine, JVM, software, commit, seeds, times              (built)
+      sha256.csv                file, sha256                                              (built)
+      min-heap.csv              configuration, probe_xmx_mb, fork, completed, gc_time_fraction
+      memory-decomposition.csv  configuration, fork, term, bytes
       equivalence.csv           tier, seed, fork, ops, checkpoints, divergences, first_divergence_op, coverage...
-      failures.csv              cell_id, fork, status, message
-      sha256.csv                file, sha256
     derived/<same id>/          tables and figures generated from raw/ by checked-in scripts
 ```
 
@@ -607,8 +658,8 @@ docs/research/
 | Step | Work | Depends on |
 |---|---|---|
 | 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
-| 1 | Workstream 2: runner, environment record, CSV writers; pilot on the existing small-update and cold-start scenarios | 0 |
-| 2 | Extended generator (in `experiments/`), with its equivalence-to-today test | 0 |
+| 1 | Workstream 2: runner, environment record, CSV writers (**built**, with the cold-start port); JMH profile and microbenchmarks; remaining scenario ports; pilot | 0 |
+| 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test | 0 |
 | 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
 | 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |
 | 5 | Workstream 3: sweeps (pilot first, then confirmatory) | 1, 3, 4 |
@@ -626,8 +677,9 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
 1. **Which model generator should the experiments use?** `BenchmarkModel`, `LibraryDataGenerator`, or
    an extension of one?
 
-   **Recommendation: extend `LibraryDataGenerator`**, as a re-implementation in `experiments/` that is
-   proven identical at today's defaults. Reasons:
+   **Answered 2026-11-30: extend `LibraryDataGenerator`**, as recommended. The extension lives in
+   `src/experiments/java` and is proven identical to today's generator at its default parameters. The
+   reasons for the recommendation:
 
    - **It has cross-partition references, `BenchmarkModel` has none.** `BenchmarkModel` declares
      `relatedBooks` but never sets it. Its model therefore has no cross-partition references, which are
@@ -652,7 +704,8 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
      H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
      `BenchmarkModel` through the new runner keeps continuity with the published README tables.
 
-   **This plan is waiting on your answer before anything else is built.**
+   Ported scenarios keep their harness's model (`BenchmarkModel`, for cold start) until the extension
+   exists, so their numbers stay comparable with the harness's.
 2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
    with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
    today's generator behaviour, be the headline?
