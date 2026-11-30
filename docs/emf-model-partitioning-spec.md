@@ -475,7 +475,14 @@ There is **no separate index**. Proxy URIs are self-describing (§9.2): the targ
 
 One file per partition. The partition URI/filename is derived by **either**:
 
-- **From fragment-root ID** — `partitions/{rootId}.xmi` (default, deterministic, catalog-free), or
+- **From fragment-root ID** — `partitions/{fileName(rootId)}.xmi` (default, deterministic, catalog-free), where
+  `fileName` makes the id **case-safe**: each ASCII upper-case letter is written `~` and the letter in lower case,
+  and `~` as `~~` (`_OgMzA` → `_~og~mz~a`). Ids are case-sensitive and many file systems are not (Windows; macOS
+  by default), and EMF's time-based UUIDs often differ only in case, so files named after the raw id could be one
+  file for two partitions, the second overwriting the first. The mapping is reversible, and an id without upper
+  case or `~` is its own name. A model written by Tessera 1.1.1 or earlier names its files after the raw id; the
+  manager's default layout finds each such partition where it is and leaves it there, giving case-safe names
+  only to new partitions ([ADR 0010](adr/0010-case-safe-partition-file-names.md)), or
 - **Programmatic API** — caller supplies a `PartitionURIProvider` for custom naming/foldering.
 
 The provider is the **write** side and is installed together with the `PartitionUriResolver` that

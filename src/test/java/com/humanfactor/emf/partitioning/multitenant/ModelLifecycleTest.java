@@ -59,7 +59,7 @@ class ModelLifecycleTest {
 
         // m1 is gone from memory and disk.
         for (String id : m1Ids) {
-            assertFalse(new File(tmp.toFile(), "partitions/" + id + ".xmi").exists(),
+            assertFalse(new File(tmp.toFile(), "partitions/" + DefaultPartitionUriResolver.fileName(id) + ".xmi").exists(),
                     "m1 partition file " + id + " deleted");
             assertTrue(models.mgr.partitionById(id) == null, "m1 partition " + id + " unregistered");
         }
@@ -99,7 +99,7 @@ class ModelLifecycleTest {
         assertEquals(0, models.mgr.partitions().size(), "registry pruned by release");
         assertEquals(0, models.mgr.resourceSet().getResources().size(), "resource-set handles dropped");
         for (String id : m1Ids) {
-            assertTrue(new File(tmp.toFile(), "partitions/" + id + ".xmi").exists(),
+            assertTrue(new File(tmp.toFile(), "partitions/" + DefaultPartitionUriResolver.fileName(id) + ".xmi").exists(),
                     "release keeps the persisted file " + id);
         }
     }

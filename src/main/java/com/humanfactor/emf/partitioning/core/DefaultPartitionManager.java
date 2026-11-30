@@ -187,7 +187,12 @@ public final class DefaultPartitionManager implements PartitionManager {
         // re-registered under management (§10.5), not left unmanaged.
         installUuidXmiFactory(this.resourceSet);
         Objects.requireNonNull(baseUri, "baseUri");
-        this.resolver = Objects.requireNonNull(resolver, "resolver");
+        Objects.requireNonNull(resolver, "resolver");
+        // The default layout names files case-safely; keep finding partitions a model written by Tessera 1.1.1 or
+        // earlier stores under their raw ids. Asked through the resource set's converter, so it sees any store.
+        this.resolver = resolver instanceof DefaultPartitionUriResolver layout
+                ? layout.withLegacyFileNames(uri -> this.resourceSet.getURIConverter().exists(uri, null))
+                : resolver;
         this.uriProvider = Objects.requireNonNull(
                 Objects.requireNonNull(providerFactory, "providerFactory")
                         .apply(this.resolver, this::stableIdOf),

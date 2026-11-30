@@ -87,6 +87,7 @@ nav:
           - adr/0007-manifest-single-cas-commit.md
           - adr/0008-optimistic-cas-no-last-write-wins.md
           - adr/0009-sharded-sidecars.md
+          - adr/0010-case-safe-partition-file-names.md
       - API reference (Javadoc): api/index.html
   - Project:
       - Contributing: contributing.md

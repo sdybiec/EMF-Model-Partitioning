@@ -125,14 +125,14 @@ class EvictedPartitionTest {
         f.mgr.attachModel(f.root.id()); // observe edits
         // Navigating reloads the branch: a new root object, which the user then removes.
         EObject live = f.mm.many(library, f.mm.branches).stream()
-                .filter(b -> branchId.equals(((Resource) b.eResource()).getURI().trimFileExtension().lastSegment()))
+                .filter(b -> branchId.equals(new DefaultPartitionUriResolver(f.base).fragmentRootIdOf(b.eResource().getURI())))
                 .findFirst().orElseThrow();
         assertFalse(live.eIsProxy());
         f.mm.many(library, f.mm.branches).remove(live);
         f.mgr.save();
 
         assertNull(f.mgr.partitionById(branchId), "the removed branch's partition is gone");
-        assertFalse(new File(tmp.toFile(), "partitions/" + branchId + ".xmi").exists());
+        assertFalse(new File(tmp.toFile(), "partitions/" + DefaultPartitionUriResolver.fileName(branchId) + ".xmi").exists());
     }
 
     @Test
@@ -153,7 +153,7 @@ class EvictedPartitionTest {
         f.mgr.save();
 
         assertNull(f.mgr.partitionById(branchId), "the removed branch's partition is gone");
-        assertFalse(new File(tmp.toFile(), "partitions/" + branchId + ".xmi").exists());
+        assertFalse(new File(tmp.toFile(), "partitions/" + DefaultPartitionUriResolver.fileName(branchId) + ".xmi").exists());
     }
 
     @Test

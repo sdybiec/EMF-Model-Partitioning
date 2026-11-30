@@ -115,7 +115,7 @@ class ModelIsolationTest {
         String m2RootId = models.mgr.partitionOf(m2).id();
 
         // Corrupt one of m1's branch partition files on disk.
-        Path bad = Path.of(tmp.toString(), "partitions", m1BadBranchId + ".xmi");
+        Path bad = Path.of(tmp.toString(), "partitions", DefaultPartitionUriResolver.fileName(m1BadBranchId) + ".xmi");
         Files.writeString(bad, "}}} not xml at all {{{");
 
         // Fresh manager (a new server process) reading the same store.
