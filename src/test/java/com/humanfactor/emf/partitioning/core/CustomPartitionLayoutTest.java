@@ -133,7 +133,7 @@ class CustomPartitionLayoutTest {
         // them: one directory level deeper, named by the id's last two characters.
         assertTrue(Files.isRegularFile(fileFor(rootId)), "root partition under its fold");
         assertTrue(Files.isRegularFile(fileFor(branchId)), "branch partition under its fold");
-        assertFalse(Files.exists(tmp.resolve("partitions").resolve(rootId + ".xmi")),
+        assertFalse(Files.exists(tmp.resolve("partitions").resolve(DefaultPartitionUriResolver.fileName(rootId) + ".xmi")),
                 "nothing landed in the default flat layout");
 
         // Round trip in a fresh manager over the same pair: attachModel has only the id, so this
@@ -169,7 +169,7 @@ class CustomPartitionLayoutTest {
         mono.getContents().add(library);
         Partition root = mgr.partition(mono);
 
-        assertEquals(base.appendSegment("partitions").appendSegment(root.id() + ".xmi"),
+        assertEquals(base.appendSegment("partitions").appendSegment(DefaultPartitionUriResolver.fileName(root.id()) + ".xmi"),
                 root.resource().getURI(),
                 "installing nothing keeps §9.1's first bullet");
     }
@@ -303,7 +303,7 @@ class CustomPartitionLayoutTest {
         mgr.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
         Partition root = mgr.partition(mgr.resourceSet().getResource(monoUri, true));
 
-        assertEquals(base.appendSegment("partitions").appendSegment(root.id() + ".xmi"),
+        assertEquals(base.appendSegment("partitions").appendSegment(DefaultPartitionUriResolver.fileName(root.id()) + ".xmi"),
                 root.resource().getURI(),
                 "named from the decided id, not from a missing one");
     }
@@ -336,7 +336,7 @@ class CustomPartitionLayoutTest {
 
         Partition root = mgr.partition(mono);
 
-        assertEquals(base.appendSegment("partitions").appendSegment(root.id() + ".xmi"),
+        assertEquals(base.appendSegment("partitions").appendSegment(DefaultPartitionUriResolver.fileName(root.id()) + ".xmi"),
                 root.resource().getURI(),
                 "the provider was handed the decided id, not nothing");
         assertTrue(root.id().startsWith("p-"), "a generated id: " + root.id());
