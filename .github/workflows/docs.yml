@@ -4,10 +4,10 @@ name: Docs
 # link, anchor or source reference anywhere in the docs fails the check, and the built site is
 # uploaded as the `docs-site` artifact to download and browse.
 #
-# Publishing to GitHub Pages is opt-in, because Pages on a private repository needs a paid plan and
-# then publishes the site publicly: once Pages is available, set Settings → Pages → Source to
-# "GitHub Actions" and add the repository variable DOCS_PAGES = true. Builds of the default branch
-# then deploy.
+# Builds of the default branch publish the site to GitHub Pages (Settings → Pages → Source:
+# "GitHub Actions"), at the site_url in mkdocs.yml. Pages on a private repository publishes the
+# site publicly. To stop publishing without changing this file, set the repository variable
+# DOCS_PAGES = false (Settings → Secrets and variables → Actions → Variables).
 on:
   push:
     branches: ['**']
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  DEPLOY: ${{ vars.DOCS_PAGES == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+  DEPLOY: ${{ vars.DOCS_PAGES != 'false' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
   build:
