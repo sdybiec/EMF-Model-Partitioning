@@ -41,15 +41,21 @@ public final class LibraryTutorial {
     private final DefaultPartitionManager manager;
     private final URI base;
 
+    // The "// snippet:" comments mark the code docs/tutorial.md shows (tools/mkdocs/snippets.py).
+
     public LibraryTutorial(Path workdir) {
-        this.base = URI.createFileURI(workdir.toString());
-        this.manager = new DefaultPartitionManager(base);
+        // snippet:start setup
+        URI base = URI.createFileURI(workdir.toString());   // storage root for this model's files
+        DefaultPartitionManager manager = new DefaultPartitionManager(base);
         // Register the generated metamodel so partitions deserialize into typed objects…
         manager.resourceSet().getPackageRegistry().put(ExtlibPackage.eNS_URI, ExtlibPackage.eINSTANCE);
         // …and designate Library.branches as the partition boundary (each branch → its own file).
         manager.setStrategy(PartitioningStrategy.newBuilder()
                 .fragmentOn(ExtlibPackage.eINSTANCE.getLibrary_Branches())
                 .build());
+        // snippet:end setup
+        this.base = base;
+        this.manager = manager;
     }
 
     public DefaultPartitionManager manager() {
@@ -60,11 +66,13 @@ public final class LibraryTutorial {
 
     /** Build a plain EMF model, hand it to the manager, and watch it fragment into files. */
     public Partition step1Partition(int branches, int booksPerBranch) {
+        // snippet:start partition
         Library system = SampleLibrary.build(branches, booksPerBranch);
         Resource monolith = manager.resourceSet().createResource(base.appendSegment("library.monolith.xmi"));
         monolith.getContents().add(system);
 
-        Partition root = manager.partition(monolith);
+        Partition root = manager.partition(monolith);   // the root file + one partition file per branch
+        // snippet:end partition
         int files = manager.partitions().size();
         say("1. Partition", "%d branches → %d partition files (root + one per branch).",
                 system.getBranches().size(), files);
@@ -78,13 +86,15 @@ public final class LibraryTutorial {
         unloadAllExcept(root);
         long residentAtStart = resident();
 
+        // snippet:start cold-query
         Library system = (Library) root.root();
         Library branch1 = system.getBranches().get(1);        // resolves → loads branch 1's partition
-        long residentAfterTouch = resident();
+        long residentAfterTouch = resident();                 // snippet:hide
 
         List<Book> catalog = branch1.getBooks();
         Book crossRefBook = catalog.get(catalog.size() - 1);  // the "featured author" book
         Writer author = crossRefBook.getAuthor();             // cross-partition → loads branch 0
+        // snippet:end cold-query
         long residentAfterCrossRef = resident();
 
         say("2. Query cold", "resident %d → touch '%s' → %d → follow author '%s' → %d.",
@@ -98,16 +108,19 @@ public final class LibraryTutorial {
     /** Install an LRU budget; visiting every branch keeps the resident set bounded, not unbounded. */
     public long step3BoundMemory(Partition root, int budget) {
         unloadAllExcept(root);
+        // The model's root holds the branch proxies, so it is auto-protected while the model is in
+        // use and stays resident with no manual pin (DefaultEvictionManager.setProtectRoots).
+        // snippet:start bound-memory
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(budget);
-        // The model's root is auto-protected while the model is in use — it holds the branch
-        // proxies, so it stays resident with no manual pin (see DefaultEvictionManager.setProtectRoots).
-        manager.installEviction(eviction);
+        manager.installEviction(eviction);  // the in-use model root is auto-protected — no manual pin
 
         Library system = (Library) root.root();
         for (Library branch : system.getBranches()) {
-            branch.getName(); // resolve → load; the manager evicts past the budget as we go
+            branch.getName();               // resolve → load; the manager evicts past the budget as it goes
         }
+        // resident stays within the budget (root + a rotating branch), not the whole model
+        // snippet:end bound-memory
         long resident = resident();
         say("3. Bound memory", "visited %d branches with budget %d → resident %d (bounded).",
                 system.getBranches().size(), budget, resident);
@@ -120,14 +133,16 @@ public final class LibraryTutorial {
     /** Add a branch through the normal EMF API; on save a new partition materializes. */
     public Maintenance step4EditAndSave(Partition root) {
         int filesBefore = manager.partitions().size();
+        // snippet:start edit-and-save
         Library system = (Library) root.root();
 
-        Library newBranch = SampleLibrary.build(1, 2).getBranches().get(0);
-        newBranch.setName("Pop-up Branch");
-        system.getBranches().add(newBranch);
-        boolean pendingBeforeSave = manager.hasPendingMaintenance();
+        Library popup = SampleLibrary.build(1, 2).getBranches().get(0);   // a new branch
+        popup.setName("Pop-up Branch");
+        system.getBranches().add(popup);
+        boolean pendingBeforeSave = manager.hasPendingMaintenance();     // true: the branch awaits a partition
 
-        manager.save();
+        manager.save();   // writes the new branch's partition file; untouched partitions are not rewritten
+        // snippet:end edit-and-save
         int filesAfter = manager.partitions().size();
         say("4. Edit + maintain", "added a branch (pending=%s) → partitions %d → %d.",
                 pendingBeforeSave, filesBefore, filesAfter);

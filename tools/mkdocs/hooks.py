@@ -27,6 +27,9 @@ below it. These hooks build a site from the same files without changing how they
    integrity hash on every build, and its ``mermaid.min.js`` (with its LICENSE) published under
    javascripts/. Pages that draw a diagram load it, and Material then finds Mermaid already
    present and fetches nothing.
+7. **Snippets from tested code.** A code block marked ``<!-- snippet: path#region -->`` is
+   rendered from that region of the source (tools/mkdocs/snippets.py), and a block whose copy in
+   the Markdown has fallen behind its source is a build warning, so GitHub's view cannot drift.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import importlib.util
 import io
 import logging
 import os
@@ -51,6 +55,18 @@ from mkdocs.structure.files import File
 from mkdocs.utils import get_relative_url
 
 log = logging.getLogger("mkdocs.hooks.tessera")
+
+
+def _load_snippets():
+    """tools/mkdocs/snippets.py, loaded by path: the hooks' folder is not on sys.path."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snippets.py")
+    spec = importlib.util.spec_from_file_location("tessera_docs_snippets", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+snippets = _load_snippets()
 
 # Repository files mounted as site pages: repo path -> page path under the site root.
 ROOT_PAGES = {
@@ -188,6 +204,13 @@ def on_page_markdown(markdown, page, config, files):
     _state.page_repo_path = _repo_path(src_uri)
     if _state.page_repo_path != f"{_state.docs_rel}/{src_uri}":
         page.edit_url = _state.edit_base + _state.page_repo_path  # a mounted root page
+
+    markdown, stale, errors = snippets.sync(markdown, os.path.join(_state.repo_root, _state.page_repo_path))
+    for label in stale:
+        log.warning("%s: the snippet from %s is out of date with its source; run "
+                    "`python3 tools/mkdocs/snippets.py` to regenerate it", _state.page_repo_path, label)
+    for error in errors:
+        log.warning("%s: %s", _state.page_repo_path, error)
 
     markdown = markdown.replace(VERSION_TOKEN, _state.version)
     markdown = _outside_fences(markdown, lambda text: _raw_image_urls(text, page, files))

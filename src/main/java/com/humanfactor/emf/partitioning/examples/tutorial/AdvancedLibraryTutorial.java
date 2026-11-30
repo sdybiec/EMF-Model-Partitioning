@@ -5,6 +5,7 @@ package com.humanfactor.emf.partitioning.examples.tutorial;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -17,6 +18,7 @@ import com.humanfactor.emf.partitioning.examples.extlib.Book;
 import com.humanfactor.emf.partitioning.examples.extlib.ExtlibPackage;
 import com.humanfactor.emf.partitioning.examples.extlib.Library;
 import com.humanfactor.emf.partitioning.examples.extlib.Writer;
+import com.humanfactor.emf.partitioning.observability.PartitionStat;
 import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
 import com.humanfactor.emf.partitioning.observability.StatisticsReport;
 import com.humanfactor.emf.partitioning.store.CountingS3Api;
@@ -37,6 +39,8 @@ public final class AdvancedLibraryTutorial {
     private AdvancedLibraryTutorial() {
     }
 
+    // The "// snippet:" comments mark the code docs/tutorial.md shows (tools/mkdocs/snippets.py).
+
     // --- Chapter 5: run over a remote object store (S3) --------------------------------------
 
     public record S3Result(int partitionFiles, long storeRequests, String bookTitleReadBack) {
@@ -48,11 +52,13 @@ public final class AdvancedLibraryTutorial {
      * AWS (no credentials), and a counting decorator meters the requests.
      */
     public static S3Result chapterS3ObjectStore() {
+        // snippet:start s3
         CountingS3Api s3 = new CountingS3Api(new InMemoryS3Api("library"));
         URI base = URI.createURI("s3://library/catalog");
         DefaultPartitionManager manager = new DefaultPartitionManager(base);
         manager.installStore(new S3PartitionStore(s3));                 // <-- the only backend wiring
-        register(manager);
+        register(manager);   // the package and the strategy, exactly as in Part 1
+        // snippet:end s3
 
         Partition root = partition(manager, base, 5, 4);
         int partitionFiles = manager.partitions().size();
@@ -88,6 +94,9 @@ public final class AdvancedLibraryTutorial {
         DefaultPartitionManager hostB = new DefaultPartitionManager(base);
         hostB.installStore(new S3PartitionStore(shared));
         register(hostB);
+        // snippet:start concurrency
+        // Two managers over one store = two hosts. Host B attaches the same model by id and gets its
+        // own object graph — that independent view (systemB) is what races against host A.
         Partition rootB = hostB.attachModel(root.id());
         Library systemB = (Library) rootB.root();
         // Host B reads branch 1 now — this is the version its later save is checked against.
@@ -101,18 +110,19 @@ public final class AdvancedLibraryTutorial {
 
         // Host B edits its now-stale copy and saves — loses the CAS.
         branchB.getBooks().get(0).setTitle("B-edit");
-        boolean conflictDetected = false;
-        boolean retrySucceeded = false;
+        boolean conflictDetected = false;                    // snippet:hide
+        boolean retrySucceeded = false;                      // snippet:hide
         try {
             hostB.save();
-        } catch (ConflictException expected) {
-            conflictDetected = true;
+        } catch (ConflictException conflict) {
+            conflictDetected = true;                         // snippet:hide
             // Refresh just the contended partition from the store, re-apply on the fresh state, save.
             hostB.refresh(hostB.partitionOf(branchB));
             systemB.getBranches().get(1).getBooks().get(0).setTitle("B-edit");
-            hostB.save();
-            retrySucceeded = true;
+            hostB.save();                                    // now succeeds — no lost update
+            retrySucceeded = true;                           // snippet:hide
         }
+        // snippet:end concurrency
 
         // Confirm the winning value is durable and readable by a third cold reader.
         DefaultPartitionManager reader = new DefaultPartitionManager(base);
@@ -139,27 +149,32 @@ public final class AdvancedLibraryTutorial {
         register(manager);
         Partition root = partition(manager, base, 8, 5);
 
-        int budget = 2;
-        DefaultEvictionManager eviction = new DefaultEvictionManager();
-        eviction.setResidentBudget(budget);
-        manager.installEviction(eviction);
-        // No pin needed: the model's root is auto-protected while the model is in use, so the
-        // navigation hub stays resident through the traversal (see setProtectRoots).
-
-        Library system = (Library) root.root();
         int books = 0;
         int authors = 0;
         long peakResident = 0;
+        // No pin needed: the model's root is auto-protected while the model is in use, so the
+        // navigation hub stays resident through the traversal (see setProtectRoots).
+        // snippet:start traversal
+        int budget = 2;
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(budget);
+        manager.installEviction(eviction);  // the in-use model root is auto-protected — no manual pin
+
+        Library system = (Library) root.root();
         for (Library branch : system.getBranches()) {
             for (Book book : branch.getBooks()) {
-                books++;
                 Writer author = book.getAuthor();      // cross-partition, resolves on demand
+                // snippet:hide:start (the test's bookkeeping)
+                books++;
                 if (author != null && !author.eIsProxy()) {
                     authors++;
                 }
                 peakResident = Math.max(peakResident, resident(manager));
+                // snippet:hide:end
             }
         }
+        // visits all 40 books (and resolves all 40 cross-partition authors) with peak resident = 2
+        // snippet:end traversal
         return new TraversalResult(books, authors, peakResident, budget);
     }
 
@@ -186,10 +201,14 @@ public final class AdvancedLibraryTutorial {
         system.getBranches().get(1).getBooks().get(0).getTitle();
         system.getBranches().get(1).getBooks().get(0).getAuthor().getName();
 
-        PartitioningStatistics stats = manager.statistics(); // cheap; forces no loads
-        String largest = stats.largestPartitions(1).isEmpty() ? "" : stats.largestPartitions(1).get(0).id();
-        return new ObservabilityResult(stats.partitionCount(), stats.cacheHitRatio(),
-                stats.totalFileBytes(), largest, StatisticsReport.text(stats));
+        // snippet:start observe
+        PartitioningStatistics stats = manager.statistics();              // load-safe: forces no loads
+        double hitRatio = stats.cacheHitRatio();     // fraction of boundary crossings served without a reload
+        List<PartitionStat> splitCandidates = stats.largestPartitions(3);  // the largest partitions
+        String report = StatisticsReport.text(stats);                      // summary + rankings + advice
+        // snippet:end observe
+        String largest = splitCandidates.isEmpty() ? "" : splitCandidates.get(0).id();
+        return new ObservabilityResult(stats.partitionCount(), hitRatio, stats.totalFileBytes(), largest, report);
     }
 
     // --- Chapter 9: split & merge partitions live -------------------------------------------
@@ -209,19 +228,21 @@ public final class AdvancedLibraryTutorial {
 
         int before = manager.partitions().size();
         Library system = (Library) root.root();
+        // snippet:start split-merge
         Book hotBook = system.getBranches().get(0).getBooks().get(0);
         Writer authorBefore = hotBook.getAuthor();
 
-        Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT
+        Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition
         manager.save();
-        int afterSplit = manager.partitions().size();
+        int afterSplit = manager.partitions().size();               // snippet:hide
 
-        manager.inlinePartition(promoted);                          // MERGE back
+        manager.inlinePartition(promoted);                          // MERGE: −1 partition
         manager.save();
-        int afterMerge = manager.partitions().size();
+        int afterMerge = manager.partitions().size();               // snippet:hide
 
-        // The book's cross-partition author must still resolve to the same writer after both moves.
+        // The book's cross-partition author still resolves to the same live writer after both moves.
         boolean consistent = hotBook.getAuthor() == authorBefore && !hotBook.getAuthor().eIsProxy();
+        // snippet:end split-merge
         return new SplitMergeResult(before, afterSplit, afterMerge, consistent);
     }
 

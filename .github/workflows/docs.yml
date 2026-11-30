@@ -49,6 +49,11 @@ jobs:
       - name: Install the docs toolchain
         run: pip install -r requirements-docs.txt
 
+      # Code blocks generated from the tested tutorial code must match it; the fix is
+      # `python3 tools/mkdocs/snippets.py`. (The strict build below checks this too.)
+      - name: Check the code snippets match their source
+        run: python3 tools/mkdocs/snippets.py --check
+
       # tools/mkdocs/hooks.py publishes target/reports/apidocs under api/.
       - name: Generate the API reference
         run: mvn -B -ntp javadoc:javadoc

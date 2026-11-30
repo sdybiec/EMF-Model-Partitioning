@@ -110,6 +110,23 @@ nothing from a CDN. The first build downloads the pinned release from the npm re
 offline. To upgrade, change `MERMAID_VERSION` and `MERMAID_INTEGRITY` in the hook (it explains how);
 stay on 11.x, which is what Material for MkDocs 9 drives.
 
+**Code snippets come from the tested code.** The tutorial's code blocks are generated from
+`LibraryTutorial` and `AdvancedLibraryTutorial`, which `LibraryTutorialTest` and
+`AdvancedLibraryTutorialTest` run. In the Java, `// snippet:start NAME` … `// snippet:end NAME`
+marks a region; a line ending in `// snippet:hide`, or a `// snippet:hide:start` …
+`// snippet:hide:end` span, is test bookkeeping left out of the docs. In the Markdown, a comment
+above a code block names the region(s) it shows, and is invisible on GitHub:
+
+````markdown
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/LibraryTutorial.java#setup,partition -->
+```java
+(generated from the two regions)
+```
+````
+
+After changing a marked region, regenerate the blocks with `python3 tools/mkdocs/snippets.py`
+(standard library only). The **Docs** workflow fails when a block is out of date with its source.
+
 ## Regenerating the tutorial model
 
 The typed model in `examples.extlib` (and the sample's `com.example.tracker`) is generated from its
