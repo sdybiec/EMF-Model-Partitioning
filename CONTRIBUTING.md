@@ -85,6 +85,11 @@ java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
   com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
 ```
 
+`.mvn/maven.config` makes Maven retry a download that Maven Central refuses for the moment: 8 tries instead of 3,
+from 10 s apart, backing off to at most 5 minutes (the resolver retries 429 and 503, and honours `Retry-After`).
+A cold build downloads a lot, and Central rate-limits busy addresses, CI runners among them, with 429 Too Many
+Requests; without the retries one of those fails the build before it compiles anything.
+
 ## Docs site
 
 The Markdown under `docs/` (plus the root README, CONTRIBUTING and RELEASING) also builds a docs
