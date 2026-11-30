@@ -15,7 +15,7 @@ site_description: Large EMF models, one tile at a time. Scalable partitioning fo
 # repo_url feeds the pages' view/edit buttons and the hook's links to source files. Material's
 # repository widget, which would call the GitHub API, is removed (tools/mkdocs/overrides).
 repo_url: https://github.com/sdybiec/EMF-Model-Partitioning
-edit_uri: edit/claude/emf-xmi-partitioning-spec-g0cwuk/docs/
+edit_uri: edit/main/docs/
 copyright: Tessera is licensed under the Eclipse Public License 2.0.
 
 theme:
