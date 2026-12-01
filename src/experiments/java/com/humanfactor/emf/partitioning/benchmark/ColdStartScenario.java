@@ -17,9 +17,6 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
-import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
-import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
-import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
 import com.humanfactor.emf.partitioning.benchmark.runner.MemoryProbe;
@@ -88,7 +85,7 @@ public final class ColdStartScenario implements Scenario {
         int books = config.intParam("books");
         switch (config.mode()) {
             case Configuration.MONOLITH -> {
-                Resource resource = uuidResourceSet(model).createResource(monolithUri(directory));
+                Resource resource = UuidXmi.resourceSet(model).createResource(monolithUri(directory));
                 model.populate(resource, branches, shelves, books);
                 Bench.save(resource);
             }
@@ -116,7 +113,7 @@ public final class ColdStartScenario implements Scenario {
         ResourceSet resourceSet;
         URI first;
         if (config.mode().equals(Configuration.MONOLITH)) {
-            resourceSet = uuidResourceSet(model);
+            resourceSet = UuidXmi.resourceSet(model);
             first = monolithUri(directory);
         } else {
             URI base = URI.createFileURI(directory.toAbsolutePath().toString());
@@ -162,25 +159,5 @@ public final class ColdStartScenario implements Scenario {
 
     private static URI monolithUri(Path directory) {
         return URI.createFileURI(directory.resolve("monolith.xmi").toAbsolutePath().toString());
-    }
-
-    /** An XMI resource set whose resources use UUIDs, as Tessera's partition resources do. */
-    private static ResourceSet uuidResourceSet(BenchmarkModel model) {
-        ResourceSet resourceSet = new ResourceSetImpl();
-        XMIResourceFactoryImpl uuidXmi = new XMIResourceFactoryImpl() {
-            @Override
-            public Resource createResource(URI uri) {
-                return new XMIResourceImpl(uri) {
-                    @Override
-                    protected boolean useUUIDs() {
-                        return true;
-                    }
-                };
-            }
-        };
-        resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap().put("xmi", uuidXmi);
-        resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap().put("*", uuidXmi);
-        resourceSet.getPackageRegistry().put(model.pkg.getNsURI(), model.pkg);
-        return resourceSet;
     }
 }

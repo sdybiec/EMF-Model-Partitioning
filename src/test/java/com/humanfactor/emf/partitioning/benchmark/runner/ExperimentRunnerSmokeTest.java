@@ -27,8 +27,9 @@ class ExperimentRunnerSmokeTest {
 
     @Test
     void smokeProfileWritesMeasurementsSummaryAndEnvironment(@TempDir Path temp) throws Exception {
-        ExperimentRunner.Result result = ExperimentRunner.run(
-                ExperimentRunner.Options.of(Profile.SMOKE).withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        // Only the scenario: with -Pjmh the microbenchmarks are on the class path too, and have their own test.
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("cold-start")).withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
 
         assertEquals(0, result.failures(), "failed forks: " + Files.readString(result.runDirectory().resolve("failures.csv")));
         Path run = result.runDirectory();

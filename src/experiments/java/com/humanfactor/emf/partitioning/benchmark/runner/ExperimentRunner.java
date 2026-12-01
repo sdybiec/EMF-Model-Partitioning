@@ -50,7 +50,7 @@ public final class ExperimentRunner {
 
     static final String USAGE = """
             usage: ExperimentRunner --profile smoke|full [options]
-              --experiment NAME   run only this experiment (repeatable; default: all)
+              --experiment NAME   run only this experiment or microbenchmark (repeatable; default: all)
               --forks N           forks per configuration (default: smoke 1, full 5)
               --warmup N          unrecorded iterations per fork (default: the experiment's)
               --iterations N      recorded iterations per fork (default: the experiment's)
@@ -93,6 +93,11 @@ public final class ExperimentRunner {
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
+                    timeout, allowDirty, keepWork);
+        }
+
+        public Options withExperiments(List<String> names) {
+            return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
                     timeout, allowDirty, keepWork);
         }
 
@@ -225,27 +230,37 @@ public final class ExperimentRunner {
         long orderSeed = runSeed * 0x9E3779B97F4A7C15L + 1;
         long bootstrapSeed = runSeed * 31 + 7;
 
-        List<Scenario> scenarios = options.experiments().isEmpty()
-                ? Scenarios.all()
-                : options.experiments().stream().map(Scenarios::byName).toList();
-        List<Configuration> configs = new ArrayList<>();
-        for (Scenario scenario : scenarios) {
-            for (Configuration config : scenario.configurations(profile)) {
-                configs.add(config.withIterations(options.warmup(), options.iterations()));
+        // Scenarios and microbenchmarks share one name space; microbenchmarks exist only with -Pjmh.
+        List<String> experimentNames = new ArrayList<>();
+        List<Planned> plan = new ArrayList<>();
+        List<String> requested = options.experiments().isEmpty() ? allExperimentNames() : options.experiments();
+        for (String name : requested) {
+            Optional<Scenario> scenario = Scenarios.all().stream().filter(s -> s.name().equals(name)).findFirst();
+            Microbenchmark micro = scenario.isPresent() ? null : Microbenchmarks.byName(name);
+            experimentNames.add(name);
+            List<Configuration> designed = scenario.isPresent()
+                    ? scenario.get().configurations(profile) : micro.configurations(profile);
+            for (Configuration config : designed) {
+                plan.add(new Planned(config.withIterations(options.warmup(), options.iterations()), micro != null));
             }
         }
+        List<Configuration> configs = plan.stream().map(Planned::config).toList();
         int forks = options.forks() != null ? options.forks() : profile.defaultForks();
         Duration timeout = options.timeout() != null ? options.timeout() : profile.defaultTimeout();
-        ForkLauncher launcher = new ForkLauncher(jvmArgs, timeout, Files.createDirectories(workDir.resolve("logs")));
+        Path logs = Files.createDirectories(workDir.resolve("logs"));
+        ForkLauncher launcher = new ForkLauncher(jvmArgs, logs);
 
         List<List<String>> failures = new ArrayList<>();
         Map<Integer, Path> prepared = new HashMap<>();
         for (int i = 0; i < configs.size(); i++) {
+            if (plan.get(i).micro()) {
+                continue; // a microbenchmark builds its model inside each of its own forks
+            }
             Configuration config = configs.get(i);
             Path cache = workDir.resolve("cache").resolve(config.cacheKey());
             System.out.printf("prepare %s%n", config.label());
             ForkLauncher.Outcome outcome = launcher.run("prepare-" + i,
-                    List.of("prepare", config.encode(), cache.toString()));
+                    List.of("prepare", config.encode(), cache.toString()), timeout);
             if (outcome.succeeded()) {
                 prepared.put(i, cache);
             } else {
@@ -253,11 +268,13 @@ public final class ExperimentRunner {
             }
         }
 
-        record Task(int config, int fork) {
-        }
+        // One task per scenario fork, and one per microbenchmark configuration (its harness runs all of
+        // that configuration's forks); shuffled together.
         List<Task> tasks = new ArrayList<>();
         for (int i = 0; i < configs.size(); i++) {
-            if (prepared.containsKey(i)) {
+            if (plan.get(i).micro()) {
+                tasks.add(new Task(i, 0));
+            } else if (prepared.containsKey(i)) {
                 for (int fork = 1; fork <= forks; fork++) {
                     tasks.add(new Task(i, fork));
                 }
@@ -269,16 +286,27 @@ public final class ExperimentRunner {
         List<Properties> metas = new ArrayList<>();
         Path rowsDir = Files.createDirectories(workDir.resolve("rows"));
         int done = 0;
+        int forksSucceeded = 0;
         for (Task task : tasks) {
             Configuration config = configs.get(task.config());
-            String name = "c" + task.config() + "-f" + task.fork();
-            Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
+            boolean micro = plan.get(task.config()).micro();
+            String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
             Path rowsFile = rowsDir.resolve(name + ".csv");
             Path metaFile = rowsDir.resolve(name + ".properties");
-            System.out.printf("[%d/%d] measure %s fork %d%n", ++done, tasks.size(), config.label(), task.fork());
-            ForkLauncher.Outcome outcome = launcher.run("measure-" + name, List.of("measure", config.encode(),
-                    prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
-                    rowsFile.toString(), metaFile.toString()));
+            ForkLauncher.Outcome outcome;
+            if (micro) {
+                System.out.printf("[%d/%d] measure %s (%d forks)%n", ++done, tasks.size(), config.label(), forks);
+                outcome = launcher.run("measure-" + name, List.of("jmh", config.encode(), Integer.toString(forks),
+                        rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
+                        timeout.multipliedBy(forks));
+            } else {
+                System.out.printf("[%d/%d] measure %s fork %d%n", ++done, tasks.size(), config.label(), task.fork());
+                Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
+                outcome = launcher.run("measure-" + name, List.of("measure", config.encode(),
+                        prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
+                        rowsFile.toString(), metaFile.toString()), timeout);
+                FileTrees.delete(scratch);
+            }
             if (outcome.succeeded()) {
                 List<MeasurementRow> rows = new ArrayList<>();
                 for (List<String> cells : Csv.read(rowsFile)) {
@@ -286,16 +314,20 @@ public final class ExperimentRunner {
                 }
                 collected.put(task, rows);
                 metas.add(loadProperties(metaFile));
+                forksSucceeded += micro ? forks : 1;
             } else {
-                failures.add(failureRow(config, task.fork(), "measure", outcome));
+                failures.add(failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome));
             }
-            FileTrees.delete(scratch);
         }
 
         List<MeasurementRow> measurements = new ArrayList<>();
         for (int i = 0; i < configs.size(); i++) {
-            for (int fork = 1; fork <= forks; fork++) {
-                measurements.addAll(collected.getOrDefault(new Task(i, fork), List.of()));
+            if (plan.get(i).micro()) {
+                measurements.addAll(collected.getOrDefault(new Task(i, 0), List.of()));
+            } else {
+                for (int fork = 1; fork <= forks; fork++) {
+                    measurements.addAll(collected.getOrDefault(new Task(i, fork), List.of()));
+                }
             }
         }
         Path measurementsFile = runDir.resolve("measurements.csv");
@@ -332,11 +364,11 @@ public final class ExperimentRunner {
         environment.put("software", software);
         environment.put("memory_method", memoryMethod(metas));
         Map<String, Object> runner = Json.object();
-        runner.put("experiments", scenarios.stream().map(Scenario::name).toList());
+        runner.put("experiments", experimentNames);
         runner.put("configurations", configs.size());
         runner.put("forks_per_configuration", forks);
         runner.put("fork_timeout_seconds", timeout.toSeconds());
-        runner.put("measurement_forks_succeeded", collected.size());
+        runner.put("measurement_forks_succeeded", forksSucceeded);
         runner.put("failures", failures.size());
         runner.put("measurement_rows", measurements.size());
         environment.put("runner", runner);
@@ -353,6 +385,22 @@ public final class ExperimentRunner {
             FileTrees.delete(workDir);
         }
         return new Result(runDir, measurements.size(), failures.size());
+    }
+
+    /** One configuration to run, and whether a microbenchmark harness runs it. */
+    private record Planned(Configuration config, boolean micro) {
+    }
+
+    /** One launch: a scenario fork, or (fork 0) a microbenchmark configuration with all its forks. */
+    private record Task(int config, int fork) {
+    }
+
+    /** Every scenario, then every microbenchmark on the class path. */
+    static List<String> allExperimentNames() {
+        List<String> names = new ArrayList<>();
+        Scenarios.all().forEach(s -> names.add(s.name()));
+        Microbenchmarks.all().forEach(m -> names.add(m.name()));
+        return names;
     }
 
     private static String refusal(Git git) {
@@ -473,10 +521,9 @@ public final class ExperimentRunner {
         private final String java;
         private final String classpath;
         private final List<String> jvmArgs;
-        private final Duration timeout;
         private final Path logs;
 
-        ForkLauncher(List<String> jvmArgs, Duration timeout, Path logs) {
+        ForkLauncher(List<String> jvmArgs, Path logs) {
             boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
             this.java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString();
             // Under Surefire the JVM's own class path is a manifest-only booter jar; the real test class
@@ -484,11 +531,10 @@ public final class ExperimentRunner {
             this.classpath = Optional.ofNullable(System.getProperty("surefire.test.class.path"))
                     .filter(s -> !s.isBlank()).orElse(System.getProperty("java.class.path"));
             this.jvmArgs = List.copyOf(jvmArgs);
-            this.timeout = timeout;
             this.logs = logs;
         }
 
-        Outcome run(String name, List<String> args) throws IOException, InterruptedException {
+        Outcome run(String name, List<String> args, Duration limit) throws IOException, InterruptedException {
             List<String> command = new ArrayList<>();
             command.add(java);
             command.addAll(jvmArgs);
@@ -501,9 +547,9 @@ public final class ExperimentRunner {
             JVM_OPTION_VARIABLES.forEach(builder.environment()::remove);
             Process process = builder.start();
             process.getOutputStream().close();
-            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly().waitFor(30, TimeUnit.SECONDS);
-                return new Outcome(-1, "timed out after " + timeout.toSeconds() + " s");
+                return new Outcome(-1, "timed out after " + limit.toSeconds() + " s");
             }
             int exit = process.exitValue();
             return new Outcome(exit, exit == 0 ? "" : lastLine(log));

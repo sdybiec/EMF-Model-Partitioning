@@ -27,6 +27,11 @@ mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full
 # Options go in experiment.args, for example:
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
     -Dexperiment.args="--forks 10 --jvm-arg -Xms8g --jvm-arg -Xmx8g --jvm-arg -XX:+UseG1GC"
+
+# Add the jmh profile to include the JMH microbenchmarks (or run only them):
+mvn -q -Pexperiments,jmh test-compile exec:exec
+mvn -q -Pexperiments,jmh test-compile exec:exec \
+    -Dexperiment.args="--experiment small-update --experiment reference-hop"
 ```
 
 The smoke profile also runs as a unit test (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
@@ -34,7 +39,7 @@ catches a broken runner. That test writes only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment; repeatable | all (today: `cold-start`) |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration | smoke 1, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -71,8 +76,53 @@ Forks get exactly the configured JVM flags. `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`
 `-XX:+DisableExplicitGC` and `-XX:+ExplicitGCInvokesConcurrent` are refused, because the memory method
 depends on `System.gc()`.
 
-**Microbenchmarks.** Small-update save and reference-hop cost will run under JMH, in a Maven profile
-that is not built yet, with JMH's per-iteration results converted into the same CSV.
+**Microbenchmarks** run under JMH and differ only in who forks:
+- **Host:** the runner starts one host JVM per microbenchmark configuration, with the same flags and
+  cleaned environment as any fork.
+- **Forks:** JMH, inside that host, starts `--forks` measurement JVMs with exactly the host's flags.
+  Each runs the configuration's warmup iterations and measured iterations.
+- **Results:** every measured iteration of every fork becomes one row.
+
+See [Microbenchmarks](#microbenchmarks) below.
+
+## Microbenchmarks
+
+The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.
+They live in `src/jmh/java`, which the `jmh` Maven profile adds as **test** sources. JMH (`jmh-core`
+1.37, plus its annotation processor at compile time) is a test-scoped dependency of that profile only.
+So neither the benchmarks nor JMH reach the published jar, and the default build never resolves JMH.
+
+The runner finds them through `java.util.ServiceLoader`, so its own code has no JMH dependency.
+Without `-Pjmh` they are simply absent, and asking for one by name says it needs the profile.
+
+| Experiment | JMH method | Metric | What one operation is |
+|---|---|---|---|
+| `small-update` | `updateAndSave` | `update_save_time` | Change one book's title, then save. The monolith rewrites the whole document; Tessera re-saves the one dirty partition |
+| `reference-hop` | `containmentHop` | `containment_hop_time` | Navigate branch → first shelf → first book and read its title, inside one loaded resource |
+| `reference-hop` | `crossReference` | `cross_reference_time` | Follow `relatedBooks` from branch 0's first book to branch 1's first book. In the monolith this is a pointer; in Tessera branch 1's partition is unloaded before every operation (untimed), so each one pays a cold proxy resolve |
+
+**Benchmark settings.**
+- **Mode:** average time, so each row's unit is `ns/op` (JMH's mean over that iteration's operations).
+- **Model:** built once per fork and not timed: `BenchmarkModel` with 4 shelves of 10 books per branch,
+  as in the harnesses.
+- **Modes and granularity:** `monolith` (saved with UUIDs, as in cold start) and `tessera` (one
+  partition per branch).
+- **Tessera's save:** the manager that partitioned the model is the one that saves it, so every
+  partition is registered and the save's dirty-partition scan covers all of them, as in the original
+  harness. A cold-opened session is a separate condition in the plan.
+
+| Profile | Sizes (objects) | Warmup | Measured | Iteration length | Forks |
+|---|---|--:|--:|--:|--:|
+| smoke | 226 | 1 | 2 | 100 ms | 1 |
+| full | 9,991 / 99,991 / 999,991 | 5 | 20 | 1 s | 5 |
+
+`--warmup`, `--iterations` and `--forks` override these as for scenarios. A microbenchmark host's
+timeout is `--timeout` × forks. JMH's own console output for each configuration goes to
+`<work>/logs/<task>.harness.log`, which `--keep-work` keeps.
+
+**CI.** `MicrobenchmarkSmokeTest` runs both microbenchmarks through the runner's smoke profile. It is
+compiled only with `-Pjmh`, so CI runs it in its own step:
+`mvn -Pjmh test -Dtest=MicrobenchmarkSmokeTest -Dsurefire.failIfNoSpecifiedTests=false`.
 
 ## Output
 
@@ -94,7 +144,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `iteration` | Measured iteration within the fork, from 1 |
 | `metric` | Metric name (below) |
 | `value` | The value; integers without a fraction, others to at most 3 decimals |
-| `unit` | `ns`, `ms`, `bytes`, `count` or `flag` |
+| `unit` | `ns`, `ms`, `bytes`, `count` or `flag`; `ns/op` for microbenchmarks |
 
 **Cold-start metrics.**
 
@@ -201,3 +251,10 @@ Implement `runner.Scenario`, with:
 
 Then register the scenario in `runner.Scenarios`. A scenario that needs package-private benchmark
 classes, like `ColdStartScenario`, lives in the `benchmark` package under `src/experiments/java`.
+
+**Adding a microbenchmark.**
+1. Write a JMH benchmark class in `src/jmh/java`. Its `@Param` fields `mode` and `branches` are set
+   from the configuration.
+2. Add a `JmhMicrobenchmark` subclass naming it and mapping each `@Benchmark` method to a metric name.
+3. List that subclass in
+   `src/jmh/resources/META-INF/services/com.humanfactor.emf.partitioning.benchmark.runner.Microbenchmark`.
