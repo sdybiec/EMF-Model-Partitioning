@@ -15,7 +15,11 @@ import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EcoreFactory;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.InternalEList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -135,6 +139,51 @@ class EvictedPartitionTest {
         assertEquals(3, f.mm.many(f.root.root(), f.mm.branches).size(), "and the parent keeps all its branches");
     }
 
+    /**
+     * A metamodel whose containment has a container reference as its opposite (EMF's extended library has
+     * {@code Library.parentBranch}) saves that reference in each child partition, as an {@code href} to the
+     * parent. Reopened cold, a loaded branch's container is then a <em>proxy</em> for the parent, not the live
+     * parent whose list holds the branch: EMF re-parents a resolved containment proxy only when the loaded object
+     * has no container yet. Eviction must still find the live parent's list, or that list keeps the whole evicted
+     * tree alive.
+     */
+    @Test
+    void anEvictedPartitionsObjectsCanBeCollectedAfterAColdReopenWithAContainerReference() {
+        LibraryMetamodel mm = new LibraryMetamodel();
+        EReference parent = EcoreFactory.eINSTANCE.createEReference();
+        parent.setName("library");
+        parent.setEType(mm.library);
+        parent.setEOpposite(mm.branches);
+        mm.branches.setEOpposite(parent);
+        mm.branch.getEStructuralFeatures().add(parent);
+        Fixture saved = partitioned(3, mm);
+        String rootId = saved.root.id();
+        saved.mgr.save();
+
+        DefaultPartitionManager fresh = new DefaultPartitionManager(saved.base);
+        fresh.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        fresh.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        Partition root = fresh.attachModel(rootId);
+        EObject branch = mm.many(root.root(), mm.branches).get(0); // loads the branch's partition
+        InternalEObject container = ((InternalEObject) branch).eInternalContainer();
+        assertTrue(container != null && container.eIsProxy(), "the loaded branch's container is a proxy for the root");
+        WeakReference<EObject> bookRef = new WeakReference<>(
+                mm.many(mm.many(branch, mm.shelves).get(0), mm.books).get(0));
+        WeakReference<EObject> branchRef = new WeakReference<>(branch);
+        branch = null;
+        container = null;
+
+        evictAllBut(new Fixture(fresh, root, mm, saved.base), root);
+        assertTrue(root.isLoaded());
+
+        assertTrue(collected(bookRef), "the loaded root's list does not keep the evicted branch's tree alive");
+        assertTrue(collected(branchRef), "nor the branch's old root object");
+        EObject handle = ((InternalEList<EObject>) mm.many(root.root(), mm.branches)).basicGet(0);
+        assertTrue(handle.eIsProxy(), "the root's list holds an empty proxy for the branch");
+        assertSame(root.root(), handle.eContainer(), "contained by the live root");
+        assertEquals("B0", mm.getName(mm.many(root.root(), mm.branches).get(0)), "which resolves to a reload");
+    }
+
     @Test
     void removingAReloadedFragmentRootStillDeletesItsPartition() {
         Fixture f = partitioned(3);
@@ -230,7 +279,10 @@ class EvictedPartitionTest {
 
     /** A library with {@code branchCount} branches, each its own partition holding a shelf with a book. */
     private Fixture partitioned(int branchCount) {
-        LibraryMetamodel mm = new LibraryMetamodel();
+        return partitioned(branchCount, new LibraryMetamodel());
+    }
+
+    private Fixture partitioned(int branchCount, LibraryMetamodel mm) {
         URI base = URI.createFileURI(tmp.toString());
         DefaultPartitionManager mgr = new DefaultPartitionManager(base);
         mgr.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);

@@ -1269,15 +1269,27 @@ public final class DefaultPartitionManager implements PartitionManager {
          * fresh, empty proxy with the same URI instead (§7.3). The old tree itself is left as EMF leaves it, so
          * code still walking it (a traversal that triggered the eviction) carries on, and it becomes garbage
          * when that code lets go. Runs on whichever thread unloads, so it takes no manager lock.
+         *
+         * <p>The parent is found before EMF's unload, which can clear a root's container, and found as the
+         * <em>live</em> object whose list holds the root: where the containment has a container reference as its
+         * opposite, a partition loaded from disk names its parent by {@code href}, so its root's container is a
+         * proxy for the parent rather than the parent itself.
          */
         @Override
         protected void doUnload() {
             List<EObject> roots = new ArrayList<>(getContents());
-            super.doUnload();
+            List<InternalEObject> parents = new ArrayList<>(roots.size());
+            List<EReference> features = new ArrayList<>(roots.size());
             for (EObject root : roots) {
+                parents.add(liveContainer(root));
+                features.add(root.eContainmentFeature()); // reads the container's class; never resolves
+            }
+            super.doUnload();
+            for (int i = 0; i < roots.size(); i++) {
+                EObject root = roots.get(i);
                 EObject stub = EcoreUtil.create(root.eClass());
                 ((InternalEObject) stub).eSetProxyURI(((InternalEObject) root).eProxyURI());
-                replaceInContainer(root, stub);
+                replaceInContainer(parents.get(i), features.get(i), root, stub);
                 DefaultPartition owner = partition;
                 if (owner != null) {
                     owner.unloaded(stub);
@@ -1287,17 +1299,41 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Puts {@code replacement} where {@code object} sits in its container. A set, not a remove and add, so an
-     * iterator over that list stays valid; and with the container's delivery off, so neither maintenance (§6.1)
-     * nor modification tracking sees it: the container's serialized form, an {@code href} to the same URI, does
-     * not change.
+     * The object whose containment list or reference holds {@code root}: its container, or, when that is a proxy
+     * (a partition loaded from disk whose containment has a container reference as its opposite), the live object
+     * the proxy stands for, if its partition is loaded. Never loads anything; {@code null} if there is no live
+     * parent, which then holds no tree to release.
      */
-    private static void replaceInContainer(EObject object, EObject replacement) {
-        InternalEObject container = ((InternalEObject) object).eInternalContainer();
-        if (container == null) {
+    private static InternalEObject liveContainer(EObject root) {
+        InternalEObject container = ((InternalEObject) root).eInternalContainer();
+        if (container == null || !container.eIsProxy()) {
+            return container;
+        }
+        Resource rootResource = root.eResource();
+        ResourceSet set = rootResource == null ? null : rootResource.getResourceSet();
+        URI uri = container.eProxyURI();
+        if (set == null || uri == null) {
+            return null;
+        }
+        Resource parentResource = set.getResource(uri.trimFragment(), false);
+        if (parentResource == null || !parentResource.isLoaded()) {
+            return null;
+        }
+        EObject live = parentResource.getEObject(uri.fragment());
+        return live == null || live.eIsProxy() ? null : (InternalEObject) live;
+    }
+
+    /**
+     * Puts {@code replacement} where {@code object} sits in {@code container}'s {@code containment}. A set, not a
+     * remove and add, so an iterator over that list stays valid; and with the container's delivery off, so neither
+     * maintenance (§6.1) nor modification tracking sees it: the container's serialized form, an {@code href} to the
+     * same URI, does not change.
+     */
+    private static void replaceInContainer(InternalEObject container, EReference containment, EObject object,
+                                           EObject replacement) {
+        if (container == null || containment == null) {
             return;
         }
-        EReference containment = object.eContainmentFeature(); // reads the container's class; never resolves
         boolean deliver = container.eDeliver();
         container.eSetDeliver(false);
         try {

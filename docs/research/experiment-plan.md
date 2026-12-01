@@ -29,6 +29,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Quick tier in CI:** a separate `equivalence` job in `ci.yml` runs the equivalence suite's quick tier on pull requests, on pushes to `main` and by hand (not on other branch pushes; it takes minutes), and uploads `equivalence.csv`, `summary.txt` and any divergences. A fresh-lookup divergence or nondeterminism fails the job. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-12-01 | **Workstream 4 built and run once at full size** ([details](#built-heap-breakdown), [report](results/derived/2026-12-01-5a174b2/heap-breakdown.md), raw data in `results/raw/2026-12-01-5a174b2/`; one fork per cell). Heap dumps are split by a checked-in dominator analyser instead of MAT, and JOL is not used ([deviations](deviations.md)). **The proxy stubs grow linearly with N, in Tessera and the hand-split alike**: about 740 B per partition under `SHARDED` and 2,220 B under `ROOT`, which accounts for the second pilot's signal against H1. **Tessera's metadata also grows linearly with N once warm** (its 256 sidecar shards each hold P / 256 entries), at about a tenth of that. **Tessera retains evicted partitions' objects** (EMF's `unload()` proxifies in place and the parent still holds the old root), so eviction does not bound its heap; the fix needs its own reviewed change ([guardrail 1](#guardrails)). |
+| 2026-12-01 | **Eviction fix: evicted partitions are released after a cold reopen.** On unload, Tessera swaps an empty proxy into the parent's list so the evicted tree can be collected; the swap missed when the parent was a proxy, which it is for any partition loaded from disk whose containment has a serialized container reference (the extended library's `parentBranch`). `ManagedResource.doUnload` now finds the live parent, without loading anything, before EMF's unload clears the container. A separate change to `src/main` ([guardrail 1](#guardrails)), with a regression test; the equivalence suite's quick tier passes. Heap results after eviction collected before it include the retained trees (`M_resident.evicted_subtree`). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -613,13 +614,16 @@ Against the predictions:
 4. Application: flat in N, as predicted (0.74 MiB at R = 1,000 in the hand-split). In Tessera the held
    objects are hidden inside retained evicted trees (next point).
 
-Not predicted: **Tessera retains evicted partitions.** `DefaultEvictionManager.evict` calls
-`Resource.unload()`, which proxifies the partition's objects in place, and the parent still holds the
-old root. The proxified tree (`M_resident.evicted_subtree`, 1.84 MiB after 64 evictions) stays until the
-branch is touched again. The hand-split swaps in an empty proxy and frees it. The defect grows with the
-partitions evicted over a session, up to the whole model. Its fix (the hand-split's swap) is a candidate
-change to `src/main` under [guardrail 1](#guardrails). It is a correctness fix to eviction, not an
-accessor, and needs its own review before the confirmatory runs.
+Not predicted: **Tessera retained evicted partitions** (now fixed). The proxified tree
+(`M_resident.evicted_subtree`, 1.84 MiB after 64 evictions) stayed until the branch was touched again;
+the hand-split frees it. Tessera already swapped an empty proxy into the parent's list on unload
+(`ManagedResource.doUnload`), but the swap missed for a model reopened from disk whose containment has
+a container reference as its opposite (the extended library's `parentBranch`). Each child partition
+saves that reference as an `href`, so a loaded branch's container is a *proxy* for the root, not the
+live root whose list holds it, and EMF's unload then clears it. The fix finds the live parent before
+the unload ([decision log](#decisions)); `EvictedPartitionTest` covers the case. After the fix, the
+10⁴ `SHARDED` cell retains no evicted tree. The first full-size run above predates the fix, so its
+Tessera `evicted` numbers include the term; it is reported separately and can be read out.
 
 The residual is within 10% of the settled heap in 73 of 96 cells, and at most 18% at 3·10⁶. EMF's
 global URI and string intern pools, which grow with the stubs, account for most of it; without them
@@ -773,8 +777,8 @@ dead proxy.
 
    The only accessor candidate identified was the sidecar-shard count in workstream 4, and it is not
    needed: the dump attributes the shards by class. Workstream 4 found one **behaviour** change that
-   is needed: eviction must release the evicted tree ([Built: heap breakdown](#built-heap-breakdown)).
-   It is a correctness fix, not a measurement aid, and goes in as its own reviewed change.
+   was needed: eviction must release the evicted tree ([Built: heap breakdown](#built-heap-breakdown)).
+   It is a correctness fix, not a measurement aid, and went in as its own reviewed change.
 2. **Benchmark-only code and dependencies stay out of the published artifact.** (Decided
    2026-11-30, replacing the earlier proposal of a standalone `experiments/` project.)
    - Experiment code lives in **`src/experiments/java`**, added as a **test** source root. It compiles
