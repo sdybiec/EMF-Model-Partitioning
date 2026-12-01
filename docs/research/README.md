@@ -137,8 +137,8 @@ fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
 The second, [`2026-12-01-d2a04d8`](results/derived/2026-12-01-d2a04d8/pilot.md), ran the same cells
 plus `read-mix` on a dedicated workstation (4-core i5-4670K, 23 GiB, JDK 21) and **passes the gate**:
 every cell at 10⁶ has an interquartile range within 10.3% of its median. It measured commit `d2a04d8`,
-before the hand-split, the Tessera fixes of the equivalence suite and workstream 3, at a 4 GiB heap; its
-raw run directory is still to be committed.
+before the hand-split, the Tessera fixes of the equivalence suite and workstream 3, at a 4 GiB heap.
+It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
 
 ## Equivalence suite
 
