@@ -28,6 +28,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Workstream 3 built** ([details](#workstream-3-size-sensitive-experiments-in-three-modes-to-10⁶-objects)): the six size-sensitive experiments run in all three modes through the runner, at the plan's five sizes (3·10⁶ exploratory in the cold experiments), with the generator's locality as a factor and both heaps. Every mode runs at one **equal heap** (full: 1 GiB); a monolith that does not fit is recorded as an `OutOfMemoryError` result; every monolith cell also runs at a **large heap** (full: 12 GiB), labelled `large`. Reads follow references one hop, so locality matters, and draw from a fixed hot set (W = 64), uniform or Zipf. The JMH microbenchmarks move from `BenchmarkModel` to the extended generator and gain the hand-split, reversing the decision in [Open question 1](#open-questions). The extended library has no shelf level, so the granularity sweep's shelf-sized level is a branch of about 10 objects. The five replaced harnesses are deprecated. |
 | 2026-12-01 | **Quick tier in CI:** a separate `equivalence` job in `ci.yml` runs the equivalence suite's quick tier on pull requests, on pushes to `main` and by hand (not on other branch pushes; it takes minutes), and uploads `equivalence.csv`, `summary.txt` and any divergences. A fresh-lookup divergence or nondeterminism fails the job. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
+| 2026-12-01 | **Workstream 4 built and run once at full size** ([details](#built-heap-breakdown), [report](results/derived/2026-12-01-5a174b2/heap-breakdown.md), raw data in `results/raw/2026-12-01-5a174b2/`; one fork per cell). Heap dumps are split by a checked-in dominator analyser instead of MAT, and JOL is not used ([deviations](deviations.md)). **The proxy stubs grow linearly with N, in Tessera and the hand-split alike**: about 740 B per partition under `SHARDED` and 2,220 B under `ROOT`, which accounts for the second pilot's signal against H1. **Tessera's metadata also grows linearly with N once warm** (its 256 sidecar shards each hold P / 256 entries), at about a tenth of that. **Tessera retains evicted partitions' objects** (EMF's `unload()` proxifies in place and the parent still holds the old root), so eviction does not bound its heap; the fix needs its own reviewed change ([guardrail 1](#guardrails)). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -586,6 +587,44 @@ in `src/main`, made before data collection and noted in the deviations log.
 | **Against H1** | Term 2 or term 3 at fixed W, H, R and hub policy `SHARDED` has a slope whose 95% CI lower bound is above 0.10, or terms 2 + 3 at N = 10⁶ exceed 1.5× their value at N = 10⁴ |
 | **Deliverables** | The dump-and-classify procedure (MAT queries checked into `src/experiments/java`), `memory-decomposition.csv`, and one stacked-area figure per mode |
 
+### Built: heap breakdown
+
+`heap-breakdown` runs the design above, adjusted as logged in [deviations](deviations.md). It runs
+Tessera and the hand-split at N ≈ 10⁴, 10⁵, 10⁶ and 3·10⁶, with W = 64, B = 65 and R ∈ {0, 1,000},
+under both hub policies, in 3 forks at the large heap. Each fork reads `M_runtime` (the settled heap
+with an empty resource set and manager), then takes three checkpoints: `cold`, `touched` (the W hot
+branches) and `evicted` (W further branches). Each checkpoint is a settled heap reading plus a live
+dump, split in the fork by `benchmark.heap` (`HeapGraph`, `Dominators`, `HeapBreakdown`). Every term,
+sub-term and the residual is its own metric ([how to read them](README.md#heap-breakdown)). The smoke
+test requires the terms to sum to within 10% of the settled heap. The analyser matches MAT's shallow
+and retained sizes exactly on the classes compared.
+
+**First full-size run** (one fork; [report](results/derived/2026-12-01-5a174b2/heap-breakdown.md)).
+Against the predictions:
+
+1. Runtime: constant in N, as predicted (5.2 MiB).
+2. Metadata: **refuted for Tessera.** Its sidecar shards grow linearly with N at fixed W: 256 shards,
+   each holding P / 256 partitions' entries, stay loaded once touched. At `evicted` this is 55–73 B per
+   partition. The registry and partition objects are flat. The hand-split's metadata is flat.
+3. Resident: **refuted for `SHARDED`.** The root's proxy stubs grow linearly with N under both hub
+   policies, at 1.05 stubs per partition under `SHARDED` and 9.0 under `ROOT`. With the root's ID-map
+   entries and EMF's intern pools, the total is about 740 B (`SHARDED`) or 2,220 B (`ROOT`) per
+   partition, the same in the hand-split. The hot set itself is flat (about 2.2 MiB for 64 branches).
+4. Application: flat in N, as predicted (0.74 MiB at R = 1,000 in the hand-split). In Tessera the held
+   objects are hidden inside retained evicted trees (next point).
+
+Not predicted: **Tessera retains evicted partitions.** `DefaultEvictionManager.evict` calls
+`Resource.unload()`, which proxifies the partition's objects in place, and the parent still holds the
+old root. The proxified tree (`M_resident.evicted_subtree`, 1.84 MiB after 64 evictions) stays until the
+branch is touched again. The hand-split swaps in an empty proxy and frees it. The defect grows with the
+partitions evicted over a session, up to the whole model. Its fix (the hand-split's swap) is a candidate
+change to `src/main` under [guardrail 1](#guardrails). It is a correctness fix to eviction, not an
+accessor, and needs its own review before the confirmatory runs.
+
+The residual is within 10% of the settled heap in 73 of 96 cells, and at most 18% at 3·10⁶. EMF's
+global URI and string intern pools, which grow with the stubs, account for most of it; without them
+the residual is at most 8.4%.
+
 ## Workstream 5: equivalence test
 
 **Goal.** Show that the same edits give the same model, monolithic or partitioned. This is the hard
@@ -732,7 +771,10 @@ dead proxy.
    - land it as its own reviewed change before data collection;
    - log it in the deviations file.
 
-   The only candidate identified is the sidecar-shard count in workstream 4, and it may not be needed.
+   The only accessor candidate identified was the sidecar-shard count in workstream 4, and it is not
+   needed: the dump attributes the shards by class. Workstream 4 found one **behaviour** change that
+   is needed: eviction must release the evicted tree ([Built: heap breakdown](#built-heap-breakdown)).
+   It is a correctness fix, not a measurement aid, and goes in as its own reviewed change.
 2. **Benchmark-only code and dependencies stay out of the published artifact.** (Decided
    2026-11-30, replacing the earlier proposal of a standalone `experiments/` project.)
    - Experiment code lives in **`src/experiments/java`**, added as a **test** source root. It compiles
