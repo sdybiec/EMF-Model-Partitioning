@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -22,20 +21,21 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 
+import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
-import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
-import com.humanfactor.emf.partitioning.core.Partition;
 
 /**
- * Reference-hop cost (JMH port of {@link ReferenceCostHarness}).
+ * Reference-hop cost (JMH port of {@link ReferenceCostHarness}), on the {@code ExtendedLibraryGenerator}'s
+ * model under hub policy {@code SHARDED}, built once per fork as the scenarios build it.
  *
  * <ul>
- *   <li>{@link #containmentHop}: navigate branch → first shelf → first book and read its title, inside
- *       one resident partition (or the monolith). A pointer walk in both modes.</li>
- *   <li>{@link #crossReference}: follow {@code relatedBooks} from the first book of branch 0 to the first
- *       book of branch 1. In the monolith both are in the one loaded document. In Tessera branch 1 is
- *       another partition, unloaded before every invocation (untimed), so each invocation pays a cold
- *       proxy resolve: loading the target partition.</li>
+ *   <li>{@link #containmentHop}: navigate branch 0 → its first book and read its title, inside one
+ *       resident partition (or the monolith). A pointer walk in every mode.</li>
+ *   <li>{@link #crossReference}: follow a loan's {@code item} to a book in another branch, the first such
+ *       loan the generator made, and read the book's title. In the monolith both are in the one loaded
+ *       document. In Tessera and the hand-split the book's branch is another partition, unloaded before
+ *       every invocation (untimed), so each invocation pays a cold proxy resolve: loading the target
+ *       partition.</li>
  * </ul>
  */
 @State(Scope.Benchmark)
@@ -43,72 +43,57 @@ import com.humanfactor.emf.partitioning.core.Partition;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class ReferenceHopBenchmark {
 
-    /** {@code monolith} or {@code tessera}. */
+    /** {@code monolith}, {@code hand-split} or {@code tessera}. */
     @Param({Configuration.TESSERA})
     public String mode;
 
-    /** Branches of 4 shelves × 10 books (at least 2): the model has 1 + 45 × branches objects. */
-    @Param({"5"})
-    public int branches;
+    /** Target model size in objects; the model takes the nearest whole number of branches. */
+    @Param({"500"})
+    public long size;
 
     private Path directory;
-    private BenchmarkModel model;
+    private LibraryMetamodel mm;
     private EObject warmBranch;
     private EObject source;
-    private Partition target;
+    private Resource target;
 
     @Setup(Level.Trial)
-    @SuppressWarnings("unchecked")
     public void build() throws IOException {
-        if (branches < 2) {
-            throw new IllegalArgumentException("reference-hop needs at least 2 branches");
-        }
         directory = Files.createTempDirectory("tessera-jmh-reference-hop");
-        model = new BenchmarkModel();
-        Resource resource;
-        DefaultPartitionManager manager = null;
-        if (Configuration.MONOLITH.equals(mode)) {
-            resource = UuidXmi.resourceSet(model)
-                    .createResource(URI.createFileURI(directory.resolve("monolith.xmi").toString()));
-        } else {
-            URI base = URI.createFileURI(directory.toString());
-            manager = Bench.partitionedManager(base, model);
-            UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
-            resource = manager.resourceSet().createResource(base.appendSegment("source.xmi"));
+        Configuration config = JmhMicrobenchmark.model("reference-hop", mode, size);
+        ScenarioSupport.Session session = ScenarioSupport.buildSession(config, directory);
+        mm = session.mm();
+        warmBranch = session.branch(0);
+        int branches = config.intParam("branches");
+        for (int b = 1; b < branches && source == null; b++) {
+            EObject branch = session.branch(b);
+            for (EObject loan : mm.many(branch, mm.loans)) {
+                EObject item = (EObject) loan.eGet(mm.loanItem);
+                if (item != null && item.eContainer() != branch) {
+                    source = loan;
+                    target = item.eResource() == loan.eResource() ? null : item.eResource();
+                    break;
+                }
+            }
         }
-        EObject library = model.populate(resource, branches, 4, 10);
-        List<EObject> branchList = (List<EObject>) library.eGet(model.branches);
-        // Chain each branch's first book to the next branch's: cross-partition in Tessera.
-        for (int i = 0; i + 1 < branchList.size(); i++) {
-            ((List<EObject>) firstBookOf(branchList.get(i)).eGet(model.relatedBooks))
-                    .add(firstBookOf(branchList.get(i + 1)));
+        if (source == null) {
+            throw new IllegalStateException("no loan of a book in another branch in a model of " + size + " objects");
         }
-        if (manager == null) {
-            Bench.save(resource);
-        } else {
-            manager.partition(resource);
-            target = manager.partitionOf(branchList.get(1));
-        }
-        warmBranch = branchList.get(0);
-        source = firstBookOf(warmBranch);
     }
 
     @Benchmark
-    @SuppressWarnings("unchecked")
     public Object containmentHop() {
-        List<EObject> shelves = (List<EObject>) warmBranch.eGet(model.shelves);
-        List<EObject> books = (List<EObject>) shelves.get(0).eGet(model.books);
-        return books.get(0).eGet(model.bookTitle);
+        List<EObject> books = mm.many(warmBranch, mm.books);
+        return books.get(0).eGet(mm.bookTitle);
     }
 
     @Benchmark
-    @SuppressWarnings("unchecked")
     public Object crossReference(ColdTarget cold) {
-        EObject related = ((List<EObject>) source.eGet(model.relatedBooks)).get(0); // Tessera: loads branch 1
-        return related.eGet(model.bookTitle);
+        EObject item = (EObject) source.eGet(mm.loanItem); // split modes: loads the book's branch
+        return item.eGet(mm.bookTitle);
     }
 
-    /** Unloads Tessera's target partition before every {@link #crossReference} invocation. */
+    /** Unloads the target partition before every {@link #crossReference} invocation. */
     @State(Scope.Benchmark)
     public static class ColdTarget {
 
@@ -120,18 +105,12 @@ public class ReferenceHopBenchmark {
 
     void unloadTarget() {
         if (target != null) {
-            target.resource().unload(); // its objects become proxies; the next access reloads the file
+            target.unload(); // its objects become proxies; the next access reloads the file
         }
     }
 
     @TearDown(Level.Trial)
     public void delete() {
         Bench.deleteTree(directory);
-    }
-
-    @SuppressWarnings("unchecked")
-    private EObject firstBookOf(EObject branch) {
-        List<EObject> shelves = (List<EObject>) branch.eGet(model.shelves);
-        return ((List<EObject>) shelves.get(0).eGet(model.books)).get(0);
     }
 }

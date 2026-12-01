@@ -33,6 +33,7 @@ import com.humanfactor.emf.partitioning.benchmark.handsplit.HandSplitModel;
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
 import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
 import com.humanfactor.emf.partitioning.benchmark.runner.MemoryProbe;
+import com.humanfactor.emf.partitioning.benchmark.runner.Profile;
 import com.humanfactor.emf.partitioning.benchmark.runner.Recorder;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
@@ -69,6 +70,29 @@ final class ScenarioSupport {
 
     /** Branches per writer region under {@link HubPolicy#SHARDED}. */
     static final int REGION_SIZE = 16;
+
+    /** The plan's model sizes (docs/research/experiment-plan.md, workstream 3). */
+    static final List<Long> FULL_SIZES = List.of(10_000L, 30_000L, 100_000L, 300_000L, 1_000_000L);
+
+    /** The exploratory size, run in the cold experiments only, under {@code SHARDED}, with fewer forks. */
+    static final long EXPLORATORY_SIZE = 3_000_000L;
+
+    /** Forks for the exploratory cells. */
+    static final int EXPLORATORY_FORKS = 5;
+
+    /** The plan's fork floor for cold single-shot timings. */
+    static final int COLD_FORKS = 20;
+
+    /** The plan's fork floor for warm timings (5 warmup and 20 measured iterations each). */
+    static final int WARM_FORKS = 10;
+
+    /**
+     * {@code config} with its own fork count under the full profile, which the runner uses unless
+     * {@code --forks} overrides it. Other profiles keep their default (smoke 1, pilot 30).
+     */
+    static Configuration forks(Configuration config, Profile profile, int forks) {
+        return profile == Profile.FULL ? config.withParam(ExperimentRunner.FORKS_PARAM, Integer.toString(forks)) : config;
+    }
 
     private static final String PREPARED = "prepared.properties";
 
@@ -114,7 +138,22 @@ final class ScenarioSupport {
         all.put("branch_objects", Integer.toString(model.objectsPerBranch()));
         all.put("region_size", Integer.toString(model.regionSize()));
         return new Configuration(experiment, mode, model.expectedObjects(), granularity, evictionBudget,
-                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, null, null, 0, 1, all);
+                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC,
+                null, null, 0, 1, all).withLocality(Configuration.LOCALITY_MEDIUM);
+    }
+
+    /**
+     * The generator's cross-partition probability for a locality: the chance that a book's author, or a
+     * loan's item, is taken from another partition. {@code high} keeps 95% of them inside their
+     * partition, {@code medium} (the generator's default) 80%, {@code low} 50%.
+     */
+    static double crossPartitionProbability(String locality) {
+        return switch (locality == null ? Configuration.LOCALITY_MEDIUM : locality) {
+            case Configuration.LOCALITY_HIGH -> 0.05;
+            case Configuration.LOCALITY_MEDIUM -> 0.2;
+            case Configuration.LOCALITY_LOW -> 0.5;
+            default -> throw new IllegalArgumentException("unknown locality " + locality);
+        };
     }
 
     /** The generator configuration {@code config} describes. */
@@ -123,7 +162,8 @@ final class ScenarioSupport {
         return ExtendedLibraryGenerator.Config.defaults(seed, config.intParam("branches"))
                 .withHubPolicy(HubPolicy.valueOf(config.hubPolicy().toUpperCase(Locale.ROOT)),
                         config.intParam("region_size"))
-                .withObjectsPerBranch(config.intParam("branch_objects"));
+                .withObjectsPerBranch(config.intParam("branch_objects"))
+                .withCrossPartitionProbability(crossPartitionProbability(config.locality()));
     }
 
     /** The metamodel handles for {@code config}'s object implementation. */
@@ -176,28 +216,120 @@ final class ScenarioSupport {
      * {@code split()}, the last two writing every partition and yielding the root's ID ({@code null} for
      * the monolith). Generating is not part of the write, so a caller can time the write alone.
      */
-    static Supplier<String> build(Configuration config, Path directory) {
+    static Build build(Configuration config, Path directory) {
         LibraryMetamodel mm = metamodel(config);
+        // The share of references inside their partition, by the configuration's partitions (the monolith's
+        // by branch partitions, so all modes of one model report the same share).
+        String partitioning = config.granularity().equals(NONE) ? BRANCH : config.granularity();
         if (config.mode().equals(Configuration.MONOLITH)) {
             XMLResource resource = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(monolithUri(directory));
             populate(config, mm, resource);
-            return () -> {
+            return new Build(() -> {
                 saveMonolith(resource);
                 return null;
-            };
+            }, intraPartitionShare(resource.getContents().get(0), fragmentingFeatures(mm, partitioning)));
         }
         if (config.mode().equals(Configuration.HAND_SPLIT)) {
             HandSplitModel model = handSplit(mm, directory, config.granularity());
             XMLResource source = (XMLResource) model.resourceSet()
                     .createResource(base(directory).appendSegment("source.xmi"));
             populate(config, mm, source);
-            return () -> model.split(source); // moves every fragment to its own resource and saves them all
+            double share = intraPartitionShare(source.getContents().get(0), fragmentingFeatures(mm, partitioning));
+            return new Build(() -> model.split(source), share); // moves every fragment to its own resource and saves them all
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         XMLResource source = (XMLResource) manager.resourceSet()
                 .createResource(base(directory).appendSegment("source.xmi"));
         populate(config, mm, source);
-        return () -> manager.partition(source).id(); // splits and writes every partition
+        double share = intraPartitionShare(source.getContents().get(0), fragmentingFeatures(mm, partitioning));
+        return new Build(() -> manager.partition(source).id(), share); // splits and writes every partition
+    }
+
+    /**
+     * A generated model ready to be written: {@link #write} saves it (the monolith's one save, Tessera's
+     * {@code partition()}, the hand-split's {@code split()}) and returns the root partition's ID, or
+     * {@code null} for the monolith. {@link #intraShare} is the share of its cross-references whose
+     * target sits in the referrer's own partition.
+     */
+    record Build(Supplier<String> write, double intraShare) {
+    }
+
+    /**
+     * The share of {@code root}'s cross-references (every non-containment, non-container, non-derived
+     * reference value) whose target is in the referrer's own partition, with partitions cut at
+     * {@code fragmenting}: the generator's locality as realised in this model.
+     */
+    static double intraPartitionShare(EObject root, List<EReference> fragmenting) {
+        Map<EObject, EObject> partitionOf = new java.util.IdentityHashMap<>();
+        partitionOf.put(root, root);
+        List<EObject> objects = new java.util.ArrayList<>();
+        objects.add(root);
+        for (var it = root.eAllContents(); it.hasNext(); ) {
+            EObject object = it.next();
+            partitionOf.put(object, fragmenting.contains(object.eContainmentFeature())
+                    ? object : partitionOf.get(object.eContainer()));
+            objects.add(object);
+        }
+        long inside = 0;
+        long total = 0;
+        for (EObject object : objects) {
+            for (EReference reference : object.eClass().getEAllReferences()) {
+                if (reference.isContainment() || reference.isContainer() || reference.isDerived()) {
+                    continue;
+                }
+                Object value = object.eGet(reference);
+                for (Object target : reference.isMany() ? (List<?>) value : java.util.Collections.singletonList(value)) {
+                    if (target instanceof EObject eTarget) {
+                        total++;
+                        if (partitionOf.get(eTarget) == partitionOf.get(object)) {
+                            inside++;
+                        }
+                    }
+                }
+            }
+        }
+        return total == 0 ? 1.0 : (double) inside / total;
+    }
+
+    /**
+     * A model built and written in this JVM, still live: its root, and how this mode saves what changed.
+     * For Tessera and the hand-split this is the session that split the model, so every partition is
+     * loaded and (in Tessera) registered: the plan's <em>build-session</em>, where a cold-opened model is
+     * the <em>cold-open</em> session.
+     */
+    record Session(LibraryMetamodel mm, EObject root, BranchLayout layout, Runnable save) {
+
+        /** Branch {@code b} of the root. */
+        EObject branch(int b) {
+            return mm.many(root, mm.branches).get(layout.index(b));
+        }
+    }
+
+    /** Generate {@code config}'s model, write it under {@code directory}, and keep the session that wrote it. */
+    static Session buildSession(Configuration config, Path directory) {
+        LibraryMetamodel mm = metamodel(config);
+        BranchLayout layout = BranchLayout.of(config);
+        if (config.mode().equals(Configuration.MONOLITH)) {
+            XMLResource resource = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(monolithUri(directory));
+            populate(config, mm, resource);
+            saveMonolith(resource);
+            return new Session(mm, resource.getContents().get(0), layout, () -> saveMonolith(resource));
+        }
+        if (config.mode().equals(Configuration.HAND_SPLIT)) {
+            HandSplitModel model = handSplit(mm, directory, config.granularity());
+            XMLResource source = (XMLResource) model.resourceSet()
+                    .createResource(base(directory).appendSegment("source.xmi"));
+            populate(config, mm, source);
+            String rootId = model.split(source);
+            return new Session(mm, model.resourceSet().getResource(model.resourceUri(rootId), false).getContents().get(0),
+                    layout, model::save);
+        }
+        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
+        XMLResource source = (XMLResource) manager.resourceSet()
+                .createResource(base(directory).appendSegment("source.xmi"));
+        populate(config, mm, source);
+        Partition root = manager.partition(source);
+        return new Session(mm, root.root(), layout, manager::save);
     }
 
     /** Save the monolith's one resource with the shared save options. */
@@ -222,14 +354,25 @@ final class ScenarioSupport {
 
     /** Build the model and persist it for {@code config}'s mode and granularity, under {@code directory}. */
     static void persist(Configuration config, Path directory) throws IOException {
-        String root = build(config, directory).get();
+        Build build = build(config, directory);
+        String root = build.write().get();
+        Properties prepared = new Properties();
         if (root != null) {
-            Properties prepared = new Properties();
             prepared.setProperty("root", root);
-            try (OutputStream out = Files.newOutputStream(directory.resolve(PREPARED))) {
-                prepared.store(out, null);
-            }
         }
+        prepared.setProperty("intra_share", Double.toString(build.intraShare()));
+        try (OutputStream out = Files.newOutputStream(directory.resolve(PREPARED))) {
+            prepared.store(out, null);
+        }
+    }
+
+    /** The prepared model's facts written by {@link #persist}. */
+    static Properties prepared(Path directory) throws IOException {
+        Properties prepared = new Properties();
+        try (InputStream in = Files.newInputStream(directory.resolve(PREPARED))) {
+            prepared.load(in);
+        }
+        return prepared;
     }
 
     // --- opening cold --------------------------------------------------------------------------------
@@ -257,7 +400,7 @@ final class ScenarioSupport {
      * the hand-split model (both {@code null} for the monolith), and the root partition's ID.
      */
     record ColdModel(LibraryMetamodel mm, BranchLayout layout, ResourceSet resourceSet, URI first,
-                     DefaultPartitionManager manager, HandSplitModel handSplit, String rootId) {
+                     DefaultPartitionManager manager, HandSplitModel handSplit, String rootId, double intraShare) {
 
         /**
          * Load the first resource (monolith: everything; Tessera and hand-split: the root partition) and
@@ -315,6 +458,14 @@ final class ScenarioSupport {
             return total;
         }
 
+        /**
+         * Record the model's realised locality: {@code intra_partition_reference_share}, the share of its
+         * cross-references that stay inside their partition (computed when the model was prepared).
+         */
+        void recordModel(Recorder recorder) {
+            recorder.record("intra_partition_reference_share", intraShare, "ratio");
+        }
+
         /** Record {@code resident_resources} and, for a split model, {@code resident_bytes}. */
         void recordResidency(Recorder recorder) throws IOException {
             recorder.record("resident_resources", loadedResources(), "count");
@@ -344,12 +495,11 @@ final class ScenarioSupport {
     static ColdModel coldModel(Configuration config, Path directory) throws IOException {
         LibraryMetamodel mm = metamodel(config);
         BranchLayout layout = BranchLayout.of(config);
+        Properties prepared = prepared(directory);
+        double intraShare = Double.parseDouble(prepared.getProperty("intra_share", "NaN"));
         if (config.mode().equals(Configuration.MONOLITH)) {
-            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null, null);
-        }
-        Properties prepared = new Properties();
-        try (InputStream in = Files.newInputStream(directory.resolve(PREPARED))) {
-            prepared.load(in);
+            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null, null,
+                    intraShare);
         }
         String rootId = prepared.getProperty("root");
         if (config.mode().equals(Configuration.HAND_SPLIT)) {
@@ -358,7 +508,8 @@ final class ScenarioSupport {
                 model.setBudget(config.evictionBudget().longValue(), config.evictionBudgetUnit().equals(Configuration.BYTES)
                         ? HandSplitModel.BudgetUnit.BYTES : HandSplitModel.BudgetUnit.RESOURCES);
             }
-            return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model, rootId);
+            return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model, rootId,
+                    intraShare);
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         if (config.evictionBudget() != null) {
@@ -371,7 +522,7 @@ final class ScenarioSupport {
             manager.installEviction(eviction);
         }
         URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(rootId);
-        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null, rootId);
+        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null, rootId, intraShare);
     }
 
     // --- the workloads -------------------------------------------------------------------------------
@@ -388,26 +539,109 @@ final class ScenarioSupport {
     }
 
     /**
-     * The cold random-access read: {@code reads} times, pick a random branch and a random book in it, and
-     * read the book's title. Writer regions are never picked. In Tessera, touching a branch loads its
-     * partition (and at granularity {@link #BOOK} the book's), and the installed eviction manager keeps
-     * resident partitions within budget.
+     * The read workload of the cold random-read and eviction-budget experiments: {@code reads} times,
+     * pick a branch from a <em>hot set</em> of {@code workingSet} branches (seeded; every branch if the
+     * model has fewer), by {@code distribution}, then one of its books or loans uniformly, read one
+     * attribute, and follow each of its cross-references one hop: a book's author (a writer's name), a
+     * loan's item (a book's title) and borrower (a last name). Writer regions are never picked.
      *
-     * @return a value derived from every title read, so the reads cannot be optimised away
+     * <p>The hot set keeps the working set the same at every model size. Under {@link Configuration#ZIPF}
+     * the hot branches are ranked in their seeded order and drawn with probability proportional to
+     * 1/rank ({@value #ZIPF_EXPONENT}). Following references is what makes the model's locality matter:
+     * the target may sit in another partition, which Tessera and the hand-split must then load.
+     *
+     * @param latencies receives each read's latency in ns, in order; {@code reads} long
+     * @return a value derived from every value read, so the reads cannot be optimised away
      */
-    static long randomReads(ColdModel cold, EObject root, int reads, long seed) {
+    static long hotReads(ColdModel cold, EObject root, int reads, int workingSet, String distribution, long seed,
+                         long[] latencies) {
         LibraryMetamodel mm = cold.mm();
         Random random = new Random(seed);
+        int[] hot = hotSet(cold.layout().branches(), workingSet, new Random(seed ^ 0x5DEECE66DL));
+        double[] cumulative = distribution.equals(Configuration.ZIPF) ? zipfCumulative(hot.length) : null;
         long sink = 0;
         for (int i = 0; i < reads; i++) {
-            List<EObject> books = mm.many(cold.branch(root, random.nextInt(cold.layout().branches())), mm.books);
-            if (books.isEmpty()) {
-                continue;
+            long start = System.nanoTime();
+            int rank = cumulative == null ? random.nextInt(hot.length) : draw(cumulative, random.nextDouble());
+            EObject branch = cold.branch(root, hot[rank]);
+            List<EObject> books = mm.many(branch, mm.books);
+            List<EObject> loans = mm.many(branch, mm.loans);
+            int pick = random.nextInt(books.size() + loans.size());
+            if (pick < books.size()) {
+                EObject book = books.get(pick);
+                sink += hash(book.eGet(mm.bookTitle));
+                EObject author = (EObject) book.eGet(mm.bookAuthor);
+                sink += author == null ? 0 : hash(author.eGet(mm.writerName));
+            } else {
+                EObject loan = loans.get(pick - books.size());
+                sink += hash(loan.eGet(mm.loanDueDate));
+                EObject item = (EObject) loan.eGet(mm.loanItem);
+                sink += item == null ? 0 : hash(item.eGet(mm.bookTitle));
+                EObject borrower = (EObject) loan.eGet(mm.loanBorrower);
+                sink += borrower == null ? 0 : hash(borrower.eGet(mm.personLastName));
             }
-            Object title = books.get(random.nextInt(books.size())).eGet(mm.bookTitle);
-            sink += title == null ? 0 : title.hashCode();
+            latencies[i] = System.nanoTime() - start;
         }
         return sink;
+    }
+
+    /** The Zipf exponent of the {@link Configuration#ZIPF} access distribution. */
+    static final double ZIPF_EXPONENT = 1.0;
+
+    /** {@code size} distinct branch indices of {@code branches}, in a seeded order (all of them if fewer). */
+    static int[] hotSet(int branches, int size, Random random) {
+        int[] all = new int[branches];
+        for (int b = 0; b < branches; b++) {
+            all[b] = b;
+        }
+        for (int b = branches - 1; b > 0; b--) { // Fisher-Yates
+            int j = random.nextInt(b + 1);
+            int swap = all[b];
+            all[b] = all[j];
+            all[j] = swap;
+        }
+        return java.util.Arrays.copyOf(all, Math.min(size, branches));
+    }
+
+    private static double[] zipfCumulative(int n) {
+        double[] cumulative = new double[n];
+        double total = 0;
+        for (int k = 1; k <= n; k++) {
+            total += 1.0 / Math.pow(k, ZIPF_EXPONENT);
+            cumulative[k - 1] = total;
+        }
+        for (int k = 0; k < n; k++) {
+            cumulative[k] /= total;
+        }
+        return cumulative;
+    }
+
+    private static int draw(double[] cumulative, double u) {
+        int index = java.util.Arrays.binarySearch(cumulative, u);
+        return Math.min(index >= 0 ? index : -index - 1, cumulative.length - 1);
+    }
+
+    private static long hash(Object value) {
+        return value == null ? 0 : value.hashCode();
+    }
+
+    /**
+     * Record per-read latency percentiles ({@code read_latency_p50}, {@code _p95}, {@code _p99},
+     * {@code _max}) from {@link #hotReads}'s latencies.
+     */
+    static void recordReadLatencies(Recorder recorder, long[] latencies) {
+        long[] sorted = latencies.clone();
+        java.util.Arrays.sort(sorted);
+        recorder.record("read_latency_p50", percentile(sorted, 0.50), "ns");
+        recorder.record("read_latency_p95", percentile(sorted, 0.95), "ns");
+        recorder.record("read_latency_p99", percentile(sorted, 0.99), "ns");
+        recorder.record("read_latency_max", sorted[sorted.length - 1], "ns");
+    }
+
+    /** Nearest-rank percentile of sorted values. */
+    static long percentile(long[] sorted, double p) {
+        int rank = (int) Math.ceil(p * sorted.length);
+        return sorted[Math.max(0, Math.min(sorted.length - 1, rank - 1))];
     }
 
     // --- files ---------------------------------------------------------------------------------------
@@ -433,21 +667,24 @@ final class ScenarioSupport {
     // --- the memory window ---------------------------------------------------------------------------
 
     /**
-     * The memory readings around one timed operation: settled heap and RSS before, GC counters from just
-     * before the operation, and on {@link #close} settled heap and RSS after, recorded under the same
-     * metric names in every scenario.
+     * The memory readings around one timed operation: settled heap and RSS before, GC counters and the
+     * peak heap occupancy over the operation, and on {@link #close} settled heap and RSS after, recorded
+     * under the same metric names in every scenario.
      */
     static final class MemoryWindow {
 
         private final MemoryProbe.ProcessMemory rssBefore;
         private final MemoryProbe.HeapReading before;
         private final MemoryProbe.GcSnapshot gcStart;
+        private final MemoryProbe.PeakHeap peak;
         private MemoryProbe.GcSnapshot gcDuring;
+        private long peakBytes;
 
         private MemoryWindow() {
             rssBefore = MemoryProbe.processMemory();
             before = MemoryProbe.settledHeap();
             gcStart = MemoryProbe.gcSnapshot(); // after the settle, so its collections are not counted
+            peak = MemoryProbe.PeakHeap.open(); // likewise
         }
 
         /** Take the "before" readings; start timing straight after. */
@@ -458,6 +695,7 @@ final class ScenarioSupport {
         /** Call straight after the timed operation, before anything else allocates. */
         void operationDone() {
             gcDuring = MemoryProbe.gcSnapshot().minus(gcStart);
+            peakBytes = peak.close();
         }
 
         /** Take the "after" readings with {@code live} still reachable, and record every memory metric. */
@@ -474,6 +712,7 @@ final class ScenarioSupport {
             recorder.record("heap_settle_rounds_before", before.rounds(), "count");
             recorder.record("heap_settle_rounds_after", after.rounds(), "count");
             recorder.record("heap_settled", before.settled() && after.settled() ? 1 : 0, "flag");
+            recorder.record("heap_peak", peakBytes, "bytes");
             recordGc(recorder, gcDuring);
             rssBefore.rssBytes().ifPresent(v -> recorder.record("rss_before", v, "bytes"));
             rssAfter.rssBytes().ifPresent(v -> recorder.record("rss_after", v, "bytes"));

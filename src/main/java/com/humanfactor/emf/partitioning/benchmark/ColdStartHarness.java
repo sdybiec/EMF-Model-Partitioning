@@ -19,7 +19,13 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  * persisted model and touch a single object. A monolith must load the whole
  * document; a partitioned model loads only the root plus the one partition holding
  * the object.
+ *
+ * @deprecated Replaced by the experiment runner's {@code cold-start} experiment
+ *             (docs/research/README.md), which measures the monolith, the hand-split baseline and
+ *             Tessera in forked JVMs, several forks per cell. Kept unchanged until confirmatory
+ *             results replace the README's indicative numbers, which come from it.
  */
+@Deprecated
 public final class ColdStartHarness {
 
     public record Result(String mode, int objects, long openReadMicros, long peakHeapBytes) {

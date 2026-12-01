@@ -6,6 +6,17 @@ import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
+import java.lang.management.MemoryUsage;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import javax.management.ListenerNotFoundException;
+import javax.management.Notification;
+import javax.management.NotificationEmitter;
+import javax.management.NotificationListener;
+import javax.management.openmbean.CompositeData;
+
+import com.sun.management.GarbageCollectionNotificationInfo;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -25,6 +36,12 @@ import java.util.OptionalLong;
  *       {@link GarbageCollectorMXBean}, split into pause collectors and concurrent-cycle collectors
  *       (a name containing "Concurrent" or "Cycles", e.g. G1's {@code G1 Concurrent GC}). Take a
  *       snapshot before and after a window and subtract.</li>
+ *   <li><b>Peak heap.</b> A {@link PeakHeap} window listens to every collector's notifications, each of
+ *       which reports the heap's occupancy just before that collection. The peak is the largest of
+ *       those, and of the heap used at the window's start and end: the highest occupancy observed. It
+ *       is a lower bound on the true peak (allocation between samples is not seen) and in practice
+ *       close to it, since a collection starts when the heap fills. The plan's GC-log method samples
+ *       the same thing.</li>
  *   <li><b>Process RSS.</b> {@code VmRSS} and {@code VmHWM} from {@code /proc/self/status} where the OS
  *       exposes it (Linux); empty elsewhere.</li>
  * </ul>
@@ -49,6 +66,92 @@ public final class MemoryProbe {
         public GcSnapshot minus(GcSnapshot earlier) {
             return new GcSnapshot(pauseCount - earlier.pauseCount, pauseMillis - earlier.pauseMillis,
                     concurrentCount - earlier.concurrentCount, concurrentMillis - earlier.concurrentMillis);
+        }
+    }
+
+    /**
+     * The peak heap occupancy over a window: open it straight before the operation, {@link #close} it
+     * straight after. Collections the window's own settle readings trigger fall outside it, since a
+     * memory window takes its settled readings before {@link #open} and after {@link #close}.
+     */
+    public static final class PeakHeap implements NotificationListener {
+
+        private final List<NotificationEmitter> emitters = new ArrayList<>();
+        private final AtomicLong peak = new AtomicLong();
+        private final AtomicLong notified = new AtomicLong();
+        private final long collectionsAtOpen;
+        private long collectionsAtClose = -1;
+
+        private PeakHeap() {
+            for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
+                if (bean instanceof NotificationEmitter emitter) {
+                    emitter.addNotificationListener(this, null, null);
+                    emitters.add(emitter);
+                }
+            }
+            collectionsAtOpen = totalCollections();
+            peak.set(ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
+        }
+
+        public static PeakHeap open() {
+            return new PeakHeap();
+        }
+
+        @Override
+        public void handleNotification(Notification notification, Object handback) {
+            if (!GarbageCollectionNotificationInfo.GARBAGE_COLLECTION_NOTIFICATION.equals(notification.getType())) {
+                return;
+            }
+            GarbageCollectionNotificationInfo info = GarbageCollectionNotificationInfo
+                    .from((CompositeData) notification.getUserData());
+            long before = 0;
+            for (Map.Entry<String, MemoryUsage> pool : info.getGcInfo().getMemoryUsageBeforeGc().entrySet()) {
+                if (isHeapPool(pool.getKey())) {
+                    before += pool.getValue().getUsed();
+                }
+            }
+            peak.accumulateAndGet(before, Math::max);
+            notified.incrementAndGet();
+        }
+
+        /**
+         * Stop listening and return the peak, in bytes. Notifications arrive on a JVM service thread, so
+         * this first waits (up to a second) for those of every collection counted in the window.
+         */
+        public long close() {
+            if (collectionsAtClose < 0) {
+                collectionsAtClose = totalCollections();
+                peak.accumulateAndGet(ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed(), Math::max);
+                long deadline = System.nanoTime() + 1_000_000_000L;
+                while (notified.get() < collectionsAtClose - collectionsAtOpen && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                for (NotificationEmitter emitter : emitters) {
+                    try {
+                        emitter.removeNotificationListener(this);
+                    } catch (ListenerNotFoundException ignored) {
+                        // already gone
+                    }
+                }
+            }
+            return peak.get();
+        }
+
+        private static long totalCollections() {
+            long total = 0;
+            for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
+                total += Math.max(0, bean.getCollectionCount());
+            }
+            return total;
+        }
+
+        private static boolean isHeapPool(String name) {
+            for (var pool : ManagementFactory.getMemoryPoolMXBeans()) {
+                if (pool.getName().equals(name)) {
+                    return pool.getType() == java.lang.management.MemoryType.HEAP;
+                }
+            }
+            return false;
         }
     }
 

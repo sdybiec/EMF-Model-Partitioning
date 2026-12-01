@@ -15,31 +15,44 @@ import java.util.Locale;
 public enum Profile {
 
     /** Tiny models, one fork, a small heap; writes under {@code target/}, so it never dirties the tree. */
-    SMOKE(1, List.of("-Xms256m", "-Xmx256m", "-XX:+UseG1GC"), Duration.ofMinutes(2),
-            "target/experiments/raw", false),
+    SMOKE(1, heap("256m"), heap("512m"), Duration.ofMinutes(2), "target/experiments/raw", false),
 
     /**
      * The plan's pilot (docs/research/experiment-plan.md, "Pilot"): 30 forks at the two ends of the size
      * range, N = 10⁴ and N = 10⁶, with the full profile's JVM flags. Only scenarios with pilot cells
      * run; the others have no configurations in this profile.
      */
-    PILOT(30, List.of("-Xms4g", "-Xmx4g", "-XX:+UseG1GC"), Duration.ofHours(1),
-            "docs/research/results/raw", true),
+    PILOT(30, heap("1g"), heap("12g"), Duration.ofHours(1), "docs/research/results/raw", true),
 
-    /** The plan's sizes; five forks by default; refuses a dirty working tree unless overridden. */
-    FULL(5, List.of("-Xms4g", "-Xmx4g", "-XX:+UseG1GC"), Duration.ofHours(1),
-            "docs/research/results/raw", true);
+    /**
+     * The plan's sizes; five forks by default; refuses a dirty working tree unless overridden. Every mode
+     * runs at one equal heap, 1 GiB, which leaves Tessera and the hand-split at least four times their
+     * need at the largest size (docs/research/experiment-plan.md, workstream 3); the monolith series at
+     * the large heap runs at 12 GiB, what a 16 GB host allows.
+     */
+    FULL(5, heap("1g"), heap("12g"), Duration.ofHours(1), "docs/research/results/raw", true);
+
+    /**
+     * The flags of one heap series: {@code -Xms = -Xmx}, G1, and exit on the first
+     * {@code OutOfMemoryError}, so a fork that runs out of heap ends at once with a message the runner
+     * classifies, instead of limping on in whatever state the error left.
+     */
+    private static List<String> heap(String size) {
+        return List.of("-Xms" + size, "-Xmx" + size, "-XX:+UseG1GC", "-XX:+ExitOnOutOfMemoryError");
+    }
 
     private final int defaultForks;
     private final List<String> defaultJvmArgs;
+    private final List<String> defaultLargeJvmArgs;
     private final Duration defaultTimeout;
     private final String defaultOutput;
     private final boolean requiresCleanTree;
 
-    Profile(int defaultForks, List<String> defaultJvmArgs, Duration defaultTimeout, String defaultOutput,
-            boolean requiresCleanTree) {
+    Profile(int defaultForks, List<String> defaultJvmArgs, List<String> defaultLargeJvmArgs,
+            Duration defaultTimeout, String defaultOutput, boolean requiresCleanTree) {
         this.defaultForks = defaultForks;
         this.defaultJvmArgs = defaultJvmArgs;
+        this.defaultLargeJvmArgs = defaultLargeJvmArgs;
         this.defaultTimeout = defaultTimeout;
         this.defaultOutput = defaultOutput;
         this.requiresCleanTree = requiresCleanTree;
@@ -50,9 +63,17 @@ public enum Profile {
         return defaultForks;
     }
 
-    /** JVM flags every measurement fork gets unless {@code --jvm-arg} replaces them. */
+    /** JVM flags of the equal-heap series, every mode's, unless {@code --jvm-arg} replaces them. */
     public List<String> defaultJvmArgs() {
         return defaultJvmArgs;
+    }
+
+    /**
+     * JVM flags of the large-heap series (the monolith's, labelled {@code large}) and of every prepare
+     * fork, unless {@code --large-jvm-arg} replaces them.
+     */
+    public List<String> defaultLargeJvmArgs() {
+        return defaultLargeJvmArgs;
     }
 
     /** Per-fork wall-clock limit unless {@code --timeout} overrides it. */

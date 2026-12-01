@@ -19,7 +19,13 @@ import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
  * randomly under a range of resident budgets. A small budget keeps heap low but
  * forces reloads (slower); a large budget resolves everything once (faster) at
  * higher heap. The knee is where extra budget stops buying speed.
+ *
+ * @deprecated Replaced by the experiment runner's {@code eviction-budget} experiment
+ *             (docs/research/README.md), which measures the monolith, the hand-split baseline and
+ *             Tessera in forked JVMs, several forks per cell. Kept unchanged until confirmatory
+ *             results replace the README's indicative numbers, which come from it.
  */
+@Deprecated
 public final class EvictionBudgetHarness {
 
     public record Result(int budget, long readMillis, long residentPartitions) {

@@ -24,6 +24,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Steady-state read mix built** (`read-mix`). `POINT_READ`, `BROWSE` and `QUERY` in `WorkloadDriver`'s 35 : 20 : 10 proportions over W hot branches, W ∈ {1, 8, 64, 256}, Tessera at B = 64 partitions, 10,000 operations, 5 warmup + 20 measured iterations; cells with W above the branch count are left out. `QUERY` reads the borrowers of unreturned loans: `WorkloadDriver`'s query follows a loan's item into other branches, which is fan-out. The hot set and the operation sequence use fixed seeds in every fork, rather than per-fork seeds, so fork variance is measurement variance. Loads and unloads during the operations are counted from EMF's `isLoaded` notifications, for the W > B manipulation check. A `working_set` column is appended. The pilot profile now includes the W = 8 cells. |
 | 2026-12-01 | **Hand-split baseline built** ([workstream 1](#workstream-1-hand-split-emf-baseline)): `HandSplitModel`, plain EMF, 249 lines; the byte-identity gate passes. Its LRU is ordered by load, as Tessera's is under EMF navigation; it swaps an empty proxy in for an evicted tree; it is a third mode of every scenario. New scenario `update-save` (H2: change kinds A and S, k = 1, cold-open session, three modes) with `files_written` and `bytes_written` from a counting `URIHandler`, and a `change_kind` column. One shared constant, `XmiOptions`, holds the XMI load and save options for every mode. Found: at B = 1 both split modes evict the partition being read inside its own load. |
 | 2026-12-01 | **Equivalence suite built** ([workstream 5](#workstream-5-equivalence-test)). It found four Tessera bugs, all in re-homing or eviction after `attachModel`, and they are fixed ([findings](#findings)). One fix, sparing the partition being loaded from its own load's eviction pass, also applies to the hand-split baseline, so the B = 1 cells now read. The performance scenarios now open Tessera with `attachModel`, as the equivalence arm does, so pilot figures taken before this change are not directly comparable. |
+| 2026-12-01 | **Workstream 3 built** ([details](#workstream-3-size-sensitive-experiments-in-three-modes-to-10⁶-objects)): the six size-sensitive experiments run in all three modes through the runner, at the plan's five sizes (3·10⁶ exploratory in the cold experiments), with the generator's locality as a factor and both heaps. Every mode runs at one **equal heap** (full: 1 GiB); a monolith that does not fit is recorded as an `OutOfMemoryError` result; every monolith cell also runs at a **large heap** (full: 12 GiB), labelled `large`. Reads follow references one hop, so locality matters, and draw from a fixed hot set (W = 64), uniform or Zipf. The JMH microbenchmarks move from `BenchmarkModel` to the extended generator and gain the hand-split, reversing the decision in [Open question 1](#open-questions). The extended library has no shelf level, so the granularity sweep's shelf-sized level is a branch of about 10 objects. The five replaced harnesses are deprecated. |
 | 2026-12-01 | **Quick tier in CI:** a separate `equivalence` job in `ci.yml` runs the equivalence suite's quick tier on pull requests, on pushes to `main` and by hand (not on other branch pushes; it takes minutes), and uploads `equivalence.csv`, `summary.txt` and any divergences. A fresh-lookup divergence or nondeterminism fails the job. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
@@ -454,6 +455,35 @@ written. For Tessera also resident partition count, resolves and resolve misses,
 - **H3:** steady-state read-mix p95 latency and persist time against s, at N = 10⁶ and an equal byte
   budget.
 
+**Built** (the scenarios in `src/experiments/java`, the microbenchmarks in `src/jmh/java`; usage, columns
+and metrics in [README.md](README.md#scenarios-and-their-metrics)). Six experiments, each in the three
+modes, both hub policies, and the monolith at both heaps:
+
+| Experiment | Cells (full profile) | Forks |
+|---|---|--:|
+| `cold-start` (cold open + first access) | 5 sizes; 3·10⁶ under `SHARDED` | 20 (3·10⁶: 5) |
+| `cold-random-read` | K = 200 reads over W = 64 hot branches, B = 16; uniform and Zipf; 5 sizes; locality low and high at 10⁶ (`SHARDED`); 3·10⁶ (`SHARDED`) | 20 (3·10⁶: 5) |
+| `small-update` (JMH, build-session) and `update-save` (cold-open) | edit one attribute / add one object (k = 1); JMH at 10⁴, 10⁵, 10⁶ (`SHARDED`); `update-save` at 5 sizes | 10 × (5 + 20) |
+| `partition-size-sweep` (granularity) | partitions of 1 (book), ~10, 89 and ~1,000 objects at N = 10⁴, 10⁵, 10⁶ under the cap; persist and read phases; locality low and high at 10⁵ (`SHARDED`) | 10 |
+| `eviction-budget` | N = 10⁵; B = 1, 4, 16, 64, 256, 1,024, all; 2,000 reads over every branch, uniform and Zipf; the monolith as reference | 10 |
+| `reference-hop` (JMH) | containment hop vs. a reference into a cold partition; 10⁴, 10⁵, 10⁶ (`SHARDED`) | 10 × (5 + 20) |
+
+Beyond the earlier ports:
+
+- **Two heap series.** Every mode runs at the equal heap. A monolith that runs out of it is recorded
+  in `failures.csv`: mode, size, `heap_series`, `xmx_mb`, `error_class` = `OutOfMemoryError`. Every
+  monolith cell also runs at the large heap, so the paper can report both. Model-building (prepare)
+  forks run at the large heap; they are not measured.
+- **Locality** (`locality` column): high, medium and low keep 95%, 80% and 50% of a book's authors and
+  a loan's items inside the referrer's partition (the generator's cross-partition probability 0.05,
+  0.2, 0.5). Each model records the share realised over all its references.
+- **New metrics:** `heap_peak` (the highest heap occupancy collectors reported during the operation),
+  per-read latency percentiles, resources loaded, reloaded and unloaded, `write_amplification` against
+  `logical_bytes_changed` (the changed object's own XMI element), the sidecar files and bytes written,
+  and files deleted. Tessera's local configuration writes no manifest, so none is counted.
+- **Constant working set.** Cold start touches one object; reads draw from a fixed hot set of 64
+  branches; updates change one partition; the eviction sweep fixes N.
+
 **Forks and iterations.** As in workstream 2: memory 5, minimum heap 3 per probe, cold timings 20, warm
 timings 10 × (5 + 20).
 
@@ -873,7 +903,8 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
      H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
      `BenchmarkModel` through the new runner keeps continuity with the published README tables.
 
-   The scenarios now use the extension; the JMH microbenchmarks keep `BenchmarkModel`.
+   The scenarios and, since workstream 3 was built, the JMH microbenchmarks use the extension. Only
+   the deprecated harnesses in `src/main` keep `BenchmarkModel`.
 2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
    with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
    today's generator behaviour, be the headline?

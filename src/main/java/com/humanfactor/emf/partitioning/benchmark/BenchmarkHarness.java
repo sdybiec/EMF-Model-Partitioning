@@ -30,7 +30,14 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  * <p>Run: {@code mvn -q compile exec:java
  * -Dexec.mainClass=com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness}
  * (give the JVM a fixed, generous heap for stable numbers).
+ *
+ * @deprecated Replaced by the experiment runner's {@code cold-random-read} and {@code partition-
+ *             size-sweep} experiments (docs/research/README.md), which measures the monolith, the
+ *             hand-split baseline and Tessera in forked JVMs, several forks per cell. Kept
+ *             unchanged until confirmatory results replace the README's indicative numbers, which
+ *             come from it.
  */
+@Deprecated
 public final class BenchmarkHarness {
 
     /** Sink to keep read results reachable so JIT can't elide the work. */

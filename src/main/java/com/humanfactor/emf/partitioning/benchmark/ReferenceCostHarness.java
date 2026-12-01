@@ -17,7 +17,13 @@ import com.humanfactor.emf.partitioning.core.Partition;
  * navigation is a pointer hop; following an inter-partition reference from a cold
  * partition resolves a proxy and loads the target partition. The gap is the price
  * of crossing a boundary (dominated by the target-partition load).
+ *
+ * @deprecated Replaced by the experiment runner's {@code reference-hop} microbenchmark
+ *             (docs/research/README.md), which measures the monolith, the hand-split baseline and
+ *             Tessera in forked JVMs, several forks per cell. Kept unchanged until confirmatory
+ *             results replace the README's indicative numbers, which come from it.
  */
+@Deprecated
 public final class ReferenceCostHarness {
 
     public record Result(int crossings, long intraNanosPerHop, long crossMicrosPerResolve) {

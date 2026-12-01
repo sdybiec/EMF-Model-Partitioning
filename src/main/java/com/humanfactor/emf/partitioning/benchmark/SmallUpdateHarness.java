@@ -14,7 +14,14 @@ import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
  * Experiment #4 (spec §1.1): does the cost of a <em>small update</em> — editing one
  * object and saving — stay flat as the model grows? A monolith re-serializes the
  * whole document (O(N)); a partitioned model re-saves only the one dirty partition.
+ *
+ * @deprecated Replaced by the experiment runner's {@code small-update} microbenchmark and {@code
+ *             update-save} experiment (docs/research/README.md), which measures the monolith, the
+ *             hand-split baseline and Tessera in forked JVMs, several forks per cell. Kept
+ *             unchanged until confirmatory results replace the README's indicative numbers, which
+ *             come from it.
  */
+@Deprecated
 public final class SmallUpdateHarness {
 
     public record Result(String mode, int objects, long updateSaveMicros) {
