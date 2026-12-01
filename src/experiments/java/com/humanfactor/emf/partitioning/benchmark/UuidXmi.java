@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.benchmark;
 
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
@@ -21,6 +22,11 @@ final class UuidXmi {
 
     /** A resource set whose XMI resources use UUIDs, with {@code model}'s package registered. */
     static ResourceSet resourceSet(BenchmarkModel model) {
+        return resourceSet(model.pkg);
+    }
+
+    /** A resource set whose XMI resources use UUIDs, with {@code pkg} registered. */
+    static ResourceSet resourceSet(EPackage pkg) {
         ResourceSet resourceSet = new ResourceSetImpl();
         XMIResourceFactoryImpl uuidXmi = new XMIResourceFactoryImpl() {
             @Override
@@ -35,7 +41,7 @@ final class UuidXmi {
         };
         resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap().put("xmi", uuidXmi);
         resourceSet.getResourceFactoryRegistry().getExtensionToFactoryMap().put("*", uuidXmi);
-        resourceSet.getPackageRegistry().put(model.pkg.getNsURI(), model.pkg);
+        resourceSet.getPackageRegistry().put(pkg.getNsURI(), pkg);
         return resourceSet;
     }
 }

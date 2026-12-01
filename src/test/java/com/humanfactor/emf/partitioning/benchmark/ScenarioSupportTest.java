@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.benchmark;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.emf.ecore.EObject;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
+import com.humanfactor.emf.partitioning.benchmark.runner.Profile;
+
+/** The scenarios' model plumbing, in process: configurations, persisting, opening cold, branch layout. */
+class ScenarioSupportTest {
+
+    /**
+     * Every mode, hub policy and implementation persists and reopens the same model, and the computed
+     * layout finds every real branch among the root's {@code branches}, which under {@code SHARDED} also
+     * hold the writer regions. 40 branches make three regions (before branches 0, 16 and 32).
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "monolith, none, ROOT, dynamic",
+        "monolith, none, SHARDED, generated",
+        "tessera, branch, ROOT, generated",
+        "tessera, branch, SHARDED, dynamic",
+        "tessera, book, SHARDED, generated",
+    })
+    void persistedModelsReopenWithEveryBranchWhereTheLayoutSays(String mode, String granularity, HubPolicy hub,
+                                                                String implementation, @TempDir Path dir)
+            throws Exception {
+        ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, 40)
+                .withHubPolicy(hub, ScenarioSupport.REGION_SIZE);
+        Configuration config = ScenarioSupport.configuration("test", mode, granularity, model, null, Map.of())
+                .withParam(ExperimentRunner.DATA_SEED_PARAM, "5").withImplementation(implementation);
+
+        ScenarioSupport.persist(config, dir); // also checks the generated object count against the column
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir, null);
+        EObject root = cold.open();
+        List<EObject> children = cold.mm().many(root, cold.mm().branches);
+        assertEquals(40 + (hub == HubPolicy.SHARDED ? 3 : 0), children.size());
+        assertEquals(implementation.equals("generated"),
+                root.getClass().getName().contains(".examples.extlib."), root.getClass().getName());
+        for (int b = 0; b < 40; b++) {
+            assertEquals("Branch " + b, cold.branch(root, b).eGet(cold.mm().libraryName));
+        }
+        assertTrue(ScenarioSupport.firstAccess(cold, root) > 0);
+        long expectedFiles = mode.equals("monolith") ? 1
+                : 1 + children.size() + (granularity.equals("book") ? 40 * 40 : 0);
+        assertEquals(expectedFiles, ScenarioSupport.xmiFiles(dir));
+    }
+
+    @Test
+    void configurationColumnsDescribeTheModel() {
+        ExtendedLibraryGenerator.Config model = ScenarioSupport.model(HubPolicy.SHARDED, 10_000, 100);
+        Configuration branch = ScenarioSupport.configuration("t", Configuration.TESSERA, ScenarioSupport.BRANCH,
+                model, 4, Map.of());
+        assertEquals("sharded", branch.hubPolicy());
+        assertEquals(100, branch.objectsPerPartition());
+        assertEquals("dynamic", branch.implementation());
+        assertEquals(model.expectedObjects(), branch.modelSizeObjects());
+        assertEquals(1, ScenarioSupport.configuration("t", Configuration.TESSERA, ScenarioSupport.BOOK, model, 4,
+                Map.of()).objectsPerPartition());
+        assertNull(ScenarioSupport.configuration("t", Configuration.MONOLITH, ScenarioSupport.NONE, model, null,
+                Map.of()).objectsPerPartition());
+        assertThrows(IllegalArgumentException.class, () -> ScenarioSupport.configuration("t",
+                Configuration.MONOLITH, ScenarioSupport.BRANCH, model, null, Map.of()));
+
+        // The generator configuration round-trips through the columns and parameters.
+        Configuration seeded = branch.withParam(ExperimentRunner.DATA_SEED_PARAM, "9");
+        ExtendedLibraryGenerator.Config back = ScenarioSupport.generatorConfig(seeded);
+        assertEquals(List.of(9L, model.branches(), 100, HubPolicy.SHARDED, ScenarioSupport.REGION_SIZE),
+                List.of(back.seed(), back.branches(), back.objectsPerBranch(), back.hubPolicy(), back.regionSize()));
+        assertEquals(model.expectedObjects(), back.expectedObjects());
+        assertEquals(seeded, Configuration.decode(seeded.encode()));
+    }
+
+    /** The full sweep keeps the plan's cap: no level above 10⁵ partitions, so no per-book level at 10⁶. */
+    @Test
+    void fullPartitionSizeSweepRespectsTheCap() {
+        List<Configuration> full = new PartitionSizeSweepScenario().configurations(Profile.FULL);
+        for (Configuration config : full) {
+            if (config.objectsPerPartition() != null) {
+                assertTrue(config.modelSizeObjects() / config.objectsPerPartition() <= 1.1 * PartitionSizeSweepScenario.PARTITION_CAP,
+                        config.label());
+            }
+        }
+        assertFalse(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() > 200_000));
+        assertTrue(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() < 200_000));
+        for (int s : new int[] {10, 100, 1_000}) {
+            // 2 sizes × 2 phases × 2 hub policies
+            assertEquals(8, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
+        }
+    }
+}

@@ -54,7 +54,10 @@ public final class ExperimentRunner {
               --forks N           forks per configuration (default: smoke 1, full 5)
               --warmup N          unrecorded iterations per fork (default: the experiment's)
               --iterations N      recorded iterations per fork (default: the experiment's)
-              --seed N            run seed (default 1)
+              --seed N            run seed: fork order, bootstrap and the scenarios' model data (default 1)
+              --implementation dynamic|generated
+                                  model objects for the scenarios (default dynamic); microbenchmarks
+                                  always use dynamic objects
               --jvm-arg ARG       a measurement-fork JVM flag; repeatable; replaces the profile's flags
               --timeout SECONDS   wall-clock limit per fork
               --out DIR           where the run directory is created (default: the profile's)
@@ -64,7 +67,11 @@ public final class ExperimentRunner {
             """;
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
-            "eviction_budget", "fork", "phase", "exit_code", "message");
+            "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
+            "implementation");
+
+    /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
+    public static final String DATA_SEED_PARAM = "data_seed";
 
     /** Environment variables that would add JVM flags behind the runner's back; removed for forks. */
     static final List<String> JVM_OPTION_VARIABLES = List.of("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS");
@@ -80,25 +87,33 @@ public final class ExperimentRunner {
     /** Everything a run can be told; {@code null} means "the profile's or experiment's default". */
     public record Options(Profile profile, List<String> experiments, Integer forks, Integer warmup,
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
-                          Duration timeout, boolean allowDirty, boolean keepWork) {
+                          Duration timeout, boolean allowDirty, boolean keepWork, String implementation) {
+
+        public Options {
+            if (implementation != null && !Configuration.IMPLEMENTATIONS.contains(implementation)) {
+                throw new IllegalArgumentException("--implementation must be one of "
+                        + String.join(", ", Configuration.IMPLEMENTATIONS));
+            }
+        }
 
         public static Options of(Profile profile) {
-            return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), null, false, false);
+            return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), null, false, false,
+                    null);
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
-                    timeout, allowDirty, keepWork);
+                    timeout, allowDirty, keepWork, implementation);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
-                    timeout, allowDirty, keepWork);
+                    timeout, allowDirty, keepWork, implementation);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
-                    timeout, allowDirty, keepWork);
+                    timeout, allowDirty, keepWork, implementation);
         }
 
         static Options parse(String[] args) {
@@ -114,6 +129,7 @@ public final class ExperimentRunner {
             Duration timeout = null;
             boolean allowDirty = false;
             boolean keepWork = false;
+            String implementation = null;
             List<String> tokens = new ArrayList<>();
             for (String arg : args) {
                 if (arg != null && !arg.isBlank()) {
@@ -135,6 +151,7 @@ public final class ExperimentRunner {
                     case "--work" -> work = Path.of(value(tokens, ++i, token));
                     case "--allow-dirty" -> allowDirty = true;
                     case "--keep-work" -> keepWork = true;
+                    case "--implementation" -> implementation = value(tokens, ++i, token);
                     default -> throw new IllegalArgumentException("unknown option " + token);
                 }
             }
@@ -142,7 +159,7 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException("--profile smoke|full is required");
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
-                    List.copyOf(jvmArgs), timeout, allowDirty, keepWork);
+                    List.copyOf(jvmArgs), timeout, allowDirty, keepWork, implementation);
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -241,7 +258,15 @@ public final class ExperimentRunner {
             List<Configuration> designed = scenario.isPresent()
                     ? scenario.get().configurations(profile) : micro.configurations(profile);
             for (Configuration config : designed) {
-                plan.add(new Planned(config.withIterations(options.warmup(), options.iterations()), micro != null));
+                Configuration planned = config.withIterations(options.warmup(), options.iterations());
+                if (micro == null) {
+                    // Scenarios generate their models from the run seed, so --seed also varies the data.
+                    planned = planned.withParam(DATA_SEED_PARAM, Long.toString(runSeed));
+                    if (options.implementation() != null) {
+                        planned = planned.withImplementation(options.implementation());
+                    }
+                }
+                plan.add(new Planned(planned, micro != null));
             }
         }
         List<Configuration> configs = plan.stream().map(Planned::config).toList();
@@ -425,8 +450,9 @@ public final class ExperimentRunner {
 
     private static List<String> failureRow(Configuration config, int fork, String phase, ForkLauncher.Outcome outcome) {
         return List.of(config.experiment(), config.mode(), Long.toString(config.modelSizeObjects()),
-                config.granularity(), config.evictionBudget() == null ? "" : config.evictionBudget().toString(),
-                Integer.toString(fork), phase, Integer.toString(outcome.exitCode()), outcome.message());
+                config.granularity(), Configuration.cell(config.evictionBudget()), Integer.toString(fork), phase,
+                Integer.toString(outcome.exitCode()), outcome.message(), config.hubPolicy(),
+                Configuration.cell(config.objectsPerPartition()), config.implementation());
     }
 
     private static Map<String, Object> gitSection(Git git, boolean dirty, boolean allowDirty) {

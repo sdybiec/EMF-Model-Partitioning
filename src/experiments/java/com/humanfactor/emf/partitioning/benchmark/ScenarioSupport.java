@@ -9,8 +9,12 @@ import java.lang.ref.Reference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.TreeMap;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -18,53 +22,125 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.xmi.XMLResource;
 
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
 import com.humanfactor.emf.partitioning.benchmark.runner.MemoryProbe;
 import com.humanfactor.emf.partitioning.benchmark.runner.Recorder;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
-import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
 /**
- * What the scenario ports share: building and persisting a {@link BenchmarkModel} in either mode and
- * at any granularity, opening it cold, the random-read workload, and the memory window around a timed
- * operation.
+ * What the scenarios share: describing a model of the {@link ExtendedLibraryGenerator} in a
+ * {@link Configuration}, generating and persisting it in either mode and at either granularity, opening
+ * it cold, the random-read workload, and the memory window around a timed operation.
+ *
+ * <p>A configuration's columns and parameters pin down its model completely: the hub policy and the
+ * object implementation are columns; {@code branches}, {@code branch_objects} (objects per branch,
+ * today's 8 : 40 : 15 : 25 mix scaled by {@link ExtendedLibraryGenerator.Config#withObjectsPerBranch}),
+ * {@code region_size} and {@code data_seed} (the run seed, which the runner adds) are parameters. So every
+ * mode, and every fork, generates the same objects with the same IDs.
  */
 final class ScenarioSupport {
 
-    /** Every port uses the harnesses' branch shape: 4 shelves of 10 books (1 + 45 × branches objects). */
-    static final int SHELVES = 4;
-    static final int BOOKS = 10;
+    /** The monolith's granularity: one file. */
+    static final String NONE = "none";
+    /** A partition per branch, and per writer region under hub policy {@code SHARDED}. */
+    static final String BRANCH = "branch";
+    /** A partition per branch and region, and one per book as well. */
+    static final String BOOK = "book";
+
+    /** Every scenario runs both hub policies (docs/research/experiment-plan.md, "Hub policy"). */
+    static final List<HubPolicy> HUB_POLICIES = List.of(HubPolicy.ROOT, HubPolicy.SHARDED);
+
+    /** Branches per writer region under {@link HubPolicy#SHARDED}. */
+    static final int REGION_SIZE = 16;
 
     private static final String PREPARED = "prepared.properties";
 
     private ScenarioSupport() {
     }
 
-    // --- building and persisting -------------------------------------------------------------------
+    // --- describing a model in a configuration ------------------------------------------------------
 
     /**
-     * The fragmenting features for a granularity, as in {@link BenchmarkHarness}: {@code coarse} is a
-     * partition per branch, {@code medium} per shelf, {@code fine} per book.
+     * Today's branch mix (89 objects a branch) under {@code hub}, with the branch count that brings the
+     * model closest to {@code targetObjects}. The seed is a placeholder: the run's seed replaces it.
      */
-    static List<EReference> fragmentingFeatures(BenchmarkModel model, String granularity) {
-        return switch (granularity) {
-            case "coarse" -> List.of(model.branches);
-            case "medium" -> List.of(model.branches, model.shelves);
-            case "fine" -> List.of(model.branches, model.shelves, model.books);
+    static ExtendedLibraryGenerator.Config model(HubPolicy hub, long targetObjects) {
+        return ExtendedLibraryGenerator.Config.defaults(0, 1).withHubPolicy(hub, REGION_SIZE).withObjects(targetObjects);
+    }
+
+    /** As {@link #model(HubPolicy, long)}, with each branch scaled to {@code branchObjects} objects. */
+    static ExtendedLibraryGenerator.Config model(HubPolicy hub, long targetObjects, int branchObjects) {
+        return ExtendedLibraryGenerator.Config.defaults(0, 1).withHubPolicy(hub, REGION_SIZE)
+                .withObjectsPerBranch(branchObjects).withObjects(targetObjects);
+    }
+
+    /**
+     * A configuration measuring {@code model} in {@code mode} at {@code granularity} ({@link #NONE} for
+     * the monolith), with no warmup and one measured iteration per fork: every sample is a JVM that has
+     * never opened a model. Its implementation is {@link Configuration#DYNAMIC} until the run says
+     * otherwise.
+     */
+    static Configuration configuration(String experiment, String mode, String granularity,
+                                       ExtendedLibraryGenerator.Config model, Integer evictionBudget,
+                                       Map<String, String> params) {
+        if (mode.equals(Configuration.MONOLITH) != granularity.equals(NONE)) {
+            throw new IllegalArgumentException("the monolith, and only the monolith, has granularity " + NONE);
+        }
+        Integer perPartition = switch (granularity) {
+            case NONE -> null;
+            case BRANCH -> model.objectsPerBranch();
+            case BOOK -> 1;
             default -> throw new IllegalArgumentException("unknown granularity " + granularity);
+        };
+        Map<String, String> all = new TreeMap<>(params);
+        all.put("branches", Integer.toString(model.branches()));
+        all.put("branch_objects", Integer.toString(model.objectsPerBranch()));
+        all.put("region_size", Integer.toString(model.regionSize()));
+        return new Configuration(experiment, mode, model.expectedObjects(), granularity, evictionBudget,
+                model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, 0, 1, all);
+    }
+
+    /** The generator configuration {@code config} describes. */
+    static ExtendedLibraryGenerator.Config generatorConfig(Configuration config) {
+        long seed = Long.parseLong(config.param(ExperimentRunner.DATA_SEED_PARAM));
+        return ExtendedLibraryGenerator.Config.defaults(seed, config.intParam("branches"))
+                .withHubPolicy(HubPolicy.valueOf(config.hubPolicy().toUpperCase(Locale.ROOT)),
+                        config.intParam("region_size"))
+                .withObjectsPerBranch(config.intParam("branch_objects"));
+    }
+
+    /** The metamodel handles for {@code config}'s object implementation. */
+    static LibraryMetamodel metamodel(Configuration config) {
+        return config.implementation().equals(Configuration.GENERATED)
+                ? LibraryMetamodel.generated() : LibraryMetamodel.dynamic();
+    }
+
+    // --- building and persisting -------------------------------------------------------------------
+
+    /** The fragmenting features for a granularity: {@link #BRANCH} or {@link #BOOK}. */
+    static List<EReference> fragmentingFeatures(LibraryMetamodel mm, String granularity) {
+        return switch (granularity) {
+            case BRANCH -> List.of(mm.branches);
+            case BOOK -> List.of(mm.branches, mm.books);
+            default -> throw new IllegalArgumentException("no Tessera strategy for granularity " + granularity);
         };
     }
 
     /** A Tessera manager at {@code base} with the strategy for {@code granularity}. */
-    static DefaultPartitionManager manager(URI base, BenchmarkModel model, String granularity) {
+    static DefaultPartitionManager manager(URI base, LibraryMetamodel mm, String granularity) {
         DefaultPartitionManager manager = new DefaultPartitionManager(base);
-        manager.resourceSet().getPackageRegistry().put(model.pkg.getNsURI(), model.pkg);
+        mm.registerIn(manager.resourceSet());
         PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
-        fragmentingFeatures(model, granularity).forEach(strategy::fragmentOn);
+        fragmentingFeatures(mm, granularity).forEach(strategy::fragmentOn);
         manager.setStrategy(strategy.build());
         return manager;
     }
@@ -77,20 +153,46 @@ final class ScenarioSupport {
         return URI.createFileURI(directory.resolve("monolith.xmi").toAbsolutePath().toString());
     }
 
-    /** Build the model and persist it for {@code config}'s mode and granularity, under {@code directory}. */
-    static void persist(Configuration config, Path directory, int branches) throws IOException {
-        BenchmarkModel model = new BenchmarkModel();
+    /**
+     * Generate {@code config}'s model in memory, ready to be written under {@code directory}, and return
+     * the write: the monolith's one save, or Tessera's {@code partition()}, which writes every partition
+     * and yields the root partition's ID ({@code null} for the monolith). Generating is not part of the
+     * write, so a caller can time the write alone.
+     */
+    static Supplier<String> build(Configuration config, Path directory) {
+        LibraryMetamodel mm = metamodel(config);
         if (config.mode().equals(Configuration.MONOLITH)) {
-            Resource resource = UuidXmi.resourceSet(model).createResource(monolithUri(directory));
-            model.populate(resource, branches, SHELVES, BOOKS);
-            Bench.save(resource);
-        } else {
-            DefaultPartitionManager manager = manager(base(directory), model, config.granularity());
-            Resource source = manager.resourceSet().createResource(base(directory).appendSegment("source.xmi"));
-            model.populate(source, branches, SHELVES, BOOKS);
-            Partition root = manager.partition(source);
+            XMLResource resource = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(monolithUri(directory));
+            populate(config, mm, resource);
+            return () -> {
+                Bench.save(resource);
+                return null;
+            };
+        }
+        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
+        XMLResource source = (XMLResource) manager.resourceSet()
+                .createResource(base(directory).appendSegment("source.xmi"));
+        populate(config, mm, source);
+        return () -> manager.partition(source).id(); // splits and writes every partition
+    }
+
+    /** Generate the model into {@code resource} and give every object its seed-derived {@code xmi:id}. */
+    private static void populate(Configuration config, LibraryMetamodel mm, XMLResource resource) {
+        ExtendedLibraryGenerator.Config model = generatorConfig(config);
+        resource.getContents().add(new ExtendedLibraryGenerator(mm).generate(model).system());
+        int objects = ExtendedLibraryGenerator.assignIds(resource, model.seed());
+        if (objects != config.modelSizeObjects()) {
+            throw new IllegalStateException(config.label() + ": generated " + objects + " objects, expected "
+                    + config.modelSizeObjects());
+        }
+    }
+
+    /** Build the model and persist it for {@code config}'s mode and granularity, under {@code directory}. */
+    static void persist(Configuration config, Path directory) throws IOException {
+        String root = build(config, directory).get();
+        if (root != null) {
             Properties prepared = new Properties();
-            prepared.setProperty("root", root.id());
+            prepared.setProperty("root", root);
             try (OutputStream out = Files.newOutputStream(directory.resolve(PREPARED))) {
                 prepared.store(out, null);
             }
@@ -99,12 +201,36 @@ final class ScenarioSupport {
 
     // --- opening cold --------------------------------------------------------------------------------
 
+    /**
+     * Where branch {@code b} sits among the root's {@code branches}, which under {@link HubPolicy#SHARDED}
+     * also holds a writer region before every {@code regionSize} branches. Computed, so a workload can
+     * pick a branch without loading the partitions it skips.
+     */
+    record BranchLayout(int branches, boolean sharded, int regionSize) {
+
+        static BranchLayout of(Configuration config) {
+            return new BranchLayout(config.intParam("branches"),
+                    config.hubPolicy().equals(HubPolicy.SHARDED.name().toLowerCase(Locale.ROOT)),
+                    config.intParam("region_size"));
+        }
+
+        int index(int branch) {
+            return sharded ? branch + branch / regionSize + 1 : branch;
+        }
+    }
+
     /** A model opened cold from disk: its resource set, the first resource to load, and its manager. */
-    record ColdModel(BenchmarkModel model, ResourceSet resourceSet, URI first, DefaultPartitionManager manager) {
+    record ColdModel(LibraryMetamodel mm, BranchLayout layout, ResourceSet resourceSet, URI first,
+                     DefaultPartitionManager manager) {
 
         /** Load the first resource (monolith: everything; Tessera: the root partition) and return the root. */
         EObject open() {
             return resourceSet.getResource(first, true).getContents().get(0);
+        }
+
+        /** Branch {@code b} of the opened {@code root}; in Tessera, loads its partition. */
+        EObject branch(EObject root, int b) {
+            return mm.many(root, mm.branches).get(layout.index(b));
         }
 
         long loadedResources() {
@@ -120,11 +246,12 @@ final class ScenarioSupport {
      * application.
      */
     static ColdModel coldModel(Configuration config, Path directory, Integer evictionBudget) throws IOException {
-        BenchmarkModel model = new BenchmarkModel();
+        LibraryMetamodel mm = metamodel(config);
+        BranchLayout layout = BranchLayout.of(config);
         if (config.mode().equals(Configuration.MONOLITH)) {
-            return new ColdModel(model, UuidXmi.resourceSet(model), monolithUri(directory), null);
+            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null);
         }
-        DefaultPartitionManager manager = manager(base(directory), model, config.granularity());
+        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         if (evictionBudget != null) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(evictionBudget);
@@ -135,35 +262,40 @@ final class ScenarioSupport {
             prepared.load(in);
         }
         URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(prepared.getProperty("root"));
-        return new ColdModel(model, manager.resourceSet(), root, manager);
+        return new ColdModel(mm, layout, manager.resourceSet(), root, manager);
     }
 
-    // --- the random-read workload --------------------------------------------------------------------
+    // --- the workloads -------------------------------------------------------------------------------
 
     /**
-     * The harnesses' cold random-access read: {@code reads} times, pick a random branch, a random shelf
-     * in it and a random book on that, and read the book's title. In Tessera, touching a branch loads
-     * its partition (and, at finer granularity, the shelf's and book's), and the installed eviction
-     * manager keeps resident partitions within budget.
+     * First access: branch 0's first book's title. In Tessera this loads branch 0's partition, and at
+     * granularity {@link #BOOK} the book's too.
+     *
+     * @return the title's length, so the read cannot be optimised away
+     */
+    static int firstAccess(ColdModel cold, EObject root) {
+        EObject book = cold.mm().many(cold.branch(root, 0), cold.mm().books).get(0);
+        return String.valueOf(book.eGet(cold.mm().bookTitle)).length();
+    }
+
+    /**
+     * The cold random-access read: {@code reads} times, pick a random branch and a random book in it, and
+     * read the book's title. Writer regions are never picked. In Tessera, touching a branch loads its
+     * partition (and at granularity {@link #BOOK} the book's), and the installed eviction manager keeps
+     * resident partitions within budget.
      *
      * @return a value derived from every title read, so the reads cannot be optimised away
      */
-    @SuppressWarnings("unchecked")
-    static long randomReads(BenchmarkModel model, EObject library, int reads, long seed) {
-        List<EObject> branches = (List<EObject>) library.eGet(model.branches);
+    static long randomReads(ColdModel cold, EObject root, int reads, long seed) {
+        LibraryMetamodel mm = cold.mm();
         Random random = new Random(seed);
         long sink = 0;
-        for (int i = 0; i < reads && !branches.isEmpty(); i++) {
-            EObject branch = branches.get(random.nextInt(branches.size()));
-            List<EObject> shelves = (List<EObject>) branch.eGet(model.shelves);
-            if (shelves.isEmpty()) {
-                continue;
-            }
-            List<EObject> books = (List<EObject>) shelves.get(random.nextInt(shelves.size())).eGet(model.books);
+        for (int i = 0; i < reads; i++) {
+            List<EObject> books = mm.many(cold.branch(root, random.nextInt(cold.layout().branches())), mm.books);
             if (books.isEmpty()) {
                 continue;
             }
-            Object title = books.get(random.nextInt(books.size())).eGet(model.bookTitle);
+            Object title = books.get(random.nextInt(books.size())).eGet(mm.bookTitle);
             sink += title == null ? 0 : title.hashCode();
         }
         return sink;

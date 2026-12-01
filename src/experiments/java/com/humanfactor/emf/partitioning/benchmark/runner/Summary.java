@@ -25,21 +25,23 @@ final class Summary {
 
     static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "metric", "unit", "count", "median", "p25", "p75", "min", "max",
-            "ci95_low", "ci95_high");
+            "ci95_low", "ci95_high", "hub_policy", "objects_per_partition", "implementation");
 
     private Summary() {
     }
 
     /** Group key: a configuration's columns plus the metric and its unit. */
     private record Key(String experiment, String mode, long size, String granularity, Integer budget,
-                       String metric, String unit) {
+                       String metric, String unit, String hubPolicy, Integer objectsPerPartition,
+                       String implementation) {
     }
 
     static List<List<String>> rows(List<MeasurementRow> measurements, long bootstrapSeed) {
         Map<Key, List<Double>> groups = new LinkedHashMap<>();
         for (MeasurementRow row : measurements) {
             Key key = new Key(row.experiment(), row.mode(), row.modelSizeObjects(), row.granularity(),
-                    row.evictionBudget(), row.metric(), row.unit());
+                    row.evictionBudget(), row.metric(), row.unit(), row.hubPolicy(), row.objectsPerPartition(),
+                    row.implementation());
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(row.value());
         }
         Random random = new Random(bootstrapSeed);
@@ -48,11 +50,12 @@ final class Summary {
             double[] sorted = values.stream().mapToDouble(Double::doubleValue).sorted().toArray();
             double[] ci = bootstrapMedianInterval(sorted, random);
             rows.add(List.of(key.experiment(), key.mode(), Long.toString(key.size()), key.granularity(),
-                    key.budget() == null ? "" : key.budget().toString(), key.metric(), key.unit(),
+                    Configuration.cell(key.budget()), key.metric(), key.unit(),
                     Integer.toString(sorted.length), Csv.number(quantile(sorted, 0.5)),
                     Csv.number(quantile(sorted, 0.25)), Csv.number(quantile(sorted, 0.75)),
                     Csv.number(sorted[0]), Csv.number(sorted[sorted.length - 1]),
-                    Csv.number(ci[0]), Csv.number(ci[1])));
+                    Csv.number(ci[0]), Csv.number(ci[1]), key.hubPolicy(),
+                    Configuration.cell(key.objectsPerPartition()), key.implementation()));
         });
         return rows;
     }

@@ -162,6 +162,23 @@ class ExtendedLibraryGeneratorTest {
             assertTrue(Math.abs(config.expectedObjects() - target) <= 45, target + " -> " + config.expectedObjects());
         }
         assertEquals(11_236, Config.forObjects(1, 1_000_000).branches(), "the plan's table");
+
+        // Writer regions add objects per branch too, which matters for small branches: still the closest.
+        for (int branchSize : new int[] {4, 10, 100, 1_000}) {
+            Config base = Config.defaults(1, 1).withHubPolicy(HubPolicy.SHARDED, 16).withObjectsPerBranch(branchSize);
+            for (long target : new long[] {1_000, 100_000}) {
+                Config best = base.withObjects(target);
+                long error = Math.abs(best.expectedObjects() - target);
+                for (int b : new int[] {best.branches() - 1, best.branches() + 1}) {
+                    if (b >= 1) {
+                        assertTrue(error <= Math.abs(best.withBranches(b).expectedObjects() - target),
+                                branchSize + "/" + target + ": " + best.branches() + " branches is not the closest");
+                    }
+                }
+            }
+        }
+        assertEquals(87, Config.defaults(1, 1).withHubPolicy(HubPolicy.SHARDED, 16).withObjectsPerBranch(10)
+                .withObjects(1_000).branches(), "997 objects: 87 branches of 10 and 6 regions of 21, plus the root");
     }
 
     /** The IDs survive partitioning: Tessera names partitions after them and keeps them on every object. */

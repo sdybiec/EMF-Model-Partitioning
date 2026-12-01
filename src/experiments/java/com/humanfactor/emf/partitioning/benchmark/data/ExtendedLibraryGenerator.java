@@ -106,18 +106,28 @@ public final class ExtendedLibraryGenerator {
             return defaults(seed, 1).withObjects(targetObjects);
         }
 
-        /** This configuration with the branch count that brings the model closest to {@code targetObjects}. */
+        /**
+         * This configuration with the branch count that brings the model closest to {@code targetObjects}
+         * (the smaller count on a tie). Exact for every hub policy: the object count grows with the branch
+         * count, writer regions included, so a binary search finds it.
+         */
         public Config withObjects(long targetObjects) {
-            long fixed = expectedObjects(0);
-            long perBranch = objectsPerBranch();
-            int best = 1;
-            for (long b = Math.max(1, (targetObjects - fixed) / perBranch - 2);
-                 b <= (targetObjects - fixed) / perBranch + 2; b++) {
-                if (b >= 1 && Math.abs(expectedObjects(b) - targetObjects) < Math.abs(expectedObjects(best) - targetObjects)) {
-                    best = (int) b;
+            long low = 1;
+            long high = 1;
+            while (expectedObjects(high) < targetObjects && high < Integer.MAX_VALUE / 2) {
+                high *= 2;
+            }
+            while (low < high) { // the fewest branches reaching the target
+                long mid = (low + high) >>> 1;
+                if (expectedObjects(mid) >= targetObjects) {
+                    high = mid;
+                } else {
+                    low = mid + 1;
                 }
             }
-            return withBranches(best);
+            long best = low > 1 && targetObjects - expectedObjects(low - 1) <= expectedObjects(low) - targetObjects
+                    ? low - 1 : low;
+            return withBranches((int) best);
         }
 
         public Config withBranches(int newBranches) {

@@ -68,10 +68,11 @@ abstract class JmhMicrobenchmark implements Microbenchmark {
             long objects = model.objectCount(branches, SHELVES, BOOKS);
             Map<String, String> params = Map.of("branches", Integer.toString(branches),
                     "iteration_ms", Integer.toString(iterations[2]));
-            configs.add(new Configuration(name, Configuration.MONOLITH, objects, "none", null,
-                    iterations[0], iterations[1], params));
-            configs.add(new Configuration(name, Configuration.TESSERA, objects, "coarse", null,
-                    iterations[0], iterations[1], params));
+            // BenchmarkModel: dynamic objects, no hub; a coarse partition is one branch with its shelves and books.
+            configs.add(new Configuration(name, Configuration.MONOLITH, objects, "none", null, "none", null,
+                    Configuration.DYNAMIC, iterations[0], iterations[1], params));
+            configs.add(new Configuration(name, Configuration.TESSERA, objects, "coarse", null, "none",
+                    1 + SHELVES + SHELVES * BOOKS, Configuration.DYNAMIC, iterations[0], iterations[1], params));
         }
         return configs;
     }
@@ -111,9 +112,8 @@ abstract class JmhMicrobenchmark implements Microbenchmark {
                 for (IterationResult measured : forkResult.getIterationResults()) {
                     number++;
                     Result<?> primary = measured.getPrimaryResult();
-                    rows.add(new MeasurementRow(name, config.mode(), config.modelSizeObjects(),
-                            config.granularity(), config.evictionBudget(), fork, number, metric,
-                            primary.getScore(), primary.getScoreUnit()));
+                    rows.add(MeasurementRow.of(config, fork, number, metric, primary.getScore(),
+                            primary.getScoreUnit()));
                 }
             }
         }
