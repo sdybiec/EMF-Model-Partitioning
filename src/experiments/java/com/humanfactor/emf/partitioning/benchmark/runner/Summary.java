@@ -26,7 +26,8 @@ final class Summary {
     static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "metric", "unit", "count", "median", "p25", "p75", "min", "max",
             "ci95_low", "ci95_high", "hub_policy", "objects_per_partition", "implementation",
-            "eviction_budget_unit", "working_set", "change_kind", "access_distribution", "locality", "heap_series");
+            "eviction_budget_unit", "working_set", "change_kind", "access_distribution", "locality", "heap_series",
+            "session_history", "application_held");
 
     private Summary() {
     }
@@ -35,7 +36,8 @@ final class Summary {
     private record Key(String experiment, String mode, long size, String granularity, Integer budget,
                        String metric, String unit, String hubPolicy, Integer objectsPerPartition,
                        String implementation, String budgetUnit, Integer workingSet, String changeKind,
-                       String accessDistribution, String locality, String heapSeries) {
+                       String accessDistribution, String locality, String heapSeries, Integer sessionHistory,
+                       Integer applicationHeld) {
     }
 
     static List<List<String>> rows(List<MeasurementRow> measurements, long bootstrapSeed) {
@@ -44,7 +46,8 @@ final class Summary {
             Key key = new Key(row.experiment(), row.mode(), row.modelSizeObjects(), row.granularity(),
                     row.evictionBudget(), row.metric(), row.unit(), row.hubPolicy(), row.objectsPerPartition(),
                     row.implementation(), row.evictionBudgetUnit(), row.workingSet(), row.changeKind(),
-                    row.accessDistribution(), row.locality(), row.heapSeries());
+                    row.accessDistribution(), row.locality(), row.heapSeries(), row.sessionHistory(),
+                    row.applicationHeld());
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(row.value());
         }
         Random random = new Random(bootstrapSeed);
@@ -61,7 +64,8 @@ final class Summary {
                     Configuration.cell(key.objectsPerPartition()), key.implementation(),
                     Configuration.cell(key.budgetUnit()), Configuration.cell(key.workingSet()),
                     Configuration.cell(key.changeKind()), Configuration.cell(key.accessDistribution()),
-                    Configuration.cell(key.locality()), key.heapSeries()));
+                    Configuration.cell(key.locality()), key.heapSeries(), Configuration.cell(key.sessionHistory()),
+                    Configuration.cell(key.applicationHeld())));
         });
         return rows;
     }

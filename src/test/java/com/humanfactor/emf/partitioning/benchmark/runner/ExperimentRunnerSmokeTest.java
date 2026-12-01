@@ -40,7 +40,7 @@ class ExperimentRunnerSmokeTest {
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
                 + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind,"
-                + "access_distribution,locality,heap_series", lines.get(0));
+                + "access_distribution,locality,heap_series,session_history,application_held", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -79,7 +79,7 @@ class ExperimentRunnerSmokeTest {
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
                 + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit,"
-                + "working_set,change_kind,access_distribution,locality,heap_series",
+                + "working_set,change_kind,access_distribution,locality,heap_series,session_history,application_held",
                 summary.get(0));
         long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric() + "|" + r.heapSeries())
                 .distinct().count();
