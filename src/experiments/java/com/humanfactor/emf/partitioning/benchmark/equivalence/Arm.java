@@ -42,7 +42,14 @@ abstract class Arm {
     final Path dir;
     /** Handles kept across operations, for the stale-handle condition. */
     final Map<String, EObject> handles = new HashMap<>();
-    private final List<LoadCounter> counters = new ArrayList<>();
+    /**
+     * The counter on the current resource set, and the totals of the ones before it. Only the current one
+     * is kept: a counter's adapters keep a reference to what they were last attached to, so keeping every
+     * counter kept every closed model reachable, which ran a deep-tier fork out of heap.
+     */
+    private LoadCounter counter;
+    private long closedLoads;
+    private long closedUnloads;
 
     Arm(String name, LibraryMetamodel mm, Path dir) {
         this.name = name;
@@ -80,15 +87,19 @@ abstract class Arm {
 
     /** Resource loads and unloads so far, over every resource set the arm has used. */
     long loads() {
-        return counters.stream().mapToLong(LoadCounter::loads).sum();
+        return closedLoads + (counter == null ? 0 : counter.loads());
     }
 
     long unloads() {
-        return counters.stream().mapToLong(LoadCounter::unloads).sum();
+        return closedUnloads + (counter == null ? 0 : counter.unloads());
     }
 
     void count(ResourceSet resourceSet) {
-        counters.add(LoadCounter.attach(resourceSet));
+        if (counter != null) {
+            closedLoads += counter.loads();
+            closedUnloads += counter.unloads();
+        }
+        counter = LoadCounter.attach(resourceSet);
         handles.clear(); // a new resource set: the old handles belong to a closed model
     }
 

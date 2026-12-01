@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -17,6 +18,7 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 
@@ -71,6 +73,34 @@ class EquivalenceHarnessTest {
         assertTrue(first.unloads() > 0, "B = 4 evicts: the manipulation check");
         Sequence.Result replayed = Sequence.replay(cell, work.resolve("c"), first.ops());
         assertEquals(first.digest(), replayed.digest(), "replaying the recorded operations is the same run");
+    }
+
+    /** A reopened arm lets its closed model go: kept, 20 reopens of a 10⁵-object model ran a deep-tier fork out of heap. */
+    @Test
+    void aReopenedArmLetsItsClosedModelGo() {
+        LibraryMetamodel mm = LibraryMetamodel.dynamic();
+        ExtendedLibraryGenerator.Config model = cell(false, 4, 0).model();
+        List<Arm> arms = List.of(new Arm.Monolith(mm, work.resolve("m"), model),
+                new Arm.Tessera(mm, work.resolve("t"), model, 4));
+        for (Arm arm : arms) {
+            WeakReference<EObject> closed = new WeakReference<>(arm.root());
+            arm.reopen();
+            assertTrue(collected(closed), arm.name + ": the model before the reopen is unreachable");
+            assertTrue(arm.loads() > 1, arm.name + ": loads before and after the reopen are still counted");
+        }
+    }
+
+    private static boolean collected(WeakReference<?> ref) {
+        for (int i = 0; i < 50 && ref.get() != null; i++) {
+            System.gc();
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return ref.get() == null;
     }
 
     @Test
