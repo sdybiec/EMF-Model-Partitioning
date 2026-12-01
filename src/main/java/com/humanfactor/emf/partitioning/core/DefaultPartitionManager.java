@@ -97,6 +97,12 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final ModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
+    /**
+     * True while {@link #save()} reconciles and saves: reconcile loads referrers to rewrite their proxies,
+     * and an eviction pass on each load could unload one before its rewrite is saved. The budget is
+     * enforced once the save is done.
+     */
+    private boolean evictionDeferred;
 
     /** Optional (spec §7.3): when installed, the manager drives eviction on every load/access. */
     private EvictionManager eviction;
@@ -253,15 +259,28 @@ public final class DefaultPartitionManager implements PartitionManager {
         });
     }
 
-    /** Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). */
+    /**
+     * Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). A partition
+     * holding an object whose maintenance is pending until the next {@link #save()} is kept resident
+     * instead: a new fragment root not yet materialized, or an object moved in whose referrers still
+     * name its old partition. Unloaded, the object would be a proxy when {@code save()} reconciles,
+     * and its partition, or its referrers' hrefs, would never be fixed.
+     */
     private boolean saveDirtyForEviction(Partition partition) {
         DefaultPartition dp = (DefaultPartition) partition;
+        if (maintenanceCore.hasPendingIn(dp.resource())) {
+            return false; // keep resident until save() reconciles it
+        }
         try {
             if (store != null) {
                 saveToStore(dp.resource(), dp);       // conditional If-Match write
             } else {
                 dp.resource().save(Collections.emptyMap());
             }
+            // As saveAll does: the reverse-reference index must name this partition as a referrer of
+            // what it now references, or a later move of a target cannot find it to rewrite (§9.4).
+            referenceIndex.setPartitionTargets(dp.id(), crossReferences.interPartitionTargets(dp.resource()));
+            referenceIndex.save();
             return true;
         } catch (ConflictException conflict) {
             return false; // lost-update conflict — keep resident, do not evict/discard
@@ -331,7 +350,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** Run eviction to bring resident load back within budget, if eviction is installed. */
     private void enforceMemoryBudget() {
-        if (eviction != null) {
+        if (eviction != null && !evictionDeferred) {
             eviction.onMemoryPressure();
         }
     }
@@ -805,11 +824,16 @@ public final class DefaultPartitionManager implements PartitionManager {
     @Override
     public void save() {
         locked(() -> {
-            if (maintenanceStarted) {
-                access.fireCommitBoundary(); // enforcement phase (§6.3)
+            evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
+            try {
+                if (maintenanceStarted) {
+                    access.fireCommitBoundary(); // enforcement phase (§6.3)
+                }
+                access.write(this::saveAll);
+            } finally {
+                evictionDeferred = false;
             }
-            access.write(this::saveAll);
-            enforceMemoryBudget(); // reconcile may have materialized new partitions (§7.3)
+            enforceMemoryBudget(); // reconcile may have materialized or loaded partitions (§7.3)
         });
     }
 

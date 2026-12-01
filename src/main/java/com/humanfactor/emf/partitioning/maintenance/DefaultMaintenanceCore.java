@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.resource.Resource;
 
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 
@@ -77,6 +78,27 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
         synchronized (lock) {
             return !pendingNewRoots.isEmpty() || !pendingRemovals.isEmpty() || !pendingReferenceUpdates.isEmpty();
         }
+    }
+
+    /**
+     * Whether {@code resource} holds an object whose reconciliation is pending: a new fragment root not
+     * yet materialized, or an object added to containment (possibly moved in from another partition)
+     * whose referrers are not yet updated. Reconciling either needs the object loaded, so such a
+     * resource must not be unloaded before the next commit boundary (spec §6.3, §7.3).
+     */
+    public boolean hasPendingIn(Resource resource) {
+        synchronized (lock) {
+            return holdsAny(resource, pendingNewRoots) || holdsAny(resource, pendingReferenceUpdates);
+        }
+    }
+
+    private static boolean holdsAny(Resource resource, Set<EObject> pending) {
+        for (EObject object : pending) {
+            if (!object.eIsProxy() && object.eResource() == resource) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Take and clear the objects that became fragment roots (new partitions). */

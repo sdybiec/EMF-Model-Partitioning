@@ -36,6 +36,16 @@ class EquivalenceRegressionTest {
         // ... and before a save, removing the moved book could not clear it from its author's list.
         "move, then remove the branch|1000004|SHARDED|4|MOVE_BOOK olflw-18 olflw-1en;REMOVE_BRANCH olflw-1en",
         "move, then remove the book|1000164|SHARDED|4|MOVE_BOOK olfqc-ld olfqc-cz;REMOVE_BOOK olfqc-ld",
+        // Eviction saved and unloaded a partition before save() reconciled it. A moved book was a proxy by
+        // then, so its referrers were never rewritten ...
+        "move, then evict|1000116|SHARDED|4|MOVE_BOOK olfp0-v4 olfp0-1en;EVICT_NOW",
+        "move, evict, move again|1000101|ROOT|64|MOVE_BOOK olfol-i olfol-ma;EVICT_NOW;MOVE_BOOK olfol-i olfol-9x",
+        // ... and a new branch was saved inside its parent's partition, never becoming a partition, while
+        // references to its books named a location that no longer held them.
+        "new branch, then evict|1000152|SHARDED|4|ADD_BRANCH nlfq0-8 Branch-nlfq0-8;SET_AUTHOR nlfq0-8b olfq0-4;"
+                + "EVICT_NOW",
+        "new branch, loan of its book, evict|1000181|ROOT|64|ADD_BRANCH nlfqt-69 Branch-nlfqt-69;"
+                + "ADD_LOAN olfqt-9x nlfqt-76 nlfqt-69b olfqt-bn;EVICT_NOW",
     })
     void staysEquivalent(String name, long seed, HubPolicy hub, int budget, String ops) {
         List<Op> sequence = Arrays.stream(ops.split(";")).map(Op::parse).toList();
