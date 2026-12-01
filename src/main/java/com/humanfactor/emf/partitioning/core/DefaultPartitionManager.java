@@ -263,8 +263,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      * Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). A partition
      * holding an object whose maintenance is pending until the next {@link #save()} is kept resident
      * instead ({@link #hasPendingMaintenance}): a new fragment root not yet materialized, or an object
-     * moved in whose referrers may still name its old partition. Unloaded, the object would be a proxy when {@code save()} reconciles,
-     * and its partition, or its referrers' hrefs, would never be fixed.
+     * moved in whose referrers may still name its old partition. Unloaded, the object would be a proxy
+     * when {@code save()} reconciles, and its partition, or its referrers' hrefs, would never be fixed.
      */
     private boolean saveDirtyForEviction(Partition partition) {
         DefaultPartition dp = (DefaultPartition) partition;
