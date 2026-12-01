@@ -30,6 +30,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-12-01 | **Workstream 4 built and run once at full size** ([details](#built-heap-breakdown), [report](results/derived/2026-12-01-5a174b2/heap-breakdown.md), raw data in `results/raw/2026-12-01-5a174b2/`; one fork per cell). Heap dumps are split by a checked-in dominator analyser instead of MAT, and JOL is not used ([deviations](deviations.md)). **The proxy stubs grow linearly with N, in Tessera and the hand-split alike**: about 740 B per partition under `SHARDED` and 2,220 B under `ROOT`, which accounts for the second pilot's signal against H1. **Tessera's metadata also grows linearly with N once warm** (its 256 sidecar shards each hold P / 256 entries), at about a tenth of that. **Tessera retains evicted partitions' objects** (EMF's `unload()` proxifies in place and the parent still holds the old root), so eviction does not bound its heap; the fix needs its own reviewed change ([guardrail 1](#guardrails)). |
 | 2026-12-01 | **Eviction fix: evicted partitions are released after a cold reopen.** On unload, Tessera swaps an empty proxy into the parent's list so the evicted tree can be collected; the swap missed when the parent was a proxy, which it is for any partition loaded from disk whose containment has a serialized container reference (the extended library's `parentBranch`). `ManagedResource.doUnload` now finds the live parent, without loading anything, before EMF's unload clears the container. A separate change to `src/main` ([guardrail 1](#guardrails)), with a regression test; the equivalence suite's quick tier passes. Heap results after eviction collected before it include the retained trees (`M_resident.evicted_subtree`). |
+| 2026-12-01 | **Partition size is a factor of the heap breakdown** ([details](#built-heap-breakdown), [deviations](deviations.md)). At N = 10⁵ and 10⁶, partitions of 10 and 1,000 objects run beside the N sweep's 89, at R = 0, under both hub policies and in both split modes (16 more cells, 48 in all). The working set is held equal in objects (W = 570, 64 and 6 partitions), so the resident hot set does not move with the partition size. With N fixed the partition count moves on its own, so each term is fitted as a + b·N + c·P, and b (bytes per object) and c (bytes per partition) are reported beside the log–log slopes. H1's criterion is unchanged. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -628,6 +629,20 @@ Tessera `evicted` numbers include the term; it is reported separately and can be
 The residual is within 10% of the settled heap in 73 of 96 cells, and at most 18% at 3·10⁶. EMF's
 global URI and string intern pools, which grow with the stubs, account for most of it; without them
 the residual is at most 8.4%.
+
+**Partition size as a factor** (added after the first run). The N sweep keeps partitions at 89
+objects, so N and the partition count P move together and the first run cannot say how much of a
+term's growth is per object and how much per partition. At N = 10⁵ and 10⁶ the breakdown also runs
+partitions of 10 and 1,000 objects (s ∈ {10, 89, 1,000}; P from about 100 to 100,000, inside the
+[cap](#fine-grained-partitions-cap)), at R = 0, both hub policies, Tessera and the hand-split, 3
+forks. The working set is held equal in objects, W(s) = 64 · 89 / s rounded (570, 64 and 6
+partitions, about 5,700 objects), with B = W + 1, so the resident hot set does not change with s.
+Each fork records P (`branch_partitions`). For each term, checkpoint, mode and hub policy the analysis
+fits the cell medians as a + b·N + c·P by least squares (`tools/heap_breakdown_report.py`) and reports
+b, bytes per object, and c, bytes per partition, with a bootstrap interval over forks in the
+confirmatory analysis. The first run predicts c ≈ 740 B (`SHARDED`) and 2,220 B (`ROOT`) for
+`M_resident` at `cold`, and b near 0. H1's criterion is unchanged; the decomposition says what a
+failure of it is made of.
 
 ## Workstream 5: equivalence test
 

@@ -284,8 +284,13 @@ class ExperimentRunnerSmokeTest {
         assertEquals(Set.of("large"), rows.stream().map(MeasurementRow::heapSeries).collect(Collectors.toSet()));
 
         Map<String, List<MeasurementRow>> forks = rows.stream().collect(Collectors.groupingBy(r -> r.mode() + "|"
-                + r.hubPolicy() + "|" + r.applicationHeld() + "|" + r.fork()));
-        assertEquals(2 * 2 * 2, forks.size(), "two modes, two hub policies, R = 0 and 50: " + forks.keySet());
+                + r.hubPolicy() + "|" + r.applicationHeld() + "|" + r.objectsPerPartition() + "|" + r.fork()));
+        assertEquals(2 * 2 * 2 + 2 * 2, forks.size(), "two modes and two hub policies at 89 objects a partition with"
+                + " R = 0 and 50, and at 10 objects a partition with R = 0: " + forks.keySet());
+        // The partition-size factor holds the working set in objects: 18 partitions of 10 against 2 of 89.
+        assertEquals(Set.of(2, 18), rows.stream().map(MeasurementRow::workingSet).collect(Collectors.toSet()));
+        assertTrue(rows.stream().filter(r -> r.objectsPerPartition() == 10).allMatch(r -> r.workingSet() == 18
+                && r.applicationHeld() == 0), "s = 10 runs at W = 18 and R = 0");
         forks.forEach((cell, fork) -> {
             Map<String, Double> m = fork.stream().collect(Collectors.toMap(MeasurementRow::metric, MeasurementRow::value));
             double runtime = m.get("M_runtime");
