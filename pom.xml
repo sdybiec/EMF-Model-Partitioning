@@ -630,6 +630,89 @@
     </profile>
 
     <!--
+      JMH microbenchmarks for the experiment runner (docs/research/README.md, "Microbenchmarks").
+      Adds src/jmh as TEST sources and resources with JMH as TEST-scoped dependencies, so neither the
+      benchmarks nor JMH can reach the published jar, and the default build never resolves JMH.
+      Combine with the experiments profile to run them:
+
+        mvn -q -Pexperiments,jmh test-compile exec:exec
+
+      JMH is GPLv2 with the Classpath Exception; it is used to build and run benchmarks here and is
+      not distributed with Tessera.
+    -->
+    <profile>
+      <id>jmh</id>
+      <properties>
+        <jmh.version>1.37</jmh.version>
+      </properties>
+      <dependencies>
+        <dependency>
+          <groupId>org.openjdk.jmh</groupId>
+          <artifactId>jmh-core</artifactId>
+          <version>${jmh.version}</version>
+          <scope>test</scope>
+        </dependency>
+      </dependencies>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <version>3.6.0</version>
+            <executions>
+              <execution>
+                <id>add-jmh-sources</id>
+                <phase>generate-test-sources</phase>
+                <goals>
+                  <goal>add-test-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>${project.basedir}/src/jmh/java</source>
+                  </sources>
+                </configuration>
+              </execution>
+              <execution>
+                <id>add-jmh-resources</id>
+                <phase>generate-test-resources</phase>
+                <goals>
+                  <goal>add-test-resource</goal>
+                </goals>
+                <configuration>
+                  <resources>
+                    <resource>
+                      <directory>${project.basedir}/src/jmh/resources</directory>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <!-- JMH generates its benchmark harness from @Benchmark at compile time. Named explicitly
+                 rather than discovered on the class path, which newer JDKs no longer do by default. -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>default-testCompile</id>
+                <configuration>
+                  <annotationProcessorPaths>
+                    <path>
+                      <groupId>org.openjdk.jmh</groupId>
+                      <artifactId>jmh-generator-annprocess</artifactId>
+                      <version>${jmh.version}</version>
+                    </path>
+                  </annotationProcessorPaths>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <!--
       The experiment runner's command line (docs/research/README.md):
 
         mvn -q -Pexperiments test-compile exec:exec                                     # smoke

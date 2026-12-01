@@ -15,6 +15,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-11-30 | **Generator:** the experiments use an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)). Until it exists, ported scenarios keep the model their harness used. |
 | 2026-11-30 | **Runner location:** test-scoped code in `src/experiments/java` (added as a test source root), not a standalone project. It always measures the commit it was built from, can reuse the package-private benchmark classes, and cannot reach the published jar ([guardrail 2](#guardrails)). |
 | 2026-11-30 | **JMH** goes in a Maven profile (`jmh`), test-scoped, in a later session. The runner's core does not depend on it. |
+| 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -257,16 +258,19 @@ resource layout as Tessera, using only EMF API.
 **Goal.** Every measurement runs in a fresh forked JVM, several forks per cell, with the environment
 recorded and the raw data written once.
 
-**Design.** Built so far: the scenario runner, the environment record, the CSV outputs and the smoke
-test. Usage and file formats are in [README.md](README.md). Still planned: JMH, design tables, block
-randomization and the page-cache conditions, each marked below.
+**Design.** Built so far: the scenario runner, the JMH microbenchmarks, the environment record, the
+CSV outputs and both smoke tests. Usage and file formats are in [README.md](README.md). Still planned:
+design tables, block randomization and the page-cache conditions, each marked below.
 
 - **Two tools.**
-  - **JMH** (planned, in a test-scoped Maven profile `jmh`) for microbenchmarks that fit it:
-    - small-update save, intra-partition hop versus cross-partition resolve, and warm point reads;
-    - it uses `@Fork`, warmup and measurement iterations, `Mode.SampleTime` or `Mode.SingleShotTime`,
-      and `@Param` for N and mode;
-    - JMH's per-iteration raw results are converted into the runner's `measurements.csv` rows.
+  - **JMH** (built, in the test-scoped Maven profile `jmh`) for microbenchmarks that fit it.
+    - **Built:** small-update save (`small-update`), and containment hop versus cross-reference resolve
+      (`reference-hop`). Warm point reads are planned.
+    - **Run:** the runner starts one host JVM per configuration with its flags and cleaned
+      environment, and JMH forks `--forks` measurement JVMs from it with the same flags.
+    - **Measurement:** average time, configured warmup and measured iterations, and `@Param` for mode
+      and size.
+    - **Output:** every measured iteration of every fork becomes a `measurements.csv` row, in `ns/op`.
   - **The scenario runner** (built: `ExperimentRunner`) for macro experiments that JMH does not fit:
     size sweeps to 10⁶, cold opens, minimum heap and heap dumps. It launches one child `java` per
     (configuration, fork), with exactly the configured flags. Variables in the environment that would
@@ -318,7 +322,7 @@ randomization and the page-cache conditions, each marked below.
 | **Independent variables** | None (instrument) |
 | **Forks and iterations** | The runner defaults to 5 forks per configuration (`--forks` changes it). Confirmatory runs use these floors, raised by the pilot: **memory** 5 forks per cell; **minimum heap** 3 forks per bisection probe (success means 3 of 3); **cold single-shot timings** 20 forks; **warm steady-state timings** 10 forks × (5 warmup + 20 measured iterations); **heap dumps** 3 forks per cell |
 | **Against** | If the pilot's between-fork spread for a primary metric exceeds 20% of the median at N = 10⁶, the environment is not fit for purpose: a noisy host, or an uncontrolled GC or page cache. That must be fixed before any confirmatory run |
-| **Deliverables** | Built: the runner, the environment recorder, the CSV and summary writers, the cold-start scenario port, and the smoke test. To come: JMH microbenchmarks, the remaining scenario ports, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
+| **Deliverables** | Built: the runner, the environment recorder, the CSV and summary writers, the cold-start scenario port, and the smoke test. Built since: the JMH microbenchmarks and their CI smoke test. To come: the remaining scenario ports, warm point reads under JMH, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
 
 ## Workstream 3: size-sensitive experiments in three modes, to 10⁶ objects
 
@@ -658,7 +662,7 @@ docs/research/
 | Step | Work | Depends on |
 |---|---|---|
 | 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
-| 1 | Workstream 2: runner, environment record, CSV writers (**built**, with the cold-start port); JMH profile and microbenchmarks; remaining scenario ports; pilot | 0 |
+| 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks (**built**, with the cold-start port); remaining scenario ports; pilot | 0 |
 | 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test | 0 |
 | 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
 | 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |

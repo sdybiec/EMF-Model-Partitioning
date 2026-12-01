@@ -71,6 +71,13 @@ jobs:
           mvn -B -ntp -s "$RUNNER_TEMP/empty-settings.xml" -Dmaven.repo.local="$RUNNER_TEMP/central-m2" \
               -f samples/project-tracker/pom.xml clean verify
 
+      # The JMH microbenchmarks (docs/research/README.md) build only with -Pjmh, so the step above
+      # never compiles them. This builds them and runs their smoke test, a tiny JMH run of each
+      # through the experiment runner, so a change that breaks them fails here, not at the next
+      # experiment run.
+      - name: Build and smoke-test the JMH microbenchmarks
+        run: mvn -B -ntp -Pjmh test -Dtest=MicrobenchmarkSmokeTest -Dsurefire.failIfNoSpecifiedTests=false
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7

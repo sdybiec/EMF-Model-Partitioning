@@ -19,7 +19,11 @@ import java.util.Properties;
  * <pre>
  *   prepare &lt;configuration&gt; &lt;cache-dir&gt;
  *   measure &lt;configuration&gt; &lt;cache-dir&gt; &lt;scratch-dir&gt; &lt;fork&gt; &lt;rows.csv&gt; &lt;meta.properties&gt;
+ *   jmh     &lt;configuration&gt; &lt;forks&gt; &lt;rows.csv&gt; &lt;meta.properties&gt; &lt;harness.log&gt;
  * </pre>
+ *
+ * A {@code jmh} fork hosts one microbenchmark configuration; the harness forks the measurement JVMs
+ * itself, with this JVM's own flags, so they get exactly the flags the runner configured.
  *
  * Exits 0 on success and 1 with a stack trace on stderr on failure.
  */
@@ -43,9 +47,19 @@ public final class ForkMain {
 
     static void run(String[] args) throws Exception {
         if (args.length < 3) {
-            throw new IllegalArgumentException("usage: prepare|measure <configuration> <cache-dir> ...");
+            throw new IllegalArgumentException("usage: prepare|measure|jmh <configuration> ...");
         }
         Configuration config = Configuration.decode(args[1]);
+        if (args[0].equals("jmh")) {
+            if (args.length != 6) {
+                throw new IllegalArgumentException("jmh needs 6 arguments, got " + args.length);
+            }
+            Microbenchmark benchmark = Microbenchmarks.byName(config.experiment());
+            List<String> flags = writeMeta(Path.of(args[4]));
+            List<MeasurementRow> rows = benchmark.run(config, Integer.parseInt(args[2]), flags, Path.of(args[5]));
+            Csv.write(Path.of(args[3]), MeasurementRow.HEADER, rows.stream().map(MeasurementRow::cells).toList());
+            return;
+        }
         Scenario scenario = Scenarios.byName(config.experiment());
         Path cache = Path.of(args[2]);
         switch (args[0]) {
@@ -87,8 +101,11 @@ public final class ForkMain {
         Csv.write(rowsFile, MeasurementRow.HEADER, rows);
     }
 
-    /** What this JVM actually runs with, so environment.json reports the forks' flags, not the runner's. */
-    private static void writeMeta(Path metaFile) throws IOException {
+    /**
+     * What this JVM actually runs with, so environment.json reports the forks' flags, not the runner's.
+     * Returns those flags (minus machine-specific paths), which a {@code jmh} host passes on to its forks.
+     */
+    private static List<String> writeMeta(Path metaFile) throws IOException {
         Properties meta = new Properties();
         List<String> arguments = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
                 .filter(arg -> PRIVATE_ARGUMENT_PREFIXES.stream().noneMatch(arg::startsWith))
@@ -109,5 +126,6 @@ public final class ForkMain {
         try (OutputStream out = Files.newOutputStream(metaFile)) {
             meta.store(out, null);
         }
+        return arguments;
     }
 }
