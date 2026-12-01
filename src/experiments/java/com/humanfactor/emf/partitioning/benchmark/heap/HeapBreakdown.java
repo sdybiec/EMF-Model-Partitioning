@@ -33,7 +33,8 @@ import java.util.TreeMap;
  *
  * <p>Each term is also split by <em>detail</em>: the kind of the closest dominator that matched the
  * object's term. For term 3, {@code model}, {@code stubs} (a model object whose {@code EPROXY} flag is
- * set, such as a root's stub for a child partition), {@code evicted_subtree} (a proxy dominated by
+ * set, such as a root's stub for a child partition; and a URI no single object dominates, which is a
+ * partition's base URI shared by the proxy URIs of the stubs pointing into it), {@code evicted_subtree} (a proxy dominated by
  * another proxy: the inside of a proxified tree, which is what EMF's {@code unload()} leaves of an
  * evicted partition while something still holds its old root) or {@code loaded-resource}; for term 2, the simple
  * class name of the Tessera or hand-split object, {@code unloaded-resource} or {@code resource-set}; for
@@ -46,6 +47,9 @@ public final class HeapBreakdown {
 
     static final String RESOURCE = "org.eclipse.emf.ecore.resource.impl.ResourceImpl";
     static final String RESOURCE_SET = "org.eclipse.emf.ecore.resource.impl.ResourceSetImpl";
+    static final String URI = "org.eclipse.emf.common.util.URI";
+    static final List<String> INTERN_POOLS = List.of("org.eclipse.emf.common.util.URI$URIPool",
+            "org.eclipse.emf.common.util.CommonUtil$StringPool");
     static final String DYNAMIC_OBJECT = "org.eclipse.emf.ecore.impl.DynamicEObjectImpl";
     static final String EOBJECT = "org.eclipse.emf.ecore.impl.EObjectImpl";
     static final String GENERATED_MODEL_PACKAGE = "com.humanfactor.emf.partitioning.examples.extlib.impl.";
@@ -63,10 +67,13 @@ public final class HeapBreakdown {
 
     /**
      * Bytes and objects per term and per term and detail; {@code unreachableBytes} is what the dump held that
-     * no strong path reaches (softly or weakly reachable), in no term.
+     * no strong path reaches (softly or weakly reachable), in no term. {@code internPoolBytes} is what EMF's
+     * global intern tables retain ({@code URI}'s pool and {@code CommonUtil}'s string pool), inside term 1:
+     * their tables grow with the distinct URIs and strings interned, so with the stubs, but they are
+     * global runtime state no model object owns.
      */
     public record Result(long[] termBytes, long[] termObjects, Map<String, Long> detailBytes, long totalBytes,
-                         long objects, long proxies, long unreachableBytes) {
+                         long objects, long proxies, long unreachableBytes, long internPoolBytes) {
 
         public long bytes(int term) {
             return termBytes[term];
@@ -96,6 +103,8 @@ public final class HeapBreakdown {
                     result.termObjects()[term]);
         }
         result.detailBytes().forEach((detail, bytes) -> System.out.printf("  %-40s %,14d%n", detail, bytes));
+        System.out.printf("EMF intern pools (in runtime) %,d; unreachable %,d%n", result.internPoolBytes(),
+                result.unreachableBytes());
         if (args.length > 3 && args[2].equals("--sizes")) { // id, shallow, retained of a class's instances
             boolean mat = args.length > 4 && args[4].equals("--as-mat");
             HeapGraph compared = mat ? HeapGraph.read(Path.of(args[0]), List.of(), true) : graph;
@@ -176,6 +185,7 @@ public final class HeapBreakdown {
         long total = 0;
         long objects = 0;
         long proxies = 0;
+        long pools = 0;
         for (int node : dominators.order()) {
             if (node == root) {
                 continue;
@@ -188,6 +198,11 @@ public final class HeapBreakdown {
                 if (kinds.isProxy(node) && (PROXY.equals(detail[parent]) || EVICTED.equals(detail[parent]))) {
                     detail[node] = EVICTED; // the inside of a proxified tree: an evicted partition's old objects
                 }
+            } else if (parent == root && kinds.isUri(node)) {
+                // A URI no single object dominates: a partition's base URI, shared by the proxy URIs of
+                // every stub that points into that partition (and by its resource, if one exists).
+                term[node] = 3;
+                detail[node] = PROXY;
             } else {
                 term[node] = term[parent];
                 detail[node] = detail[parent];
@@ -201,16 +216,20 @@ public final class HeapBreakdown {
             if (kinds.isProxy(node)) {
                 proxies++;
             }
+            if (term[node] == 1 && INTERN_POOLS.contains(graph.className(graph.classOf(node)))) {
+                pools += dominators.retained(node);
+            }
         }
         // Objects the dump holds that no strong path reaches: only weakly or softly reachable, kept by the
         // dump's own collection. Not in any term (as in MAT), reported on their own.
-        return new Result(termBytes, termObjects, detailBytes, total, objects, proxies, graph.totalShallow() - total);
+        return new Result(termBytes, termObjects, detailBytes, total, objects, proxies, graph.totalShallow() - total,
+                pools);
     }
 
     /** Which rule, if any, each class (and object) matches. */
     private final class RuleKinds {
         private final HeapGraph graph;
-        private final byte[] classKind; // per class: 0 none, 1 model, 2 resource, 3 resource set, 4 partitioning, 5 holder
+        private final byte[] classKind; // per class: 0 none, 1 model, 2 resource, 3 resource set, 4 partitioning, 5 holder, 6 URI
         private final String[] simpleName;
 
         RuleKinds(HeapGraph graph) {
@@ -232,6 +251,8 @@ public final class HeapBreakdown {
                         && (!name.startsWith(BENCHMARK_PACKAGE) || name.startsWith(HAND_SPLIT_PACKAGE))
                         && !name.startsWith("com.humanfactor.emf.partitioning.examples.")) {
                     classKind[c] = 4;
+                } else if (graph.isSubclass(c, URI)) {
+                    classKind[c] = 6;
                 }
             }
         }
@@ -260,6 +281,10 @@ public final class HeapBreakdown {
                         : simpleName[c];
                 default -> "runtime";
             };
+        }
+
+        boolean isUri(int node) {
+            return node < graph.size() && classKind[graph.classOf(node)] == 6;
         }
 
         boolean isProxy(int node) {

@@ -51,15 +51,18 @@ import com.sun.management.HotSpotDiagnosticMXBean;
  * <ul>
  *   <li>{@code M_metadata}, {@code M_resident}, {@code M_application}: bytes per term;</li>
  *   <li>sub-terms: {@code M_resident.objects} (model objects of loaded partitions and loaded resources'
- *       ID maps), {@code M_resident.stubs} (proxy objects standing in for unloaded partitions: their
- *       count grows with the number of partitions), {@code M_resident.evicted_subtree} (the inside of a
+ *       ID maps), {@code M_resident.stubs} (proxy objects standing in for unloaded partitions, and the
+ *       partition URIs they share: their count grows with the number of partitions),
+ *       {@code M_resident.evicted_subtree} (the inside of a
  *       proxified tree: what an evicted partition leaves while its old root is still held), and one
  *       {@code M_metadata.<kind>} per metadata kind (a Tessera or hand-split class, unloaded resource
  *       handles, the resource set);</li>
  *   <li>{@code heap_used}: the settled heap; {@code M_residual}: {@code heap_used} minus
- *       {@code M_runtime} and the three terms, its own column rather than hidden; {@code dump_runtime}:
- *       the dump's runtime objects; {@code dump_unreachable}: what only weak or soft references
- *       reach;</li>
+ *       {@code M_runtime} and the three terms, its own column rather than hidden; {@code dump_live}: the
+ *       dump's strongly reachable total ({@code heap_used − dump_live} is the gap between the settled
+ *       reading and the dump); {@code dump_runtime}: the dump's runtime objects, of which
+ *       {@code dump_intern_pools} is EMF's global URI and string intern tables, which grow with the
+ *       stubs; {@code dump_unreachable}: what only weak or soft references reach;</li>
  *   <li>{@code stubs}, the proxy count; for Tessera {@code registered_partitions} and
  *       {@code resident_partitions}.</li>
  * </ul>
@@ -202,6 +205,8 @@ public final class HeapBreakdownScenario implements Scenario {
         recorder.record("M_application" + at, held, "bytes");
         recorder.record("M_residual" + at, used - runtime - metadata - resident - held, "bytes");
         recorder.record("dump_runtime" + at, result.bytes(1), "bytes");
+        recorder.record("dump_intern_pools" + at, result.internPoolBytes(), "bytes");
+        recorder.record("dump_live" + at, result.totalBytes(), "bytes");
         recorder.record("dump_unreachable" + at, result.unreachableBytes(), "bytes");
         recorder.record("stubs" + at, result.proxies(), "count");
         Map<String, Long> details = result.detailBytes();
