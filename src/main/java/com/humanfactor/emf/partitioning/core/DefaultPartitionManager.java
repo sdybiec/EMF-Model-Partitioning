@@ -7,11 +7,14 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -271,6 +274,12 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (hasPendingMaintenance(dp.resource())) {
             return false; // keep resident until save() reconciles it
         }
+        if (!inModel(dp)) {
+            // Removed from the model since the last save, alone or with an ancestor: save() deletes it.
+            // Saving it could write references to objects removed after it; unloading it would lose its
+            // content if it were added back before the save. Keep it resident until then.
+            return false;
+        }
         try {
             if (store != null) {
                 saveToStore(dp.resource(), dp);       // conditional If-Match write
@@ -287,6 +296,30 @@ public final class DefaultPartitionManager implements PartitionManager {
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save partition before eviction", e);
         }
+    }
+
+    /**
+     * Whether {@code partition}'s root is still in a model: its containers lead up to the root of a model
+     * partition. A container that is a proxy stands for a persisted parent and counts as in the model.
+     * Resolves nothing.
+     */
+    private boolean inModel(DefaultPartition partition) {
+        if (!partition.isLoaded()) {
+            return true;
+        }
+        EObject top = partition.root();
+        for (int depth = 0; depth < 10_000; depth++) {
+            InternalEObject container = ((InternalEObject) top).eInternalContainer();
+            if (container == null) {
+                break;
+            }
+            if (container.eIsProxy()) {
+                return true;
+            }
+            top = container;
+        }
+        DefaultPartition owner = registry.byRoot(top);
+        return owner != null && owner.id().equals(owner.modelId());
     }
 
     /**
@@ -538,10 +571,16 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         List<EObject> removals = maintenanceCore.drainRemovals();
         for (EObject removed : removals) {
+            // EMF signals a move as a removal and an add. A moved object is still in the model: it may
+            // root a partition now (promoted after the move), which must not be taken for an orphan.
+            if (((InternalEObject) removed).eInternalContainer() != null) {
+                continue;
+            }
             DefaultPartition orphan = partitionRootedAt(removed);
             if (orphan != null) {
                 deletePartition(orphan);
             }
+            deleteNestedPartitions(removed); // its subtree left the model with it
         }
         // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
         // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
@@ -553,12 +592,14 @@ public final class DefaultPartitionManager implements PartitionManager {
         Set<EObject> removedOrMaterialized = Collections.newSetFromMap(new IdentityHashMap<>());
         removedOrMaterialized.addAll(removals);
         removedOrMaterialized.addAll(materialized);
+        List<EObject> moved = new ArrayList<>();
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
             if (removedOrMaterialized.contains(reparented)) {
-                crossReferences.updateReferrers(reparented);
+                moved.add(reparented);
             }
             crossReferences.markInboundReferencesDirty(reparented);
         }
+        crossReferences.updateReferrers(moved); // one pass over the loaded partitions for all of them
     }
 
     /**
@@ -1088,6 +1129,45 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
         }
         return partition;
+    }
+
+    /**
+     * Delete every partition rooted inside {@code removed}'s subtree, which left the model with it. Walks
+     * containment without resolving. A nested partition not loaded in this session is a proxy in the
+     * walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
+     * catalog and index entries, and its own subtree walked. Runs inside {@code save()}, where eviction
+     * is deferred, so nothing the walk has reached is unloaded under it. Deletes once the walk is done.
+     */
+    private void deleteNestedPartitions(EObject removed) {
+        Deque<EObject> subtrees = new ArrayDeque<>();
+        subtrees.push(removed);
+        Map<String, DefaultPartition> nested = new LinkedHashMap<>();
+        while (!subtrees.isEmpty()) {
+            EObject top = subtrees.pop();
+            for (var it = EcoreUtil.getAllContents(Collections.singleton(top), false); it.hasNext(); ) {
+                EObject object = (EObject) it.next();
+                if (object == top) {
+                    continue;
+                }
+                DefaultPartition partition = partitionRootedAt(object);
+                if (partition == null && object.eIsProxy()) {
+                    URI uri = ((InternalEObject) object).eProxyURI().trimFragment();
+                    String id = resolver.fragmentRootIdIfPartition(uri);
+                    if (id == null || nested.containsKey(id) || !resourceSet.getURIConverter().exists(uri, null)) {
+                        continue;
+                    }
+                    resourceSet.getResource(uri, true);
+                    partition = registry.byId(id);
+                    if (partition != null && partition.isLoaded()) {
+                        subtrees.push(partition.root()); // a proxy's contents are not in this walk
+                    }
+                }
+                if (partition != null && !partition.id().equals(partition.modelId())) {
+                    nested.putIfAbsent(partition.id(), partition);
+                }
+            }
+        }
+        nested.values().forEach(this::deletePartition);
     }
 
     /** Lets the partition's resource tell it, on unload, which proxy now stands for its root. */

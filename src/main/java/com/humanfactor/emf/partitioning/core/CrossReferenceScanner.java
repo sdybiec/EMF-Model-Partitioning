@@ -5,9 +5,12 @@ package com.humanfactor.emf.partitioning.core;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -58,9 +61,65 @@ final class CrossReferenceScanner {
      * preserved for everything else.
      */
     void updateReferrers(EObject moved) {
-        rewriteReferrersTo(moved);
-        for (var it = moved.eAllContents(); it.hasNext(); ) {
-            rewriteReferrersTo(it.next());
+        updateReferrers(List.of(moved));
+    }
+
+    /**
+     * {@link #updateReferrers(EObject)} for several moved subtrees at once: the referrers the index names,
+     * and one pass over the loaded partitions for all of them.
+     *
+     * <p>The index is persisted, so it names only references that were on disk at the last save. A
+     * reference made since then lives in a loaded partition, and if its target's partition was evicted
+     * meanwhile, it is a proxy to the target's old location: such proxies are rewritten too, in every
+     * loaded partition. Without this, a merge after such an eviction saved an href to the deleted
+     * partition, and on reload EMF's opposite handling could add the target to a list a second time.
+     */
+    void updateReferrers(Collection<EObject> moved) {
+        Map<String, URI> newUris = new HashMap<>();
+        for (EObject root : moved) {
+            newLocation(root, newUris);
+            for (var it = root.eAllContents(); it.hasNext(); ) {
+                newLocation(it.next(), newUris);
+            }
+        }
+        newUris.forEach(this::rewriteReferrersTo);
+        rewriteLoadedProxies(newUris);
+    }
+
+    /** Record where {@code target} now lives, if it has an ID and a managed partition. */
+    private void newLocation(EObject target, Map<String, URI> newUris) {
+        String targetId = idOf(target);
+        if (targetId == null) {
+            return;
+        }
+        DefaultPartition targetPartition = registry.byResource(target.eResource());
+        if (targetPartition != null) {
+            newUris.put(targetId, resolver.proxyUri(targetPartition.id(), targetId));
+        }
+    }
+
+    /** Point every proxy in a loaded partition whose ID is in {@code newUris} at that ID's new location. */
+    private void rewriteLoadedProxies(Map<String, URI> newUris) {
+        if (newUris.isEmpty()) {
+            return;
+        }
+        for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
+            if (!resource.isLoaded()) {
+                continue;
+            }
+            boolean[] rewritten = {false};
+            forEachCrossReferenceValue(resource, value -> {
+                if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
+                    URI newUri = newUris.get(e.eProxyURI().fragment());
+                    if (newUri != null && !newUri.equals(e.eProxyURI())) {
+                        e.eSetProxyURI(newUri);
+                        rewritten[0] = true;
+                    }
+                }
+            });
+            if (rewritten[0]) {
+                resource.setModified(true); // re-saved with the corrected href
+            }
         }
     }
 
@@ -104,16 +163,7 @@ final class CrossReferenceScanner {
         return targets;
     }
 
-    private void rewriteReferrersTo(EObject target) {
-        String targetId = idOf(target);
-        if (targetId == null) {
-            return;
-        }
-        DefaultPartition targetPartition = registry.byResource(target.eResource());
-        if (targetPartition == null) {
-            return;
-        }
-        URI newUri = resolver.proxyUri(targetPartition.id(), targetId);
+    private void rewriteReferrersTo(String targetId, URI newUri) {
         for (String referrerId : index.referrers(targetId)) {
             // The target's own partition is a referrer too when the object moved into the partition
             // that referenced it: its proxy to the old location must be rewritten like any other.
