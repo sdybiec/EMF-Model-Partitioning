@@ -10,8 +10,12 @@ docs/research/results/derived/<run-id>/pilot.md and pilot.csv. The rules are the
   environment is not fit for confirmatory runs. Spread here is the interquartile range, which one
   stray fork cannot inflate; the full range is reported too.
 - Fork counts: enough for a 95% CI half-width of 5% of the median for times and 2% for memory, but
-  at least the plan's floors (20 forks for cold single-shot timings, 5 for memory), at most 50. The
-  half-width observed at n forks (summary.csv's bootstrap interval) is scaled by sqrt(n / k) to find k.
+  at least the plan's floors (20 forks for cold single-shot timings, 10 for warm steady-state ones, 5
+  for memory), at most 50. The half-width observed at n forks is scaled by sqrt(n / k) to find k.
+
+Everything is per fork: a fork's value is the median of its measured iterations (one, for the cold
+scenarios), because iterations inside one JVM are not independent samples. Quantiles are type 7 and
+the interval a seeded percentile bootstrap of the median over forks, as in summary.csv.
 
 Standard library only:  python3 tools/research/pilot_report.py docs/research/results/raw/<run-id>
 """
@@ -19,6 +23,8 @@ Standard library only:  python3 tools/research/pilot_report.py docs/research/res
 import csv
 import json
 import math
+import random
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -29,9 +35,12 @@ PRIMARY = {
                    ("rss_peak", "memory")],
     "cold-random-read": [("open_read_time", "time"), ("heap_retained_delta", "memory"),
                          ("rss_peak", "memory")],
+    "read-mix": [("op_time_p95", "warm_time"), ("read_mix_time", "warm_time"),
+                 ("heap_retained_delta", "memory"), ("rss_peak", "memory")],
 }
-TARGET = {"time": 0.05, "memory": 0.02}
-FLOOR = {"time": 20, "memory": 5}
+TARGET = {"time": 0.05, "warm_time": 0.05, "memory": 0.02}
+FLOOR = {"time": 20, "warm_time": 10, "memory": 5}
+RESAMPLES = 10_000
 CAP = 50
 GATE = 0.20
 LARGE_N = 500_000  # cells at or above this are the plan's N = 10^6 cells
@@ -40,6 +49,24 @@ LARGE_N = 500_000  # cells at or above this are the plan's N = 10^6 cells
 def rows(path):
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
+
+
+def quantile(sorted_values, p):
+    """Type-7 quantile, as the runner's summary.csv."""
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    h = (len(sorted_values) - 1) * p
+    lower = math.floor(h)
+    upper = min(lower + 1, len(sorted_values) - 1)
+    return sorted_values[lower] + (h - lower) * (sorted_values[upper] - sorted_values[lower])
+
+
+def bootstrap_median(values, rng):
+    n = len(values)
+    if n == 1:
+        return values[0], values[0]
+    medians = sorted(quantile(sorted(rng.choices(values, k=n)), 0.5) for _ in range(RESAMPLES))
+    return quantile(medians, 0.025), quantile(medians, 0.975)
 
 
 def needed_forks(half_width, forks, kind):
@@ -51,7 +78,6 @@ def needed_forks(half_width, forks, kind):
 
 def main(run_dir):
     run = Path(run_dir)
-    summary = rows(run / "summary.csv")
     measurements = rows(run / "measurements.csv")
     failures = rows(run / "failures.csv")
     environment = json.loads((run / "environment.json").read_text(encoding="utf-8"))
@@ -59,31 +85,43 @@ def main(run_dir):
     settled = defaultdict(lambda: [0, 0])  # cell -> [settled forks, forks]
     for m in measurements:
         if m["metric"] == "heap_settled":
-            cell = (m["experiment"], m["mode"], m["model_size_objects"], m["hub_policy"])
+            cell = (m["experiment"], m["mode"], m["model_size_objects"], m["hub_policy"], m.get("working_set", ""))
             settled[cell][0] += int(float(m["value"]))
             settled[cell][1] += 1
 
-    results = []
-    for s in summary:
-        kinds = dict(PRIMARY.get(s["experiment"], []))
-        if s["metric"] not in kinds:
+    # (experiment, mode, size, hub, W, metric) -> fork -> iteration values
+    cells = defaultdict(lambda: defaultdict(list))
+    units = {}
+    for m in measurements:
+        kinds = dict(PRIMARY.get(m["experiment"], []))
+        if m["metric"] not in kinds:
             continue
-        kind = kinds[s["metric"]]
-        median = float(s["median"])
-        forks = int(s["count"])
+        key = (m["experiment"], m["mode"], int(m["model_size_objects"]), m["hub_policy"],
+               m.get("working_set", ""), m["metric"])
+        cells[key][m["fork"]].append(float(m["value"]))
+        units[key] = m["unit"]
+
+    rng = random.Random(1)
+    results = []
+    for key in sorted(cells):
+        experiment, mode, size, hub, w, metric = key
+        kind = dict(PRIMARY[experiment])[metric]
+        per_fork = sorted(statistics.median(v) for v in cells[key].values())
+        forks = len(per_fork)
+        median = quantile(per_fork, 0.5)
+        low, high = bootstrap_median(per_fork, rng)
         if median <= 0:
             rel_iqr = rel_range = rel_half = float("nan")
             need = CAP
         else:
-            rel_iqr = (float(s["p75"]) - float(s["p25"])) / median
-            rel_range = (float(s["max"]) - float(s["min"])) / median
-            rel_half = (float(s["ci95_high"]) - float(s["ci95_low"])) / 2 / median
+            rel_iqr = (quantile(per_fork, 0.75) - quantile(per_fork, 0.25)) / median
+            rel_range = (per_fork[-1] - per_fork[0]) / median
+            rel_half = (high - low) / 2 / median
             need = needed_forks(rel_half, forks, kind)
-        size = int(s["model_size_objects"])
         gate_fail = size >= LARGE_N and not (rel_iqr <= GATE)
         results.append({
-            "experiment": s["experiment"], "mode": s["mode"], "model_size_objects": size,
-            "hub_policy": s["hub_policy"], "metric": s["metric"], "kind": kind, "unit": s["unit"],
+            "experiment": experiment, "mode": mode, "model_size_objects": size, "hub_policy": hub,
+            "working_set": w, "metric": metric, "kind": kind, "unit": units[key],
             "forks": forks, "median": median, "rel_iqr": rel_iqr, "rel_range": rel_range,
             "rel_ci_half_width": rel_half, "forks_needed": need,
             "gate": ("FAIL" if gate_fail else "pass") if size >= LARGE_N else "",
@@ -132,27 +170,30 @@ def main(run_dir):
         "",
         "## Primary metrics",
         "",
-        "Spread is the interquartile range over the forks, and range the full range, both as a share of "
-        "the median. Half-width is the 95% bootstrap CI's, for the median. Forks needed reach a "
-        f"half-width of {TARGET['time']:.0%} (time) or {TARGET['memory']:.0%} (memory), with floors of "
-        f"{FLOOR['time']} and {FLOOR['memory']} and a cap of {CAP}.",
+        "Each fork's value is the median of its measured iterations. Spread is the interquartile range "
+        "over the forks, and range the full range, both as a share of the median. Half-width is the 95% "
+        "bootstrap CI's, for the median over forks. Forks needed reach a half-width of "
+        f"{TARGET['time']:.0%} (time) or {TARGET['memory']:.0%} (memory), with floors of {FLOOR['time']} "
+        f"(cold time), {FLOOR['warm_time']} (warm time) and {FLOOR['memory']} (memory), and a cap of {CAP}.",
         "",
-        "| Experiment | Mode | N | Hub | Metric | Median | Spread | Range | Half-width | Forks needed | Gate |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Experiment | Mode | N | Hub | W | Metric | Median | Spread | Range | Half-width | Forks needed | Gate |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in sorted(results, key=lambda r: (r["experiment"], r["model_size_objects"], r["hub_policy"],
-                                           r["mode"], r["kind"], r["metric"])):
+                                           r["working_set"], r["mode"], r["kind"], r["metric"])):
         lines.append(
             f"| {r['experiment']} | {r['mode']} | {r['model_size_objects']:,} | {r['hub_policy']} | "
+            f"{r['working_set'] or '–'} | "
             f"`{r['metric']}` | {value(r)} | {pct(r['rel_iqr'])} | {pct(r['rel_range'])} | "
             f"{pct(r['rel_ci_half_width'])} | {r['forks_needed']} | {r['gate']} |")
     lines += ["", "## Heap settling", "",
-              "Forks whose before and after heap readings both settled (two readings within "
+              "Measured iterations whose before and after heap readings both settled (two readings within "
               "max(1%, 256 KiB)):", "",
-              "| Experiment | Mode | N | Hub | Settled |", "|---|---|---|---|---|"]
-    for cell, (ok, total) in sorted(settled.items(), key=lambda kv: (kv[0][0], int(kv[0][2]), kv[0][3], kv[0][1])):
-        lines.append(f"| {cell[0]} | {cell[1]} | {int(cell[2]):,} | {cell[3]} | {ok} of {total} |")
-    for kind in ("time", "memory"):
+              "| Experiment | Mode | N | Hub | W | Settled |", "|---|---|---|---|---|---|"]
+    for cell, (ok, total) in sorted(settled.items(),
+                                    key=lambda kv: (kv[0][0], int(kv[0][2]), kv[0][3], kv[0][4], kv[0][1])):
+        lines.append(f"| {cell[0]} | {cell[1]} | {int(cell[2]):,} | {cell[3]} | {cell[4] or '–'} | {ok} of {total} |")
+    for kind in ("time", "warm_time", "memory"):
         needs = [r["forks_needed"] for r in results if r["kind"] == kind]
         if needs:
             lines += ["", f"**Forks for {kind} metrics:** the largest need is {max(needs)}."]

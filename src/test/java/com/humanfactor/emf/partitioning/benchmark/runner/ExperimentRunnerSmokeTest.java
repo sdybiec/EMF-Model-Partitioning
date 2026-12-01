@@ -39,7 +39,7 @@ class ExperimentRunnerSmokeTest {
         List<String> lines = Files.readAllLines(run.resolve("measurements.csv"), StandardCharsets.UTF_8);
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
-                + "hub_policy,objects_per_partition,implementation,eviction_budget_unit", lines.get(0));
+                + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -68,7 +68,8 @@ class ExperimentRunnerSmokeTest {
         // summary.csv: one row per configuration and metric, with the agreed statistics.
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
-                + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit",
+                + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit,"
+                + "working_set",
                 summary.get(0));
         long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric()).distinct().count();
         assertEquals(groups, summary.size() - 1);
@@ -108,7 +109,7 @@ class ExperimentRunnerSmokeTest {
     @Test
     void scenariosRunInTheSmokeProfile(@TempDir Path temp) throws Exception {
         ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
-                .withExperiments(List.of("cold-random-read", "partition-size-sweep", "eviction-budget"))
+                .withExperiments(List.of("cold-random-read", "partition-size-sweep", "eviction-budget", "read-mix"))
                 .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
         Path run = result.runDirectory();
         assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
@@ -166,9 +167,17 @@ class ExperimentRunnerSmokeTest {
                     .forEach(r -> assertEquals("bytes", r.evictionBudgetUnit(), r.toString()));
         }
 
+        // Read mix: every cell ran its two measured iterations, carrying its working set, and with W = 8
+        // above Tessera's budget of 4 partitions it evicted.
+        List<MeasurementRow> mix = rows.stream().filter(r -> r.experiment().equals("read-mix")).toList();
+        assertEquals(java.util.Set.of(1, 8), mix.stream().map(MeasurementRow::workingSet).collect(Collectors.toSet()));
+        assertEquals(java.util.Set.of(1, 2), mix.stream().map(MeasurementRow::iteration).collect(Collectors.toSet()));
+        assertTrue(mix.stream().filter(r -> r.mode().equals("tessera") && r.workingSet() == 8
+                && r.metric().equals("partition_unloads")).allMatch(r -> r.value() > 0), "W > B evicts");
+
         long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.modelSizeObjects() + "|"
                 + r.granularity() + "|" + r.evictionBudget() + "|" + r.hubPolicy() + "|" + r.objectsPerPartition()
-                + "|" + r.metric()).distinct().count();
+                + "|" + r.workingSet() + "|" + r.metric()).distinct().count();
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 

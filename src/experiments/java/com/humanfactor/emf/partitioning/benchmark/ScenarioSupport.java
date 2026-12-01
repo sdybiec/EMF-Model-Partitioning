@@ -109,7 +109,7 @@ final class ScenarioSupport {
         all.put("branch_objects", Integer.toString(model.objectsPerBranch()));
         all.put("region_size", Integer.toString(model.regionSize()));
         return new Configuration(experiment, mode, model.expectedObjects(), granularity, evictionBudget,
-                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, 0, 1, all);
+                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, null, 0, 1, all);
     }
 
     /** The generator configuration {@code config} describes. */

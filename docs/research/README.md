@@ -37,13 +37,13 @@ mvn -q -Pexperiments,jmh test-compile exec:exec \
 The smoke profile also runs as unit tests (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
 catches a broken runner or scenario:
 - one test checks cold start's outputs in detail;
-- one runs the other three scenarios.
+- one runs the other four scenarios.
 
-Together they take about 45 seconds and write only to a temporary directory.
+Together they take about 70 seconds and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep` and `eviction-budget`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget` and `read-mix`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration | smoke 1, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -97,9 +97,9 @@ mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=pilot
 python3 tools/research/pilot_report.py docs/research/results/raw/<run-id>
 ```
 
-The `pilot` profile runs the plan's pilot: `cold-start` and `cold-random-read` at N = 10⁴ and 10⁶,
-both hub policies, monolith and Tessera, 30 forks each, with the full profile's JVM flags. Other
-experiments have no pilot cells. It writes under `docs/research/results/raw/` like a full run and,
+The `pilot` profile runs the plan's pilot: `cold-start`, `cold-random-read` and `read-mix` (W = 8)
+at N = 10⁴ and 10⁶, both hub policies, monolith and Tessera, 30 forks each, with the full profile's
+JVM flags. Other experiments have no pilot cells. The first pilot, below, predates `read-mix`. It writes under `docs/research/results/raw/` like a full run and,
 like it, refuses a dirty tree.
 
 `tools/research/pilot_report.py` writes `docs/research/results/derived/<run-id>/pilot.md` and
@@ -178,8 +178,9 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `objects_per_partition` | Objects in each partition at this granularity: a branch's (89 by default), or 1 for `book`; empty for the monolith |
 | `implementation` | `dynamic` or `generated` model objects |
 | `eviction_budget_unit` | `partitions` (a count) or `bytes` (on-disk bytes of the resident partitions other than the root; see [Partition-size sweep](#scenarios-and-their-metrics)); empty where there is no budget |
+| `working_set` | W, the distinct partitions the workload touches (`read-mix`); empty where the workload does not fix one |
 
-The last four columns came after the first ten, so they are appended: a reader that takes the first
+The last five columns came after the first ten, so they are appended: a reader that takes the first
 ten columns by position still works.
 
 ### Scenarios and their metrics
@@ -217,7 +218,22 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera `branch` | 4 (Tessera) | 500 / 10⁴ … 10⁶ (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
 | `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | Tessera, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
 | `eviction-budget` | `EvictionBudgetHarness` | Tessera `branch` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 | 8 / 64 branches (733 / 5,717 objects under `ROOT`) | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
+| `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Tessera: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 
+- **Read mix.** H1's primary workload: `POINT_READ` (a random book's title), `BROWSE` (every book's
+  title) and `QUERY` (the borrower of every unreturned loan), in `WorkloadDriver`'s 35 : 20 : 10 read
+  proportions, each on a hot branch picked uniformly from W branches drawn once (seed 13).
+  - **No fan-out.** `WorkloadDriver`'s query follows a loan's item and its author, which can be in
+    another branch or a writer region. This one stays in the branch, so the workload touches exactly
+    W branch partitions at every N.
+  - **Steady state.** Each iteration opens the model and touches every hot branch once, both
+    untimed, then times the operations. Warmup iterations warm the JIT; each iteration reopens a
+    fresh copy.
+  - **Fixed seeds.** The hot set and the operation sequence (seed 17) are the same in every fork and
+    iteration, so fork-to-fork variance is measurement variance.
+  - **Cells left out:** W above the model's branch count (W = 256 at 10⁴, which has 112 branches).
+  - **The memory window** runs from just before the open to just after the operations, so
+    `heap_retained_delta` is what the model holds in steady state.
 - **Random reads:** each read picks a random branch and a random book in it and reads its title.
   Writer regions are never picked. In Tessera that loads the partitions the read touches.
 - **Partition-size sweep.** The model size is fixed and the partition size varies:
@@ -260,8 +276,12 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `persist_time` | ns | partition-size-sweep (persist) | Write the model generated in memory: the monolith's save, or Tessera's `partition()` |
 | `xmi_files` | count | partition-size-sweep (persist) | XMI files written: 1 for the monolith, one per partition for Tessera |
 | `bytes_on_disk` | bytes | partition-size-sweep (persist) | Total size of every file written, sidecars included (apparent size) |
-| `resident_resources` | count | cold-random-read, partition-size-sweep (read), eviction-budget | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
-| `resident_bytes` | bytes | cold-random-read, partition-size-sweep (read), eviction-budget (Tessera only) | On-disk bytes of the resident partitions other than the root, at the end: what a byte budget counts |
+| `resident_resources` | count | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
+| `resident_bytes` | bytes | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix (Tessera only) | On-disk bytes of the resident partitions other than the root, at the end: what a byte budget counts |
+| `read_mix_time` | ns | read-mix | All the operations |
+| `op_time_p50`, `op_time_p95`, `op_time_p99` | ns | read-mix | Operation-time percentiles over the iteration's operations (nearest rank) |
+| `point_read_time_p95`, `browse_time_p95`, `query_time_p95` | ns | read-mix | The 95th percentile per operation type |
+| `partition_loads`, `partition_unloads` | count | read-mix | Resource loads and unloads during the operations, from EMF's `isLoaded` notifications: for Tessera, reloads and evictions (above 0 when W > B, the plan's manipulation check); 0 for the monolith |
 
 Every timed operation except `persist_time` also records the memory window:
 
