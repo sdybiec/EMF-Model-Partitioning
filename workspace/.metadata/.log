@@ -1,0 +1,10 @@
+!SESSION 2026-12-01 19:51:15.321 -----------------------------------------------
+eclipse.buildId=unknown
+java.version=21.0.13.1
+java.vendor=Ubuntu
+BootLoader constants: OS=linux, ARCH=x86_64, WS=gtk, NL=en_US
+Framework arguments:  -application org.eclipse.mat.api.parse /tmp/claude-0/-home-user-EMF-Model-Partitioning/c9306619-7083-554d-b67a-9d38a8222776/scratchpad/matwork/hs.hprof -command=oql "SELECT toHex(o.@objectAddress) AS id, o.@usedHeapSize AS shallow, o.@retainedHeapSize AS retained FROM org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl o" -format=csv -unzip org.eclipse.mat.api:query
+Command-line arguments:  -os linux -ws gtk -arch x86_64 -consolelog -application org.eclipse.mat.api.parse /tmp/claude-0/-home-user-EMF-Model-Partitioning/c9306619-7083-554d-b67a-9d38a8222776/scratchpad/matwork/hs.hprof -command=oql "SELECT toHex(o.@objectAddress) AS id, o.@usedHeapSize AS shallow, o.@retainedHeapSize AS retained FROM org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl o" -format=csv -unzip org.eclipse.mat.api:query
+
+!ENTRY org.eclipse.mat.report 2 0 2026-12-01 19:51:16.872
+!MESSAGE No outputter found for format 'csv' and type 'org.eclipse.mat.inspections.OQLQuery$OQLTextResult'

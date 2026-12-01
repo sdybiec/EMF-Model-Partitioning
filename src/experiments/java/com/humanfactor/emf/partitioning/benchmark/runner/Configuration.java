@@ -43,6 +43,10 @@ import java.util.TreeMap;
  *                         {@link #LOCALITY_LOW}, the share of the generator's cross-referable references
  *                         (a book's author, a loan's item) that stay inside their partition; {@code null}
  *                         for a model the generator's locality does not apply to
+ * @param sessionHistory   H, the distinct partitions the session touched before its checkpoint (heap
+ *                         breakdown), or {@code null}
+ * @param applicationHeld  R, the objects the application keeps references to across evictions (heap
+ *                         breakdown), or {@code null}
  * @param heapSeries       which heap the fork runs at: {@link #HEAP_EQUAL}, the one heap every mode runs at,
  *                         or {@link #HEAP_LARGE}, the monolith series at a heap large enough to complete
  * @param warmup           unrecorded iterations before the measured ones, inside each fork
@@ -52,7 +56,8 @@ import java.util.TreeMap;
 public record Configuration(String experiment, String mode, long modelSizeObjects, String granularity,
                             Integer evictionBudget, String evictionBudgetUnit, String hubPolicy, Integer objectsPerPartition,
                             String implementation, Integer workingSet, String changeKind,
-                            String accessDistribution, String locality, String heapSeries, int warmup,
+                            String accessDistribution, String locality, Integer sessionHistory,
+                            Integer applicationHeld, String heapSeries, int warmup,
                             int iterations,
                             Map<String, String> params) {
 
@@ -125,8 +130,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                          Integer objectsPerPartition, String implementation, Integer workingSet, String changeKind,
                          int warmup, int iterations, Map<String, String> params) {
         this(experiment, mode, modelSizeObjects, granularity, evictionBudget, evictionBudgetUnit, hubPolicy,
-                objectsPerPartition, implementation, workingSet, changeKind, null, null, HEAP_EQUAL, warmup,
-                iterations, params);
+                objectsPerPartition, implementation, workingSet, changeKind, null, null, null, null, HEAP_EQUAL,
+                warmup, iterations, params);
     }
 
     public String param(String key) {
@@ -145,7 +150,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public Configuration withIterations(Integer newWarmup, Integer newIterations) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, heapSeries, newWarmup == null ? warmup : newWarmup,
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, newWarmup == null ? warmup : newWarmup,
                 newIterations == null ? iterations : newIterations, params);
     }
 
@@ -155,49 +160,56 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         newParams.put(key, value);
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, heapSeries, warmup, iterations, newParams);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, newParams);
     }
 
     /** The same point with its model objects of {@code newImplementation}. */
     public Configuration withImplementation(String newImplementation) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, newImplementation, workingSet, changeKind,
-                accessDistribution, locality, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
     }
 
     /** The same point with working set {@code w}. */
     public Configuration withWorkingSet(Integer w) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, w, changeKind,
-                accessDistribution, locality, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
     }
 
     /** The same point with change kind {@code kind}. */
     public Configuration withChangeKind(String kind) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, kind,
-                accessDistribution, locality, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
     }
 
     /** The same point with reads drawn from {@code distribution}. */
     public Configuration withAccessDistribution(String distribution) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                distribution, locality, heapSeries, warmup, iterations, params);
+                distribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
     }
 
     /** The same point on a model of reference locality {@code newLocality}. */
     public Configuration withLocality(String newLocality) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, newLocality, heapSeries, warmup, iterations, params);
+                accessDistribution, newLocality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+    }
+
+    /** The same point with session history {@code h} and {@code r} objects held by the application. */
+    public Configuration withHistoryAndHeld(Integer h, Integer r) {
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
+                accessDistribution, locality, h, r, heapSeries, warmup, iterations, params);
     }
 
     /** The same point at heap series {@code series}. */
     public Configuration withHeapSeries(String series) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, series, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, series, warmup, iterations, params);
     }
 
     /** A short human-readable name for logs and failure rows. */
@@ -208,6 +220,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 + (workingSet == null ? "" : "/W=" + workingSet) + (changeKind == null ? "" : "/change=" + changeKind)
                 + (accessDistribution == null ? "" : "/" + accessDistribution)
                 + (locality == null ? "" : "/locality=" + locality)
+                + (sessionHistory == null ? "" : "/H=" + sessionHistory)
+                + (applicationHeld == null ? "" : "/R=" + applicationHeld)
                 + "/hub=" + hubPolicy + "/" + implementation + (HEAP_LARGE.equals(heapSeries) ? "/large-heap" : "");
     }
 
@@ -257,7 +271,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 fields.get("hub"),
                 optionalInt(fields.get("per_partition")), fields.get("implementation"), optionalInt(fields.get("w")),
                 emptyToNull(fields.get("change")), emptyToNull(fields.get("access")),
-                emptyToNull(fields.get("locality")), fields.get("heap"),
+                emptyToNull(fields.get("locality")), optionalInt(fields.get("h")), optionalInt(fields.get("r")),
+                fields.get("heap"),
                 Integer.parseInt(fields.get("warmup")), Integer.parseInt(fields.get("iterations")), params);
     }
 
@@ -293,6 +308,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.put("change", cell(changeKind));
         fields.put("access", cell(accessDistribution));
         fields.put("locality", cell(locality));
+        fields.put("h", cell(sessionHistory));
+        fields.put("r", cell(applicationHeld));
         fields.put("heap", heapSeries);
         fields.put("warmup", Integer.toString(warmup));
         fields.put("iterations", Integer.toString(iterations));

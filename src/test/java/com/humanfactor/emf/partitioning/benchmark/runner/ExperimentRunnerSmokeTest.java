@@ -40,7 +40,7 @@ class ExperimentRunnerSmokeTest {
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
                 + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind,"
-                + "access_distribution,locality,heap_series", lines.get(0));
+                + "access_distribution,locality,heap_series,session_history,application_held", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -79,7 +79,7 @@ class ExperimentRunnerSmokeTest {
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
                 + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit,"
-                + "working_set,change_kind,access_distribution,locality,heap_series",
+                + "working_set,change_kind,access_distribution,locality,heap_series,session_history,application_held",
                 summary.get(0));
         long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric() + "|" + r.heapSeries())
                 .distinct().count();
@@ -259,6 +259,55 @@ class ExperimentRunnerSmokeTest {
                 + "|" + r.workingSet() + "|" + r.changeKind() + "|" + r.accessDistribution() + "|" + r.locality()
                 + "|" + r.heapSeries() + "|" + r.metric()).distinct().count();
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
+    }
+
+    /** The heap breakdown's terms must sum to the settled used heap within this share of it. */
+    static final double BREAKDOWN_TOLERANCE = 0.10;
+
+    /**
+     * Workstream 4's heap breakdown in the smoke profile: Tessera and the hand-split each emit every term,
+     * sub-term and the residual at every checkpoint, and M_runtime + M_metadata + M_resident +
+     * M_application is within {@value #BREAKDOWN_TOLERANCE} of the settled used heap (the residual).
+     */
+    @Test
+    void heapBreakdownTermsSumToTheSettledHeap(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("heap-breakdown"))
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        assertEquals(Set.of("tessera", "hand-split"), rows.stream().map(MeasurementRow::mode).collect(Collectors.toSet()));
+        assertEquals(Set.of("large"), rows.stream().map(MeasurementRow::heapSeries).collect(Collectors.toSet()));
+
+        Map<String, List<MeasurementRow>> forks = rows.stream().collect(Collectors.groupingBy(r -> r.mode() + "|"
+                + r.hubPolicy() + "|" + r.applicationHeld() + "|" + r.fork()));
+        assertEquals(2 * 2 * 2, forks.size(), "two modes, two hub policies, R = 0 and 50: " + forks.keySet());
+        forks.forEach((cell, fork) -> {
+            Map<String, Double> m = fork.stream().collect(Collectors.toMap(MeasurementRow::metric, MeasurementRow::value));
+            double runtime = m.get("M_runtime");
+            assertTrue(runtime > 0, cell);
+            for (String at : List.of("@cold", "@touched", "@evicted")) {
+                for (String metric : List.of("heap_used", "M_metadata", "M_resident", "M_application", "M_residual",
+                        "M_resident.objects", "M_resident.stubs", "M_resident.evicted_subtree", "stubs", "dump_live",
+                        "dump_intern_pools")) {
+                    assertTrue(m.containsKey(metric + at), cell + ": " + metric + at + " in " + m.keySet());
+                }
+                double used = m.get("heap_used" + at);
+                double sum = runtime + m.get("M_metadata" + at) + m.get("M_resident" + at) + m.get("M_application" + at);
+                assertEquals(used - sum, m.get("M_residual" + at), 1, cell + at + ": the residual is the difference");
+                assertTrue(Math.abs(used - sum) <= BREAKDOWN_TOLERANCE * used, cell + at + ": terms " + sum
+                        + " against settled heap " + used);
+                assertTrue(m.get("M_metadata" + at) > 0 && m.get("M_resident" + at) > 0, cell + at);
+                assertTrue(m.get("stubs" + at) > 0 && m.get("M_resident.stubs" + at) > 0, cell + at + ": the root's stubs");
+                assertTrue(m.keySet().stream().anyMatch(k -> k.startsWith("M_metadata.") && k.endsWith(at)), cell + at);
+            }
+            // The touched branches are resident at "touched".
+            assertTrue(m.get("M_resident@touched") > m.get("M_resident@cold"), cell);
+        });
     }
 
     /**

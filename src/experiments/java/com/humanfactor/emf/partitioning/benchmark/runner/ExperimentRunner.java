@@ -74,7 +74,7 @@ public final class ExperimentRunner {
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
             "implementation", "eviction_budget_unit", "working_set", "change_kind", "access_distribution",
-            "locality", "heap_series", "xmx_mb", "error_class");
+            "locality", "heap_series", "xmx_mb", "error_class", "session_history", "application_held");
 
     /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
     public static final String DATA_SEED_PARAM = "data_seed";
@@ -287,7 +287,7 @@ public final class ExperimentRunner {
                     }
                 }
                 plan.add(new Planned(planned, micro != null));
-                if (planned.mode().equals(Configuration.MONOLITH)) {
+                if (planned.mode().equals(Configuration.MONOLITH) && planned.heapSeries().equals(Configuration.HEAP_EQUAL)) {
                     // The monolith also runs at a heap large enough to complete, labelled as such, so a run
                     // reports both what it does at the equal heap (perhaps an OutOfMemoryError) and what it
                     // costs when it fits.
@@ -510,7 +510,8 @@ public final class ExperimentRunner {
                 Configuration.cell(config.evictionBudgetUnit()), Configuration.cell(config.workingSet()),
                 Configuration.cell(config.changeKind()), Configuration.cell(config.accessDistribution()),
                 Configuration.cell(config.locality()), config.heapSeries(),
-                xmx == null ? "" : Long.toString(megabytes(xmx)), outcome.errorClass());
+                xmx == null ? "" : Long.toString(megabytes(xmx)), outcome.errorClass(),
+                Configuration.cell(config.sessionHistory()), Configuration.cell(config.applicationHeld()));
     }
 
     /** A JVM size such as {@code 1g}, {@code 512m} or {@code 1048576k}, in MiB. */

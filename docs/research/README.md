@@ -581,6 +581,63 @@ Limits to keep in mind when reading the numbers:
 - **The OS page cache is not controlled.** A cold open reads files the page cache may already hold from
   the prepare step. `environment.json` records the filesystem type but not the cache state.
 
+## Heap breakdown
+
+`heap-breakdown` ([plan, workstream 4](experiment-plan.md#workstream-4-memory-split-into-four-terms))
+splits the heap into terms, to show which grow with the model's total size N and which with the
+working set. Tessera and the hand-split, W = 64 hot branches, B = W + 1 partitions (the root counts),
+R ∈ {0, 1,000} objects held by the application, both hub policies, N ∈ {10⁴, 10⁵, 10⁶, 3·10⁶}; the
+smoke profile runs N = 2,000, W = 2, R ∈ {0, 50}. 3 forks per cell, all at the large heap (dump forks
+are never timed).
+
+Each fork reads the settled heap with an empty resource set and manager (`M_runtime`), opens the model,
+and takes three checkpoints: `cold` (the root only), `touched` (the W hot branches read) and `evicted`
+(W further branches read, so the hot set is evicted). At each it settles the heap, dumps it
+(`HotSpotDiagnosticMXBean.dumpHeap(file, live = true)`) and splits the dump with the checked-in
+analyser in `benchmark.heap`:
+
+1. **`HeapGraph`** reads the HPROF file into a compact graph. Shallow sizes follow MAT's rule for a
+   64-bit JVM with compressed references: a 12-byte header, each class level's fields rounded up to
+   4 bytes, the object to 8; arrays a 16-byte header. A `java.lang.ref.Reference`'s `referent` is not
+   an edge, so what only weak or soft references reach counts as unreachable (`dump_unreachable`).
+2. **`Dominators`** builds the dominator tree (Cooper, Harvey and Kennedy's algorithm). An object
+   reachable from two owners is attributed to their closest common dominator, so nothing is counted
+   twice.
+3. **`HeapBreakdown`** walks the tree from the GC roots, giving each object the term of the first
+   classified object on its dominator chain:
+   - the `ApplicationHolder` → `M_application`;
+   - a model object (`DynamicEObjectImpl`, or a generated `extlib` class) → `M_resident`, sub-term
+     `stubs` if it is a proxy, `evicted_subtree` if it is a proxy inside a proxified tree, else
+     `objects`; a loaded resource → `M_resident` (its ID maps);
+   - a `URI` no single object dominates → `M_resident.stubs`: a partition's base URI, shared by the
+     proxy URIs of every stub pointing into that partition;
+   - an unloaded resource, the resource set, or any Tessera or hand-split class → `M_metadata`, by
+     class (`M_metadata.<Class>`, `M_metadata.unloaded-resource`, `M_metadata.resource-set`);
+   - anything else → runtime (`dump_runtime`).
+
+The analyser's sizes match Eclipse MAT's exactly on the classes compared (shallow and retained), and
+`HeapBreakdownTest` checks exact retained sizes on dumps of known objects. Set
+`HEAP_BREAKDOWN_KEEP_DUMPS` to a directory to keep every dump; `HeapBreakdown DUMP HOLDER-CLASS` prints a
+kept dump's terms, and MAT opens it.
+
+| Metric | Unit | Meaning |
+|---|---|---|
+| `M_runtime` | bytes | Settled heap before the model opens: JVM, classes, metamodel, an empty resource set and manager |
+| `M_metadata@c`, `M_resident@c`, `M_application@c` | bytes | The three terms at checkpoint `c` (`cold`, `touched`, `evicted`) |
+| `M_resident.objects@c`, `M_resident.stubs@c`, `M_resident.evicted_subtree@c` | bytes | `M_resident`'s sub-terms: loaded model objects and loaded resources' ID maps; proxies standing in for unloaded partitions, with the partition URIs they share; the inside of a proxified tree an evicted partition leaves while its old root is still held |
+| `M_metadata.<kind>@c` | bytes | `M_metadata` by class or kind |
+| `heap_used@c` | bytes | Settled heap |
+| `M_residual@c` | bytes | `heap_used − M_runtime − M_metadata − M_resident − M_application`; the smoke test requires it within 10% of `heap_used` |
+| `dump_live@c` | bytes | The dump's strongly reachable total; `heap_used − dump_live` is the gap between the settled reading and the dump: about 1.4 MiB in every cell, at both heap sizes, and already in `M_runtime`, so it cancels in the residual |
+| `dump_runtime@c`, `dump_unreachable@c` | bytes | The dump's runtime objects; what only weak or soft references reach |
+| `dump_intern_pools@c` | bytes | Of `dump_runtime`, what EMF's global intern tables retain (`URI`'s pool and `CommonUtil`'s string pool). They grow with the distinct URIs and strings interned, so with the stubs, but no model object owns them, so they stay in runtime and show up in the residual |
+| `stubs@c` | count | Proxy objects in the dump |
+| `registered_partitions@c`, `resident_partitions@c` | count | Tessera's `statistics()` |
+| `pass_branches` | count | Branches the eviction pass touched: W, or fewer when the model has under 2·W branches |
+
+`tools/heap_breakdown_report.py RUN-DIR [--csv OUT]` prints each term's median over forks at every N,
+with its log–log slope over N.
+
 ## Adding an experiment
 
 Implement `runner.Scenario`, with:
