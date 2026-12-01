@@ -19,6 +19,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Scenario ports done:** `cold-random-read`, `granularity-sweep` and `eviction-budget` join `cold-start`. Tessera's eviction is installed with `installEviction` and runs on every load, instead of the harnesses' manual `touch`/`onMemoryPressure`. The granularity sweep measures persisting and reading in separate forks. |
 | 2026-12-01 | **Scenarios on the extended generator:** all four scenarios generate their models with `ExtendedLibraryGenerator`, from the run seed, with its IDs in every mode. Every scenario runs both hub policies side by side (`ROOT` and `SHARDED`, regions of 16 branches). Object implementation is a run option (`--implementation`, default dynamic). The granularity sweep becomes the **partition-size sweep** (`partition-size-sweep`): at a fixed N, branch partitions of about 10, 100 and 1,000 objects and a partition per book, with the monolith as baseline, under the 10⁵-partition cap. `measurements.csv`, `summary.csv` and `failures.csv` gain three columns, appended: `hub_policy`, `objects_per_partition`, `implementation`. This answers part of [Open question 2](#open-questions): both policies are measured; which one is the headline is still open. |
 | 2026-12-01 | **H3 byte budget:** the partition-size sweep's read phase runs under a byte budget, the same at every level (smoke 32 KiB, full 512 KiB). It uses `setSizeEstimator` with on-disk partition bytes (`EvictionEstimators.fileBytes()`), and the root partition counts 0: it is protected anyway, and its size varies with the level and hub policy. A fourth column, `eviction_budget_unit` (`partitions` or `bytes`), is appended, and Tessera reads record `resident_bytes`. The pilot should check the full budget against the measured partition sizes. |
+| 2026-12-01 | **Load options: deferred IDREF resolution in every mode.** The first pilot probe could not load the 10⁶-object monolith: with the empty load options this table first fixed, every reference to an `xmi:id` not yet parsed makes EMF scan the whole resource, so loading one resource is quadratic. Measured on the pilot host: 2.2 s at 10⁴ objects, 17 s at 3·10⁴, 155 s at 10⁵, and unfinished after nine minutes at 10⁶; with `OPTION_DEFER_IDREF_RESOLUTION` 0.20 s and 0.34 s at the first two sizes. A competent EMF application sets it, so a baseline without it would be a strawman. Every mode now sets it as the resource set's default load options; Tessera's read paths (root load and proxy resolution) use those. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -169,7 +170,8 @@ With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25
 | Generator, seed, generator parameters | Identical; the generator's version is recorded |
 | Object IDs | Identical, derived from the seed |
 | XMI resource implementation | `XMIResourceImpl` with `useUUIDs() == true`, as Tessera's partition resources use |
-| XMI save and load options | The empty options map Tessera passes (`Collections.emptyMap()`) |
+| XMI load options | `XMLResource.OPTION_DEFER_IDREF_RESOLUTION = true`, as the resource set's default load options (see [Decisions](#decisions)) |
+| XMI save options | The empty options map Tessera passes (`Collections.emptyMap()`) |
 | Partition layout (hand-split and Tessera) | Same partition boundaries and identical file names (see workstream 1) |
 | JVM flags | Identical per experiment: `-Xms = -Xmx`, `-XX:+UseG1GC`; the runner records the forks' actual flags and checks they match |
 | Eviction budget (hand-split and Tessera) | Identical B in the same unit; the monolith has no budget, and that is listed |
@@ -612,6 +614,11 @@ gate the spec already requires before any performance comparison is trusted
 - **Eviction implementations differ.** Tessera's LRU (with root protection and pinning) and the
   hand-written LRU are not the same code. Mitigation: the same budget, unit and dirty policy, and a
   check that the eviction counts are similar for the same access trace.
+- **Tessera's internal loads use empty options.** Tessera loads referrer partitions for structural
+  moves and reference scans with `Collections.emptyMap()`, so they do not get the deferred IDREF
+  resolution the experiments set on the resource set. Its read paths do. Partitions are small, so the
+  quadratic term is small there, but H2's structural-edit kinds (O and S) exercise those paths.
+  Mitigation: report it; if H2 shows it, propose a narrowly scoped way to pass load options through.
 - **Tessera does work the hand-split does not**: the catalog, the reverse index and maintenance. This is
   measured by design, not hidden. It must not be described as noise.
 - **The monolith has no eviction budget.** That is inherent to the mode and stated in every table.
