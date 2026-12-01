@@ -491,8 +491,12 @@ public final class DefaultPartitionManager implements PartitionManager {
                 deletePartition(orphan);
             }
         }
-        // A reparent may have changed an object's partition; rewrite referrers' proxies (§9.4).
+        // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
+        // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
+        // loaded or not: those proxies are rewritten, found through the reverse-reference index, or a
+        // stale href would be persisted and fail to resolve after a reopen.
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
+            crossReferences.updateReferrers(reparented);
             crossReferences.markInboundReferencesDirty(reparented);
         }
     }
@@ -1127,6 +1131,22 @@ public final class DefaultPartitionManager implements PartitionManager {
         extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
     }
 
+    /** The object with ID {@code id} in a loaded partition other than {@code from}, or {@code null}. */
+    private EObject relocated(Resource from, String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        for (Resource resource : List.copyOf(resourceSet.getResources())) {
+            if (resource != from && resource.isLoaded() && resource instanceof XMLResource xml) {
+                EObject object = xml.getIDToEObjectMap().get(id);
+                if (object != null) {
+                    return object;
+                }
+            }
+        }
+        return null;
+    }
+
     /**
      * A partition's resource: UUID XMI, registered on load (§10.5), and released on unload (§7.3).
      */
@@ -1142,6 +1162,19 @@ public final class DefaultPartitionManager implements PartitionManager {
         @Override
         protected boolean useUUIDs() {
             return true;
+        }
+
+        /**
+         * An object this partition no longer holds may have moved to another partition since the last
+         * save (a reparent, §9.4). Referrers keep proxies to its old location until the save rewrites
+         * them, and EMF matches a proxy to its object only by resolving it: an opposite update (clearing
+         * a moved book's author, say) would miss it and leave a dangling entry. IDs are unique across
+         * the model, so look the ID up in the other loaded partitions before giving up.
+         */
+        @Override
+        public EObject getEObject(String uriFragment) {
+            EObject found = super.getEObject(uriFragment);
+            return found != null ? found : relocated(this, uriFragment);
         }
 
         @Override

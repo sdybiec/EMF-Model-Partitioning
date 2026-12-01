@@ -170,20 +170,18 @@ final class Sequence {
                 divergence = compare(arms, i + 1, digest, false);
             }
             if (divergence == null && (i + 1) % REOPEN_EVERY == 0) {
-                arms.forEach(Arm::reopen);
-                checkpoints++;
-                divergence = compare(arms, i + 1, digest, true); // cold from disk: every href must resolve
+                divergence = reopenAll(arms, i + 1);
+                if (divergence == null) {
+                    checkpoints++;
+                    divergence = compare(arms, i + 1, digest, true); // cold from disk: every href must resolve
+                }
             }
         }
         if (divergence == null) { // every sequence ends saved, reopened cold, with every reference resolving
-            try {
-                for (Arm arm : arms) {
-                    arm.reopen();
-                }
+            divergence = reopenAll(arms, total);
+            if (divergence == null) {
                 checkpoints++;
                 divergence = compare(arms, total, digest, true);
-            } catch (RuntimeException e) {
-                divergence = new Divergence(total, "reopen", "exception: " + describe(e));
             }
         }
         long objects = monolith.root().eAllContents().hasNext() ? countObjects(monolith.root()) : 1;
@@ -265,6 +263,21 @@ final class Sequence {
             }
             if (difference != null) {
                 return new Divergence(op, arm.name, difference);
+            }
+        }
+        return null;
+    }
+
+    /** Save and reopen every arm; an arm that throws has diverged (the monolith throwing is a harness error). */
+    private static Divergence reopenAll(List<Arm> arms, int op) {
+        for (Arm arm : arms) {
+            try {
+                arm.reopen();
+            } catch (RuntimeException e) {
+                if (arm == arms.get(0)) {
+                    throw new IllegalStateException("harness error: the reference arm failed to reopen", e);
+                }
+                return new Divergence(op, arm.name, "exception on save and reopen: " + describe(e));
             }
         }
         return null;

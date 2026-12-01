@@ -123,7 +123,15 @@ public final class EquivalenceSuite {
         rows.add(String.join(",", HEADER));
         for (int i = 0; i < sequences; i++) {
             Sequence.Cell cell = cell(tier, runSeed, i, ops);
-            Sequence.Result result = Sequence.run(cell, work.resolve("seq"));
+            Sequence.Result result;
+            try {
+                result = Sequence.run(cell, work.resolve("seq"));
+            } catch (RuntimeException harnessError) { // a fork must outlive any one sequence
+                System.out.println("sequence " + i + ": " + Sequence.describe(harnessError));
+                result = new Sequence.Result(cell, 0, List.of(), 0, 0, 0,
+                        new Sequence.Divergence(0, "harness", Sequence.describe(harnessError)), 0, 0, 0, 0,
+                        new java.util.EnumMap<>(Op.Type.class), "harness-error");
+            }
             rows.add(row(tier, i, fork, result));
             if (result.divergence() != null && fork == 1) {
                 writeDivergence(run, i, result, work);
