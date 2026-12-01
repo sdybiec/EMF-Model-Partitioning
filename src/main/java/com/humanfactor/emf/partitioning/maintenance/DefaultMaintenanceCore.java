@@ -81,24 +81,26 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
     }
 
     /**
-     * Whether {@code resource} holds an object whose reconciliation is pending: a new fragment root not
-     * yet materialized, or an object added to containment (possibly moved in from another partition)
-     * whose referrers are not yet updated. Reconciling either needs the object loaded, so such a
-     * resource must not be unloaded before the next commit boundary (spec §6.3, §7.3).
+     * Whether {@code resource} holds a new fragment root not yet materialized. Materializing it needs it
+     * loaded, so such a resource must not be unloaded before the next commit boundary (spec §6.3, §7.3).
      */
-    public boolean hasPendingIn(Resource resource) {
+    public boolean hasPendingNewRootIn(Resource resource) {
         synchronized (lock) {
-            return holdsAny(resource, pendingNewRoots) || holdsAny(resource, pendingReferenceUpdates);
+            return pendingNewRoots.stream().anyMatch(o -> !o.eIsProxy() && o.eResource() == resource);
         }
     }
 
-    private static boolean holdsAny(Resource resource, Set<EObject> pending) {
-        for (EObject object : pending) {
-            if (!object.eIsProxy() && object.eResource() == resource) {
-                return true;
-            }
+    /**
+     * The objects in {@code resource} moved there since the last drain: removed from one container and
+     * added to another, as EMF signals a move. Each may have changed partition, leaving its referrers'
+     * hrefs naming the old one until the commit boundary rewrites them (§9.4).
+     */
+    public List<EObject> pendingMovesIn(Resource resource) {
+        synchronized (lock) {
+            return pendingReferenceUpdates.stream()
+                    .filter(o -> pendingRemovals.contains(o) && !o.eIsProxy() && o.eResource() == resource)
+                    .toList();
         }
-        return false;
     }
 
     /** Take and clear the objects that became fragment roots (new partitions). */

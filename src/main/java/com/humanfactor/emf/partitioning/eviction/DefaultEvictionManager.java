@@ -167,12 +167,28 @@ public class DefaultEvictionManager implements EvictionManager {
 
     @Override
     public void onMemoryPressure() {
+        evictToTarget(Set.of());
+    }
+
+    /**
+     * The eviction pass that follows loading {@code admitted}: as {@link #onMemoryPressure()}, except that
+     * it never evicts {@code admitted}. The partition was loaded because something is reading it;
+     * evicting it here would unload it inside its own load, which happened whenever pins and other
+     * held partitions filled the budget. Resident load can then exceed the budget by that one partition
+     * until the next pass (§7.3: eviction is reactive).
+     */
+    public void onAdmission(Partition admitted) {
+        evictToTarget(Set.of(admitted));
+    }
+
+    private void evictToTarget(Set<Partition> spared) {
         synchronized (lock) {
             if (residentLoad() <= residentBudget) {
                 return; // below the high-water mark — nothing to do
             }
             long target = Math.min(lowWaterMark, residentBudget); // free down to low-water
-            Set<Partition> unevictable = new LinkedHashSet<>(); // could not be saved this pass (§13.5)
+            // Spared, or could not be saved this pass (§13.5).
+            Set<Partition> unevictable = new LinkedHashSet<>(spared);
             while (residentLoad() > target) {
                 Partition victim = firstEvictable(unevictable);
                 if (victim == null) {

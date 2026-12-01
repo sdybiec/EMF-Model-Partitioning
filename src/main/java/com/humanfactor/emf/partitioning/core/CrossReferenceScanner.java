@@ -66,6 +66,21 @@ final class CrossReferenceScanner {
     }
 
     /**
+     * Whether the reverse-reference index names a referrer of {@code object} or anything in its subtree:
+     * whether, if it has moved partition, some href to it may need rewriting. Resolves nothing.
+     */
+    boolean hasIndexedReferrers(EObject object) {
+        for (var it = EcoreUtil.getAllContents(Collections.singleton(object), false); it.hasNext(); ) {
+            EObject next = (EObject) it.next();
+            String id = next.eIsProxy() ? null : idOf(next);
+            if (id != null && !index.referrers(id).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Mark every <em>loaded</em> resource that cross-references anything in {@code moved}'s subtree as
      * modified, so its href is re-serialized on save. Used for a reparent through a non-fragmenting
      * reference, whose id EMF reassigns — best-effort over loaded referrers only (spec §9.4).

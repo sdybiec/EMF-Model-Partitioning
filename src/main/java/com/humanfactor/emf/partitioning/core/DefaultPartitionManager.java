@@ -262,13 +262,13 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). A partition
      * holding an object whose maintenance is pending until the next {@link #save()} is kept resident
-     * instead: a new fragment root not yet materialized, or an object moved in whose referrers still
-     * name its old partition. Unloaded, the object would be a proxy when {@code save()} reconciles,
+     * instead ({@link #hasPendingMaintenance}): a new fragment root not yet materialized, or an object
+     * moved in whose referrers may still name its old partition. Unloaded, the object would be a proxy when {@code save()} reconciles,
      * and its partition, or its referrers' hrefs, would never be fixed.
      */
     private boolean saveDirtyForEviction(Partition partition) {
         DefaultPartition dp = (DefaultPartition) partition;
-        if (maintenanceCore.hasPendingIn(dp.resource())) {
+        if (hasPendingMaintenance(dp.resource())) {
             return false; // keep resident until save() reconciles it
         }
         try {
@@ -287,6 +287,23 @@ public final class DefaultPartitionManager implements PartitionManager {
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save partition before eviction", e);
         }
+    }
+
+    /**
+     * Whether {@code resource} holds a new fragment root not yet materialized, or an object moved in
+     * that something may reference by a stale href: one the reverse-reference index names referrers
+     * for, in it or in its subtree. Adding new objects alone does not hold a partition resident.
+     */
+    private boolean hasPendingMaintenance(Resource resource) {
+        if (maintenanceCore.hasPendingNewRootIn(resource)) {
+            return true;
+        }
+        for (EObject moved : maintenanceCore.pendingMovesIn(resource)) {
+            if (crossReferences.hasIndexedReferrers(moved)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -345,6 +362,17 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void trackResident(DefaultPartition partition) {
         if (eviction != null && partition != null) {
             eviction.touch(partition);
+        }
+    }
+
+    /** Bound resident memory after {@code loaded} was loaded, without evicting it inside its own load. */
+    private void admit(DefaultPartition loaded) {
+        if (eviction instanceof DefaultEvictionManager dem && loaded != null) {
+            if (!evictionDeferred) {
+                dem.onAdmission(loaded);
+            }
+        } else {
+            enforceMemoryBudget();
         }
     }
 
@@ -491,6 +519,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      * was removed from containment.
      */
     private void reconcile() {
+        // A new partition's objects moved out of their parent's partition, where an eviction may have
+        // saved references to them: rewritten like a move's below.
+        List<EObject> materialized = new ArrayList<>();
         for (EObject newRoot : maintenanceCore.drainNewFragmentRoots()) {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
@@ -503,8 +534,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 continue; // already the root of a managed partition
             }
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
+            materialized.add(newRoot);
         }
-        for (EObject removed : maintenanceCore.drainRemovals()) {
+        List<EObject> removals = maintenanceCore.drainRemovals();
+        for (EObject removed : removals) {
             DefaultPartition orphan = partitionRootedAt(removed);
             if (orphan != null) {
                 deletePartition(orphan);
@@ -512,10 +545,18 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
         // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
-        // loaded or not: those proxies are rewritten, found through the reverse-reference index, or a
-        // stale href would be persisted and fail to resolve after a reopen.
+        // loaded or not. Those proxies are rewritten, found through the reverse-reference index, or a
+        // stale href would be persisted and fail to resolve after a reopen. Only a moved object (removed
+        // from one container and added to another, as EMF signals a move) can have such proxies: a new
+        // one has no referrers on disk, and consulting the index for it would build the index's whole
+        // reverse map on a save that only added objects.
+        Set<EObject> removedOrMaterialized = Collections.newSetFromMap(new IdentityHashMap<>());
+        removedOrMaterialized.addAll(removals);
+        removedOrMaterialized.addAll(materialized);
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
-            crossReferences.updateReferrers(reparented);
+            if (removedOrMaterialized.contains(reparented)) {
+                crossReferences.updateReferrers(reparented);
+            }
             crossReferences.markInboundReferencesDirty(reparented);
         }
     }
@@ -1305,7 +1346,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 String modelId = catalog.modelIdOf(id);
                 registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
             }
-            enforceMemoryBudget(); // bound resident memory on every load (§7.3)
+            admit(registry.byResource(resource)); // bound resident memory on every load (§7.3)
         } finally {
             structuralLock.unlock();
         }

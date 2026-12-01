@@ -42,7 +42,8 @@ import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
  *   <li><b>Lazy loading</b> is EMF's own proxy resolution: open the root resource and navigate.</li>
  *   <li><b>Memory bound.</b> An LRU of loaded resources under a budget, counted in resources or in
  *       on-disk bytes. When a load takes the set over budget, the least recently loaded resource is saved
- *       if modified, then unloaded, until it is within budget. The root resource is never unloaded.</li>
+ *       if modified, then unloaded, until it is within budget. The root resource is never unloaded, nor
+ *       is the resource being loaded, so a load can take the set one resource over budget.</li>
  *   <li><b>Saving</b> saves only the loaded resources EMF's modification tracking marks as modified.</li>
  *   <li><b>IDs</b> are the model's {@code xmi:id}s, carried across the split, so fragments and file names
  *       are stable across saves. New objects get EMF's UUIDs.</li>
@@ -201,7 +202,7 @@ public final class HandSplitModel {
     public void setBudget(Long newBudget, BudgetUnit newUnit) {
         budget = newBudget;
         unit = newUnit;
-        enforceBudget();
+        enforceBudget(null);
     }
 
     /**
@@ -237,23 +238,23 @@ public final class HandSplitModel {
             Resource resource = (Resource) notification.getNotifier();
             if (notification.getNewBooleanValue()) {
                 resident.put(resource, fileBytes(resource));
-                enforceBudget();
+                enforceBudget(resource); // never the resource being loaded: it is being read
             } else {
                 resident.remove(resource);
             }
         }
     };
 
-    private void enforceBudget() {
+    private void enforceBudget(Resource spared) {
         if (budget == null || evicting) {
             return;
         }
         evicting = true;
         try {
             while (residentLoad(unit) > budget) {
-                Resource victim = leastRecentlyLoaded();
+                Resource victim = leastRecentlyLoaded(spared);
                 if (victim == null) {
-                    break; // only the root is left
+                    break; // only the root and the resource being loaded are left
                 }
                 evict(victim);
             }
@@ -262,9 +263,9 @@ public final class HandSplitModel {
         }
     }
 
-    private Resource leastRecentlyLoaded() {
+    private Resource leastRecentlyLoaded(Resource spared) {
         for (Resource resource : resident.keySet()) {
-            if (!isRoot(resource)) {
+            if (!isRoot(resource) && resource != spared) {
                 return resource;
             }
         }

@@ -46,6 +46,11 @@ class EquivalenceRegressionTest {
                 + "EVICT_NOW",
         "new branch, loan of its book, evict|1000181|ROOT|64|ADD_BRANCH nlfqt-69 Branch-nlfqt-69;"
                 + "ADD_LOAN olfqt-9x nlfqt-76 nlfqt-69b olfqt-bn;EVICT_NOW",
+        // A first fix kept every partition with an added object resident until the save; three of them and
+        // the root filled B = 4, and the next partition loaded was evicted inside its own load.
+        "added objects, then a lookup|1000020|SHARDED|4|ADD_LOAN olfmc-ai nlfmc-28 olfmc-1f4 olfmc-c1;"
+                + "ADD_LOAN olfmc-cz nlfmc-31 olfmc-ks olfmc-ef;ADD_LOAN olfmc-81 nlfmc-33 olfmc-up olfmc-9e",
+        "move, then an author change|1000040|SHARDED|4|MOVE_BOOK olfmw-60 olfmw-1c6;SET_AUTHOR olfmw-nh olfmw-14c",
     })
     void staysEquivalent(String name, long seed, HubPolicy hub, int budget, String ops) {
         List<Op> sequence = Arrays.stream(ops.split(";")).map(Op::parse).toList();

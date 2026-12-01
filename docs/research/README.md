@@ -430,10 +430,12 @@ deliberate omission. In brief:
 - **Saving** saves only the resources EMF's modification tracking marks as modified.
 - **Size:** 249 non-blank, non-comment lines; application code calls into it at 5 places.
 
-**B = 1 is degenerate in both split modes.** The root counts 1, so a partition a read loads is evicted
-inside its own load, and the read gets an empty proxy and reads nothing (`HandSplitModelTest`). The same
-happens under a byte budget smaller than one partition. `eviction-budget`'s B = 1 cells therefore measure
-loading and evicting, not reading.
+**B = 1 holds the root and the partition being read.** The root counts 1. Neither mode evicts the
+partition a load brings in during that load's own eviction pass, so at B = 1 a read keeps its partition
+until the next read loads another, one over budget; the same applies under a byte budget smaller than
+one partition (`HandSplitModelTest`). Until the equivalence suite's fixes (see the
+[plan](experiment-plan.md#findings)), both modes evicted it inside its own load, and the read got an
+empty proxy.
 
 ## Model generator
 

@@ -23,7 +23,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Pilot run** ([report](results/derived/2026-12-01-1b01175/pilot.md), raw data in `results/raw/2026-12-01-1b01175/`). The W = 8 steady-state read mix does not exist yet, so the pilot's cells are the built scenarios that span N: `cold-start` and `cold-random-read` at N = 10⁴ and 10⁶, both hub policies, monolith and Tessera, 30 forks each (`--profile pilot`), on a 4-vCPU shared cloud VM. 480 forks, none failed, every heap reading settled. **The gate fails, for time only.** Memory spread is at most 4% of the median at 10⁶ (5 to 26 forks reach a 2% half-width). 3 of the 8 timing cells at 10⁶ have an interquartile range above 20% of the median (13–26% across the 8), and several timing cells need the 50-fork cap. Per the plan, no confirmatory timing runs on this host; memory metrics are fit. [Open question 3](#open-questions) (hardware) now blocks the timing results. |
 | 2026-12-01 | **Steady-state read mix built** (`read-mix`). `POINT_READ`, `BROWSE` and `QUERY` in `WorkloadDriver`'s 35 : 20 : 10 proportions over W hot branches, W ∈ {1, 8, 64, 256}, Tessera at B = 64 partitions, 10,000 operations, 5 warmup + 20 measured iterations; cells with W above the branch count are left out. `QUERY` reads the borrowers of unreturned loans: `WorkloadDriver`'s query follows a loan's item into other branches, which is fan-out. The hot set and the operation sequence use fixed seeds in every fork, rather than per-fork seeds, so fork variance is measurement variance. Loads and unloads during the operations are counted from EMF's `isLoaded` notifications, for the W > B manipulation check. A `working_set` column is appended. The pilot profile now includes the W = 8 cells. |
 | 2026-12-01 | **Hand-split baseline built** ([workstream 1](#workstream-1-hand-split-emf-baseline)): `HandSplitModel`, plain EMF, 249 lines; the byte-identity gate passes. Its LRU is ordered by load, as Tessera's is under EMF navigation; it swaps an empty proxy in for an evicted tree; it is a third mode of every scenario. New scenario `update-save` (H2: change kinds A and S, k = 1, cold-open session, three modes) with `files_written` and `bytes_written` from a counting `URIHandler`, and a `change_kind` column. One shared constant, `XmiOptions`, holds the XMI load and save options for every mode. Found: at B = 1 both split modes evict the partition being read inside its own load. |
-| 2026-12-01 | **Equivalence suite built** ([workstream 5](#workstream-5-equivalence-test)). It found three Tessera bugs, all in re-homing or eviction after `attachModel`, and they are fixed ([findings](#findings)). The performance scenarios now open Tessera with `attachModel`, as the equivalence arm does, so pilot figures taken before this change are not directly comparable. |
+| 2026-12-01 | **Equivalence suite built** ([workstream 5](#workstream-5-equivalence-test)). It found four Tessera bugs, all in re-homing or eviction after `attachModel`, and they are fixed ([findings](#findings)). One fix, sparing the partition being loaded from its own load's eviction pass, also applies to the hand-split baseline, so the B = 1 cells now read. The performance scenarios now open Tessera with `attachModel`, as the equivalence arm does, so pilot figures taken before this change are not directly comparable. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -304,11 +304,13 @@ passes in what it needs: the fragmenting references and the XMI options.
   Workloads that need one of these, such as a move across partitions, are excluded from three-mode
   comparisons or run with documented manual handling. Which one is a per-workload decision, recorded in
   the design table.
-- **A degenerate budget, the same in both split modes.** With B = 1 the root fills the budget, so a
-  partition a read loads is evicted inside its own load, and the reader gets an empty proxy (as it does
-  under any byte budget smaller than one partition). Both modes then read nothing
-  (`HandSplitModelTest`). The eviction-budget sweep's B = 1 cells therefore measure loading and evicting,
-  not reading; they are reported as such or dropped from the analysis.
+- **The smallest budget, the same in both split modes.** With B = 1 the root fills the budget. Neither
+  mode evicts the partition a load brings in during that load's own eviction pass, so a read keeps its
+  partition, one over budget, until the next read loads another (`HandSplitModelTest`); likewise under
+  a byte budget smaller than one partition. Both modes at first evicted it inside its own load, and the
+  reader got an empty proxy. The equivalence suite showed that this broke Tessera whenever pins or
+  held partitions filled the budget ([Findings](#findings)), and both modes were changed to match. B = 1
+  cells measured before that change read nothing.
 - **Fairness review.** The baseline's code is reviewed for competence before data collection, ideally
   by an EMF developer outside the project ([Open question 4](#open-questions)).
 
@@ -601,15 +603,13 @@ departs from the design above, and why:
 
 - **No jqwik.** A custom seeded generator records every operation, and a failing sequence is shrunk by
   delta debugging (ddmin), as the design allows. No new dependency; it runs in the default build.
-- **B = 4 and 64, not 1, 2 and 64.** The root counts toward B. B = 1 keeps no partition beyond the root
-  (a partition is evicted inside its own load: workstream 1). B = 2 cannot hold the two partitions a
-  move needs. The widest operation (changing a book's author, or clearing a reference before a
+- **B = 4 and 64, not 1, 2 and 64.** The root counts toward B. B = 1 holds only the root and the
+  partition being loaded, and B = 2 cannot hold the two partitions a move needs. The widest operation (changing a book's author, or clearing a reference before a
   removal) needs the root and three partitions at once, so B = 4 is the tightest budget every operation
   can run under; partitions still unload and reload constantly (thousands of unloads per sequence).
 - **Pinning, as an application would.** An operation pins each partition it touches while it works,
   and unpins it when it is done (after each step of a removal). The configuration guide asks this of
-  code actively working with a partition, and warns to keep pins well under budget; pinning too much
-  makes a load evict itself.
+  code actively working with a partition, and warns to keep pins well under budget.
 - **Tessera opens with `attachModel`**, the documented way to reopen a model, so edits are observed
   and saves run Tessera's maintenance (re-homing, partition creation). The performance scenarios now
   open Tessera this way too; until this change they opened the root resource directly, which never
@@ -629,7 +629,7 @@ departs from the design above, and why:
 
 ### Findings
 
-The first quick-tier run diverged in the fresh-lookup condition. Every divergence shrank to a few
+The first quick-tier runs diverged in the fresh-lookup condition. Every divergence shrank to a few
 operations, and each was a Tessera bug, not a harness one. All of them involve re-homing or eviction
 in a session opened with `attachModel`, which no earlier test combined. Each minimal sequence is
 replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`ReopenedReparentTest`).
@@ -662,22 +662,28 @@ replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`Re
      that only an eviction had saved.
 
    *Fix:*
-   - Eviction keeps resident a partition holding an object whose maintenance is pending, as it already
-     keeps one whose save lost a store CAS.
+   - Eviction keeps resident a partition holding a new fragment root, or a moved object the
+     reverse-reference index names referrers for, until `save()`. It already kept resident a partition
+     whose save lost a store CAS.
    - Eviction saves update the index.
    - `save()` defers eviction until it has reconciled and saved.
+   - Only moved objects have their referrers rewritten. EMF signals a move as a removal plus an add;
+     a new object has no referrers on disk, and looking it up would build the index's whole reverse
+     map on a save that only added objects.
 
-   The first change means a resident set can exceed its budget between saves, by the partitions that
-   gained new or moved objects since the last save.
+   A resident set can therefore exceed its budget between saves, by the partitions that gained a moved
+   object or a new branch since the last save.
+4. **A load could evict the partition it was loading.** A first version of fix 3 kept every partition
+   with any added object resident. The next quick-tier run failed lookups after a few additions at B = 4:
+   the root and three held partitions filled the budget, so the eviction pass after each load evicted
+   the only candidate, the partition just loaded. Workstream 1 had seen the same thing at B = 1 and
+   recorded it as a property of the budget; it is a bug.
 
-| | |
-|---|---|
-| **Hypotheses** | H4 |
-| **Metrics** | Sequences, operations and checkpoints compared; divergences (count, and first divergence with seed, operation log and diff); coverage per operation type; counts of partition loads, unloads, re-homes and cross-partition opposite updates. The last are manipulation checks: if no unloads happened, the run does not count |
-| **Independent variables** | Model size (N ≈ 2·10³ and N ≈ 10⁵); B ∈ {4, 64} (built; the plan's 1 and 2 cannot hold an operation's partitions, above); hub policy; handle condition (fresh lookup, stale handle) |
-| **Forks and iterations** | Quick tier: 1,000 sequences × 100 operations at N ≈ 2·10³ on every pull request (once it passes). Deep tier: 200 sequences × 1,000 operations at N ≈ 10⁵ with B = 4, nightly or before a results run. Each sequence runs in 2 forks (determinism). A smoke tier (16 × 60, N ≈ 500) checks the harness |
-| **Against H4** | Any divergence in the fresh-lookup condition that reproduces from its seed and is not a harness bug. A divergence in the stale-handle condition limits H4's scope; it does not refute it, but it must be published |
-| **Deliverables** | The equivalence suite in `src/experiments/java`, `equivalence.csv`, and the minimal failing sequence of any divergence, filed as an issue |
+   *Fix:* the eviction pass a load triggers never evicts that partition
+   (`DefaultEvictionManager.onAdmission`), so resident load can exceed the budget by that one
+   partition, as the configuration guide already allows ("budget + partitions admitted since the last
+   eviction pass"). The hand-split baseline gets the same rule, so the two split modes keep matching
+   eviction semantics.
 
 ## Guardrails
 
