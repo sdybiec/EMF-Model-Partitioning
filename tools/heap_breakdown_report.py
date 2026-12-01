@@ -15,7 +15,7 @@ import sys
 from collections import defaultdict
 
 TERMS = ["heap_used", "M_metadata", "M_resident", "M_resident.objects", "M_resident.stubs",
-         "M_resident.evicted_subtree", "M_application", "M_residual", "stubs"]
+         "M_resident.evicted_subtree", "M_application", "M_residual", "dump_intern_pools", "stubs"]
 CHECKPOINTS = ["cold", "touched", "evicted"]
 
 

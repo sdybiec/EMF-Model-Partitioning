@@ -292,7 +292,8 @@ class ExperimentRunnerSmokeTest {
             assertTrue(runtime > 0, cell);
             for (String at : List.of("@cold", "@touched", "@evicted")) {
                 for (String metric : List.of("heap_used", "M_metadata", "M_resident", "M_application", "M_residual",
-                        "M_resident.objects", "M_resident.stubs", "M_resident.evicted_subtree", "stubs")) {
+                        "M_resident.objects", "M_resident.stubs", "M_resident.evicted_subtree", "stubs", "dump_live",
+                        "dump_intern_pools")) {
                     assertTrue(m.containsKey(metric + at), cell + ": " + metric + at + " in " + m.keySet());
                 }
                 double used = m.get("heap_used" + at);

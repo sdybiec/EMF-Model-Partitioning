@@ -609,6 +609,8 @@ analyser in `benchmark.heap`:
    - a model object (`DynamicEObjectImpl`, or a generated `extlib` class) → `M_resident`, sub-term
      `stubs` if it is a proxy, `evicted_subtree` if it is a proxy inside a proxified tree, else
      `objects`; a loaded resource → `M_resident` (its ID maps);
+   - a `URI` no single object dominates → `M_resident.stubs`: a partition's base URI, shared by the
+     proxy URIs of every stub pointing into that partition;
    - an unloaded resource, the resource set, or any Tessera or hand-split class → `M_metadata`, by
      class (`M_metadata.<Class>`, `M_metadata.unloaded-resource`, `M_metadata.resource-set`);
    - anything else → runtime (`dump_runtime`).
@@ -622,11 +624,13 @@ kept dump's terms, and MAT opens it.
 |---|---|---|
 | `M_runtime` | bytes | Settled heap before the model opens: JVM, classes, metamodel, an empty resource set and manager |
 | `M_metadata@c`, `M_resident@c`, `M_application@c` | bytes | The three terms at checkpoint `c` (`cold`, `touched`, `evicted`) |
-| `M_resident.objects@c`, `M_resident.stubs@c`, `M_resident.evicted_subtree@c` | bytes | `M_resident`'s sub-terms: loaded model objects and loaded resources' ID maps; proxies standing in for unloaded partitions; the inside of a proxified tree an evicted partition leaves while its old root is still held |
+| `M_resident.objects@c`, `M_resident.stubs@c`, `M_resident.evicted_subtree@c` | bytes | `M_resident`'s sub-terms: loaded model objects and loaded resources' ID maps; proxies standing in for unloaded partitions, with the partition URIs they share; the inside of a proxified tree an evicted partition leaves while its old root is still held |
 | `M_metadata.<kind>@c` | bytes | `M_metadata` by class or kind |
 | `heap_used@c` | bytes | Settled heap |
 | `M_residual@c` | bytes | `heap_used − M_runtime − M_metadata − M_resident − M_application`; the smoke test requires it within 10% of `heap_used` |
+| `dump_live@c` | bytes | The dump's strongly reachable total; `heap_used − dump_live` is the gap between the settled reading and the dump: about 1.4 MiB in every cell, at both heap sizes, and already in `M_runtime`, so it cancels in the residual |
 | `dump_runtime@c`, `dump_unreachable@c` | bytes | The dump's runtime objects; what only weak or soft references reach |
+| `dump_intern_pools@c` | bytes | Of `dump_runtime`, what EMF's global intern tables retain (`URI`'s pool and `CommonUtil`'s string pool). They grow with the distinct URIs and strings interned, so with the stubs, but no model object owns them, so they stay in runtime and show up in the residual |
 | `stubs@c` | count | Proxy objects in the dump |
 | `registered_partitions@c`, `resident_partitions@c` | count | Tessera's `statistics()` |
 | `pass_branches` | count | Branches the eviction pass touched: W, or fewer when the model has under 2·W branches |
