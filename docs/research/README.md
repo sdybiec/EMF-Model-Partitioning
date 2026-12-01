@@ -140,7 +140,12 @@ fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
 mvn -q -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"
 #   --tier smoke|quick|deep   16 x 60 ops at N = 500 | 1,000 x 100 at N = 2,000 | 200 x 1,000 at N = 10^5
 #   --sequences N, --ops N, --seed N, --forks N (default 2), --out DIR (default target/equivalence)
+#   --resume RUN-DIR   continue a run cut short, with the same tier, sizes and seed
 ```
+
+Each fork appends a sequence's row to its `fork-<k>.csv` as soon as the sequence finishes, so a run cut
+short keeps what it did, and `--resume` runs only the sequences without a row. A deep-tier run takes
+hours (about 3 minutes a sequence on a 4-vCPU VM), so this matters there.
 
 Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)). Each sequence builds
 the same model, with the same IDs, as a monolith and in Tessera (and, in a quarter of the sequences,

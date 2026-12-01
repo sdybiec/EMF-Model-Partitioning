@@ -26,6 +26,7 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *
  * <pre>
  *   EquivalenceSuite --tier smoke|quick|deep [--sequences N] [--ops N] [--seed N] [--forks N] [--out DIR]
+ *                    [--resume RUN-DIR]
  * </pre>
  *
  * It writes {@code <out>/<tier>-<UTC time>/}: {@code equivalence.csv} (one row per sequence and fork),
@@ -33,6 +34,11 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  * the first difference and, for fresh-lookup divergences, the sequence shrunk to a minimal one. Exit
  * status 1 if any fresh-lookup sequence diverged or two forks disagreed; stale-handle divergences are
  * reported, not failed (the plan scopes H4 by them).
+ *
+ * <p>A fork appends each sequence's row to its {@code fork-<k>.csv} as soon as the sequence finishes, so
+ * a run cut short (a deep-tier run takes hours) keeps what it did: {@code --resume RUN-DIR}, with the
+ * same tier, sequences, operations and seed, runs only the sequences each fork has no row for, then
+ * merges as usual.
  */
 public final class EquivalenceSuite {
 
@@ -84,7 +90,8 @@ public final class EquivalenceSuite {
         int forks = Integer.parseInt(options.getOrDefault("forks", "2"));
         String stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HHmmss'Z'", Locale.ROOT).withZone(ZoneOffset.UTC)
                 .format(Instant.now());
-        Path run = Path.of(options.getOrDefault("out", "target/equivalence")).resolve(tier.name() + "-" + stamp);
+        Path run = options.containsKey("resume") ? Path.of(options.get("resume"))
+                : Path.of(options.getOrDefault("out", "target/equivalence")).resolve(tier.name() + "-" + stamp);
         Files.createDirectories(run.resolve("divergences"));
         System.out.printf("equivalence %s: %d sequences x %d ops, N = %d, %d forks -> %s%n", tier.name(), sequences, ops,
                 tier.objects(), forks, run);
@@ -96,7 +103,7 @@ public final class EquivalenceSuite {
                     Integer.toString(fork), "--run", run.toString(), "--tier", tier.name(), "--sequences",
                     Integer.toString(sequences), "--ops", Integer.toString(ops), "--seed", Long.toString(seed)));
             ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
-                    .redirectOutput(run.resolve("fork-" + fork + ".log").toFile());
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(run.resolve("fork-" + fork + ".log").toFile()));
             builder.environment().remove("JAVA_TOOL_OPTIONS");
             builder.environment().remove("_JAVA_OPTIONS");
             builder.environment().remove("JDK_JAVA_OPTIONS");
@@ -119,9 +126,23 @@ public final class EquivalenceSuite {
 
     private static void runFork(Tier tier, int sequences, int ops, long runSeed, int fork, Path run) throws IOException {
         Path work = Files.createTempDirectory("equivalence-" + fork + "-");
-        List<String> rows = new ArrayList<>();
-        rows.add(String.join(",", HEADER));
+        Path rowsFile = run.resolve("fork-" + fork + ".csv");
+        java.util.Set<Integer> done = new java.util.HashSet<>();
+        if (Files.exists(rowsFile)) { // resuming: keep the rows already written
+            List<String> lines = Files.readAllLines(rowsFile, StandardCharsets.UTF_8);
+            for (String line : lines.subList(1, lines.size())) {
+                done.add(Integer.parseInt(line.split(",", -1)[1]));
+            }
+            if (!done.isEmpty()) {
+                System.out.printf("fork %d: resuming, %d sequences already done%n", fork, done.size());
+            }
+        } else {
+            Files.write(rowsFile, List.of(String.join(",", HEADER)), StandardCharsets.UTF_8);
+        }
         for (int i = 0; i < sequences; i++) {
+            if (done.contains(i)) {
+                continue;
+            }
             Sequence.Cell cell = cell(tier, runSeed, i, ops);
             Sequence.Result result;
             try {
@@ -132,7 +153,8 @@ public final class EquivalenceSuite {
                         new Sequence.Divergence(0, "harness", Sequence.describe(harnessError)), 0, 0, 0, 0,
                         new java.util.EnumMap<>(Op.Type.class), "harness-error");
             }
-            rows.add(row(tier, i, fork, result));
+            Files.write(rowsFile, List.of(row(tier, i, fork, result)), StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.APPEND);
             if (result.divergence() != null && fork == 1) {
                 writeDivergence(run, i, result, work);
             }
@@ -140,7 +162,6 @@ public final class EquivalenceSuite {
                 System.out.printf("fork %d: %d/%d sequences%n", fork, i + 1, sequences);
             }
         }
-        Files.write(run.resolve("fork-" + fork + ".csv"), rows, StandardCharsets.UTF_8);
         Sequence.delete(work);
     }
 
