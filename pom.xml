@@ -728,6 +728,7 @@
       <properties>
         <experiment.profile>smoke</experiment.profile>
         <experiment.args></experiment.args>
+        <equivalence.args>--tier smoke</equivalence.args>
       </properties>
       <build>
         <plugins>
@@ -740,6 +741,15 @@
               <classpathScope>test</classpathScope>
               <commandlineArgs>-classpath %classpath com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner --profile ${experiment.profile} ${experiment.args}</commandlineArgs>
             </configuration>
+            <executions>
+              <!-- The equivalence suite (workstream 5): mvn -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="..." -->
+              <execution>
+                <id>equivalence</id>
+                <configuration>
+                  <commandlineArgs>-classpath %classpath com.humanfactor.emf.partitioning.benchmark.equivalence.EquivalenceSuite ${equivalence.args}</commandlineArgs>
+                </configuration>
+              </execution>
+            </executions>
           </plugin>
         </plugins>
       </build>

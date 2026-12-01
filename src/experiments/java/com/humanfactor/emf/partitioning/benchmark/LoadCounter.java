@@ -14,7 +14,7 @@ import org.eclipse.emf.ecore.resource.ResourceSet;
  * an eviction, and a load is the first load or a reload of a partition; the monolith has one load.
  * Resources added to the set later are counted too.
  */
-final class LoadCounter {
+public final class LoadCounter {
 
     private long loads;
     private long unloads;
@@ -44,7 +44,7 @@ final class LoadCounter {
     };
 
     /** Start counting in {@code resourceSet}: its resources now and every one added later. */
-    static LoadCounter attach(ResourceSet resourceSet) {
+    public static LoadCounter attach(ResourceSet resourceSet) {
         LoadCounter counter = new LoadCounter();
         resourceSet.eAdapters().add(counter.setAdapter);
         resourceSet.getResources().forEach(counter::watch);
@@ -59,11 +59,11 @@ final class LoadCounter {
         }
     }
 
-    long loads() {
+    public long loads() {
         return loads;
     }
 
-    long unloads() {
+    public long unloads() {
         return unloads;
     }
 }

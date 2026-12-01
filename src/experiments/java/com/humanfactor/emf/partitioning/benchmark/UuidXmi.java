@@ -16,7 +16,7 @@ import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
  * (docs/research/experiment-plan.md, "What is held equal across modes"). Also the XMI load options
  * every mode uses.
  */
-final class UuidXmi {
+public final class UuidXmi {
 
     private UuidXmi() {
     }
@@ -27,7 +27,7 @@ final class UuidXmi {
      * proxy resolution, which is how every scenario loads. Tessera loads referrer partitions for
      * structural moves with an empty options map of its own, which this cannot reach.
      */
-    static void useLoadOptions(ResourceSet resourceSet) {
+    public static void useLoadOptions(ResourceSet resourceSet) {
         resourceSet.getLoadOptions().putAll(XmiOptions.LOAD);
     }
 
@@ -37,7 +37,7 @@ final class UuidXmi {
     }
 
     /** A resource set whose XMI resources use UUIDs, with {@code pkg} registered. */
-    static ResourceSet resourceSet(EPackage pkg) {
+    public static ResourceSet resourceSet(EPackage pkg) {
         ResourceSet resourceSet = new ResourceSetImpl();
         XMIResourceFactoryImpl uuidXmi = new XMIResourceFactoryImpl() {
             @Override

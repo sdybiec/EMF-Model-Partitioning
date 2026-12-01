@@ -253,19 +253,24 @@ final class ScenarioSupport {
     }
 
     /**
-     * A model opened cold from disk: its resource set, the first resource to load, and Tessera's manager
-     * or the hand-split model (both {@code null} for the monolith).
+     * A model opened cold from disk: its resource set, the first resource to load, Tessera's manager or
+     * the hand-split model (both {@code null} for the monolith), and the root partition's ID.
      */
     record ColdModel(LibraryMetamodel mm, BranchLayout layout, ResourceSet resourceSet, URI first,
-                     DefaultPartitionManager manager, HandSplitModel handSplit) {
+                     DefaultPartitionManager manager, HandSplitModel handSplit, String rootId) {
 
         /**
          * Load the first resource (monolith: everything; Tessera and hand-split: the root partition) and
-         * return the root.
+         * return the root. Tessera opens with {@code attachModel}, the documented way to reopen a
+         * persisted model (configuration guide, "re-open a model already partitioned"): it loads the root
+         * and starts observing edits, so a save runs Tessera's maintenance as it would in an application.
          */
         EObject open() {
             if (handSplit != null) {
                 return handSplit.open(first); // the hand-split pins its root resource
+            }
+            if (manager != null) {
+                return manager.attachModel(rootId).root();
             }
             return resourceSet.getResource(first, true).getContents().get(0);
         }
@@ -340,7 +345,7 @@ final class ScenarioSupport {
         LibraryMetamodel mm = metamodel(config);
         BranchLayout layout = BranchLayout.of(config);
         if (config.mode().equals(Configuration.MONOLITH)) {
-            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null);
+            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null, null);
         }
         Properties prepared = new Properties();
         try (InputStream in = Files.newInputStream(directory.resolve(PREPARED))) {
@@ -353,7 +358,7 @@ final class ScenarioSupport {
                 model.setBudget(config.evictionBudget().longValue(), config.evictionBudgetUnit().equals(Configuration.BYTES)
                         ? HandSplitModel.BudgetUnit.BYTES : HandSplitModel.BudgetUnit.RESOURCES);
             }
-            return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model);
+            return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model, rootId);
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         if (config.evictionBudget() != null) {
@@ -366,7 +371,7 @@ final class ScenarioSupport {
             manager.installEviction(eviction);
         }
         URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(rootId);
-        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null);
+        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null, rootId);
     }
 
     // --- the workloads -------------------------------------------------------------------------------

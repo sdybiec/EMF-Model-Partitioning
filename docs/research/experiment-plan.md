@@ -593,12 +593,45 @@ gate the spec already requires before any performance comparison is trusted
 - **Determinism check.** Every seed runs in two separate forks, which must produce identical dumps.
   That catches iteration-order nondeterminism, for example over `HashMap`s.
 
+**Built:** package `benchmark.equivalence` in `src/experiments/java` (`EquivalenceSuite`, `Sequence`,
+`Op`, `Arm`, `Dump`), run with
+`mvn -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"`. How it
+departs from the design above, and why:
+
+- **No jqwik.** A custom seeded generator records every operation, and a failing sequence is shrunk by
+  delta debugging (ddmin), as the design allows. No new dependency; it runs in the default build.
+- **B = 4 and 64, not 1, 2 and 64.** The root counts toward B. B = 1 keeps no partition beyond the root
+  (a partition is evicted inside its own load: workstream 1). B = 2 cannot hold the two partitions a
+  move needs. The widest operation (changing a book's author, or clearing a reference before a
+  removal) needs the root and three partitions at once, so B = 4 is the tightest budget every operation
+  can run under; partitions still unload and reload constantly (thousands of unloads per sequence).
+- **Pinning, as an application would.** An operation pins each partition it touches while it works,
+  and unpins it when it is done (after each step of a removal). The configuration guide asks this of
+  code actively working with a partition, and warns to keep pins well under budget; pinning too much
+  makes a load evict itself.
+- **Tessera opens with `attachModel`**, the documented way to reopen a model, so edits are observed
+  and saves run Tessera's maintenance (re-homing, partition creation). The performance scenarios now
+  open Tessera this way too; until this change they opened the root resource directly, which never
+  started maintenance.
+- **Derived steps from the reference arm.** A removal first clears every reference crossing the
+  removed subtree's boundary (both ends of an opposite). The steps are computed from the monolith at
+  apply time, so a shrunk sequence stays consistent, and every arm applies the same EMF calls,
+  resolving an opposite's far end before changing it.
+- **Resolving dumps.** A proxy's ID is right even when its location is stale, so the dump after every
+  reopen, and at the end of every sequence (which always ends saved and reopened), resolves every
+  reference: one that no longer resolves is written `!id`. Eviction is suspended for that dump only, so
+  the check cannot evict a list's owner while resolving its entries.
+- **The third arm** runs in a quarter of the sequences, with the operations the hand-split supports:
+  edits inside a partition, references with no opposite, save, evict and reopen.
+- **Sequences per tier.** Hub policy, budget and condition cycle across sequences: two arms with fresh
+  lookup (half), three arms (a quarter), stale handles (a quarter).
+
 | | |
 |---|---|
 | **Hypotheses** | H4 |
 | **Metrics** | Sequences, operations and checkpoints compared; divergences (count, and first divergence with seed, operation log and diff); coverage per operation type; counts of partition loads, unloads, re-homes and cross-partition opposite updates. The last are manipulation checks: if no unloads happened, the run does not count |
-| **Independent variables** | Model size (N ≈ 2·10³ and N ≈ 10⁵); B ∈ {1, 2, 64}; hub policy; handle condition (fresh lookup, stale handle) |
-| **Forks and iterations** | Quick tier: 1,000 sequences × 100 operations at N ≈ 2·10³ on every pull request. Deep tier: 200 sequences × 1,000 operations at N ≈ 10⁵ with B = 1, nightly or before a results run. Each sequence runs in 2 forks (determinism) |
+| **Independent variables** | Model size (N ≈ 2·10³ and N ≈ 10⁵); B ∈ {4, 64} (built; the plan's 1 and 2 cannot hold an operation's partitions, above); hub policy; handle condition (fresh lookup, stale handle) |
+| **Forks and iterations** | Quick tier: 1,000 sequences × 100 operations at N ≈ 2·10³ on every pull request (once it passes). Deep tier: 200 sequences × 1,000 operations at N ≈ 10⁵ with B = 4, nightly or before a results run. Each sequence runs in 2 forks (determinism). A smoke tier (16 × 60, N ≈ 500) checks the harness |
 | **Against H4** | Any divergence in the fresh-lookup condition that reproduces from its seed and is not a harness bug. A divergence in the stale-handle condition limits H4's scope; it does not refute it, but it must be published |
 | **Deliverables** | The equivalence suite in `src/experiments/java`, `equivalence.csv`, and the minimal failing sequence of any divergence, filed as an issue |
 

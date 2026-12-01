@@ -115,6 +115,54 @@ tree.
 The first pilot is [`2026-12-01-1b01175`](results/derived/2026-12-01-1b01175/pilot.md): memory is
 fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
 
+## Equivalence suite
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"
+#   --tier smoke|quick|deep   16 x 60 ops at N = 500 | 1,000 x 100 at N = 2,000 | 200 x 1,000 at N = 10^5
+#   --sequences N, --ops N, --seed N, --forks N (default 2), --out DIR (default target/equivalence)
+```
+
+Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)). Each sequence builds
+the same model, with the same IDs, as a monolith and in Tessera (and, in a quarter of the sequences,
+in the hand-split). It applies the same seeded operations to every arm and compares canonical dumps:
+
+- every 10 operations;
+- every 50, after saving and reopening every arm cold from disk;
+- at the end, saved and reopened.
+
+The dumps after a reopen resolve every reference, so a stale href shows up as `!id`.
+
+- **Operations.**
+  - Attribute edits; add or remove a book, a loan or a borrower.
+  - Move a book between branches; change a book's author, across partitions; point a loan at a book
+    in another branch.
+  - Reorder a list; add or remove a branch.
+  - Save, evict now, reopen.
+
+  Objects are named by persistent ID and looked up afresh along their containment path, except in
+  the stale-handle condition, which keeps `EObject` handles across operations.
+- **Budgets.** B = 4 (the root plus the three partitions the widest operation needs; thousands of
+  unloads per sequence) and B = 64.
+- **Determinism.** Every sequence runs in two JVMs, which must agree on a digest of every dump.
+
+**Output**, under `<out>/<tier>-<UTC time>/`:
+- `equivalence.csv`: one row per sequence and fork. It holds the cell (seed, size, hub policy,
+  budget, condition, arms); the operations applied, skipped and checkpoints compared; whether and
+  where it diverged; Tessera's loads and unloads (the manipulation check); cross-partition moves and
+  author changes; coverage per operation type; the dump digest; and whether the forks agreed.
+- `summary.txt`: totals per condition. The run fails (exit 1) on any fresh-lookup divergence or
+  nondeterminism; stale-handle divergences are reported, not failed.
+- `divergences/seq-<n>.txt`: the cell, the first difference (with the exception's stack, if any), and
+  for fresh lookup the sequence **shrunk to a minimal one** (delta debugging), ready to replay with
+  `Sequence.replay`.
+
+`EquivalenceHarnessTest` checks the harness itself in every `mvn test`:
+- the arms agree on an unedited model;
+- an injected fault is found and shrunk to the one operation that caused it;
+- sequences are deterministic;
+- the resolving dump marks a dangling reference.
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.

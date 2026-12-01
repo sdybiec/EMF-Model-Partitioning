@@ -134,12 +134,12 @@ public final class LibraryMetamodel {
     }
 
     /** The {@code BookCategory} literal at {@code index}, as the right kind of value for this implementation. */
-    Object category(int index) {
+    public Object category(int index) {
         EEnum type = (EEnum) bookCategory.getEType();
         return type.getELiterals().get(index).getInstance();
     }
 
-    int categoryCount() {
+    public int categoryCount() {
         return ((EEnum) bookCategory.getEType()).getELiterals().size();
     }
 
