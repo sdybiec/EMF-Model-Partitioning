@@ -4,7 +4,10 @@ package com.humanfactor.emf.partitioning.benchmark.runner;
 
 import java.util.List;
 
+import com.humanfactor.emf.partitioning.benchmark.ColdRandomReadScenario;
 import com.humanfactor.emf.partitioning.benchmark.ColdStartScenario;
+import com.humanfactor.emf.partitioning.benchmark.EvictionBudgetScenario;
+import com.humanfactor.emf.partitioning.benchmark.GranularitySweepScenario;
 
 /** Every scenario benchmark the runner knows, by name. Add a new scenario here. */
 public final class Scenarios {
@@ -13,7 +16,8 @@ public final class Scenarios {
     }
 
     public static List<Scenario> all() {
-        return List.of(new ColdStartScenario());
+        return List.of(new ColdStartScenario(), new ColdRandomReadScenario(), new GranularitySweepScenario(),
+                new EvictionBudgetScenario());
     }
 
     public static Scenario byName(String name) {

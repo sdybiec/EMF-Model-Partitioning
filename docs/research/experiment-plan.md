@@ -15,6 +15,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-11-30 | **Generator:** the experiments use an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)). Until it exists, ported scenarios keep the model their harness used. |
 | 2026-11-30 | **Runner location:** test-scoped code in `src/experiments/java` (added as a test source root), not a standalone project. It always measures the commit it was built from, can reuse the package-private benchmark classes, and cannot reach the published jar ([guardrail 2](#guardrails)). |
 | 2026-11-30 | **JMH** goes in a Maven profile (`jmh`), test-scoped, in a later session. The runner's core does not depend on it. |
+| 2026-12-01 | **Scenario ports done:** `cold-random-read`, `granularity-sweep` and `eviction-budget` join `cold-start`. Tessera's eviction is installed with `installEviction` and runs on every load, instead of the harnesses' manual `touch`/`onMemoryPressure`. The granularity sweep measures persisting and reading in separate forks. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -322,7 +323,7 @@ design tables, block randomization and the page-cache conditions, each marked be
 | **Independent variables** | None (instrument) |
 | **Forks and iterations** | The runner defaults to 5 forks per configuration (`--forks` changes it). Confirmatory runs use these floors, raised by the pilot: **memory** 5 forks per cell; **minimum heap** 3 forks per bisection probe (success means 3 of 3); **cold single-shot timings** 20 forks; **warm steady-state timings** 10 forks × (5 warmup + 20 measured iterations); **heap dumps** 3 forks per cell |
 | **Against** | If the pilot's between-fork spread for a primary metric exceeds 20% of the median at N = 10⁶, the environment is not fit for purpose: a noisy host, or an uncontrolled GC or page cache. That must be fixed before any confirmatory run |
-| **Deliverables** | Built: the runner, the environment recorder, the CSV and summary writers, the cold-start scenario port, and the smoke test. Built since: the JMH microbenchmarks and their CI smoke test. To come: the remaining scenario ports, warm point reads under JMH, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
+| **Deliverables** | Built: the runner, the environment recorder, the CSV and summary writers, the cold-start scenario port, and the smoke test. Built since: the JMH microbenchmarks and their CI smoke test, and the remaining scenario ports (cold random read, granularity sweep, eviction budget), smoke-tested in every `mvn test`. To come: warm point reads under JMH, the pilot results, and the analysis scripts that turn raw CSV into tables and figures |
 
 ## Workstream 3: size-sensitive experiments in three modes, to 10⁶ objects
 
@@ -662,7 +663,7 @@ docs/research/
 | Step | Work | Depends on |
 |---|---|---|
 | 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
-| 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks (**built**, with the cold-start port); remaining scenario ports; pilot | 0 |
+| 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks, and the four scenario ports (**built**); pilot | 0 |
 | 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test | 0 |
 | 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
 | 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |
