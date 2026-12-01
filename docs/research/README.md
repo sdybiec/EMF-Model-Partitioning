@@ -169,7 +169,7 @@ saved with those IDs too, like Tessera's partitions.
 **Load options.** Every mode loads with `XMLResource.OPTION_DEFER_IDREF_RESOLUTION` set on the
 resource set (`UuidXmi.useLoadOptions`). Without it, each reference to an ID the parser has not reached
 yet makes EMF scan the whole resource, so a monolith's load is quadratic: 17 s at 3·10⁴ objects and
-155 s at 10⁵, against 0.34 s at 3·10⁴ with the option.
+155 s at 10⁵, against 0.34 s and 0.83 s with the option (3.9 s at 10⁶).
 
 **Both hub policies, side by side.** Every scenario runs each of its configurations under `ROOT` and
 under `SHARDED` (writer regions of 16 branches), recorded in `hub_policy`. The two generate different
