@@ -57,21 +57,25 @@ has 112 branches, so 48). Full tables: `heap-breakdown-report.txt`; every median
 
 ## Tessera retains evicted partitions
 
+> **Fixed after this run.** The cause turned out to be narrower than first written below: Tessera
+> already swaps an empty proxy into the parent's list on unload (`ManagedResource.doUnload`), but the
+> swap missed for a model reopened from disk whose containment has a container reference as its
+> opposite (`parentBranch` here). Each branch file saves that reference as an `href`, so a loaded
+> branch's container is a proxy for the root, not the live root whose list holds it, and EMF's unload
+> clears it before the swap. The fix finds the live parent first; see the plan's decision log. This
+> run's `evicted_subtree` numbers are from before the fix.
+
 An evicted partition's objects stay on the heap in Tessera, not in the hand-split:
 `M_resident.evicted_subtree` is 1.84 MiB after 64 evictions at every N from 10⁵ up, which is 29 KiB per
-evicted branch, about what a loaded branch takes. The cause is in `DefaultEvictionManager.evict`: it
-calls EMF's `Resource.unload()`, which turns each object of the resource into a proxy *in place*,
-contents included. The parent partition's containment list still holds the old branch root, so the
-whole proxified tree stays reachable until that branch is next accessed and the proxy resolved. The
-hand-split swaps a fresh, empty proxy into the parent's list and the tree is collected.
+evicted branch, about what a loaded branch takes. EMF's `Resource.unload()` turns each object of the
+resource into a proxy *in place*, contents included, and the parent partition's containment list still
+held the old branch root, so the whole proxified tree stayed reachable until that branch was next
+accessed and the proxy resolved. The hand-split swaps a fresh, empty proxy into the parent's list and
+the tree is collected.
 
 This does not grow with N at fixed W, but it grows with every partition evicted and not touched again,
-up to the size of the model: **eviction does not bound Tessera's heap.** A session that touches every
-partition once ends holding the proxified whole model. The fix is the hand-split's, about 25 lines in
-`DefaultEvictionManager.evict`. It changes framework behaviour, so it is not made here
-([guardrail 1](../../../experiment-plan.md#guardrails)): it needs its own reviewed change before the
-confirmatory runs. Until then, Tessera's memory results after eviction include this term, and it is
-reported separately so it can be read out.
+up to the size of the model: **eviction did not bound Tessera's heap.** A session that touched every
+partition once ended holding the proxified whole model.
 
 The same mechanism hides the application term. In Tessera, the R = 1,000 books the application holds
 are inside the retained trees, so the dominator analysis does not give them to `M_application`. At
@@ -110,7 +114,7 @@ What this bounds, for the paper:
   a partition, a 40× reduction). The reduction scales with partition size.
 - That per-partition term is EMF's (stubs, the root's ID map, the intern pools), shared with any
   proxy-based split. Tessera adds the sidecar shards, about a tenth of it, and the retained evicted
-  trees, which are a defect to fix.
+  trees, a defect since fixed.
 
 The confirmatory design should report the per-partition slope as a primary outcome rather than
 expect flatness. It should also vary the partition size at a fixed N, to separate the N term from the
