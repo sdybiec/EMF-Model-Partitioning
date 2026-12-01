@@ -60,8 +60,10 @@ public final class ColdRandomReadScenario implements Scenario {
                 ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
                         null, null, params));
-                configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        BUDGET, Configuration.PARTITIONS, params));
+                for (String mode : ScenarioSupport.SPLIT_MODES) {
+                    configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH, model,
+                            BUDGET, Configuration.PARTITIONS, params));
+                }
             }
         }
         return configs;

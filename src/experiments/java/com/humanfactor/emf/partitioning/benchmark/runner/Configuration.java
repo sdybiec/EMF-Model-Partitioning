@@ -34,13 +34,16 @@ import java.util.TreeMap;
  * @param implementation   {@link #DYNAMIC} or {@link #GENERATED} model objects
  * @param workingSet       W, the number of distinct partitions the workload touches, or {@code null}
  *                         where the workload does not fix one
+ * @param changeKind       the plan's H2 change kind ({@code A}: an attribute edit, {@code S}: a structural
+ *                         add), or {@code null} for workloads that change nothing
  * @param warmup           unrecorded iterations before the measured ones, inside each fork
  * @param iterations       recorded iterations inside each fork
  * @param params           scenario-specific parameters (sorted, so encoding is canonical)
  */
 public record Configuration(String experiment, String mode, long modelSizeObjects, String granularity,
                             Integer evictionBudget, String evictionBudgetUnit, String hubPolicy, Integer objectsPerPartition,
-                            String implementation, Integer workingSet, int warmup, int iterations,
+                            String implementation, Integer workingSet, String changeKind, int warmup,
+                            int iterations,
                             Map<String, String> params) {
 
     public static final String MONOLITH = "monolith";
@@ -89,7 +92,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public Configuration withIterations(Integer newWarmup, Integer newIterations) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet,
-                newWarmup == null ? warmup : newWarmup,
+                changeKind, newWarmup == null ? warmup : newWarmup,
                 newIterations == null ? iterations : newIterations, params);
     }
 
@@ -98,21 +101,29 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         Map<String, String> newParams = new TreeMap<>(params);
         newParams.put(key, value);
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
-                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, warmup, iterations,
-                newParams);
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind, warmup,
+                iterations, newParams);
     }
 
     /** The same point with its model objects of {@code newImplementation}. */
     public Configuration withImplementation(String newImplementation) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
-                evictionBudgetUnit, hubPolicy, objectsPerPartition, newImplementation, workingSet, warmup,
-                iterations, params);
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, newImplementation, workingSet, changeKind,
+                warmup, iterations, params);
     }
 
     /** The same point with working set {@code w}. */
     public Configuration withWorkingSet(Integer w) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
-                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, w, warmup, iterations, params);
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, w, changeKind, warmup,
+                iterations, params);
+    }
+
+    /** The same point with change kind {@code kind}. */
+    public Configuration withChangeKind(String kind) {
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, kind, warmup,
+                iterations, params);
     }
 
     /** A short human-readable name for logs and failure rows. */
@@ -120,7 +131,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         return experiment + "/" + mode + "/" + modelSizeObjects + "/" + granularity
                 + (objectsPerPartition == null ? "" : "/s=" + objectsPerPartition)
                 + (evictionBudget == null ? "" : "/budget=" + evictionBudget + (BYTES.equals(evictionBudgetUnit) ? "B" : ""))
-                + (workingSet == null ? "" : "/W=" + workingSet) + "/hub=" + hubPolicy + "/" + implementation;
+                + (workingSet == null ? "" : "/W=" + workingSet) + (changeKind == null ? "" : "/change=" + changeKind)
+                + "/hub=" + hubPolicy + "/" + implementation;
     }
 
     /** Identifies the prepared model on disk: everything except how often it is measured. */
@@ -161,6 +173,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 fields.get("granularity"), optionalInt(fields.get("budget")), emptyToNull(fields.get("budget_unit")),
                 fields.get("hub"),
                 optionalInt(fields.get("per_partition")), fields.get("implementation"), optionalInt(fields.get("w")),
+                emptyToNull(fields.get("change")),
                 Integer.parseInt(fields.get("warmup")), Integer.parseInt(fields.get("iterations")), params);
     }
 
@@ -193,6 +206,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.put("per_partition", cell(objectsPerPartition));
         fields.put("implementation", implementation);
         fields.put("w", cell(workingSet));
+        fields.put("change", cell(changeKind));
         fields.put("warmup", Integer.toString(warmup));
         fields.put("iterations", Integer.toString(iterations));
         params.forEach((key, value) -> fields.put("p." + key, value));

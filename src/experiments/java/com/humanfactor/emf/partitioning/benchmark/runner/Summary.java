@@ -26,7 +26,7 @@ final class Summary {
     static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "metric", "unit", "count", "median", "p25", "p75", "min", "max",
             "ci95_low", "ci95_high", "hub_policy", "objects_per_partition", "implementation",
-            "eviction_budget_unit", "working_set");
+            "eviction_budget_unit", "working_set", "change_kind");
 
     private Summary() {
     }
@@ -34,7 +34,7 @@ final class Summary {
     /** Group key: a configuration's columns plus the metric and its unit. */
     private record Key(String experiment, String mode, long size, String granularity, Integer budget,
                        String metric, String unit, String hubPolicy, Integer objectsPerPartition,
-                       String implementation, String budgetUnit, Integer workingSet) {
+                       String implementation, String budgetUnit, Integer workingSet, String changeKind) {
     }
 
     static List<List<String>> rows(List<MeasurementRow> measurements, long bootstrapSeed) {
@@ -42,7 +42,7 @@ final class Summary {
         for (MeasurementRow row : measurements) {
             Key key = new Key(row.experiment(), row.mode(), row.modelSizeObjects(), row.granularity(),
                     row.evictionBudget(), row.metric(), row.unit(), row.hubPolicy(), row.objectsPerPartition(),
-                    row.implementation(), row.evictionBudgetUnit(), row.workingSet());
+                    row.implementation(), row.evictionBudgetUnit(), row.workingSet(), row.changeKind());
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(row.value());
         }
         Random random = new Random(bootstrapSeed);
@@ -57,7 +57,8 @@ final class Summary {
                     Csv.number(sorted[0]), Csv.number(sorted[sorted.length - 1]),
                     Csv.number(ci[0]), Csv.number(ci[1]), key.hubPolicy(),
                     Configuration.cell(key.objectsPerPartition()), key.implementation(),
-                    Configuration.cell(key.budgetUnit()), Configuration.cell(key.workingSet())));
+                    Configuration.cell(key.budgetUnit()), Configuration.cell(key.workingSet()),
+                    Configuration.cell(key.changeKind())));
         });
         return rows;
     }

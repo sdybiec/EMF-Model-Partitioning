@@ -97,9 +97,11 @@ public final class ReadMixScenario implements Scenario {
                     configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE,
                                     model, null, null, params)
                             .withWorkingSet(w).withIterations(design.warmup(), design.iterations()));
-                    configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH,
-                                    model, design.budget(), Configuration.PARTITIONS, params)
-                            .withWorkingSet(w).withIterations(design.warmup(), design.iterations()));
+                    for (String mode : ScenarioSupport.SPLIT_MODES) {
+                        configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH,
+                                        model, design.budget(), Configuration.PARTITIONS, params)
+                                .withWorkingSet(w).withIterations(design.warmup(), design.iterations()));
+                    }
                 }
             }
         }

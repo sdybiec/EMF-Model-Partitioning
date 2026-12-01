@@ -22,6 +22,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Load options: deferred IDREF resolution in every mode.** The first pilot probe could not load the 10⁶-object monolith: with the empty load options this table first fixed, every reference to an `xmi:id` not yet parsed makes EMF scan the whole resource, so loading one resource is quadratic. Measured on the pilot host: 2.2 s at 10⁴ objects, 17 s at 3·10⁴, 155 s at 10⁵, and unfinished after nine minutes at 10⁶; with `OPTION_DEFER_IDREF_RESOLUTION` 0.20 s, 0.34 s, 0.83 s and 3.9 s (single loads, not yet pilot data). A competent EMF application sets it, so a baseline without it would be a strawman. Every mode now sets it as the resource set's default load options; Tessera's read paths (root load and proxy resolution) use those. |
 | 2026-12-01 | **Pilot run** ([report](results/derived/2026-12-01-1b01175/pilot.md), raw data in `results/raw/2026-12-01-1b01175/`). The W = 8 steady-state read mix does not exist yet, so the pilot's cells are the built scenarios that span N: `cold-start` and `cold-random-read` at N = 10⁴ and 10⁶, both hub policies, monolith and Tessera, 30 forks each (`--profile pilot`), on a 4-vCPU shared cloud VM. 480 forks, none failed, every heap reading settled. **The gate fails, for time only.** Memory spread is at most 4% of the median at 10⁶ (5 to 26 forks reach a 2% half-width). 3 of the 8 timing cells at 10⁶ have an interquartile range above 20% of the median (13–26% across the 8), and several timing cells need the 50-fork cap. Per the plan, no confirmatory timing runs on this host; memory metrics are fit. [Open question 3](#open-questions) (hardware) now blocks the timing results. |
 | 2026-12-01 | **Steady-state read mix built** (`read-mix`). `POINT_READ`, `BROWSE` and `QUERY` in `WorkloadDriver`'s 35 : 20 : 10 proportions over W hot branches, W ∈ {1, 8, 64, 256}, Tessera at B = 64 partitions, 10,000 operations, 5 warmup + 20 measured iterations; cells with W above the branch count are left out. `QUERY` reads the borrowers of unreturned loans: `WorkloadDriver`'s query follows a loan's item into other branches, which is fan-out. The hot set and the operation sequence use fixed seeds in every fork, rather than per-fork seeds, so fork variance is measurement variance. Loads and unloads during the operations are counted from EMF's `isLoaded` notifications, for the W > B manipulation check. A `working_set` column is appended. The pilot profile now includes the W = 8 cells. |
+| 2026-12-01 | **Hand-split baseline built** ([workstream 1](#workstream-1-hand-split-emf-baseline)): `HandSplitModel`, plain EMF, 249 lines; the byte-identity gate passes. Its LRU is ordered by load, as Tessera's is under EMF navigation; it swaps an empty proxy in for an evicted tree; it is a third mode of every scenario. New scenario `update-save` (H2: change kinds A and S, k = 1, cold-open session, three modes) with `files_written` and `bytes_written` from a counting `URIHandler`, and a `change_kind` column. One shared constant, `XmiOptions`, holds the XMI load and save options for every mode. Found: at B = 1 both split modes evict the partition being read inside its own load. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -172,8 +173,8 @@ With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25
 | Generator, seed, generator parameters | Identical; the generator's version is recorded |
 | Object IDs | Identical, derived from the seed |
 | XMI resource implementation | `XMIResourceImpl` with `useUUIDs() == true`, as Tessera's partition resources use |
-| XMI load options | `XMLResource.OPTION_DEFER_IDREF_RESOLUTION = true`, as the resource set's default load options (see [Decisions](#decisions)) |
-| XMI save options | The empty options map Tessera passes (`Collections.emptyMap()`) |
+| XMI load options | `XMLResource.OPTION_DEFER_IDREF_RESOLUTION = true` (`XmiOptions.LOAD`; see [Decisions](#decisions)) |
+| XMI save options | The empty options map Tessera passes (`Collections.emptyMap()`; `XmiOptions.SAVE`) |
 | Partition layout (hand-split and Tessera) | Same partition boundaries and identical file names (see workstream 1) |
 | JVM flags | Identical per experiment: `-Xms = -Xmx`, `-XX:+UseG1GC`; the runner records the forks' actual flags and checks they match |
 | Eviction budget (hand-split and Tessera) | Identical B in the same unit; the monolith has no budget, and that is listed |
@@ -241,31 +242,72 @@ Any factor that cannot be held equal is listed under [Threats to validity](#thre
 **Goal.** A baseline that represents what a competent team writes by hand: the same model and the same
 resource layout as Tessera, using only EMF API.
 
+**Built:** `HandSplitModel` in `src/experiments/java`, package `benchmark.handsplit`, and the
+`hand-split` mode of every scenario. Plain EMF only: the class uses the JDK, EMF and its own package,
+and a test (`HandSplitImportRuleTest`) fails if it names any other class of this project. The harness
+passes in what it needs: the fragmenting references and the XMI options.
+
 **Design.**
 
 - **Resources.**
-  - One `ResourceSet` with a UUID XMI resource factory.
-  - Each branch is added to the contents of its own `XMIResource` while staying in its parent's
-    `branches` list. This is EMF cross-document containment; the containment reference resolves
-    proxies.
-  - Opening the root resource and navigating loads branch resources on demand, through EMF's own proxy
+  - One `ResourceSet` with a UUID XMI resource factory; every resource has
+    `setTrackingModification(true)`.
+  - The initial split walks the model top-down. Each object held by a fragmenting containment reference
+    (`branches`; `branches` and `books` at granularity `book`), and the model's root, becomes the root of
+    its own resource. The object stays in its parent's list: EMF cross-document containment. Both
+    implementations resolve containment proxies: `extlibrary.ecore` leaves `resolveProxies` at its default
+    `true`, and the generated classes were generated with `containmentProxies="true"`. The constructor
+    refuses a fragmenting reference that does not.
+  - Moving an object between resources drops its `xmi:id`, and a UUID resource gives it a fresh one, so
+    the split captures every ID first and puts it back afterwards, as Tessera does.
+  - Opening the root resource and navigating loads the rest on demand, through EMF's own proxy
     resolution.
 - **Layout parity.**
-  - Files go to `partitions/` under the same names Tessera's default `DefaultPartitionUriResolver`
-    gives the same IDs. The baseline re-implements that naming function, a threat noted below.
-  - **Gate:** after the initial split, the set of file names is identical, and every partition file is
-    **byte-identical** to Tessera's (Tessera's sidecars excluded). If they are not byte-identical, each
-    difference is listed as a threat before any comparison is published.
-- **Eviction.** A hand-written LRU of branch resources (`LinkedHashMap` in access order). When over
-  budget, it saves the coldest resource if dirty, then calls `unload()`. The root is pinned. Both the
-  touch on navigation and the eviction pass are explicit calls in the baseline's access path. That is
-  what hand-written code would do, and it is reported as code burden.
-- **Save.** Tracking modification is on. Save every loaded resource whose `isModified()` is true.
-- **What it deliberately lacks.** Partition catalog, reverse-reference index, incremental maintenance
-  (re-homing objects whose partition boundary moves), concurrency control and statistics. Workloads
-  that need one of these, such as a move across partitions, are excluded from three-mode comparisons
-  or run with documented manual handling. Which one is a per-workload decision, recorded in the design
-  table.
+  - Files go to `partitions/` under the names Tessera's `DefaultPartitionUriResolver` gives the same IDs.
+    The baseline re-implements that case-safe naming function, a threat noted below.
+  - **Gate (passes):** `HandSplitParityTest` splits the same model with both and finds the same set of
+    file names, every file **byte-identical**, at both granularities, under both hub policies, with
+    dynamic and generated objects. Tessera's sidecars are not compared.
+- **Eviction.** A hand-written LRU of loaded resources, under the same budget in the same unit as
+  Tessera's: resources (the root counts 1) or on-disk bytes (the root counts 0). The root is never
+  unloaded.
+  - It runs on every load, from EMF's `isLoaded` notifications, as Tessera's `installEviction` does. On
+    each load it evicts the least recently loaded resources until within budget. Each victim is saved
+    first if modified (Tessera's default `SAVE_THEN_EVICT`), then unloaded.
+  - **Ordered by load, not by access.** Under plain EMF navigation Tessera's LRU is ordered by load too.
+    It reorders a partition only when it loads, or when application code calls `manager.resolve()`, and
+    navigating to a loaded partition reaches neither. The baseline mirrors that, so a difference in
+    results cannot come from the policy. `HandSplitModel.touch(EObject)` gives access order to
+    applications that call it on every navigation; the workloads do not.
+  - **No evicted tree left reachable.** EMF's `unload()` turns objects into proxies in place, and the
+    parent's containment list still holds the old fragment root with its whole tree. The baseline swaps
+    in a fresh, empty proxy, as Tessera does. Delivery is off on the parent and the proxy while they are
+    linked, or EMF's modification tracking would mark the parent's resource modified.
+- **Save.** Save every loaded resource whose `isModified()` is true.
+- **XMI options.** One constant, `benchmark.XmiOptions`: `LOAD` (deferred IDREF resolution) and `SAVE`
+  (empty, which Tessera's internal saves also use). Every mode uses it.
+- **Size.** `HandSplitModel` is **249 non-blank, non-comment lines** (24 of them imports), tests
+  excluded: a rough measure of what Tessera saves a team for these workloads alone. Application code
+  calls into it at **5 places**: construction, `split`, `open`, `setBudget` and `save`.
+- **What it deliberately lacks**, all work Tessera does (for Section 2 of the paper):
+  - new fragment roots after the split (a new branch stays in its parent's resource);
+  - moving objects between resources, and re-homing objects whose partition boundary moves;
+  - reference repair: dangling proxies after a delete or a move, and cross-partition opposites kept
+    consistent across unloaded resources;
+  - the partition catalog (finding a partition by ID without loading its parents) and the
+    reverse-reference index;
+  - concurrency control and optimistic locking, and multi-host coordination;
+  - crash-safe commits (manifests) and the storage abstraction (S3 and other object stores);
+  - statistics, and the fairness and quota policies of the eviction managers.
+
+  Workloads that need one of these, such as a move across partitions, are excluded from three-mode
+  comparisons or run with documented manual handling. Which one is a per-workload decision, recorded in
+  the design table.
+- **A degenerate budget, the same in both split modes.** With B = 1 the root fills the budget, so a
+  partition a read loads is evicted inside its own load, and the reader gets an empty proxy (as it does
+  under any byte budget smaller than one partition). Both modes then read nothing
+  (`HandSplitModelTest`). The eviction-budget sweep's B = 1 cells therefore measure loading and evicting,
+  not reading; they are reported as such or dropped from the analysis.
 - **Fairness review.** The baseline's code is reviewed for competence before data collection, ideally
   by an EMF developer outside the project ([Open question 4](#open-questions)).
 
@@ -276,7 +318,7 @@ resource layout as Tessera, using only EMF API.
 | **Independent variables** | As workstream 3 (the baseline is one level of the mode factor) |
 | **Forks and iterations** | As workstream 3 |
 | **Against the hypothesis** | Not a test by itself. If hand-split matches Tessera on memory and I/O, the paper must credit partitioning, not Tessera, for H1 and H2. If hand-split beats Tessera by more than 25% on a primary outcome at N = 10⁶, Tessera's overhead becomes a headline finding, and the term responsible must be identified from workstream 4 |
-| **Deliverables** | The baseline in `src/experiments/java`, the byte-identity gate as a test, and a short design note listing every deliberate omission |
+| **Deliverables** | Built: the baseline in `src/experiments/java`, the byte-identity gate as a test (passing), and the design note above, listing every deliberate omission |
 
 ## Workstream 2: repeated-run experiment runner
 
@@ -362,7 +404,7 @@ from 10⁴ to 10⁶ objects.
 | **Steady-state read mix** (built: `read-mix`) | 10,000 operations of `POINT_READ`, `BROWSE` and `QUERY` over a hot set of W branches; no fan-out | H1 |
 | **Fan-out traversal** | `TRAVERSE` through `author.books` (shared writers); W is not fixed | H1, exploratory |
 | **Full traversal** | Visit every object once with eviction on; time ∝ N in every mode; memory should be bounded by B | H1, exploratory |
-| **Small update + save** | Edit k partitions, then save (change kinds below) | H2 |
+| **Small update + save** (built for A and S at k = 1, cold-open: `update-save`) | Edit k partitions, then save (change kinds below) | H2 |
 | **Build + persist** | Generate and write the split model | Context, H3 |
 | **Partition-size sweep** | Same N, different s (below) | H3 |
 
@@ -678,7 +720,7 @@ docs/research/
       measurements.csv          experiment, mode, model_size_objects, granularity, eviction_budget,
                                 fork, iteration, metric, value, unit, hub_policy,
                                 objects_per_partition, implementation,
-                                eviction_budget_unit                                      (built)
+                                eviction_budget_unit, working_set, change_kind            (built)
       summary.csv               per configuration and metric: count, median, p25, p75, min, max,
                                 ci95_low, ci95_high                                       (built)
       failures.csv              configuration, fork, phase, exit_code, message            (built)
@@ -697,7 +739,7 @@ docs/research/
 | 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
 | 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks, and the four scenario ports (**built**); pilot | 0 |
 | 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test (**built**) | 0 |
-| 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
+| 3 | Workstream 1: hand-split baseline and byte-identity gate (**built**; external review pending) | 2 |
 | 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |
 | 5 | Workstream 3: sweeps (pilot first, then confirmatory) | 1, 3, 4 |
 | 6 | Workstream 4: heap-dump decomposition | 1, 5 |

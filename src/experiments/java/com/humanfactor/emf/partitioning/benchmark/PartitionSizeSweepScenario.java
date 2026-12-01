@@ -100,16 +100,17 @@ public final class PartitionSizeSweepScenario implements Scenario {
                     ExtendedLibraryGenerator.Config today = ScenarioSupport.model(hub, size);
                     configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE,
                             today, null, null, params));
-                    for (int branchObjects : design.branchObjects()) {
-                        if (size / branchObjects <= PARTITION_CAP) {
-                            configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA,
-                                    ScenarioSupport.BRANCH, ScenarioSupport.model(hub, size, branchObjects), budget,
-                                    unit, params));
+                    for (String mode : ScenarioSupport.SPLIT_MODES) {
+                        for (int branchObjects : design.branchObjects()) {
+                            if (size / branchObjects <= PARTITION_CAP) {
+                                configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH,
+                                        ScenarioSupport.model(hub, size, branchObjects), budget, unit, params));
+                            }
                         }
-                    }
-                    if (size <= PARTITION_CAP) {
-                        configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BOOK,
-                                today, budget, unit, params));
+                        if (size <= PARTITION_CAP) {
+                            configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BOOK,
+                                    today, budget, unit, params));
+                        }
                     }
                 }
             }

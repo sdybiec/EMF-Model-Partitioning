@@ -37,13 +37,13 @@ mvn -q -Pexperiments,jmh test-compile exec:exec \
 The smoke profile also runs as unit tests (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
 catches a broken runner or scenario:
 - one test checks cold start's outputs in detail;
-- one runs the other four scenarios.
+- one runs the other five scenarios.
 
-Together they take about 70 seconds and write only to a temporary directory.
+Together they take about two minutes and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget` and `read-mix`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix` and `update-save`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration | smoke 1, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -98,9 +98,10 @@ python3 tools/research/pilot_report.py docs/research/results/raw/<run-id>
 ```
 
 The `pilot` profile runs the plan's pilot: `cold-start`, `cold-random-read` and `read-mix` (W = 8)
-at N = 10⁴ and 10⁶, both hub policies, monolith and Tessera, 30 forks each, with the full profile's
-JVM flags. Other experiments have no pilot cells. The first pilot, below, predates `read-mix`. It writes under `docs/research/results/raw/` like a full run and,
-like it, refuses a dirty tree.
+at N = 10⁴ and 10⁶, both hub policies, all three modes, 30 forks each, with the full profile's
+JVM flags. Other experiments have no pilot cells. The first pilot, below, predates `read-mix` and the
+hand-split. It writes under `docs/research/results/raw/` like a full run and, like it, refuses a dirty
+tree.
 
 `tools/research/pilot_report.py` writes `docs/research/results/derived/<run-id>/pilot.md` and
 `pilot.csv`:
@@ -179,20 +180,26 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `implementation` | `dynamic` or `generated` model objects |
 | `eviction_budget_unit` | `partitions` (a count) or `bytes` (on-disk bytes of the resident partitions other than the root; see [Partition-size sweep](#scenarios-and-their-metrics)); empty where there is no budget |
 | `working_set` | W, the distinct partitions the workload touches (`read-mix`); empty where the workload does not fix one |
+| `change_kind` | The plan's H2 change kind (`update-save`): `A`, an attribute edit, or `S`, a structural add; empty for workloads that change nothing |
 
-The last five columns came after the first ten, so they are appended: a reader that takes the first
+The last six columns came after the first ten, so they are appended: a reader that takes the first
 ten columns by position still works.
 
 ### Scenarios and their metrics
 
-The four scenarios are ports of the harnesses in the `benchmark` package, moved onto the
-[extended generator](#model-generator). Every configuration's model is generated from its columns and
+The scenarios are ports of the harnesses in the `benchmark` package, moved onto the
+[extended generator](#model-generator), plus the plan's read mix and update-and-save. Every configuration's model is generated from its columns and
 parameters (`branches`, `branch_objects`, `region_size`, and `data_seed`, the run seed), with the IDs of
 `assignIds`, so every mode and every fork reads the same objects under the same IDs. The monolith is
 saved with those IDs too, like Tessera's partitions.
 
-**Load options.** Every mode loads with `XMLResource.OPTION_DEFER_IDREF_RESOLUTION` set on the
-resource set (`UuidXmi.useLoadOptions`). Without it, each reference to an ID the parser has not reached
+**Three modes.** Every scenario runs `monolith`, `tessera` and `hand-split` side by side (only the
+split modes where the monolith has nothing to measure, as in `eviction-budget`). The hand-split is the
+plain-EMF baseline ([below](#hand-split-baseline)); it lays out the same partition files as Tessera,
+byte for byte, and gets the same eviction budget in the same unit.
+
+**XMI options.** One constant, `XmiOptions`, holds every mode's load and save options. Loads use
+`XMLResource.OPTION_DEFER_IDREF_RESOLUTION`; saves use an empty map, as Tessera's internal saves do. Without it, each reference to an ID the parser has not reached
 yet makes EMF scan the whole resource, so a monolith's load is quadratic: 17 s at 3·10⁴ objects and
 155 s at 10⁵, against 0.34 s and 0.83 s with the option (3.9 s at 10⁶).
 
@@ -205,8 +212,9 @@ design with the generated classes, as the plan does for its primary-outcome cell
 
 Where Tessera has an eviction budget, it is a `DefaultEvictionManager` installed with
 `installEviction`, so eviction runs on every load as in an application; the harnesses instead called
-`touch` and `onMemoryPressure` by hand. Every scenario runs 0 warmup and 1 measured iteration per
-fork, so each sample is a JVM that has never opened a model.
+`touch` and `onMemoryPressure` by hand. The hand-split's own LRU also runs on every load. The cold
+scenarios run 0 warmup and 1 measured iteration per fork, so each sample is a JVM that has never opened a
+model; `read-mix` and `update-save` run warmup iterations.
 
 Sizes are targets: each configuration takes the whole number of branches that comes closest, and
 `model_size_objects` records the exact count (for example 9,989 objects under `ROOT` and 10,027 under
@@ -214,11 +222,12 @@ Sizes are targets: each configuration takes the whole number of branches that co
 
 | Experiment | Port of | Modes and granularity | Budget | Sizes: smoke / full (target objects) | What is timed |
 |---|---|---|---|---|---|
-| `cold-start` | `ColdStartHarness` | monolith; Tessera `branch` | none | 500 / 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶ | Open the model and read one book's title |
-| `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera `branch` | 4 (Tessera) | 500 / 10⁴ … 10⁶ (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
-| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | Tessera, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
-| `eviction-budget` | `EvictionBudgetHarness` | Tessera `branch` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 | 8 / 64 branches (733 / 5,717 objects under `ROOT`) | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
-| `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Tessera: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `cold-start` | `ColdStartHarness` | monolith; Tessera and hand-split `branch` | none | 500 / 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶ | Open the model and read one book's title |
+| `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera and hand-split `branch` | 4 partitions (split modes) | 500 / 10⁴ … 10⁶ (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
+| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera and hand-split `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | Split modes, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
+| `eviction-budget` | `EvictionBudgetHarness` | Tessera and hand-split `branch` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 (B = 1 is degenerate: see [below](#hand-split-baseline)) | 8 / 64 branches (733 / 5,717 objects under `ROOT`) | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
+| `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A` and `S` | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold and navigate (untimed); change branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 
 - **Read mix.** H1's primary workload: `POINT_READ` (a random book's title), `BROWSE` (every book's
   title) and `QUERY` (the borrower of every unreturned loan), in `WorkloadDriver`'s 35 : 20 : 10 read
@@ -234,6 +243,12 @@ Sizes are targets: each configuration takes the whole number of branches that co
   - **Cells left out:** W above the model's branch count (W = 256 at 10⁴, which has 112 branches).
   - **The memory window** runs from just before the open to just after the operations, so
     `heap_retained_delta` is what the model holds in steady state.
+- **Update and save.** k = 1 changed partition in a cold-open session, so only what the change touches
+  is loaded. `A` edits the title of branch 2's first book; `S` adds a loan of that book to the
+  branch's first borrower, both in the branch, so one partition changes. Timed: `update_save_time`
+  (the change and the save) and `save_time` (the save alone). `files_written` and `bytes_written` come
+  from a counting `URIHandler` (`IoCounter`) at the front of the resource set's `URIConverter`, which
+  every mode writes through, Tessera's sidecars included.
 - **Random reads:** each read picks a random branch and a random book in it and reads its title.
   Writer regions are never picked. In Tessera that loads the partitions the read touches.
 - **Partition-size sweep.** The model size is fixed and the partition size varies:
@@ -277,11 +292,13 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `xmi_files` | count | partition-size-sweep (persist) | XMI files written: 1 for the monolith, one per partition for Tessera |
 | `bytes_on_disk` | bytes | partition-size-sweep (persist) | Total size of every file written, sidecars included (apparent size) |
 | `resident_resources` | count | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
-| `resident_bytes` | bytes | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix (Tessera only) | On-disk bytes of the resident partitions other than the root, at the end: what a byte budget counts |
+| `resident_bytes` | bytes | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix (split modes only) | On-disk bytes of the resident partitions other than the root, at the end: what a byte budget counts |
 | `read_mix_time` | ns | read-mix | All the operations |
 | `op_time_p50`, `op_time_p95`, `op_time_p99` | ns | read-mix | Operation-time percentiles over the iteration's operations (nearest rank) |
 | `point_read_time_p95`, `browse_time_p95`, `query_time_p95` | ns | read-mix | The 95th percentile per operation type |
-| `partition_loads`, `partition_unloads` | count | read-mix | Resource loads and unloads during the operations, from EMF's `isLoaded` notifications: for Tessera, reloads and evictions (above 0 when W > B, the plan's manipulation check); 0 for the monolith |
+| `partition_loads`, `partition_unloads` | count | read-mix | Resource loads and unloads during the operations, from EMF's `isLoaded` notifications: for the split modes, reloads and evictions (above 0 when W > B, the plan's manipulation check); 0 for the monolith |
+| `update_save_time`, `save_time` | ns | update-save | The change and the save, and the save alone |
+| `files_written`, `bytes_written` | count, bytes | update-save | Every file the save writes, and its bytes: the monolith's one file, the hand-split's changed partitions, Tessera's changed partitions and sidecar shards |
 
 Every timed operation except `persist_time` also records the memory window:
 
@@ -341,6 +358,30 @@ configuration, phase, exit code (−1 for a timeout) and the last line of its ou
 configuration's `hub_policy`, `objects_per_partition`, `implementation` and `eviction_budget_unit`
 appended. It holds only a
 header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
+
+## Hand-split baseline
+
+`HandSplitModel` (package `benchmark.handsplit`) is the plain-EMF baseline of workstream 1: what a
+careful EMF team writes without Tessera for these workloads. The plan's
+[workstream 1](experiment-plan.md#workstream-1-hand-split-emf-baseline) has the full design and every
+deliberate omission. In brief:
+
+- **Plain EMF only.** `HandSplitImportRuleTest` fails if it names any class of this project outside its
+  package.
+- **Same layout as Tessera.** One resource per fragment root, `partitions/<id>.xmi`, with containment
+  proxies between them. `HandSplitParityTest` checks the files are byte-identical to Tessera's.
+- **Lazy loading** is EMF's proxy resolution.
+- **Memory bound:** an LRU over loaded resources, run on every load, ordered by load as Tessera's is under
+  EMF navigation. It counts the same unit as Tessera (resources with the root counting 1, or on-disk bytes
+  with the root counting 0) and never unloads the root. It saves a modified victim before unloading it,
+  and swaps an empty proxy in for the evicted tree.
+- **Saving** saves only the resources EMF's modification tracking marks as modified.
+- **Size:** 249 non-blank, non-comment lines; application code calls into it at 5 places.
+
+**B = 1 is degenerate in both split modes.** The root counts 1, so a partition a read loads is evicted
+inside its own load, and the read gets an empty proxy and reads nothing (`HandSplitModelTest`). The same
+happens under a byte budget smaller than one partition. `eviction-budget`'s B = 1 cells therefore measure
+loading and evicting, not reading.
 
 ## Model generator
 

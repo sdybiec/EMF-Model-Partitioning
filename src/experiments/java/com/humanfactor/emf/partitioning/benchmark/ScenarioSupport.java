@@ -5,6 +5,7 @@ package com.humanfactor.emf.partitioning.benchmark;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.lang.ref.Reference;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.benchmark.handsplit.HandSplitModel;
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
 import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
 import com.humanfactor.emf.partitioning.benchmark.runner.MemoryProbe;
@@ -61,6 +63,9 @@ final class ScenarioSupport {
 
     /** Every scenario runs both hub policies (docs/research/experiment-plan.md, "Hub policy"). */
     static final List<HubPolicy> HUB_POLICIES = List.of(HubPolicy.ROOT, HubPolicy.SHARDED);
+
+    /** The modes that split the model: every scenario runs them side by side, with the monolith. */
+    static final List<String> SPLIT_MODES = List.of(Configuration.TESSERA, Configuration.HAND_SPLIT);
 
     /** Branches per writer region under {@link HubPolicy#SHARDED}. */
     static final int REGION_SIZE = 16;
@@ -109,7 +114,7 @@ final class ScenarioSupport {
         all.put("branch_objects", Integer.toString(model.objectsPerBranch()));
         all.put("region_size", Integer.toString(model.regionSize()));
         return new Configuration(experiment, mode, model.expectedObjects(), granularity, evictionBudget,
-                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, null, 0, 1, all);
+                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, null, null, 0, 1, all);
     }
 
     /** The generator configuration {@code config} describes. */
@@ -149,6 +154,14 @@ final class ScenarioSupport {
         return manager;
     }
 
+    /** A hand-split model at {@code directory}, split at {@code granularity}, with the shared XMI options. */
+    static HandSplitModel handSplit(LibraryMetamodel mm, Path directory, String granularity) {
+        HandSplitModel model = new HandSplitModel(base(directory), fragmentingFeatures(mm, granularity),
+                XmiOptions.LOAD, XmiOptions.SAVE);
+        mm.registerIn(model.resourceSet());
+        return model;
+    }
+
     static URI base(Path directory) {
         return URI.createFileURI(directory.toAbsolutePath().toString());
     }
@@ -159,9 +172,9 @@ final class ScenarioSupport {
 
     /**
      * Generate {@code config}'s model in memory, ready to be written under {@code directory}, and return
-     * the write: the monolith's one save, or Tessera's {@code partition()}, which writes every partition
-     * and yields the root partition's ID ({@code null} for the monolith). Generating is not part of the
-     * write, so a caller can time the write alone.
+     * the write: the monolith's one save, Tessera's {@code partition()}, or the hand-split's
+     * {@code split()}, the last two writing every partition and yielding the root's ID ({@code null} for
+     * the monolith). Generating is not part of the write, so a caller can time the write alone.
      */
     static Supplier<String> build(Configuration config, Path directory) {
         LibraryMetamodel mm = metamodel(config);
@@ -169,15 +182,31 @@ final class ScenarioSupport {
             XMLResource resource = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(monolithUri(directory));
             populate(config, mm, resource);
             return () -> {
-                Bench.save(resource);
+                saveMonolith(resource);
                 return null;
             };
+        }
+        if (config.mode().equals(Configuration.HAND_SPLIT)) {
+            HandSplitModel model = handSplit(mm, directory, config.granularity());
+            XMLResource source = (XMLResource) model.resourceSet()
+                    .createResource(base(directory).appendSegment("source.xmi"));
+            populate(config, mm, source);
+            return () -> model.split(source); // moves every fragment to its own resource and saves them all
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         XMLResource source = (XMLResource) manager.resourceSet()
                 .createResource(base(directory).appendSegment("source.xmi"));
         populate(config, mm, source);
         return () -> manager.partition(source).id(); // splits and writes every partition
+    }
+
+    /** Save the monolith's one resource with the shared save options. */
+    static void saveMonolith(Resource resource) {
+        try {
+            resource.save(XmiOptions.SAVE);
+        } catch (IOException e) {
+            throw new UncheckedIOException("could not save " + resource.getURI(), e);
+        }
     }
 
     /** Generate the model into {@code resource} and give every object its seed-derived {@code xmi:id}. */
@@ -223,13 +252,38 @@ final class ScenarioSupport {
         }
     }
 
-    /** A model opened cold from disk: its resource set, the first resource to load, and its manager. */
+    /**
+     * A model opened cold from disk: its resource set, the first resource to load, and Tessera's manager
+     * or the hand-split model (both {@code null} for the monolith).
+     */
     record ColdModel(LibraryMetamodel mm, BranchLayout layout, ResourceSet resourceSet, URI first,
-                     DefaultPartitionManager manager) {
+                     DefaultPartitionManager manager, HandSplitModel handSplit) {
 
-        /** Load the first resource (monolith: everything; Tessera: the root partition) and return the root. */
+        /**
+         * Load the first resource (monolith: everything; Tessera and hand-split: the root partition) and
+         * return the root.
+         */
         EObject open() {
+            if (handSplit != null) {
+                return handSplit.open(first); // the hand-split pins its root resource
+            }
             return resourceSet.getResource(first, true).getContents().get(0);
+        }
+
+        /** Whether the model is split into partitions (Tessera or hand-split). */
+        boolean split() {
+            return manager != null || handSplit != null;
+        }
+
+        /** Save what changed, the way each mode does: the monolith's one file, or the modified partitions. */
+        void save() {
+            if (manager != null) {
+                manager.save();
+            } else if (handSplit != null) {
+                handSplit.save();
+            } else {
+                saveMonolith(resourceSet.getResource(first, false));
+            }
         }
 
         /** Branch {@code b} of the opened {@code root}; in Tessera, loads its partition. */
@@ -242,9 +296,9 @@ final class ScenarioSupport {
         }
 
         /**
-         * On-disk bytes of the loaded resources other than the first: for Tessera, the resident
-         * partitions a {@link Configuration#BYTES} budget counts. The monolith's is 0, its one resource
-         * being the first.
+         * On-disk bytes of the loaded resources other than the first: for Tessera and the hand-split, the
+         * resident partitions a {@link Configuration#BYTES} budget counts. The monolith's is 0, its one
+         * resource being the first.
          */
         long residentBytes() throws IOException {
             long total = 0;
@@ -256,10 +310,10 @@ final class ScenarioSupport {
             return total;
         }
 
-        /** Record {@code resident_resources} and, for Tessera, {@code resident_bytes}. */
+        /** Record {@code resident_resources} and, for a split model, {@code resident_bytes}. */
         void recordResidency(Recorder recorder) throws IOException {
             recorder.record("resident_resources", loadedResources(), "count");
-            if (manager != null) {
+            if (split()) {
                 recorder.record("resident_bytes", residentBytes(), "bytes");
             }
         }
@@ -278,19 +332,30 @@ final class ScenarioSupport {
      * and its size depends on the partition count and the hub policy, since it holds a proxy for each
      * child partition and, under {@code ROOT}, the shared writers. Counting it would give every level
      * of a sweep a different budget for the partitions the workload actually reads.
+     *
+     * <p>The hand-split gets the same budget in the same unit, counted the same way: the root resource
+     * counts 1 in a partition budget and 0 in a byte budget, and is never unloaded.
      */
     static ColdModel coldModel(Configuration config, Path directory) throws IOException {
         LibraryMetamodel mm = metamodel(config);
         BranchLayout layout = BranchLayout.of(config);
         if (config.mode().equals(Configuration.MONOLITH)) {
-            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null);
+            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null);
         }
-        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         Properties prepared = new Properties();
         try (InputStream in = Files.newInputStream(directory.resolve(PREPARED))) {
             prepared.load(in);
         }
         String rootId = prepared.getProperty("root");
+        if (config.mode().equals(Configuration.HAND_SPLIT)) {
+            HandSplitModel model = handSplit(mm, directory, config.granularity());
+            if (config.evictionBudget() != null) {
+                model.setBudget(config.evictionBudget().longValue(), config.evictionBudgetUnit().equals(Configuration.BYTES)
+                        ? HandSplitModel.BudgetUnit.BYTES : HandSplitModel.BudgetUnit.RESOURCES);
+            }
+            return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model);
+        }
+        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         if (config.evictionBudget() != null) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(config.evictionBudget());
@@ -301,7 +366,7 @@ final class ScenarioSupport {
             manager.installEviction(eviction);
         }
         URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(rootId);
-        return new ColdModel(mm, layout, manager.resourceSet(), root, manager);
+        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null);
     }
 
     // --- the workloads -------------------------------------------------------------------------------
