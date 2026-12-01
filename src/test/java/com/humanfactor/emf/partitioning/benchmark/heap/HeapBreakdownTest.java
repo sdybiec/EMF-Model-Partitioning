@@ -173,7 +173,7 @@ class HeapBreakdownTest {
         assertTrue(result.detailBytes().containsKey("application/application"));
         // Term 3: the loaded resource's 51 model objects and its 5 proxies.
         assertTrue(result.detailBytes().getOrDefault("resident/model", 0L) > 51 * 40, result.detailBytes().toString());
-        assertTrue(result.detailBytes().getOrDefault("resident/proxy", 0L) > 0, result.detailBytes().toString());
+        assertTrue(result.detailBytes().getOrDefault("resident/stubs", 0L) > 0, result.detailBytes().toString());
         assertEquals(5, result.proxies());
         // Term 2: the unloaded resource handle, and the resource set.
         assertTrue(result.detailBytes().getOrDefault("metadata/unloaded-resource", 0L) > 0, result.detailBytes().toString());

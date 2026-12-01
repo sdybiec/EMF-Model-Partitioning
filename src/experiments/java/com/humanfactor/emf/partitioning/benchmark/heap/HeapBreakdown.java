@@ -32,8 +32,8 @@ import java.util.TreeMap;
  * holds is term 4.
  *
  * <p>Each term is also split by <em>detail</em>: the kind of the closest dominator that matched the
- * object's term. For term 3, {@code model}, {@code proxy} (a model object whose {@code EPROXY} flag is
- * set, such as a root's handle on a child partition), {@code evicted-subtree} (a proxy dominated by
+ * object's term. For term 3, {@code model}, {@code stubs} (a model object whose {@code EPROXY} flag is
+ * set, such as a root's stub for a child partition), {@code evicted_subtree} (a proxy dominated by
  * another proxy: the inside of a proxified tree, which is what EMF's {@code unload()} leaves of an
  * evicted partition while something still holds its old root) or {@code loaded-resource}; for term 2, the simple
  * class name of the Tessera or hand-split object, {@code unloaded-resource} or {@code resource-set}; for
@@ -52,8 +52,8 @@ public final class HeapBreakdown {
     static final String PARTITIONING_PACKAGE = "com.humanfactor.emf.partitioning.";
     static final String BENCHMARK_PACKAGE = "com.humanfactor.emf.partitioning.benchmark.";
     static final String HAND_SPLIT_PACKAGE = "com.humanfactor.emf.partitioning.benchmark.handsplit.";
-    static final String PROXY = "proxy";
-    static final String EVICTED = "evicted-subtree";
+    public static final String PROXY = "stubs";
+    public static final String EVICTED = "evicted_subtree";
 
     /** {@code EObjectImpl.EPROXY}. */
     static final int EPROXY = 4;
