@@ -21,12 +21,12 @@ built from, and never reaches the published jar. It adds no dependencies.
 # Smoke: tiny models, 1 fork, well under a minute. Writes under target/experiments/raw/.
 mvn -q -Pexperiments test-compile exec:exec
 
-# Full: the plan's sizes and 5 forks per configuration. Writes under docs/research/results/raw/.
+# Full: the plan's sizes and fork counts. Writes under docs/research/results/raw/.
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full
 
-# Options go in experiment.args, for example:
+# Options go in experiment.args, for example a 32 GB host's large heap:
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
-    -Dexperiment.args="--forks 10 --jvm-arg -Xms8g --jvm-arg -Xmx8g --jvm-arg -XX:+UseG1GC"
+    -Dexperiment.args="--large-jvm-arg -Xms24g --large-jvm-arg -Xmx24g --large-jvm-arg -XX:+UseG1GC --large-jvm-arg -XX:+ExitOnOutOfMemoryError"
 
 # Add the jmh profile to include the JMH microbenchmarks (or run only them):
 mvn -q -Pexperiments,jmh test-compile exec:exec
@@ -37,19 +37,24 @@ mvn -q -Pexperiments,jmh test-compile exec:exec \
 The smoke profile also runs as unit tests (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
 catches a broken runner or scenario:
 - one test checks cold start's outputs in detail;
-- one runs the other five scenarios.
+- one runs the other five scenarios, and checks that each produced rows in all three modes, and the
+  monolith at both heaps;
+- one runs cold start at a 4 MiB equal heap and checks that the forks that ran out of heap are
+  recorded in `failures.csv` as `OutOfMemoryError` with their heap, while the large-heap monolith
+  completes.
 
 Together they take about two minutes and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
 | `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix` and `update-save`, plus `small-update` and `reference-hop` with `-Pjmh` |
-| `--forks N` | Forks per configuration | smoke 1, full 5 |
+| `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
 | `--seed N` | Run seed; the order and bootstrap seeds derive from it, and the scenarios generate their models from it (the `data_seed` parameter) | 1 |
 | `--implementation NAME` | The scenarios' model objects: `dynamic` EMF, or `generated`, the `examples.extlib` classes. Microbenchmarks always use dynamic objects | `dynamic` |
-| `--jvm-arg ARG` | A JVM flag for the forks; repeatable; **replaces** the profile's flags | smoke `-Xms256m -Xmx256m -XX:+UseG1GC`; full `-Xms4g -Xmx4g -XX:+UseG1GC` |
+| `--jvm-arg ARG` | A JVM flag of the **equal-heap** series, which every mode runs at; repeatable; **replaces** the profile's flags | `-Xms -Xmx -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError` at smoke 256m, pilot and full 1g |
+| `--large-jvm-arg ARG` | A JVM flag of the **large-heap** series (the monolith's second series, and every prepare fork); repeatable; replaces the profile's flags | the same flags at smoke 512m, pilot and full 12g |
 | `--timeout SECONDS` | Wall-clock limit per fork | smoke 120, full 3600 |
 | `--out DIR` | Where the run directory is created | smoke `target/experiments/raw`, full `docs/research/results/raw` |
 | `--work DIR` | Scratch space for prepared models and fork logs | `target/experiments/work` |
@@ -67,14 +72,28 @@ still written, with the failures listed. 2 means a usage error or a refused run.
 
 ## How a run works
 
-1. **Prepare.** For every configuration, one forked JVM builds the model and writes it to a cache
-   directory. This is never timed.
+1. **Prepare.** For every distinct model, one forked JVM builds it and writes it to a cache directory,
+   at the large heap: this is never timed, and the largest monolith must be generated in memory to be
+   written. Configurations that differ only in heap series, access distribution or fork count share
+   one prepared model.
 2. **Measure.** For every configuration and fork, a fresh JVM copies the prepared model for each
    iteration and runs the scenario: warmup iterations first (discarded), then measured iterations
    (each one recorded). Forks run in a shuffled order from the order seed, so drift during a run falls
    on all configurations alike. Nothing from one fork (heap contents, JIT state, loaded classes) can
    reach another.
 3. **Write.** The runner writes the run directory and deletes its scratch space.
+
+**Two heap series.** Every mode runs at one **equal** heap (`heap_series` = `equal`; full profile
+1 GiB, which leaves Tessera and the hand-split several times their need at the largest size). A
+monolith that does not fit records an `OutOfMemoryError` in `failures.csv` (with the mode, size and
+`-Xmx`): that is a result, and its heap is not raised for it alone. Every monolith configuration also
+runs at a **large** heap (`heap_series` = `large`; full profile 12 GiB, what a 16 GB host allows), so
+each experiment has a complete monolith curve, labelled as such. `-XX:+ExitOnOutOfMemoryError` ends a
+fork at its first `OutOfMemoryError`.
+
+**Fork counts.** In the full profile each configuration carries the plan's floor for its kind: cold
+single-shot timings 20 forks, warm timings and microbenchmarks 10, the exploratory 3·10⁶ cells 5.
+`--forks` overrides them all.
 
 Forks get exactly the configured JVM flags. `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` and
 `JDK_JAVA_OPTIONS` are removed from their environment, and `environment.json` names any it removed.
@@ -97,8 +116,8 @@ mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=pilot
 python3 tools/research/pilot_report.py docs/research/results/raw/<run-id>
 ```
 
-The `pilot` profile runs the plan's pilot: `cold-start`, `cold-random-read` and `read-mix` (W = 8)
-at N = 10⁴ and 10⁶, both hub policies, all three modes, 30 forks each, with the full profile's
+The `pilot` profile runs the plan's pilot: `cold-start`, `cold-random-read` (uniform reads) and
+`read-mix` (W = 8) at N = 10⁴ and 10⁶, both hub policies, all three modes, 30 forks each, with the full profile's
 JVM flags. Other experiments have no pilot cells. The first pilot, below, predates `read-mix` and the
 hand-split. It writes under `docs/research/results/raw/` like a full run and, like it, refuses a dirty
 tree.
@@ -172,7 +191,8 @@ Tessera, on the cell it came from. All of them diverged before the fixes listed 
 
 ## Microbenchmarks
 
-The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.
+The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments,
+on the scenarios' model in all three modes.
 They live in `src/jmh/java`, which the `jmh` Maven profile adds as **test** sources. JMH (`jmh-core`
 1.37, plus its annotation processor at compile time) is a test-scoped dependency of that profile only.
 So neither the benchmarks nor JMH reach the published jar, and the default build never resolves JMH.
@@ -182,24 +202,24 @@ Without `-Pjmh` they are simply absent, and asking for one by name says it needs
 
 | Experiment | JMH method | Metric | What one operation is |
 |---|---|---|---|
-| `small-update` | `updateAndSave` | `update_save_time` | Change one book's title, then save. The monolith rewrites the whole document; Tessera re-saves the one dirty partition |
-| `reference-hop` | `containmentHop` | `containment_hop_time` | Navigate branch → first shelf → first book and read its title, inside one loaded resource |
-| `reference-hop` | `crossReference` | `cross_reference_time` | Follow `relatedBooks` from branch 0's first book to branch 1's first book. In the monolith this is a pointer; in Tessera branch 1's partition is unloaded before every operation (untimed), so each one pays a cold proxy resolve |
+| `small-update` | `updateAndSave` | `update_save_time` | Change the title of branch 2's first book, then save. The monolith rewrites the whole document; Tessera and the hand-split re-save the one dirty partition |
+| `reference-hop` | `containmentHop` | `containment_hop_time` | Navigate branch 0 → its first book and read its title, inside one loaded resource |
+| `reference-hop` | `crossReference` | `cross_reference_time` | Follow the first generated loan whose `item` is a book in another branch, and read the title. In the monolith this is a pointer; in Tessera and the hand-split the book's partition is unloaded before every operation (untimed), so each one pays a cold proxy resolve |
 
 **Benchmark settings.**
 - **Mode:** average time, so each row's unit is `ns/op` (JMH's mean over that iteration's operations).
-- **Model:** built once per fork and not timed: `BenchmarkModel` with 4 shelves of 10 books per branch,
-  as in the harnesses.
-- **Modes and granularity:** `monolith` (saved with UUIDs, as in cold start) and `tessera` (one
-  partition per branch).
-- **Tessera's save:** the manager that partitioned the model is the one that saves it, so every
-  partition is registered and the save's dirty-partition scan covers all of them, as in the original
-  harness. A cold-opened session is a separate condition in the plan.
+- **Model:** built once per fork and not timed, exactly as the scenarios build it: the extended
+  generator's model under `SHARDED`, medium locality, data seed 1 (`ScenarioSupport.buildSession`).
+- **Modes and granularity:** `monolith` (saved with UUIDs, as in cold start), `hand-split` and
+  `tessera` (a partition per branch and writer region); the monolith at both heaps.
+- **The save's session:** the one that built the model, so every partition is loaded and, in Tessera,
+  registered, and the save's dirty-partition scan covers all of them: the plan's build-session.
+  `update-save` measures the cold-open session.
 
 | Profile | Sizes (objects) | Warmup | Measured | Iteration length | Forks |
 |---|---|--:|--:|--:|--:|
-| smoke | 226 | 1 | 2 | 100 ms | 1 |
-| full | 9,991 / 99,991 / 999,991 | 5 | 20 | 1 s | 5 |
+| smoke | 500 | 1 | 2 | 100 ms | 1 |
+| full | 10⁴ / 10⁵ / 10⁶ | 5 | 20 | 1 s | 10 |
 
 `--warmup`, `--iterations` and `--forks` override these as for scenarios. A microbenchmark host's
 timeout is `--timeout` × forks. JMH's own console output for each configuration goes to
@@ -223,22 +243,25 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `experiment` | Scenario name, e.g. `cold-start` |
 | `mode` | `monolith`, `hand-split` or `tessera` |
 | `model_size_objects` | Total objects in the model |
-| `granularity` | Partition granularity: `none` for the monolith; `branch` for a partition per branch (and per writer region), `book` for one per book as well. Microbenchmarks: `coarse`, a partition per `BenchmarkModel` branch |
+| `granularity` | Partition granularity: `none` for the monolith; `branch` for a partition per branch (and per writer region), `book` for one per book as well |
 | `eviction_budget` | Tessera's resident budget, in the unit of `eviction_budget_unit`; empty where no eviction applies |
 | `fork` | Fork number, from 1 |
 | `iteration` | Measured iteration within the fork, from 1 |
 | `metric` | Metric name (below) |
 | `value` | The value; integers without a fraction, others to at most 3 decimals |
 | `unit` | `ns`, `ms`, `bytes`, `count` or `flag`; `ns/op` for microbenchmarks |
-| `hub_policy` | Where the model's shared writers live: `root` or `sharded` ([Model generator](#model-generator)); `none` for the microbenchmarks' `BenchmarkModel` |
+| `hub_policy` | Where the model's shared writers live: `root` or `sharded` ([Model generator](#model-generator)) |
 | `objects_per_partition` | Objects in each partition at this granularity: a branch's (89 by default), or 1 for `book`; empty for the monolith |
 | `implementation` | `dynamic` or `generated` model objects |
 | `eviction_budget_unit` | `partitions` (a count) or `bytes` (on-disk bytes of the resident partitions other than the root; see [Partition-size sweep](#scenarios-and-their-metrics)); empty where there is no budget |
-| `working_set` | W, the distinct partitions the workload touches (`read-mix`); empty where the workload does not fix one |
+| `working_set` | W: the hot branches the reads draw from (`read-mix`, `cold-random-read`, the sweep's read phase; every branch in `eviction-budget`); empty where the workload does not fix one |
 | `change_kind` | The plan's H2 change kind (`update-save`): `A`, an attribute edit, or `S`, a structural add; empty for workloads that change nothing |
+| `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
+| `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
+| `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
 
-The last six columns came after the first ten, so they are appended: a reader that takes the first
-ten columns by position still works.
+The columns after the first ten came later, so they are appended: a reader that takes the first ten
+columns by position still works.
 
 ### Scenarios and their metrics
 
@@ -248,8 +271,9 @@ parameters (`branches`, `branch_objects`, `region_size`, and `data_seed`, the ru
 `assignIds`, so every mode and every fork reads the same objects under the same IDs. The monolith is
 saved with those IDs too, like Tessera's partitions.
 
-**Three modes.** Every scenario runs `monolith`, `tessera` and `hand-split` side by side (only the
-split modes where the monolith has nothing to measure, as in `eviction-budget`). The hand-split is the
+**Three modes.** Every scenario runs `monolith`, `tessera` and `hand-split` side by side; in
+`eviction-budget`, where the monolith has no budget, it runs once per hub policy and distribution as
+the reference. The hand-split is the
 plain-EMF baseline ([below](#hand-split-baseline)); it lays out the same partition files as Tessera,
 byte for byte, and gets the same eviction budget in the same unit.
 
@@ -277,12 +301,15 @@ Sizes are targets: each configuration takes the whole number of branches that co
 
 | Experiment | Port of | Modes and granularity | Budget | Sizes: smoke / full (target objects) | What is timed |
 |---|---|---|---|---|---|
-| `cold-start` | `ColdStartHarness` | monolith; Tessera and hand-split `branch` | none | 500 / 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶ | Open the model and read one book's title |
-| `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera and hand-split `branch` | 4 partitions (split modes) | 500 / 10⁴ … 10⁶ (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
-| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera and hand-split `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | Split modes, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
-| `eviction-budget` | `EvictionBudgetHarness` | Tessera and hand-split `branch` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 (B = 1 is degenerate: see [below](#hand-split-baseline)) | 8 / 64 branches (733 / 5,717 objects under `ROOT`) | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
+| `cold-start` | `ColdStartHarness` | monolith; Tessera and hand-split `branch` | none | 500 / 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶, and 3·10⁶ (`SHARDED`, 5 forks) | Open the model and read one book's title |
+| `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera and hand-split `branch`; `uniform` and `zipf`; locality medium, and low and high at 10⁶ under `SHARDED` | 16 partitions (smoke 4; split modes) | 500 / 10⁴ … 10⁶ (5 sizes), and 3·10⁶ (`SHARDED`, 5 forks) | Open the model, then K = 200 reads (smoke 50; seed 7) over a hot set of W = 64 branches, timed separately and together |
+| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera and hand-split `branch` at about 10, 89 (today's) and 1,000 objects a branch (smoke 10 and 89), and `book`; locality medium, and low and high at 10⁵ under `SHARDED` | Split modes, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁴, 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`, uniform) |
+| `eviction-budget` | `EvictionBudgetHarness` | monolith (the reference, no budget); Tessera and hand-split `branch`; `uniform` and `zipf` (smoke uniform) | full 1, 4, 16, 64, 256, 1,024 and all partitions; smoke 1 and all | 750 / 10⁵ | Reads only (smoke 40, full 2,000; seed 11) over every branch (W = all), after an untimed cold open |
 | `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 | `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A` and `S` | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold and navigate (untimed); change branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+
+Every configuration is at medium locality unless the table says otherwise, and every monolith
+configuration also runs at the large heap.
 
 - **Read mix.** H1's primary workload: `POINT_READ` (a random book's title), `BROWSE` (every book's
   title) and `QUERY` (the borrower of every unreturned loan), in `WorkloadDriver`'s 35 : 20 : 10 read
@@ -303,18 +330,32 @@ Sizes are targets: each configuration takes the whole number of branches that co
   branch's first borrower, both in the branch, so one partition changes. Timed: `update_save_time`
   (the change and the save) and `save_time` (the save alone). `files_written` and `bytes_written` come
   from a counting `URIHandler` (`IoCounter`) at the front of the resource set's `URIConverter`, which
-  every mode writes through, Tessera's sidecars included.
-- **Random reads:** each read picks a random branch and a random book in it and reads its title.
-  Writer regions are never picked. In Tessera that loads the partitions the read touches.
+  every mode writes through, Tessera's sidecars included; `sidecar_files_written` and
+  `sidecar_bytes_written` are the sidecars' share (files other than `.xmi`: the partition catalog and
+  reverse-index shards), and `files_deleted` the files the save removed. Tessera's local configuration
+  writes no manifest (its manifest commit is not wired into `DefaultPartitionManager`), so there is none
+  to count.
+- **Write amplification:** `bytes_written` ÷ `logical_bytes_changed`, the UTF-8 size of the changed
+  object's own XMI element after the change (its start tag with every attribute and cross-reference
+  set, references as bare IDs, no children). It is computed from the object, so it is the same in every
+  mode: the edited book for `A`, the new loan for `S`.
+- **Reads** (`cold-random-read`, the sweep's read phase, `eviction-budget`): each read picks a branch from
+  a hot set of W branches drawn once (the reads' seed), uniformly or by Zipf (probability ∝ 1/rank,
+  exponent 1), then one of its books or loans uniformly; it reads one attribute and **follows the
+  object's cross-references one hop**: a book's author (the writer's name), a loan's item (the book's
+  title) and borrower (the last name). Writer regions are never picked, but an author can be in one.
+  Following references is what makes locality matter: under a budget, a reference into another
+  partition loads it. The hot set keeps W the same at every model size.
 - **Partition-size sweep.** The model size is fixed and the partition size varies:
-  - at granularity `branch`, every branch is scaled to about 10, 100 or 1,000 objects
+  - at granularity `branch`, every branch is scaled to about 10 (the shelf-sized level: the extended
+    library has no shelves), 89 (today's branch) or 1,000 objects
     (`withObjectsPerBranch`, today's mix of writers, books, borrowers and loans), with as many
     branches as keep the model at the target size;
   - at granularity `book`, branches are today's 89 objects and every book is a partition too;
   - the monolith is today's branches in one file.
 
   `objects_per_partition` records the level. A level is left out where it would need more than 10⁵
-  partitions (target size ÷ objects per partition), the plan's cap, so `book` runs at 10⁵ only. The
+  partitions (target size ÷ objects per partition), the plan's cap, so `book` runs at 10⁴ and 10⁵ only. The
   persist and read phases share the configuration columns and are told apart by metric name.
 - **The sweep's byte budget.** H3 compares partition sizes at equal resident bytes, so the read phase's
   budget is in bytes and the same at every level; a partition count would favour small partitions.
@@ -327,13 +368,14 @@ Sizes are targets: each configuration takes the whole number of branches that co
     partitions the reads touch.
   - The budget holds a few of the largest partitions, so the largest level is evicting, not
     thrashing on a budget smaller than one partition. On disk a branch is about 1.3 KB at 10
-    objects, 11.5 KB at 100 and 114 KB at 1,000, and a book about 0.3 KB. The full profile's
-    512 KiB is about four 1,000-object branches; the smoke profile's 32 KiB is two 100-object
+    objects, 10 KB at 89 and 114 KB at 1,000, and a book about 0.3 KB. The full profile's
+    512 KiB is about four 1,000-object branches; the smoke profile's 32 KiB is three 89-object
     branches, or about 25 of 10 objects.
   - `resident_bytes` records what the budget counted at the end of the reads.
-- **Eviction budget:** its random reads touch a random book of each chosen branch, where the harness
-  only touched the branch. Under `SHARDED` the writer regions are partitions too, but the reads never
-  load them.
+- **Eviction budget:** at a fixed 10⁵ objects (1,123 branches), budgets from one partition to all of
+  them (the root, every branch and, under `SHARDED`, every writer region). Its reads touch a book or
+  loan and its references, where the harness only touched the branch. The monolith, with no budget, is
+  the reference line.
 
 **Metrics.**
 
@@ -341,9 +383,11 @@ Sizes are targets: each configuration takes the whole number of branches that co
 |---|---|---|---|
 | `open_first_access_time` | ns | cold-start | Open the model and read one book's title |
 | `open_time` | ns | cold-random-read, partition-size-sweep (read) | Load the first resource: the whole monolith, or Tessera's root partition |
-| `read_time` | ns | cold-random-read, partition-size-sweep (read), eviction-budget | The random reads |
+| `read_time` | ns | cold-random-read, partition-size-sweep (read), eviction-budget | The reads |
+| `read_latency_p50`, `_p95`, `_p99`, `_max` | ns | cold-random-read, partition-size-sweep (read), eviction-budget | Per-read latency percentiles over the fork's reads (nearest rank) |
+| `resources_loaded`, `resources_reloaded`, `resources_unloaded` | count | cold-start (loaded only), cold-random-read, partition-size-sweep (read), eviction-budget | Distinct resources loaded during the operation; loads of a resource loaded before (reloads after eviction); unloads (evictions). From EMF's `isLoaded` notifications |
 | `open_read_time` | ns | cold-random-read, partition-size-sweep (read) | Both together |
-| `persist_time` | ns | partition-size-sweep (persist) | Write the model generated in memory: the monolith's save, or Tessera's `partition()` |
+| `persist_time` | ns | partition-size-sweep (persist) | Write the model generated in memory: the monolith's save, Tessera's `partition()` or the hand-split's `split()` |
 | `xmi_files` | count | partition-size-sweep (persist) | XMI files written: 1 for the monolith, one per partition for Tessera |
 | `bytes_on_disk` | bytes | partition-size-sweep (persist) | Total size of every file written, sidecars included (apparent size) |
 | `resident_resources` | count | cold-random-read, partition-size-sweep (read), eviction-budget, read-mix | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
@@ -354,6 +398,9 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `partition_loads`, `partition_unloads` | count | read-mix | Resource loads and unloads during the operations, from EMF's `isLoaded` notifications: for the split modes, reloads and evictions (above 0 when W > B, the plan's manipulation check); 0 for the monolith |
 | `update_save_time`, `save_time` | ns | update-save | The change and the save, and the save alone |
 | `files_written`, `bytes_written` | count, bytes | update-save | Every file the save writes, and its bytes: the monolith's one file, the hand-split's changed partitions, Tessera's changed partitions and sidecar shards |
+| `sidecar_files_written`, `sidecar_bytes_written`, `files_deleted` | count, bytes, count | update-save | The sidecars' share of the writes (0 for the monolith and the hand-split), and the files the save deleted |
+| `logical_bytes_changed`, `write_amplification` | bytes, ratio | update-save | The changed object's own XMI element, and `bytes_written` over it |
+| `intra_partition_reference_share` | ratio | every scenario | The share of the model's cross-references (every reference value but containment) whose target sits in the referrer's partition, at the configuration's granularity (branch partitions for the monolith); computed when the model is prepared |
 
 Every timed operation except `persist_time` also records the memory window:
 
@@ -363,20 +410,20 @@ Every timed operation except `persist_time` also records the memory window:
 | `heap_retained_delta` | bytes | `heap_used_after − heap_used_before`: heap the opened model retains |
 | `heap_settle_rounds_before`, `heap_settle_rounds_after` | count | GC rounds the settle took |
 | `heap_settled` | flag | 1 if both readings settled, 0 if either hit the round limit |
+| `heap_peak` | bytes | The highest heap occupancy observed during the operation: the largest pre-collection occupancy any collector's notification reported, or the heap used at the window's start or end. A lower bound on the true peak, close to it in practice since a collection starts when the heap fills |
 | `gc_pause_count`, `gc_pause_time` | count, ms | Pause collections during the operation |
 | `gc_concurrent_count`, `gc_concurrent_time` | count, ms | Concurrent-cycle collections during the operation |
 | `rss_before`, `rss_after`, `rss_peak` | bytes | Process resident set and its high-water mark (Linux only; omitted elsewhere) |
 
-The persist phase records the `gc_*` metrics only.
+The persist phase records the `gc_*` metrics and `heap_peak` only.
 
 ### `summary.csv`
 
-One row per configuration (`experiment`, `mode`, `model_size_objects`, `granularity`,
-`eviction_budget`, `hub_policy`, `objects_per_partition`, `implementation`, `eviction_budget_unit`)
-and metric (`metric`, `unit`), pooling every measured iteration of every fork. Columns:
+One row per configuration (every configuration column of `measurements.csv`) and metric (`metric`,
+`unit`), pooling every measured iteration of every fork. Columns:
 
-- the configuration columns and the metric, as in `measurements.csv`, with `hub_policy`,
-  `objects_per_partition`, `implementation` and `eviction_budget_unit` appended at the end;
+- the configuration columns and the metric, as in `measurements.csv`, with the columns from
+  `hub_policy` on appended at the end;
 - `count`, `median`, `p25`, `p75`, `min`, `max`;
 - `ci95_low` and `ci95_high`: a 95% confidence interval for the median.
 
@@ -394,10 +441,12 @@ Written once per run. It records:
 - **`git`:** commit and short commit, `dirty`, `dirty_override` and the dirty paths.
 - **`seeds`:** run, order, bootstrap and data.
 - **`jdk`:** vendor, version and VM.
-- **`jvm`:**
-  - the requested and the forks' actual flags, and whether every fork had the same;
-  - `-Xms`, `-Xmx`, the GC chosen and the collectors;
-  - maximum heap, and the environment variables removed.
+- **`jvm`:** per heap series (`equal` and `large`):
+  - the requested and the forks' actual flags, and whether every fork of the series had the same;
+  - `-Xms`, `-Xmx`, the GC chosen and the collectors, and the forks measured;
+  - maximum heap.
+
+  Also the series prepare forks ran at (`large`), and the environment variables removed.
 - **`host`:** CPU model, logical processors, total RAM, OS, version and release.
 - **`storage`:** filesystem type of the work directory and of the results directory.
 - **`software`:** EMF bundle versions read from the jars on the class path, and the Tessera version.
@@ -410,9 +459,13 @@ It never contains a host name, a user name or an absolute path.
 
 `failures.csv` lists every prepare or measure fork that exited non-zero or timed out, with its
 configuration, phase, exit code (−1 for a timeout) and the last line of its output, with the
-configuration's `hub_policy`, `objects_per_partition`, `implementation` and `eviction_budget_unit`
-appended. It holds only a
-header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
+configuration's other columns appended, then:
+- `xmx_mb`: the fork's `-Xmx`, in MiB;
+- `error_class`: `OutOfMemoryError` if the log names one anywhere, `timeout`, else the simple name of the
+  first exception or error the log names, or `exit`.
+
+A monolith that runs out of the equal heap is a row here: mode, size, `heap_series` `equal`, `xmx_mb`
+and `OutOfMemoryError`. It holds only a header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
 
 ## Hand-split baseline
 
@@ -473,8 +526,9 @@ the defaults.
     them. The test checks this by partitioning, reopening cold, and finding a branch and a book by
     their generated IDs.
 
-The four scenarios use this generator (see [Scenarios and their metrics](#scenarios-and-their-metrics)).
-The JMH microbenchmarks still use `BenchmarkModel`, as do the harnesses in `src/main`.
+Every scenario and both JMH microbenchmarks use this generator (see
+[Scenarios and their metrics](#scenarios-and-their-metrics)); the deprecated harnesses in `src/main`
+still use `BenchmarkModel`.
 
 ## Memory method and its limits
 

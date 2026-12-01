@@ -12,12 +12,16 @@ import org.eclipse.emf.ecore.resource.ResourceSet;
  * Counts resource loads and unloads in a resource set, from EMF's own {@code isLoaded} notifications,
  * so every mode is counted the same way and nothing in Tessera needs changing. For Tessera an unload is
  * an eviction, and a load is the first load or a reload of a partition; the monolith has one load.
- * Resources added to the set later are counted too.
+ * A load of a resource this counter has seen loaded before is also counted as a <em>reload</em>, so
+ * {@code loads - reloads} is the number of distinct resources loaded. Resources added to the set later
+ * are counted too.
  */
 public final class LoadCounter {
 
     private long loads;
     private long unloads;
+    private long reloads;
+    private final java.util.Set<org.eclipse.emf.common.util.URI> loaded = new java.util.HashSet<>();
 
     private final AdapterImpl resourceAdapter = new AdapterImpl() {
         @Override
@@ -27,6 +31,9 @@ public final class LoadCounter {
                     && notification.getOldBooleanValue() != notification.getNewBooleanValue()) {
                 if (notification.getNewBooleanValue()) {
                     loads++;
+                    if (!loaded.add(((Resource) notification.getNotifier()).getURI())) {
+                        reloads++;
+                    }
                 } else {
                     unloads++;
                 }
@@ -65,5 +72,15 @@ public final class LoadCounter {
 
     public long unloads() {
         return unloads;
+    }
+
+    /** Loads of a resource loaded before: under a budget, the partitions eviction made the workload reload. */
+    public long reloads() {
+        return reloads;
+    }
+
+    /** Distinct resources loaded. */
+    public long distinctLoads() {
+        return loads - reloads;
     }
 }

@@ -39,7 +39,8 @@ class ExperimentRunnerSmokeTest {
         List<String> lines = Files.readAllLines(run.resolve("measurements.csv"), StandardCharsets.UTF_8);
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
-                + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind", lines.get(0));
+                + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind,"
+                + "access_distribution,locality,heap_series", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -53,12 +54,21 @@ class ExperimentRunnerSmokeTest {
             List<MeasurementRow> forMode = rows.stream().filter(r -> r.mode().equals(mode)).toList();
             Set<String> metrics = forMode.stream().map(MeasurementRow::metric).collect(Collectors.toSet());
             assertTrue(metrics.containsAll(Set.of("open_first_access_time", "heap_used_before", "heap_used_after",
-                    "heap_retained_delta", "gc_pause_count", "gc_pause_time")), mode + ": " + metrics);
+                    "heap_retained_delta", "heap_peak", "gc_pause_count", "gc_pause_time", "resources_loaded",
+                    "intra_partition_reference_share")), mode + ": " + metrics);
+            // The monolith loads its one file; a split mode the root and the branch read.
+            assertTrue(forMode.stream().filter(r -> r.metric().equals("resources_loaded"))
+                    .allMatch(r -> r.value() == (mode.equals("monolith") ? 1 : 2)), mode + " resources loaded");
+            // The peak is at least the settled heap after the open.
+            assertTrue(value(forMode, "heap_peak") >= value(forMode, "heap_used_before"), mode + " peak");
+            assertEquals(mode.equals("monolith") ? Set.of("equal", "large") : Set.of("equal"),
+                    forMode.stream().map(MeasurementRow::heapSeries).collect(Collectors.toSet()), mode + " heap series");
             Integer perPartition = mode.equals("monolith") ? null : 89;
             assertTrue(forMode.stream().allMatch(r -> r.experiment().equals("cold-start") && r.fork() == 1
                     && r.iteration() == 1 && r.modelSizeObjects() == sizes.get(r.hubPolicy())
                     && r.evictionBudget() == null && r.evictionBudgetUnit() == null
-                    && r.implementation().equals("dynamic")
+                    && r.implementation().equals("dynamic") && "medium".equals(r.locality())
+                    && r.accessDistribution() == null
                     && java.util.Objects.equals(r.objectsPerPartition(), perPartition)), mode);
             double openNanos = forMode.stream().filter(r -> r.metric().equals("open_first_access_time"))
                     .findFirst().orElseThrow().value();
@@ -69,9 +79,10 @@ class ExperimentRunnerSmokeTest {
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
                 + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit,"
-                + "working_set,change_kind",
+                + "working_set,change_kind,access_distribution,locality,heap_series",
                 summary.get(0));
-        long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric()).distinct().count();
+        long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric() + "|" + r.heapSeries())
+                .distinct().count();
         assertEquals(groups, summary.size() - 1);
         for (List<String> cells : Csv.read(run.resolve("summary.csv"))) {
             assertEquals("1", cells.get(7), "one fork, one iteration");
@@ -86,10 +97,15 @@ class ExperimentRunnerSmokeTest {
         assertTrue(asObject(environment.get("git")).containsKey("commit"));
         assertTrue(asObject(environment.get("git")).containsKey("dirty"));
         Map<String, Object> jvm = asObject(environment.get("jvm"));
-        assertEquals("256m", jvm.get("xmx"));
-        assertEquals("256m", jvm.get("xms"));
-        assertEquals("G1", jvm.get("gc"));
-        assertEquals(Boolean.TRUE, jvm.get("fork_flags_consistent"));
+        Map<String, Object> equal = asObject(jvm.get("equal"));
+        assertEquals("256m", equal.get("xmx"));
+        assertEquals("256m", equal.get("xms"));
+        assertEquals("G1", equal.get("gc"));
+        assertEquals(Boolean.TRUE, equal.get("fork_flags_consistent"));
+        Map<String, Object> large = asObject(jvm.get("large"));
+        assertEquals("512m", large.get("xmx"));
+        assertEquals(Boolean.TRUE, large.get("fork_flags_consistent"));
+        assertEquals("large", jvm.get("prepare_series"));
         Map<String, Object> host = asObject(environment.get("host"));
         assertTrue(host.keySet().containsAll(Set.of("cpu_model", "logical_processors", "total_memory_bytes",
                 "os_name", "os_version")));
@@ -120,12 +136,22 @@ class ExperimentRunnerSmokeTest {
         }
 
         for (String hub : List.of("root", "sharded")) {
-            // Cold random read: the monolith holds its one resource; Tessera at most its budget of 4.
+            // Cold random read: the monolith holds its one resource; Tessera at most its budget of 4. Both
+            // access distributions ran, over a hot set of W = 64 (here every one of the model's branches).
             List<MeasurementRow> coldRead = rows.stream()
-                    .filter(r -> r.experiment().equals("cold-random-read") && r.hubPolicy().equals(hub)).toList();
+                    .filter(r -> r.experiment().equals("cold-random-read") && r.hubPolicy().equals(hub)
+                            && r.heapSeries().equals("equal")).toList();
             assertEquals(Set.of("monolith", "tessera", "hand-split"), coldRead.stream().map(MeasurementRow::mode).collect(Collectors.toSet()));
+            assertEquals(Set.of("uniform", "zipf"), coldRead.stream().map(MeasurementRow::accessDistribution)
+                    .collect(Collectors.toSet()));
+            assertTrue(coldRead.stream().allMatch(r -> r.workingSet() == 64), "W = 64");
             assertTrue(coldRead.stream().map(MeasurementRow::metric).collect(Collectors.toSet())
-                    .containsAll(Set.of("open_time", "read_time", "open_read_time", "resident_resources", "heap_retained_delta")));
+                    .containsAll(Set.of("open_time", "read_time", "open_read_time", "read_latency_p50", "read_latency_p95",
+                            "read_latency_p99", "read_latency_max", "resources_loaded", "resources_reloaded",
+                            "resources_unloaded", "heap_peak", "resident_resources", "heap_retained_delta",
+                            "intra_partition_reference_share")));
+            assertTrue(coldRead.stream().filter(r -> r.metric().equals("intra_partition_reference_share"))
+                    .allMatch(r -> r.value() > 0.5 && r.value() < 1), "medium locality keeps most references inside");
             assertEquals(1.0, value(coldRead, "monolith", "none", null, null, "resident_resources"));
             for (String split : SPLIT_MODES) {
                 double resident = value(coldRead, split, "branch", 89, 4, "resident_resources");
@@ -137,14 +163,22 @@ class ExperimentRunnerSmokeTest {
             // Eviction budget: residency never exceeds the budget, except that the partition being read
             // stays while it is read: at B = 1, the root and that partition.
             List<MeasurementRow> budget = rows.stream()
-                    .filter(r -> r.experiment().equals("eviction-budget") && r.hubPolicy().equals(hub)).toList();
+                    .filter(r -> r.experiment().equals("eviction-budget") && r.hubPolicy().equals(hub)
+                            && r.heapSeries().equals("equal")).toList();
             for (String split : SPLIT_MODES) {
-                for (int b : List.of(1, 4)) {
+                for (int b : List.of(1)) {
                     double held = value(budget, split, "branch", 89, b, "resident_resources");
                     assertTrue(held >= 1 && held <= Math.max(b, 2), split + " " + hub + " budget " + b + " held " + held);
                     assertTrue(value(budget, split, "branch", 89, b, "read_time") > 0);
                 }
+                // B = 1 reloads; B = all partitions loads each partition once.
+                assertTrue(value(budget, split, "branch", 89, 1, "resources_reloaded") > 0, split + " " + hub + " B=1");
+                int all = budget.stream().map(MeasurementRow::evictionBudget).filter(java.util.Objects::nonNull)
+                        .max(Integer::compare).orElseThrow();
+                assertEquals(0.0, value(budget, split, "branch", 89, all, "resources_reloaded"), split + " " + hub + " B=all");
             }
+            // The monolith, opened before the counting starts, loads nothing more while it reads.
+            assertEquals(0.0, value(budget, "monolith", "none", null, null, "resources_loaded"), "the monolith reference");
         }
 
         // Partition-size sweep at about 1,000 objects: files per level are the root, the writer regions
@@ -153,10 +187,11 @@ class ExperimentRunnerSmokeTest {
         int bytes = 32 * 1024;
         List<MeasurementRow> sweep = rows.stream().filter(r -> r.experiment().equals("partition-size-sweep")).toList();
         Map<String, Map<Integer, Double>> files = Map.of(
-                "root", Map.of(10, 1 + 98.0, 100, 1 + 10.0, 1, 1 + 11 + 440.0),
-                "sharded", Map.of(10, 1 + 6 + 87.0, 100, 1 + 1 + 10.0, 1, 1 + 1 + 11 + 440.0));
+                "root", Map.of(10, 1 + 98.0, 89, 1 + 11.0, 1, 1 + 11 + 440.0),
+                "sharded", Map.of(10, 1 + 6 + 87.0, 89, 1 + 1 + 11.0, 1, 1 + 1 + 11 + 440.0));
         for (String hub : List.of("root", "sharded")) {
-            List<MeasurementRow> forHub = sweep.stream().filter(r -> r.hubPolicy().equals(hub)).toList();
+            List<MeasurementRow> forHub = sweep.stream().filter(r -> r.hubPolicy().equals(hub)
+                    && r.heapSeries().equals("equal")).toList();
             assertEquals(1.0, value(forHub, "monolith", "none", null, null, "xmi_files"));
             for (String split : SPLIT_MODES) { // the hand-split lays out the same files as Tessera
                 files.get(hub).forEach((perPartition, expected) -> {
@@ -164,6 +199,7 @@ class ExperimentRunnerSmokeTest {
                     String cell = split + " " + hub + " s=" + perPartition;
                     assertEquals(expected, value(forHub, split, granularity, perPartition, null, "xmi_files"), cell);
                     assertTrue(value(forHub, split, granularity, perPartition, null, "persist_time") > 0, cell);
+                    assertTrue(value(forHub, split, granularity, perPartition, null, "heap_peak") > 0, cell);
                     assertTrue(value(forHub, split, granularity, perPartition, bytes, "read_time") > 0, cell);
                     double residentBytes = value(forHub, split, granularity, perPartition, bytes, "resident_bytes");
                     assertTrue(residentBytes > 0 && residentBytes <= bytes, cell + ": " + residentBytes);
@@ -196,14 +232,87 @@ class ExperimentRunnerSmokeTest {
                 .mapToDouble(MeasurementRow::value).min().orElseThrow();
         assertTrue(updates.stream().filter(r -> r.mode().equals("hand-split") && r.metric().equals("bytes_written"))
                 .allMatch(r -> r.value() < monolithBytes), "one branch is smaller than the whole model");
+        // The logical change is the same object in every mode, so the same size; writing it costs more.
+        for (String kind : List.of("A", "S")) {
+            Set<Double> logical = updates.stream().filter(r -> kind.equals(r.changeKind())
+                    && r.metric().equals("logical_bytes_changed")).map(MeasurementRow::value).collect(Collectors.toSet());
+            assertEquals(1, logical.size(), kind + ": one logical size across modes: " + logical);
+            assertTrue(logical.iterator().next() > 20, kind + ": " + logical);
+        }
+        assertTrue(updates.stream().filter(r -> r.metric().equals("write_amplification")).allMatch(r -> r.value() > 1));
+        assertTrue(updates.stream().filter(r -> r.metric().equals("sidecar_bytes_written") && !r.mode().equals("tessera"))
+                .allMatch(r -> r.value() == 0), "only Tessera writes sidecars");
+        assertTrue(updates.stream().anyMatch(r -> r.metric().equals("files_deleted")));
+
+        // Every experiment produced rows in every mode, and the monolith in both heap series.
+        for (String experiment : List.of("cold-random-read", "partition-size-sweep", "eviction-budget", "read-mix",
+                "update-save")) {
+            List<MeasurementRow> forExperiment = rows.stream().filter(r -> r.experiment().equals(experiment)).toList();
+            assertEquals(Set.of("monolith", "tessera", "hand-split"), forExperiment.stream().map(MeasurementRow::mode)
+                    .collect(Collectors.toSet()), experiment + ": rows from every mode");
+            assertEquals(Set.of("equal", "large"), forExperiment.stream().filter(r -> r.mode().equals("monolith"))
+                    .map(MeasurementRow::heapSeries).collect(Collectors.toSet()), experiment + ": the monolith at both heaps");
+        }
 
         long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.modelSizeObjects() + "|"
                 + r.granularity() + "|" + r.evictionBudget() + "|" + r.hubPolicy() + "|" + r.objectsPerPartition()
-                + "|" + r.workingSet() + "|" + r.changeKind() + "|" + r.metric()).distinct().count();
+                + "|" + r.workingSet() + "|" + r.changeKind() + "|" + r.accessDistribution() + "|" + r.locality()
+                + "|" + r.heapSeries() + "|" + r.metric()).distinct().count();
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 
+    /**
+     * A fork that runs out of heap is a result, not a lost row: with an equal heap too small for the
+     * monolith (4 MiB, too small for any mode), its forks are recorded in failures.csv with the mode,
+     * size, heap series, -Xmx and {@code OutOfMemoryError}, while the monolith's large-heap series still
+     * completes.
+     */
+    @Test
+    void anOutOfMemoryForkIsRecordedWithItsHeap(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("cold-start"))
+                .withJvmArgs(List.of("-Xms4m", "-Xmx4m", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError"))
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        List<List<String>> failures = Csv.read(run.resolve("failures.csv"));
+        List<String> header = List.of(Files.readAllLines(run.resolve("failures.csv"), StandardCharsets.UTF_8).get(0)
+                .split(","));
+        assertEquals(ExperimentRunner.FAILURE_HEADER, header);
+        List<List<String>> monolithFailures = failures.stream().filter(f -> f.get(1).equals("monolith")).toList();
+        assertFalse(monolithFailures.isEmpty(), "the monolith cannot open in 4 MiB: " + failures);
+        for (List<String> failure : monolithFailures) {
+            assertEquals("measure", failure.get(6));
+            assertEquals("equal", failure.get(header.indexOf("heap_series")));
+            assertEquals("4", failure.get(header.indexOf("xmx_mb")));
+            assertEquals("OutOfMemoryError", failure.get(header.indexOf("error_class")), failure.toString());
+        }
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        assertTrue(rows.stream().anyMatch(r -> r.mode().equals("monolith") && r.heapSeries().equals("large")),
+                "the large-heap series completes");
+    }
+
+    @Test
+    void forkFailuresAreClassified() {
+        assertEquals("OutOfMemoryError", ExperimentRunner.ForkLauncher.errorClass(List.of(
+                "Terminating due to java.lang.OutOfMemoryError: Java heap space")));
+        assertEquals("IllegalStateException", ExperimentRunner.ForkLauncher.errorClass(List.of(
+                "java.lang.IllegalStateException: boom", "\tat x.Y.z(Y.java:1)",
+                "Caused by: java.io.IOException: disk")));
+        assertEquals("exit", ExperimentRunner.ForkLauncher.errorClass(List.of("no output")));
+        assertEquals(1024, ExperimentRunner.megabytes("1g"));
+        assertEquals(12 * 1024, ExperimentRunner.megabytes("12g"));
+        assertEquals(256, ExperimentRunner.megabytes("256m"));
+    }
+
     private static final List<String> SPLIT_MODES = List.of("tessera", "hand-split");
+
+    private static double value(List<MeasurementRow> rows, String metric) {
+        return rows.stream().filter(r -> r.metric().equals(metric)).findFirst()
+                .orElseThrow(() -> new AssertionError("no " + metric)).value();
+    }
 
     private static double value(List<MeasurementRow> rows, String mode, String granularity, Integer perPartition,
                                 Integer budget, String metric) {

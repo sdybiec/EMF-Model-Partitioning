@@ -51,14 +51,19 @@ public final class ExperimentRunner {
     static final String USAGE = """
             usage: ExperimentRunner --profile smoke|pilot|full [options]
               --experiment NAME   run only this experiment or microbenchmark (repeatable; default: all)
-              --forks N           forks per configuration (default: smoke 1, pilot 30, full 5)
+              --forks N           forks per configuration, for every configuration (default: the
+                                  configuration's own count where it sets one, else smoke 1, pilot 30,
+                                  full 5)
               --warmup N          unrecorded iterations per fork (default: the experiment's)
               --iterations N      recorded iterations per fork (default: the experiment's)
               --seed N            run seed: fork order, bootstrap and the scenarios' model data (default 1)
               --implementation dynamic|generated
                                   model objects for the scenarios (default dynamic); microbenchmarks
                                   always use dynamic objects
-              --jvm-arg ARG       a measurement-fork JVM flag; repeatable; replaces the profile's flags
+              --jvm-arg ARG       a JVM flag of the equal-heap series (every mode); repeatable; replaces
+                                  the profile's
+              --large-jvm-arg ARG a JVM flag of the large-heap series (the monolith's, and every prepare
+                                  fork); repeatable; replaces the profile's
               --timeout SECONDS   wall-clock limit per fork
               --out DIR           where the run directory is created (default: the profile's)
               --work DIR          scratch space for prepared models (default: target/experiments/work)
@@ -68,7 +73,8 @@ public final class ExperimentRunner {
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
-            "implementation", "eviction_budget_unit", "working_set", "change_kind");
+            "implementation", "eviction_budget_unit", "working_set", "change_kind", "access_distribution",
+            "locality", "heap_series", "xmx_mb", "error_class");
 
     /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
     public static final String DATA_SEED_PARAM = "data_seed";
@@ -87,7 +93,8 @@ public final class ExperimentRunner {
     /** Everything a run can be told; {@code null} means "the profile's or experiment's default". */
     public record Options(Profile profile, List<String> experiments, Integer forks, Integer warmup,
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
-                          Duration timeout, boolean allowDirty, boolean keepWork, String implementation) {
+                          List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
+                          String implementation) {
 
         public Options {
             if (implementation != null && !Configuration.IMPLEMENTATIONS.contains(implementation)) {
@@ -97,29 +104,36 @@ public final class ExperimentRunner {
         }
 
         public static Options of(Profile profile) {
-            return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), null, false, false,
-                    null);
+            return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
+                    false, null);
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
-                    timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
-                    timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
+        }
+
+        /** These flags for the equal-heap series (every mode), in place of the profile's. */
+        public Options withJvmArgs(List<String> flags) {
+            return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
-                    timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
         }
 
         static Options parse(String[] args) {
             Profile profile = null;
             List<String> experiments = new ArrayList<>();
             List<String> jvmArgs = new ArrayList<>();
+            List<String> largeJvmArgs = new ArrayList<>();
             Integer forks = null;
             Integer warmup = null;
             Integer iterations = null;
@@ -146,6 +160,7 @@ public final class ExperimentRunner {
                     case "--iterations" -> iterations = positive(value(tokens, ++i, token), token, 1);
                     case "--seed" -> seed = Long.parseLong(value(tokens, ++i, token));
                     case "--jvm-arg" -> jvmArgs.add(value(tokens, ++i, token));
+                    case "--large-jvm-arg" -> largeJvmArgs.add(value(tokens, ++i, token));
                     case "--timeout" -> timeout = Duration.ofSeconds(positive(value(tokens, ++i, token), token, 1));
                     case "--out" -> out = Path.of(value(tokens, ++i, token));
                     case "--work" -> work = Path.of(value(tokens, ++i, token));
@@ -159,7 +174,7 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException("--profile smoke|pilot|full is required");
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
-                    List.copyOf(jvmArgs), timeout, allowDirty, keepWork, implementation);
+                    List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, implementation);
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -228,10 +243,15 @@ public final class ExperimentRunner {
             throw new RefusedException(refusal(git));
         }
 
-        List<String> jvmArgs = options.jvmArgs().isEmpty() ? profile.defaultJvmArgs() : options.jvmArgs();
-        for (String arg : jvmArgs) {
-            if (FORBIDDEN_FLAGS.contains(arg)) {
-                throw new IllegalArgumentException(arg + " would break the memory method (System.gc() must run a full GC)");
+        Map<String, List<String>> seriesFlags = Map.of(
+                Configuration.HEAP_EQUAL, options.jvmArgs().isEmpty() ? profile.defaultJvmArgs() : options.jvmArgs(),
+                Configuration.HEAP_LARGE, options.largeJvmArgs().isEmpty()
+                        ? profile.defaultLargeJvmArgs() : options.largeJvmArgs());
+        for (List<String> flags : seriesFlags.values()) {
+            for (String arg : flags) {
+                if (FORBIDDEN_FLAGS.contains(arg)) {
+                    throw new IllegalArgumentException(arg + " would break the memory method (System.gc() must run a full GC)");
+                }
             }
         }
         Path outBase = (options.out() != null ? options.out() : repository.resolve(profile.defaultOutput()))
@@ -267,29 +287,46 @@ public final class ExperimentRunner {
                     }
                 }
                 plan.add(new Planned(planned, micro != null));
+                if (planned.mode().equals(Configuration.MONOLITH)) {
+                    // The monolith also runs at a heap large enough to complete, labelled as such, so a run
+                    // reports both what it does at the equal heap (perhaps an OutOfMemoryError) and what it
+                    // costs when it fits.
+                    plan.add(new Planned(planned.withHeapSeries(Configuration.HEAP_LARGE), micro != null));
+                }
             }
         }
         List<Configuration> configs = plan.stream().map(Planned::config).toList();
-        int forks = options.forks() != null ? options.forks() : profile.defaultForks();
+        int[] forksOf = new int[configs.size()];
+        for (int i = 0; i < configs.size(); i++) {
+            forksOf[i] = forks(options, profile, configs.get(i));
+        }
         Duration timeout = options.timeout() != null ? options.timeout() : profile.defaultTimeout();
         Path logs = Files.createDirectories(workDir.resolve("logs"));
-        ForkLauncher launcher = new ForkLauncher(jvmArgs, logs);
+        ForkLauncher launcher = new ForkLauncher(logs);
 
+        // Prepare each distinct model once, at the large heap: building a model is not measured, and the
+        // largest monolith must be generated in memory to be written.
         List<List<String>> failures = new ArrayList<>();
         Map<Integer, Path> prepared = new HashMap<>();
+        Map<String, ForkLauncher.Outcome> preparedByKey = new HashMap<>();
+        List<String> prepareFlags = seriesFlags.get(Configuration.HEAP_LARGE);
         for (int i = 0; i < configs.size(); i++) {
             if (plan.get(i).micro()) {
                 continue; // a microbenchmark builds its model inside each of its own forks
             }
             Configuration config = configs.get(i);
             Path cache = workDir.resolve("cache").resolve(config.cacheKey());
-            System.out.printf("prepare %s%n", config.label());
-            ForkLauncher.Outcome outcome = launcher.run("prepare-" + i,
-                    List.of("prepare", config.encode(), cache.toString()), timeout);
+            ForkLauncher.Outcome outcome = preparedByKey.get(config.cacheKey());
+            if (outcome == null) {
+                System.out.printf("prepare %s%n", config.label());
+                outcome = launcher.run("prepare-" + i, prepareFlags,
+                        List.of("prepare", config.encode(), cache.toString()), timeout);
+                preparedByKey.put(config.cacheKey(), outcome);
+            }
             if (outcome.succeeded()) {
                 prepared.put(i, cache);
             } else {
-                failures.add(failureRow(config, 0, "prepare", outcome));
+                failures.add(failureRow(config, 0, "prepare", outcome, prepareFlags));
             }
         }
 
@@ -300,7 +337,7 @@ public final class ExperimentRunner {
             if (plan.get(i).micro()) {
                 tasks.add(new Task(i, 0));
             } else if (prepared.containsKey(i)) {
-                for (int fork = 1; fork <= forks; fork++) {
+                for (int fork = 1; fork <= forksOf[i]; fork++) {
                     tasks.add(new Task(i, fork));
                 }
             }
@@ -308,26 +345,28 @@ public final class ExperimentRunner {
         Collections.shuffle(tasks, new Random(orderSeed));
 
         Map<Task, List<MeasurementRow>> collected = new HashMap<>();
-        List<Properties> metas = new ArrayList<>();
+        Map<String, List<Properties>> metas = new HashMap<>();
         Path rowsDir = Files.createDirectories(workDir.resolve("rows"));
         int done = 0;
         int forksSucceeded = 0;
         for (Task task : tasks) {
             Configuration config = configs.get(task.config());
             boolean micro = plan.get(task.config()).micro();
+            int forks = forksOf[task.config()];
             String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
             Path rowsFile = rowsDir.resolve(name + ".csv");
             Path metaFile = rowsDir.resolve(name + ".properties");
             ForkLauncher.Outcome outcome;
+            List<String> flags = seriesFlags.get(config.heapSeries());
             if (micro) {
                 System.out.printf("[%d/%d] measure %s (%d forks)%n", ++done, tasks.size(), config.label(), forks);
-                outcome = launcher.run("measure-" + name, List.of("jmh", config.encode(), Integer.toString(forks),
+                outcome = launcher.run("measure-" + name, flags, List.of("jmh", config.encode(), Integer.toString(forks),
                         rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
                         timeout.multipliedBy(forks));
             } else {
                 System.out.printf("[%d/%d] measure %s fork %d%n", ++done, tasks.size(), config.label(), task.fork());
                 Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
-                outcome = launcher.run("measure-" + name, List.of("measure", config.encode(),
+                outcome = launcher.run("measure-" + name, flags, List.of("measure", config.encode(),
                         prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
                         rowsFile.toString(), metaFile.toString()), timeout);
                 FileTrees.delete(scratch);
@@ -338,10 +377,10 @@ public final class ExperimentRunner {
                     rows.add(MeasurementRow.parse(cells));
                 }
                 collected.put(task, rows);
-                metas.add(loadProperties(metaFile));
+                metas.computeIfAbsent(config.heapSeries(), k -> new ArrayList<>()).add(loadProperties(metaFile));
                 forksSucceeded += micro ? forks : 1;
             } else {
-                failures.add(failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome));
+                failures.add(failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome, flags));
             }
         }
 
@@ -350,7 +389,7 @@ public final class ExperimentRunner {
             if (plan.get(i).micro()) {
                 measurements.addAll(collected.getOrDefault(new Task(i, 0), List.of()));
             } else {
-                for (int fork = 1; fork <= forks; fork++) {
+                for (int fork = 1; fork <= forksOf[i]; fork++) {
                     measurements.addAll(collected.getOrDefault(new Task(i, fork), List.of()));
                 }
             }
@@ -377,7 +416,7 @@ public final class ExperimentRunner {
         seeds.put("data", runSeed);
         environment.put("seeds", seeds);
         environment.put("jdk", EnvironmentInfo.jdk());
-        environment.put("jvm", jvmSection(jvmArgs, metas));
+        environment.put("jvm", jvmSection(seriesFlags, metas));
         environment.put("host", EnvironmentInfo.host());
         Map<String, Object> storage = Json.object();
         storage.put("work_directory_filesystem", EnvironmentInfo.filesystemType(workDir));
@@ -387,11 +426,12 @@ public final class ExperimentRunner {
         software.put("emf", EnvironmentInfo.emfVersions());
         software.put("tessera_version", EnvironmentInfo.tesseraVersion());
         environment.put("software", software);
-        environment.put("memory_method", memoryMethod(metas));
+        environment.put("memory_method", memoryMethod(metas.values().stream().flatMap(List::stream).toList()));
         Map<String, Object> runner = Json.object();
         runner.put("experiments", experimentNames);
         runner.put("configurations", configs.size());
-        runner.put("forks_per_configuration", forks);
+        runner.put("forks_per_configuration", options.forks() != null ? options.forks()
+                : java.util.Arrays.stream(forksOf).boxed().distinct().sorted().toList());
         runner.put("fork_timeout_seconds", timeout.toSeconds());
         runner.put("measurement_forks_succeeded", forksSucceeded);
         runner.put("failures", failures.size());
@@ -410,6 +450,18 @@ public final class ExperimentRunner {
             FileTrees.delete(workDir);
         }
         return new Result(runDir, measurements.size(), failures.size());
+    }
+
+    /** The scenario parameter by which a configuration sets its own fork count. */
+    public static final String FORKS_PARAM = "forks";
+
+    /** {@code --forks} if given, else the configuration's {@value #FORKS_PARAM} parameter, else the profile's. */
+    static int forks(Options options, Profile profile, Configuration config) {
+        if (options.forks() != null) {
+            return options.forks();
+        }
+        String own = config.params().get(FORKS_PARAM);
+        return own != null ? Integer.parseInt(own) : profile.defaultForks();
     }
 
     /** One configuration to run, and whether a microbenchmark harness runs it. */
@@ -448,13 +500,31 @@ public final class ExperimentRunner {
         return candidate;
     }
 
-    private static List<String> failureRow(Configuration config, int fork, String phase, ForkLauncher.Outcome outcome) {
+    private static List<String> failureRow(Configuration config, int fork, String phase, ForkLauncher.Outcome outcome,
+                                           List<String> flags) {
+        String xmx = lastFlag(flags, "-Xmx");
         return List.of(config.experiment(), config.mode(), Long.toString(config.modelSizeObjects()),
                 config.granularity(), Configuration.cell(config.evictionBudget()), Integer.toString(fork), phase,
                 Integer.toString(outcome.exitCode()), outcome.message(), config.hubPolicy(),
                 Configuration.cell(config.objectsPerPartition()), config.implementation(),
                 Configuration.cell(config.evictionBudgetUnit()), Configuration.cell(config.workingSet()),
-                Configuration.cell(config.changeKind()));
+                Configuration.cell(config.changeKind()), Configuration.cell(config.accessDistribution()),
+                Configuration.cell(config.locality()), config.heapSeries(),
+                xmx == null ? "" : Long.toString(megabytes(xmx)), outcome.errorClass());
+    }
+
+    /** A JVM size such as {@code 1g}, {@code 512m} or {@code 1048576k}, in MiB. */
+    static long megabytes(String size) {
+        String value = size.toLowerCase(Locale.ROOT);
+        char unit = value.charAt(value.length() - 1);
+        long number = Character.isDigit(unit) ? Long.parseLong(value) : Long.parseLong(value.substring(0, value.length() - 1));
+        return switch (unit) {
+            case 't' -> number * 1024 * 1024;
+            case 'g' -> number * 1024;
+            case 'm' -> number;
+            case 'k' -> number / 1024;
+            default -> number / (1024 * 1024);
+        };
     }
 
     private static Map<String, Object> gitSection(Git git, boolean dirty, boolean allowDirty) {
@@ -467,17 +537,35 @@ public final class ExperimentRunner {
         return section;
     }
 
-    private static Map<String, Object> jvmSection(List<String> requested, List<Properties> metas) {
+    /**
+     * The JVM flags per heap series: the equal heap every mode runs at, and the large heap of the
+     * monolith's second series and of every prepare fork. Within a series, every measurement fork's
+     * actual flags must be the same.
+     */
+    private static Map<String, Object> jvmSection(Map<String, List<String>> seriesFlags,
+                                                  Map<String, List<Properties>> metas) {
+        Map<String, Object> section = Json.object();
+        for (String series : Configuration.HEAP_SERIES) {
+            section.put(series, seriesSection(seriesFlags.get(series), metas.getOrDefault(series, List.of())));
+        }
+        section.put("prepare_series", Configuration.HEAP_LARGE);
+        List<String> removed = JVM_OPTION_VARIABLES.stream().filter(v -> System.getenv(v) != null).toList();
+        section.put("removed_environment_variables", removed);
+        return section;
+    }
+
+    private static Map<String, Object> seriesSection(List<String> requested, List<Properties> metas) {
         Map<String, Object> section = Json.object();
         section.put("requested_flags", requested);
         List<String> forkFlags = metas.isEmpty() ? List.of() : listProperty(metas.get(0), "argument", "arguments");
         boolean consistent = metas.stream().allMatch(m -> listProperty(m, "argument", "arguments").equals(forkFlags));
+        section.put("forks", metas.size());
         section.put("fork_flags", forkFlags);
         section.put("fork_flags_consistent", consistent);
-        section.put("xms", lastFlag(forkFlags, "-Xms"));
-        section.put("xmx", lastFlag(forkFlags, "-Xmx"));
+        section.put("xms", lastFlag(forkFlags.isEmpty() ? requested : forkFlags, "-Xms"));
+        section.put("xmx", lastFlag(forkFlags.isEmpty() ? requested : forkFlags, "-Xmx"));
         String gc = null;
-        for (String flag : forkFlags) {
+        for (String flag : forkFlags.isEmpty() ? requested : forkFlags) {
             Matcher matcher = GC_FLAG.matcher(flag);
             if (matcher.matches()) {
                 gc = matcher.group(1);
@@ -486,8 +574,6 @@ public final class ExperimentRunner {
         section.put("gc", gc == null ? "JVM default" : gc);
         section.put("collectors", metas.isEmpty() ? List.of() : listProperty(metas.get(0), "collector", "collectors"));
         section.put("heap_max_bytes", metas.isEmpty() ? null : Long.valueOf(metas.get(0).getProperty("heap.max")));
-        List<String> removed = JVM_OPTION_VARIABLES.stream().filter(v -> System.getenv(v) != null).toList();
-        section.put("removed_environment_variables", removed);
         return section;
     }
 
@@ -537,32 +623,38 @@ public final class ExperimentRunner {
         }
     }
 
-    /** Starts {@link ForkMain} in a fresh JVM with exactly the configured flags. */
+    /** Starts {@link ForkMain} in a fresh JVM with exactly the flags given. */
     static final class ForkLauncher {
 
-        record Outcome(int exitCode, String message) {
+        /**
+         * How a fork ended: its exit code (-1 if it timed out), the last meaningful line of its log, and a
+         * classification of the failure: {@code OutOfMemoryError}, {@code timeout}, the simple name of the
+         * first exception or error the log names, or {@code exit} if it names none. Empty on success.
+         */
+        record Outcome(int exitCode, String message, String errorClass) {
             boolean succeeded() {
                 return exitCode == 0;
             }
         }
 
+        private static final Pattern THROWABLE = Pattern.compile("((?:[a-zA-Z_$][\\w$]*\\.)+)([A-Z][\\w$]*(?:Error|Exception))");
+
         private final String java;
         private final String classpath;
-        private final List<String> jvmArgs;
         private final Path logs;
 
-        ForkLauncher(List<String> jvmArgs, Path logs) {
+        ForkLauncher(Path logs) {
             boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
             this.java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString();
             // Under Surefire the JVM's own class path is a manifest-only booter jar; the real test class
             // path is published in this property.
             this.classpath = Optional.ofNullable(System.getProperty("surefire.test.class.path"))
                     .filter(s -> !s.isBlank()).orElse(System.getProperty("java.class.path"));
-            this.jvmArgs = List.copyOf(jvmArgs);
             this.logs = logs;
         }
 
-        Outcome run(String name, List<String> args, Duration limit) throws IOException, InterruptedException {
+        Outcome run(String name, List<String> jvmArgs, List<String> args, Duration limit)
+                throws IOException, InterruptedException {
             List<String> command = new ArrayList<>();
             command.add(java);
             command.addAll(jvmArgs);
@@ -577,23 +669,45 @@ public final class ExperimentRunner {
             process.getOutputStream().close();
             if (!process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly().waitFor(30, TimeUnit.SECONDS);
-                return new Outcome(-1, "timed out after " + limit.toSeconds() + " s");
+                return new Outcome(-1, "timed out after " + limit.toSeconds() + " s", "timeout");
             }
             int exit = process.exitValue();
-            return new Outcome(exit, exit == 0 ? "" : lastLine(log));
+            if (exit == 0) {
+                return new Outcome(0, "", "");
+            }
+            List<String> lines = readLines(log);
+            return new Outcome(exit, lastLine(lines), errorClass(lines));
         }
 
-        private static String lastLine(Path log) {
-            try {
-                List<String> lines = Files.readAllLines(log, StandardCharsets.UTF_8);
-                for (int i = lines.size() - 1; i >= 0; i--) {
-                    String line = lines.get(i).trim();
-                    if (!line.isEmpty() && !line.startsWith("at ") && !line.startsWith("...")) {
-                        return line.length() > 300 ? line.substring(0, 300) : line;
-                    }
+        /** {@code OutOfMemoryError} if the log names one anywhere; else the first throwable it names. */
+        static String errorClass(List<String> lines) {
+            String first = null;
+            for (String line : lines) {
+                if (line.contains("java.lang.OutOfMemoryError")) {
+                    return "OutOfMemoryError";
                 }
-            } catch (IOException ignored) {
-                // no log to read
+                Matcher matcher = THROWABLE.matcher(line);
+                if (first == null && matcher.find()) {
+                    first = matcher.group(2);
+                }
+            }
+            return first == null ? "exit" : first;
+        }
+
+        private static List<String> readLines(Path log) {
+            try {
+                return Files.readAllLines(log, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return List.of();
+            }
+        }
+
+        private static String lastLine(List<String> lines) {
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String line = lines.get(i).trim();
+                if (!line.isEmpty() && !line.startsWith("at ") && !line.startsWith("...")) {
+                    return line.length() > 300 ? line.substring(0, 300) : line;
+                }
             }
             return "no output";
         }

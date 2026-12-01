@@ -41,28 +41,40 @@ public final class ColdStartScenario implements Scenario {
     private static final Map<Profile, List<Long>> SIZES = Map.of(
             Profile.SMOKE, List.of(500L),
             Profile.PILOT, List.of(10_000L, 1_000_000L),
-            Profile.FULL, List.of(10_000L, 30_000L, 100_000L, 300_000L, 1_000_000L));
+            Profile.FULL, ScenarioSupport.FULL_SIZES);
 
     @Override
     public String name() {
         return NAME;
     }
 
+    /**
+     * Every size under both hub policies, in all three modes; under the full profile, also the
+     * exploratory size under {@code SHARDED} with {@value ScenarioSupport#EXPLORATORY_FORKS} forks.
+     */
     @Override
     public List<Configuration> configurations(Profile profile) {
         List<Configuration> configs = new ArrayList<>();
         for (long size : SIZES.get(profile)) {
             for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
-                ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
-                configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
-                        null, null, Map.of()));
-                for (String mode : ScenarioSupport.SPLIT_MODES) {
-                    configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH, model,
-                            null, null, Map.of()));
-                }
+                addModes(configs, profile, ScenarioSupport.model(hub, size), ScenarioSupport.COLD_FORKS);
             }
         }
+        if (profile == Profile.FULL) {
+            addModes(configs, profile, ScenarioSupport.model(HubPolicy.SHARDED, ScenarioSupport.EXPLORATORY_SIZE),
+                    ScenarioSupport.EXPLORATORY_FORKS);
+        }
         return configs;
+    }
+
+    private static void addModes(List<Configuration> configs, Profile profile, ExtendedLibraryGenerator.Config model,
+                                 int forks) {
+        configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, Configuration.MONOLITH,
+                ScenarioSupport.NONE, model, null, null, Map.of()), profile, forks));
+        for (String mode : ScenarioSupport.SPLIT_MODES) {
+            configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH,
+                    model, null, null, Map.of()), profile, forks));
+        }
     }
 
     @Override
@@ -75,6 +87,7 @@ public final class ColdStartScenario implements Scenario {
         // Everything that is not the model is set up before the baseline reading, so the retained delta
         // is the opened model alone.
         ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory);
+        LoadCounter loads = LoadCounter.attach(cold.resourceSet());
 
         ScenarioSupport.MemoryWindow window = ScenarioSupport.MemoryWindow.open();
         long start = System.nanoTime();
@@ -84,7 +97,9 @@ public final class ColdStartScenario implements Scenario {
         window.operationDone();
 
         recorder.record("open_first_access_time", elapsed, "ns");
+        recorder.record("resources_loaded", loads.distinctLoads(), "count");
         window.close(recorder, cold.resourceSet());
+        cold.recordModel(recorder);
         if (titleLength < 0) {
             throw new IllegalStateException("unreachable");
         }

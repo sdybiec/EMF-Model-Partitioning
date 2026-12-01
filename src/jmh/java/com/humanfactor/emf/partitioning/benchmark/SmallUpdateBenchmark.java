@@ -7,9 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
-import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.resource.Resource;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
@@ -22,66 +20,51 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
-import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 
 /**
  * Small-update save cost (JMH port of {@link SmallUpdateHarness}): change one book's title and save.
- * The monolith rewrites its whole document; Tessera re-saves the one dirty partition.
+ * The monolith rewrites its whole document; Tessera and the hand-split re-save the one dirty partition.
  *
- * <p>The model is built and saved once per fork, untimed. Each invocation alternates the title between
- * two values, so every save has a real change to write (setting an equal value would be a no-op
- * notification that leaves the resource clean). Tessera's manager is the one that partitioned the
- * model, so every partition is registered: the save's scan for dirty partitions covers all of them, as
- * in the original harness. A cold-opened session, which registers only touched partitions, is a
- * separate condition in the experiment plan.
+ * <p>The model is the {@code ExtendedLibraryGenerator}'s, under hub policy {@code SHARDED}, built and
+ * written once per fork exactly as the scenarios build it ({@link ScenarioSupport#buildSession}),
+ * untimed. Each invocation alternates the title of branch {@value #BRANCH}'s first book between two
+ * values, so every save has a real change to write (setting an equal value would be a no-op
+ * notification that leaves the resource clean). The session is the one that wrote the model, so every
+ * partition is loaded and, in Tessera, registered: the save's scan for dirty partitions covers all of
+ * them (the plan's build-session). The {@code update-save} scenario measures the cold-open session.
  */
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class SmallUpdateBenchmark {
 
-    /** {@code monolith} or {@code tessera}. */
+    static final int BRANCH = 2;
+
+    /** {@code monolith}, {@code hand-split} or {@code tessera}. */
     @Param({Configuration.TESSERA})
     public String mode;
 
-    /** Branches of 4 shelves × 10 books: the model has 1 + 45 × branches objects. */
-    @Param({"5"})
-    public int branches;
+    /** Target model size in objects; the model takes the nearest whole number of branches. */
+    @Param({"500"})
+    public long size;
 
     private Path directory;
-    private BenchmarkModel model;
+    private ScenarioSupport.Session session;
     private EObject book;
-    private Runnable save;
     private boolean flip;
 
     @Setup(Level.Trial)
     public void build() throws IOException {
         directory = Files.createTempDirectory("tessera-jmh-small-update");
-        model = new BenchmarkModel();
-        if (Configuration.MONOLITH.equals(mode)) {
-            Resource resource = UuidXmi.resourceSet(model)
-                    .createResource(URI.createFileURI(directory.resolve("monolith.xmi").toString()));
-            EObject library = model.populate(resource, branches, 4, 10);
-            Bench.save(resource);
-            book = Bench.firstBook(model, library);
-            save = () -> Bench.save(resource); // rewrites the whole document
-        } else {
-            URI base = URI.createFileURI(directory.toString());
-            DefaultPartitionManager manager = Bench.partitionedManager(base, model);
-            UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
-            Resource source = manager.resourceSet().createResource(base.appendSegment("source.xmi"));
-            EObject library = model.populate(source, branches, 4, 10);
-            manager.partition(source);
-            book = Bench.firstBook(model, library); // the one branch partition, now resident
-            save = manager::save; // re-saves only dirty partitions
-        }
+        session = ScenarioSupport.buildSession(JmhMicrobenchmark.model("small-update", mode, size), directory);
+        book = session.mm().many(session.branch(BRANCH), session.mm().books).get(0);
     }
 
     @Benchmark
     public void updateAndSave() {
         flip = !flip;
-        book.eSet(model.bookTitle, flip ? "updated-a" : "updated-b");
-        save.run();
+        book.eSet(session.mm().bookTitle, flip ? "updated-a" : "updated-b");
+        session.save().run();
     }
 
     @TearDown(Level.Trial)

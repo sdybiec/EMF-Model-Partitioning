@@ -181,6 +181,14 @@ indicative, not JMH-grade.)
 A series of focused experiments (in the `benchmark` package, each a runnable `*Harness`
 main with a smoke test) answers specific questions.
 
+> **Being replaced by the experiment runner.** `BenchmarkHarness`, `ColdStartHarness`,
+> `EvictionBudgetHarness`, `SmallUpdateHarness` and `ReferenceCostHarness` are deprecated. Their
+> experiments now run through the [experiment runner](docs/research/README.md), which measures the
+> monolith, a hand-split plain-EMF baseline and Tessera in forked JVMs, several forks per cell, at
+> 10⁴–10⁶ objects ([experiment plan](docs/research/experiment-plan.md), workstream 3). The numbers
+> on this page still come from the old harnesses; they will be replaced from the runner's full
+> results once those exist.
+
 **#4 — Small-update save cost** (edit one object + save; µs). A monolith re-serializes the
 whole document; a partitioned model re-saves only the one dirty partition:
 

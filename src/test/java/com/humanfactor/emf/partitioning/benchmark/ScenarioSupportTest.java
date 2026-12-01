@@ -105,9 +105,10 @@ class ScenarioSupportTest {
         }
         assertFalse(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() > 200_000));
         assertTrue(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() < 200_000));
-        for (int s : new int[] {10, 100, 1_000}) {
-            // 2 sizes × 2 phases × 2 hub policies × 2 split modes
-            assertEquals(16, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
+        for (int s : new int[] {10, 89, 1_000}) {
+            // 3 sizes × 2 phases × 2 hub policies × 2 split modes, plus low and high locality at 10⁵ under
+            // SHARDED: 2 localities × 2 phases × 2 split modes
+            assertEquals(24 + 8, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
         }
         // H3: one byte budget for every Tessera level's read phase, none for the monolith or the persist phase.
         for (Configuration config : full) {
@@ -120,7 +121,8 @@ class ScenarioSupportTest {
     /**
      * A byte budget bounds the on-disk bytes of the resident partitions other than the root, which
      * stays resident and counts nothing. With 100-object branches (about 11.5 KB each) and a 30,000-byte
-     * budget, at most two branch partitions stay resident after 50 random reads over 40 branches.
+     * budget, at most two branch partitions (and under {@code SHARDED} a small writer region a read's
+     * reference reached) stay resident after 50 reads over 40 branches.
      */
     @ParameterizedTest
     @CsvSource({"ROOT", "SHARDED"})
@@ -133,11 +135,11 @@ class ScenarioSupportTest {
 
         ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
         EObject root = cold.open();
-        ScenarioSupport.randomReads(cold, root, 50, 3);
+        ScenarioSupport.hotReads(cold, root, 50, 64, Configuration.UNIFORM, 3, new long[50]);
         long residentBytes = cold.residentBytes();
         assertTrue(residentBytes > 0 && residentBytes <= 30_000, "resident bytes " + residentBytes);
         long resident = cold.loadedResources();
-        assertTrue(resident >= 2 && resident <= 3, "the root plus one or two branches: " + resident);
+        assertTrue(resident >= 2 && resident <= 4, "the root plus one or two branches, and a region: " + resident);
         assertTrue(cold.resourceSet().getResource(cold.first(), false).isLoaded(), "the root stays resident");
     }
 }

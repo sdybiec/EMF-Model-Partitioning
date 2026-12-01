@@ -39,21 +39,36 @@ class MicrobenchmarkSmokeTest {
         }
         assertEquals(result.measurementRows(), rows.size());
 
-        // Smoke: 1 fork, 2 measured iterations (the warmup iteration is not recorded), both modes.
-        Set<String> expected = Set.of(
-                "small-update|monolith|update_save_time", "small-update|tessera|update_save_time",
-                "reference-hop|monolith|containment_hop_time", "reference-hop|tessera|containment_hop_time",
-                "reference-hop|monolith|cross_reference_time", "reference-hop|tessera|cross_reference_time");
-        assertEquals(expected, rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.metric())
-                .collect(Collectors.toSet()));
+        // Smoke: 1 fork, 2 measured iterations (the warmup iteration is not recorded), every experiment in
+        // all three modes, and the monolith at both heaps.
+        Set<String> expected = new java.util.TreeSet<>();
+        for (String mode : List.of("monolith", "hand-split", "tessera")) {
+            expected.add("small-update|" + mode + "|update_save_time|equal");
+            expected.add("reference-hop|" + mode + "|containment_hop_time|equal");
+            expected.add("reference-hop|" + mode + "|cross_reference_time|equal");
+        }
+        expected.add("small-update|monolith|update_save_time|large");
+        expected.add("reference-hop|monolith|containment_hop_time|large");
+        expected.add("reference-hop|monolith|cross_reference_time|large");
+        assertEquals(expected, rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.metric() + "|"
+                + r.heapSeries()).collect(Collectors.toCollection(java.util.TreeSet::new)));
+        for (String experiment : List.of("small-update", "reference-hop")) {
+            assertEquals(Set.of("monolith", "hand-split", "tessera"), rows.stream()
+                    .filter(r -> r.experiment().equals(experiment)).map(MeasurementRow::mode)
+                    .collect(Collectors.toSet()), experiment + ": rows from every mode");
+        }
         assertEquals(expected.size() * 2, rows.size());
+        long size = rows.get(0).modelSizeObjects();
         for (MeasurementRow row : rows) {
             assertEquals(1, row.fork(), row.toString());
             assertTrue(row.iteration() == 1 || row.iteration() == 2, row.toString());
             assertEquals("ns/op", row.unit(), row.toString());
             assertTrue(row.value() > 0, row.toString());
-            assertEquals(226, row.modelSizeObjects(), row.toString());
+            assertEquals(size, row.modelSizeObjects(), "one model size: " + row);
+            assertEquals("sharded", row.hubPolicy(), row.toString());
+            assertEquals("medium", row.locality(), row.toString());
         }
+        assertTrue(Math.abs(size - 500) <= 60, "about 500 objects: " + size);
 
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals(expected.size() + 1, summary.size(), "one summary row per configuration and metric");
@@ -63,7 +78,8 @@ class MicrobenchmarkSmokeTest {
 
         String environment = Files.readString(run.resolve("environment.json"));
         assertTrue(environment.contains("\"fork_flags_consistent\": true"), environment);
-        assertTrue(environment.contains("\"xmx\": \"256m\""), environment);
+        assertTrue(environment.contains("\"xmx\": \"256m\"") && environment.contains("\"xmx\": \"512m\""),
+                "the equal and the large heap: " + environment);
         assertTrue(environment.contains("\"small-update\"") && environment.contains("\"reference-hop\""), environment);
     }
 }
