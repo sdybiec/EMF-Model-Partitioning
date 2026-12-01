@@ -7,15 +7,24 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The two run profiles (docs/research/README.md). {@link #SMOKE} proves the whole pipeline works in
- * well under a minute and is run by a unit test; {@link #FULL} runs the experiment plan's sizes and
- * fork counts and writes the results that may be committed.
+ * The run profiles (docs/research/README.md). {@link #SMOKE} proves the whole pipeline works in well
+ * under a minute and is run by a unit test; {@link #PILOT} estimates between-fork variance before the
+ * confirmatory runs; {@link #FULL} runs the experiment plan's sizes and fork counts. Pilot and full
+ * runs write the results that may be committed.
  */
 public enum Profile {
 
     /** Tiny models, one fork, a small heap; writes under {@code target/}, so it never dirties the tree. */
     SMOKE(1, List.of("-Xms256m", "-Xmx256m", "-XX:+UseG1GC"), Duration.ofMinutes(2),
             "target/experiments/raw", false),
+
+    /**
+     * The plan's pilot (docs/research/experiment-plan.md, "Pilot"): 30 forks at the two ends of the size
+     * range, N = 10⁴ and N = 10⁶, with the full profile's JVM flags. Only scenarios with pilot cells
+     * run; the others have no configurations in this profile.
+     */
+    PILOT(30, List.of("-Xms4g", "-Xmx4g", "-XX:+UseG1GC"), Duration.ofHours(1),
+            "docs/research/results/raw", true),
 
     /** The plan's sizes; five forks by default; refuses a dirty working tree unless overridden. */
     FULL(5, List.of("-Xms4g", "-Xmx4g", "-XX:+UseG1GC"), Duration.ofHours(1),
@@ -72,6 +81,6 @@ public enum Profile {
                 return profile;
             }
         }
-        throw new IllegalArgumentException("unknown profile '" + value + "' (expected smoke or full)");
+        throw new IllegalArgumentException("unknown profile '" + value + "' (expected smoke, pilot or full)");
     }
 }

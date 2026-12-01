@@ -52,6 +52,9 @@ public final class EvictionBudgetScenario implements Scenario {
     @Override
     public List<Configuration> configurations(Profile profile) {
         Design design = DESIGN.get(profile);
+        if (design == null) {
+            return List.of(); // no cells in this profile (the pilot)
+        }
         Map<String, String> params = Map.of("reads", Integer.toString(design.reads()),
                 "read_seed", Long.toString(READ_SEED));
         List<Configuration> configs = new ArrayList<>();

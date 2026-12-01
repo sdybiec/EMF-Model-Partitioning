@@ -73,6 +73,7 @@ public class ReferenceHopBenchmark {
         } else {
             URI base = URI.createFileURI(directory.toString());
             manager = Bench.partitionedManager(base, model);
+            UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
             resource = manager.resourceSet().createResource(base.appendSegment("source.xmi"));
         }
         EObject library = model.populate(resource, branches, 4, 10);

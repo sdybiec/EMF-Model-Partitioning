@@ -90,6 +90,30 @@ depends on `System.gc()`.
 
 See [Microbenchmarks](#microbenchmarks) below.
 
+## Pilot
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=pilot
+python3 tools/research/pilot_report.py docs/research/results/raw/<run-id>
+```
+
+The `pilot` profile runs the plan's pilot: `cold-start` and `cold-random-read` at N = 10⁴ and 10⁶,
+both hub policies, monolith and Tessera, 30 forks each, with the full profile's JVM flags. Other
+experiments have no pilot cells. It writes under `docs/research/results/raw/` like a full run and,
+like it, refuses a dirty tree.
+
+`tools/research/pilot_report.py` writes `docs/research/results/derived/<run-id>/pilot.md` and
+`pilot.csv`:
+
+- each primary metric's between-fork spread (interquartile range and full range, as a share of the
+  median) against the plan's gate of 20% at N = 10⁶;
+- the forks needed for a 95% CI half-width of 5% (time) or 2% (memory), within the plan's floors (20
+  and 5) and cap (50);
+- how many forks' heap readings settled.
+
+The first pilot is [`2026-12-01-1b01175`](results/derived/2026-12-01-1b01175/pilot.md): memory is
+fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.
@@ -165,6 +189,11 @@ The four scenarios are ports of the harnesses in the `benchmark` package, moved 
 parameters (`branches`, `branch_objects`, `region_size`, and `data_seed`, the run seed), with the IDs of
 `assignIds`, so every mode and every fork reads the same objects under the same IDs. The monolith is
 saved with those IDs too, like Tessera's partitions.
+
+**Load options.** Every mode loads with `XMLResource.OPTION_DEFER_IDREF_RESOLUTION` set on the
+resource set (`UuidXmi.useLoadOptions`). Without it, each reference to an ID the parser has not reached
+yet makes EMF scan the whole resource, so a monolith's load is quadratic: 17 s at 3·10⁴ objects and
+155 s at 10⁵, against 0.34 s and 0.83 s with the option (3.9 s at 10⁶).
 
 **Both hub policies, side by side.** Every scenario runs each of its configurations under `ROOT` and
 under `SHARDED` (writer regions of 16 branches), recorded in `hub_policy`. The two generate different

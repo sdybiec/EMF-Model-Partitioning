@@ -68,6 +68,7 @@ public class SmallUpdateBenchmark {
         } else {
             URI base = URI.createFileURI(directory.toString());
             DefaultPartitionManager manager = Bench.partitionedManager(base, model);
+            UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
             Resource source = manager.resourceSet().createResource(base.appendSegment("source.xmi"));
             EObject library = model.populate(source, branches, 4, 10);
             manager.partition(source);

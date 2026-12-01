@@ -64,6 +64,9 @@ abstract class JmhMicrobenchmark implements Microbenchmark {
         BenchmarkModel model = new BenchmarkModel();
         int[] iterations = ITERATIONS.get(profile);
         List<Configuration> configs = new ArrayList<>();
+        if (iterations == null) {
+            return configs; // no cells in this profile (the pilot)
+        }
         for (int branches : BRANCHES.get(profile)) {
             long objects = model.objectCount(branches, SHELVES, BOOKS);
             Map<String, String> params = Map.of("branches", Integer.toString(branches),

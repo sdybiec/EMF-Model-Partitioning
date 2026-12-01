@@ -85,6 +85,9 @@ public final class PartitionSizeSweepScenario implements Scenario {
     public List<Configuration> configurations(Profile profile) {
         Design design = DESIGN.get(profile);
         List<Configuration> configs = new ArrayList<>();
+        if (design == null) {
+            return configs; // no cells in this profile (the pilot)
+        }
         for (long size : design.sizes()) {
             for (String phase : PHASES) {
                 Map<String, String> params = Map.of("phase", phase,

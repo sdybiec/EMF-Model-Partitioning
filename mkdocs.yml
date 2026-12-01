@@ -98,6 +98,7 @@ not_in_nav: |
   diagrams/README.md
   research/README.md
   research/experiment-plan.md
+  research/results/**
 
 # Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.
 validation:

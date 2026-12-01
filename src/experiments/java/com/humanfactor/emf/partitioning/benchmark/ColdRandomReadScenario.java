@@ -43,6 +43,7 @@ public final class ColdRandomReadScenario implements Scenario {
     /** Target model sizes per profile; each configuration takes the nearest whole number of branches. */
     private static final Map<Profile, List<Long>> SIZES = Map.of(
             Profile.SMOKE, List.of(500L),
+            Profile.PILOT, List.of(10_000L, 1_000_000L),
             Profile.FULL, List.of(10_000L, 30_000L, 100_000L, 300_000L, 1_000_000L));
 
     @Override

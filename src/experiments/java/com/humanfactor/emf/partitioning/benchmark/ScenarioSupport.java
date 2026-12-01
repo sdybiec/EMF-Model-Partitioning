@@ -142,6 +142,7 @@ final class ScenarioSupport {
     static DefaultPartitionManager manager(URI base, LibraryMetamodel mm, String granularity) {
         DefaultPartitionManager manager = new DefaultPartitionManager(base);
         mm.registerIn(manager.resourceSet());
+        UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
         PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
         fragmentingFeatures(mm, granularity).forEach(strategy::fragmentOn);
         manager.setStrategy(strategy.build());
