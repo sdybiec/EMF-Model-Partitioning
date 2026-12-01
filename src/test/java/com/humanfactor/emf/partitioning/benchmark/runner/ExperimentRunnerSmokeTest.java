@@ -92,6 +92,65 @@ class ExperimentRunnerSmokeTest {
         assertEquals(5, Files.readAllLines(run.resolve("sha256.csv")).size(), "header + 4 files");
     }
 
+    /**
+     * The other scenario ports (cold random read, granularity sweep, eviction budget) in one smoke run:
+     * every configuration ran, and the facts the smoke model fixes hold, such as file counts per
+     * granularity and residency within the eviction budget.
+     */
+    @Test
+    void scenarioPortsRunInTheSmokeProfile(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("cold-random-read", "granularity-sweep", "eviction-budget"))
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+
+        // Cold random read: the monolith holds its one resource; Tessera at most its budget of 4.
+        List<MeasurementRow> coldRead = rows.stream().filter(r -> r.experiment().equals("cold-random-read")).toList();
+        assertEquals(Set.of("monolith", "tessera"), coldRead.stream().map(MeasurementRow::mode).collect(Collectors.toSet()));
+        assertTrue(coldRead.stream().map(MeasurementRow::metric).collect(Collectors.toSet())
+                .containsAll(Set.of("open_time", "read_time", "open_read_time", "resident_resources", "heap_retained_delta")));
+        assertEquals(1.0, value(coldRead, "monolith", "none", null, "resident_resources"));
+        double resident = value(coldRead, "tessera", "coarse", 4, "resident_resources");
+        assertTrue(resident >= 1 && resident <= 4, "resident " + resident);
+
+        // Granularity sweep: files per granularity for 5 branches × 4 shelves × 10 books.
+        List<MeasurementRow> sweep = rows.stream().filter(r -> r.experiment().equals("granularity-sweep")).toList();
+        assertEquals(1.0, value(sweep, "monolith", "none", null, "xmi_files"));
+        assertEquals(6.0, value(sweep, "tessera", "coarse", null, "xmi_files"), "root + 5 branches");
+        assertEquals(26.0, value(sweep, "tessera", "medium", null, "xmi_files"), "+ 20 shelves");
+        assertEquals(226.0, value(sweep, "tessera", "fine", null, "xmi_files"), "+ 200 books");
+        for (String granularity : List.of("coarse", "medium", "fine")) {
+            assertTrue(value(sweep, "tessera", granularity, null, "persist_time") > 0, granularity);
+            assertTrue(value(sweep, "tessera", granularity, 4, "read_time") > 0, granularity);
+            assertTrue(value(sweep, "tessera", granularity, 4, "resident_resources") <= 4, granularity);
+        }
+
+        // Eviction budget: residency never exceeds the budget.
+        List<MeasurementRow> budget = rows.stream().filter(r -> r.experiment().equals("eviction-budget")).toList();
+        for (int b : List.of(1, 4)) {
+            double held = value(budget, "tessera", "coarse", b, "resident_resources");
+            assertTrue(held >= 1 && held <= b, "budget " + b + " held " + held);
+            assertTrue(value(budget, "tessera", "coarse", b, "read_time") > 0);
+        }
+
+        long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.granularity() + "|"
+                + r.evictionBudget() + "|" + r.metric()).distinct().count();
+        assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
+    }
+
+    private static double value(List<MeasurementRow> rows, String mode, String granularity, Integer budget,
+                                String metric) {
+        return rows.stream().filter(r -> r.mode().equals(mode) && r.granularity().equals(granularity)
+                        && java.util.Objects.equals(r.evictionBudget(), budget) && r.metric().equals(metric))
+                .findFirst().orElseThrow(() -> new AssertionError("no " + mode + "/" + granularity + "/" + budget
+                        + "/" + metric)).value();
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asObject(Object value) {
         assertTrue(value instanceof Map, "expected a JSON object, got " + value);

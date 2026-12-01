@@ -34,12 +34,16 @@ mvn -q -Pexperiments,jmh test-compile exec:exec \
     -Dexperiment.args="--experiment small-update --experiment reference-hop"
 ```
 
-The smoke profile also runs as a unit test (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
-catches a broken runner. That test writes only to a temporary directory.
+The smoke profile also runs as unit tests (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
+catches a broken runner or scenario:
+- one test checks cold start's outputs in detail;
+- one runs the other three scenarios.
+
+Together they take about 25 seconds and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `granularity-sweep` and `eviction-budget`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration | smoke 1, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -138,7 +142,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `experiment` | Scenario name, e.g. `cold-start` |
 | `mode` | `monolith`, `hand-split` or `tessera` |
 | `model_size_objects` | Total objects in the model |
-| `granularity` | Partition granularity: `none` for the monolith, `coarse` for one partition per branch |
+| `granularity` | Partition granularity: `none` for the monolith; `coarse`, `medium` or `fine` for one partition per branch, shelf or book |
 | `eviction_budget` | Resident-partition budget; empty where no eviction applies |
 | `fork` | Fork number, from 1 |
 | `iteration` | Measured iteration within the fork, from 1 |
@@ -146,11 +150,49 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `value` | The value; integers without a fraction, others to at most 3 decimals |
 | `unit` | `ns`, `ms`, `bytes`, `count` or `flag`; `ns/op` for microbenchmarks |
 
-**Cold-start metrics.**
+### Scenarios and their metrics
+
+The four scenarios are ports of the harnesses in the `benchmark` package. All use `BenchmarkModel`, with
+4 shelves of 10 books per branch (1 + 45 × branches objects). The monolith is saved with UUIDs, like
+Tessera's partitions.
+
+Where Tessera has an eviction budget, it is a `DefaultEvictionManager` installed with
+`installEviction`, so eviction runs on every load as in an application; the harnesses instead called
+`touch` and `onMemoryPressure` by hand. Every scenario runs 0 warmup and 1 measured iteration per
+fork, so each sample is a JVM that has never opened a model.
+
+| Experiment | Port of | Modes and granularity | Budget | Sizes: smoke / full (objects) | What is timed |
+|---|---|---|---|---|---|
+| `cold-start` | `ColdStartHarness` | monolith; Tessera `coarse` | none | 226 / 9,991 … 999,991 (5 sizes) | Open the model and read one book's title |
+| `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera `coarse` | 4 (Tessera) | 226 / 9,991 … 999,991 (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
+| `granularity-sweep` | `BenchmarkHarness` (granularity sweep) | monolith; Tessera `coarse`, `medium`, `fine` | 4 (Tessera, read phase) | 226 / 9,991; 30,016; 99,991 | Two phases, each in its own forks: **persist** (write the model built in memory) and **read** (as `cold-random-read`) |
+| `eviction-budget` | `EvictionBudgetHarness` | Tessera `coarse` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 | 361 / 2,881 | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
+
+- **Random reads:** each read picks a random branch, shelf and book and reads its title. In Tessera
+  that loads the partitions it touches.
+- **Granularity sweep sizes** stop near 10⁵ objects, because `fine` has a partition per book and the
+  plan caps confirmatory runs at 10⁵ partitions. Its persist and read phases share the configuration
+  columns and are told apart by metric name.
+- **Eviction budget:** its random reads touch a random book of each chosen branch, where the harness
+  only touched the branch.
+
+**Metrics.**
+
+| Metric | Unit | Experiments | Meaning |
+|---|---|---|---|
+| `open_first_access_time` | ns | cold-start | Open the model and read one book's title |
+| `open_time` | ns | cold-random-read, granularity-sweep (read) | Load the first resource: the whole monolith, or Tessera's root partition |
+| `read_time` | ns | cold-random-read, granularity-sweep (read), eviction-budget | The random reads |
+| `open_read_time` | ns | cold-random-read, granularity-sweep (read) | Both together |
+| `persist_time` | ns | granularity-sweep (persist) | Write the model built in memory: the monolith's save, or Tessera's `partition()` |
+| `xmi_files` | count | granularity-sweep (persist) | XMI files written: 1 for the monolith, one per partition for Tessera |
+| `bytes_on_disk` | bytes | granularity-sweep (persist) | Total size of every file written, sidecars included (apparent size) |
+| `resident_resources` | count | cold-random-read, granularity-sweep (read), eviction-budget | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
+
+Every timed operation except `persist_time` also records the memory window:
 
 | Metric | Unit | Meaning |
 |---|---|---|
-| `open_first_access_time` | ns | Open the model and read one book's title |
 | `heap_used_before`, `heap_used_after` | bytes | Settled heap before and after the operation |
 | `heap_retained_delta` | bytes | `heap_used_after − heap_used_before`: heap the opened model retains |
 | `heap_settle_rounds_before`, `heap_settle_rounds_after` | count | GC rounds the settle took |
@@ -158,6 +200,8 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `gc_pause_count`, `gc_pause_time` | count, ms | Pause collections during the operation |
 | `gc_concurrent_count`, `gc_concurrent_time` | count, ms | Concurrent-cycle collections during the operation |
 | `rss_before`, `rss_after`, `rss_peak` | bytes | Process resident set and its high-water mark (Linux only; omitted elsewhere) |
+
+The persist phase records the `gc_*` metrics only.
 
 ### `summary.csv`
 
