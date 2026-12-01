@@ -1,0 +1,4 @@
+# Before a save, removing the moved book's branch could not clear it from its author's list.
+cell: seed 1000004, 2000 objects, SHARDED, B = 4
+MOVE_BOOK olflw-18 olflw-1en
+REMOVE_BRANCH olflw-1en

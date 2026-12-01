@@ -23,8 +23,9 @@ import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 /**
  * One operation of an equivalence sequence (docs/research/experiment-plan.md, workstream 5). An
  * operation names objects only by persistent ID; every arm looks each one up afresh by walking the
- * containment path of IDs from the root (or, in the stale-handle condition, through a handle it kept),
- * and applies exactly the same EMF calls. Where an operation needs derived steps (removing an object
+ * containment path of IDs from the root, and applies exactly the same EMF calls. Split and merge are
+ * Tessera's repartitioning operations, which must not change the logical model; on the monolith they
+ * are no-ops. Where an operation needs derived steps (removing an object
  * first clears every reference into it), they are computed from the monolith, the reference arm, at
  * apply time, so a shrunk sequence stays consistent.
  *
@@ -35,8 +36,11 @@ record Op(Type type, List<String> args) {
 
     enum Type {
         SET_ATTRIBUTE, ADD_BOOK, REMOVE_BOOK, ADD_LOAN, REMOVE_LOAN, ADD_BORROWER, MOVE_BOOK, SET_AUTHOR,
-        SET_LOAN_ITEM, REORDER, ADD_BRANCH, REMOVE_BRANCH, SAVE, EVICT_NOW, REOPEN
+        SET_LOAN_ITEM, REORDER, ADD_BRANCH, REMOVE_BRANCH, SAVE, EVICT_NOW, REOPEN, SPLIT, MERGE
     }
+
+    /** The operations after which the arms are compared: every save, reopen, eviction and repartitioning. */
+    static final Set<Type> CHECKPOINTS = EnumSet.of(Type.SAVE, Type.REOPEN, Type.EVICT_NOW, Type.SPLIT, Type.MERGE);
 
     /** Relative weights of the operation types. */
     static final Map<Type, Integer> WEIGHTS = Map.ofEntries(
@@ -44,11 +48,8 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.ADD_LOAN, 6), Map.entry(Type.REMOVE_LOAN, 4), Map.entry(Type.ADD_BORROWER, 4),
             Map.entry(Type.MOVE_BOOK, 8), Map.entry(Type.SET_AUTHOR, 8), Map.entry(Type.SET_LOAN_ITEM, 6),
             Map.entry(Type.REORDER, 6), Map.entry(Type.ADD_BRANCH, 2), Map.entry(Type.REMOVE_BRANCH, 1),
-            Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2));
-
-    /** What the hand-split supports: edits inside a partition, references with no opposite, and session operations. */
-    static final Set<Type> HAND_SPLIT_TYPES = EnumSet.of(Type.SET_ATTRIBUTE, Type.ADD_LOAN, Type.REMOVE_LOAN,
-            Type.ADD_BORROWER, Type.SET_LOAN_ITEM, Type.REORDER, Type.SAVE, Type.EVICT_NOW, Type.REOPEN);
+            Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
+            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3));
 
     private static final String REGION = "Writer region";
 
@@ -66,11 +67,14 @@ record Op(Type type, List<String> args) {
     // --- generation, from the monolith's state ----------------------------------------------------------
 
     /**
-     * A random operation of one of {@code allowed} types, valid against the monolith's current model, or
-     * {@code null} if the drawn type has nothing to work on (the caller draws again).
+     * A random operation, valid against the monolith's current model, or {@code null} if the drawn type
+     * has nothing to work on (the caller draws again). {@code local} names the libraries that share the
+     * model root's partition in Tessera (the root, and any branch merged into it): half the moves pick
+     * their target among them when the book is in one, so moves within a partition are exercised as well
+     * as moves across partitions.
      */
-    static Op generate(Arm.Monolith monolith, Random random, Set<Type> allowed, String newId) {
-        Type type = draw(random, allowed);
+    static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId) {
+        Type type = draw(random, EnumSet.allOf(Type.class));
         LibraryMetamodel mm = monolith.mm;
         EObject root = monolith.root();
         List<EObject> branches = new ArrayList<>();
@@ -96,8 +100,7 @@ record Op(Type type, List<String> args) {
             }
             case REMOVE_LOAN -> orNull(pick(mm.many(branch, mm.loans), random), loan -> op(type, id(loan)));
             case ADD_BORROWER -> op(type, id(branch), newId, "First-" + newId, "Last-" + newId);
-            case MOVE_BOOK -> other == branch ? null
-                    : orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book), id(other)));
+            case MOVE_BOOK -> moveBook(mm, root, branch, other, local, random);
             case SET_AUTHOR -> {
                 EObject book = pick(mm.many(branch, mm.books), random);
                 List<EObject> writers = new ArrayList<>(mm.many(other, mm.writers)); // another branch's, or
@@ -119,7 +122,34 @@ record Op(Type type, List<String> args) {
             case ADD_BRANCH -> op(type, newId, "Branch-" + newId);
             case REMOVE_BRANCH -> branches.size() < 3 ? null : op(type, id(branch));
             case SAVE, EVICT_NOW, REOPEN -> op(type);
+            case SPLIT -> random.nextInt(3) == 0 ? op(type, id(branch)) // re-split a branch merged earlier
+                    : orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book)));
+            case MERGE -> random.nextInt(3) == 0
+                    ? orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book))) // a split book
+                    : op(type, id(branch));
         };
+    }
+
+    /** A move across partitions, or, half the time when possible, within the root's partition. */
+    private static Op moveBook(LibraryMetamodel mm, EObject root, EObject branch, EObject other, Set<String> local,
+                               Random random) {
+        if (random.nextBoolean() && local.size() >= 2) {
+            List<EObject> libraries = new ArrayList<>();
+            libraries.add(root);
+            for (EObject library : mm.many(root, mm.branches)) {
+                if (local.contains(id(library))) {
+                    libraries.add(library);
+                }
+            }
+            EObject from = pick(libraries, random);
+            EObject to = pick(libraries, random);
+            EObject book = pick(mm.many(from, mm.books), random);
+            if (book != null && from != to) {
+                return op(Type.MOVE_BOOK, id(book), id(to));
+            }
+        }
+        return other == branch ? null
+                : orNull(pick(mm.many(branch, mm.books), random), book -> op(Type.MOVE_BOOK, id(book), id(other)));
     }
 
     private static Op setAttribute(LibraryMetamodel mm, EObject branch, Random random) {
@@ -196,7 +226,7 @@ record Op(Type type, List<String> args) {
     /** The IDs this operation names, all of which must exist for it to apply. */
     List<String> operands() {
         return switch (type) {
-            case SET_ATTRIBUTE, REMOVE_BOOK, REMOVE_LOAN, REMOVE_BRANCH -> List.of(args.get(0));
+            case SET_ATTRIBUTE, REMOVE_BOOK, REMOVE_LOAN, REMOVE_BRANCH, SPLIT, MERGE -> List.of(args.get(0));
             case ADD_BOOK, ADD_BORROWER -> List.of(args.get(0));
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
@@ -269,9 +299,9 @@ record Op(Type type, List<String> args) {
      * Apply this operation to {@code arm}. {@code paths} gives every operand's containment path of IDs,
      * from the monolith before it applied the operation; {@code clears} the references a removal clears.
      */
-    void apply(Arm arm, Map<String, List<String>> paths, List<Clear> clears, boolean staleHandles) {
+    void apply(Arm arm, Map<String, List<String>> paths, List<Clear> clears) {
         LibraryMetamodel mm = arm.mm;
-        Lookup at = new Lookup(arm, paths, staleHandles);
+        Lookup at = new Lookup(arm, paths);
         try {
             switch (type) {
                 case SET_ATTRIBUTE -> {
@@ -373,6 +403,8 @@ record Op(Type type, List<String> args) {
                 case SAVE -> arm.save();
                 case EVICT_NOW -> arm.evictNow();
                 case REOPEN -> arm.reopen();
+                case SPLIT -> arm.split(at.get(args.get(0)));
+                case MERGE -> arm.merge(at.get(args.get(0)));
             }
         } finally {
             arm.releaseHeld();
@@ -390,32 +422,24 @@ record Op(Type type, List<String> args) {
         return -1;
     }
 
-    /** Fresh lookup by containment path, or through a kept handle in the stale-handle condition. */
+    /** Fresh lookup by containment path from the root. */
     private static final class Lookup {
         private final Arm arm;
         private final Map<String, List<String>> paths;
-        private final boolean stale;
 
-        Lookup(Arm arm, Map<String, List<String>> paths, boolean stale) {
+        Lookup(Arm arm, Map<String, List<String>> paths) {
             this.arm = arm;
             this.paths = paths;
-            this.stale = stale;
         }
 
         EObject get(String id) {
-            EObject found = stale ? arm.handles.get(id) : null;
-            if (found == null) {
-                List<String> path = paths.get(id);
-                if (path == null) {
-                    throw new IllegalStateException("no path for " + id);
-                }
-                found = arm.root();
-                for (String step : path) {
-                    found = child(found, step);
-                }
-                if (stale) {
-                    arm.handles.put(id, found);
-                }
+            List<String> path = paths.get(id);
+            if (path == null) {
+                throw new IllegalStateException("no path for " + id);
+            }
+            EObject found = arm.root();
+            for (String step : path) {
+                found = child(found, step);
             }
             hold(found);
             return found;

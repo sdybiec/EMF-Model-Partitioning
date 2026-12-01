@@ -7,9 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -23,7 +21,6 @@ import com.humanfactor.emf.partitioning.benchmark.UuidXmi;
 import com.humanfactor.emf.partitioning.benchmark.XmiOptions;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
-import com.humanfactor.emf.partitioning.benchmark.handsplit.HandSplitModel;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
@@ -40,8 +37,6 @@ abstract class Arm {
     final String name;
     final LibraryMetamodel mm;
     final Path dir;
-    /** Handles kept across operations, for the stale-handle condition. */
-    final Map<String, EObject> handles = new HashMap<>();
     /**
      * The counter on the current resource set, and the totals of the ones before it. Only the current one
      * is kept: a counter's adapters keep a reference to what they were last attached to, so keeping every
@@ -68,6 +63,25 @@ abstract class Arm {
 
     /** Evict everything the arm can; a no-op for the monolith. */
     abstract void evictNow();
+
+    /**
+     * Split: make {@code object} the root of a partition of its own. Repartitioning must not change the
+     * logical model, so it is a no-op for the monolith, and for an object that already roots a partition.
+     */
+    void split(EObject object) {
+    }
+
+    /** Merge: inline the partition {@code object} roots into its parent's. A no-op where there is none. */
+    void merge(EObject object) {
+    }
+
+    /**
+     * Whether {@code a} and {@code b} live in the same partition: for the monolith, always. Read without
+     * loading anything; used to tell moves within a partition from moves across partitions.
+     */
+    boolean samePartition(EObject a, EObject b) {
+        return true;
+    }
 
     /**
      * Run {@code work} with eviction suspended, then restore the budget. For the resolving dump, which
@@ -100,7 +114,6 @@ abstract class Arm {
             closedUnloads += counter.unloads();
         }
         counter = LoadCounter.attach(resourceSet);
-        handles.clear(); // a new resource set: the old handles belong to a closed model
     }
 
     /** An object's persistent ID: its {@code xmi:id}, or a proxy's URI fragment, without resolving it. */
@@ -142,7 +155,7 @@ abstract class Arm {
         }
     }
 
-    // --- the three modes -----------------------------------------------------------------------------
+    // --- the two arms -----------------------------------------------------------------------------
 
     /** One XMI file. The reference arm: operations are generated from its state. */
     static final class Monolith extends Arm {
@@ -290,72 +303,44 @@ abstract class Arm {
             eviction.onMemoryPressure();
             eviction.setResidentBudget(budget);
         }
-    }
 
-    /**
-     * The hand-split baseline, with the same budget. It runs only operations it supports (no new or
-     * removed fragment roots, no moves between resources, no cross-partition opposites), so its
-     * sequences use {@link Op#HAND_SPLIT_TYPES}.
-     */
-    static final class HandSplit extends Arm {
-
-        private final int budget;
-        private final String rootId;
-        private HandSplitModel model;
-
-        HandSplit(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config config, int budget) {
-            super("hand-split", mm, dir);
-            this.budget = budget;
-            HandSplitModel builder = newModel();
-            XMLResource source = (XMLResource) builder.resourceSet().createResource(base(dir).appendSegment("source.xmi"));
-            generate(config, mm, source);
-            rootId = builder.split(source);
-            open();
-        }
-
-        private HandSplitModel newModel() {
-            HandSplitModel m = new HandSplitModel(base(dir), List.of(mm.branches), XmiOptions.LOAD, XmiOptions.SAVE);
-            mm.registerIn(m.resourceSet());
-            return m;
-        }
-
-        private void open() {
-            model = newModel();
-            model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
-            count(model.resourceSet());
-            model.open(rootId);
+        @Override
+        void split(EObject object) {
+            manager.promoteToPartition(object); // returns the existing partition if it already roots one
         }
 
         @Override
-        EObject root() {
-            return model.resourceSet().getResource(model.resourceUri(rootId), true).getContents().get(0);
-        }
-
-        @Override
-        <T> T unbounded(java.util.function.Supplier<T> work) {
-            model.setBudget(null, HandSplitModel.BudgetUnit.RESOURCES);
-            try {
-                return work.get();
-            } finally {
-                model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
+        void merge(EObject object) {
+            Partition partition = manager.partitionOf(object);
+            if (partition != null && partition.root() == object && object.eContainer() != null) {
+                manager.inlinePartition(partition);
             }
         }
 
         @Override
-        void save() {
-            model.save();
+        boolean samePartition(EObject a, EObject b) {
+            return !a.eIsProxy() && !b.eIsProxy() && a.eResource() == b.eResource();
         }
 
-        @Override
-        void reopen() {
-            save();
-            open();
+        DefaultPartitionManager manager() {
+            return manager;
         }
 
-        @Override
-        void evictNow() {
-            model.setBudget(1L, HandSplitModel.BudgetUnit.RESOURCES); // the root is never unloaded
-            model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
+        /**
+         * The IDs of the libraries in the model root's partition: the root, and any branch merged into it.
+         * Read from the root's branch list without resolving, so it loads nothing.
+         */
+        java.util.Set<String> librariesInRootPartition() {
+            EObject root = root();
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            ids.add(idOf(root));
+            for (Object branch : ((org.eclipse.emf.ecore.util.InternalEList<?>) root.eGet(mm.branches, false)).basicList()) {
+                EObject library = (EObject) branch;
+                if (!library.eIsProxy() && library.eResource() == root.eResource()) {
+                    ids.add(idOf(library));
+                }
+            }
+            return ids;
         }
     }
 }

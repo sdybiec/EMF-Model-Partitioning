@@ -1,0 +1,6 @@
+# A new branch was saved inside its parent's partition, never becoming a partition, while references
+# to its books named a location that no longer held them.
+cell: seed 1000152, 2000 objects, SHARDED, B = 4
+ADD_BRANCH nlfq0-8 Branch-nlfq0-8
+SET_AUTHOR nlfq0-8b olfq0-4
+EVICT_NOW

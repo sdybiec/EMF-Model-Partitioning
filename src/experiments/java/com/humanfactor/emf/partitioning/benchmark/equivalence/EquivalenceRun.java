@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.benchmark.equivalence;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiPredicate;
+import java.util.stream.Stream;
+
+import org.eclipse.emf.ecore.EObject;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
+
+/**
+ * One equivalence sequence in progress (docs/research/experiment-plan.md, workstream 5): the same
+ * generated model as a monolith and as Tessera, the operations applied so far, and the comparison of the
+ * two. It is the state the jqwik property ({@code TesseraEquivalenceProperties}) transforms one operation
+ * at a time, and the replayer of recorded regression sequences.
+ *
+ * <p>Each operation names objects by persistent ID; its containment paths and the references a removal
+ * clears are read off the monolith, the reference arm, and both arms then look each object up afresh and
+ * apply the same EMF calls ({@link Op#apply}). After every save, reopen, eviction, split and merge, and
+ * at the end (save, reopen cold, compare), the arms' canonical dumps must be equal ({@link Dump}); after
+ * a reopen and at the end every reference must also resolve, and Tessera must pass the
+ * {@link Invariants}. Any difference, or an exception from Tessera, is an {@link AssertionError}, which
+ * the property shrinks.
+ */
+public final class EquivalenceRun implements AutoCloseable {
+
+    /**
+     * What a sequence runs on.
+     *
+     * @param seed    the data seed (the generated model)
+     * @param objects the model size
+     * @param hub     the hub policy
+     * @param budget  Tessera's resident-partition budget, the root counting 1
+     */
+    public record Cell(long seed, long objects, HubPolicy hub, int budget) {
+
+        ExtendedLibraryGenerator.Config model() {
+            return ExtendedLibraryGenerator.Config.defaults(seed, 1).withHubPolicy(hub, 16).withObjects(objects);
+        }
+
+        @Override
+        public String toString() {
+            return "seed " + seed + ", " + objects + " objects, " + hub + ", B = " + budget;
+        }
+
+        /** Parse what {@link #toString} wrote. */
+        public static Cell parse(String text) {
+            String[] parts = text.replace(",", "").split(" ");
+            return new Cell(Long.parseLong(parts[1]), Long.parseLong(parts[2]), HubPolicy.valueOf(parts[4]),
+                    Integer.parseInt(parts[7]));
+        }
+    }
+
+    /**
+     * Totals over every sequence run in this JVM: what the long run reports. A passing property runs each
+     * sequence once; a failing one also counts the sequences its shrinking replays.
+     */
+    public static final class Totals {
+        public static final AtomicLong SEQUENCES = new AtomicLong();
+        public static final AtomicLong OPERATIONS = new AtomicLong();
+        public static final AtomicLong APPLIED = new AtomicLong();
+        public static final AtomicLong CHECKPOINTS = new AtomicLong();
+        public static final AtomicLong MISMATCHES = new AtomicLong();
+        public static final AtomicLong UNLOADS = new AtomicLong();
+        public static final AtomicLong SPLITS = new AtomicLong();
+        public static final AtomicLong MERGES = new AtomicLong();
+        public static final AtomicLong MOVES_WITHIN = new AtomicLong();
+        public static final AtomicLong MOVES_ACROSS = new AtomicLong();
+
+        private Totals() {
+        }
+
+        /** Every total by name, in a fixed order. */
+        public static Map<String, Long> snapshot() {
+            Map<String, Long> all = new LinkedHashMap<>();
+            all.put("sequences", SEQUENCES.get());
+            all.put("operations", OPERATIONS.get());
+            all.put("operations_applied", APPLIED.get());
+            all.put("checkpoints", CHECKPOINTS.get());
+            all.put("mismatches", MISMATCHES.get());
+            all.put("unloads", UNLOADS.get());
+            all.put("splits", SPLITS.get());
+            all.put("merges", MERGES.get());
+            all.put("moves_within_partition", MOVES_WITHIN.get());
+            all.put("moves_across_partitions", MOVES_ACROSS.get());
+            return all;
+        }
+
+        public static void reset() {
+            for (AtomicLong total : List.of(SEQUENCES, OPERATIONS, APPLIED, CHECKPOINTS, MISMATCHES, UNLOADS, SPLITS,
+                    MERGES, MOVES_WITHIN, MOVES_ACROSS)) {
+                total.set(0);
+            }
+        }
+    }
+
+    /** For the harness's own tests: when it returns true, Tessera skips that operation, a planted divergence. */
+    static volatile BiPredicate<Arm, Op> faultForTesting;
+
+    private final Cell cell;
+    private final Path work;
+    private final Arm.Monolith monolith;
+    private final Arm.Tessera tessera;
+    private final String idPrefix;
+    private final List<Op> ops = new ArrayList<>();
+    private int applied;
+    private int checkpoints;
+
+    private EquivalenceRun(Cell cell, Path work) {
+        this.cell = cell;
+        this.work = work;
+        LibraryMetamodel mm = LibraryMetamodel.dynamic();
+        monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model());
+        tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget());
+        idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
+    }
+
+    /** Build both arms of {@code cell} in a new directory under {@code parent}. */
+    public static EquivalenceRun start(Cell cell, Path parent) {
+        try {
+            Files.createDirectories(parent);
+            return new EquivalenceRun(cell, Files.createTempDirectory(parent, "sequence-"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public Cell cell() {
+        return cell;
+    }
+
+    /** The operations offered so far, applied or skipped. */
+    public List<Op> ops() {
+        return List.copyOf(ops);
+    }
+
+    public int applied() {
+        return applied;
+    }
+
+    public int checkpoints() {
+        return checkpoints;
+    }
+
+    Arm.Monolith monolith() {
+        return monolith;
+    }
+
+    Arm.Tessera tessera() {
+        return tessera;
+    }
+
+    /** Tessera's partition unloads so far: above 0 shows eviction was exercised. */
+    public long unloads() {
+        return tessera.unloads();
+    }
+
+    /** A random operation valid against the current model; a save if none can be drawn. */
+    public Op generate(Random random) {
+        Set<String> local = tessera.librariesInRootPartition();
+        for (int attempt = 0; attempt < 50; attempt++) {
+            Op op = Op.generate(monolith, random, local, idPrefix + ops.size() + "x" + attempt);
+            if (op != null) {
+                return op;
+            }
+        }
+        return new Op(Op.Type.SAVE, List.of());
+    }
+
+    /**
+     * Apply {@code op} to both arms, then compare them if it is a checkpoint. An operation that names an
+     * object the model no longer has (possible in a shrunk or replayed sequence) is skipped.
+     *
+     * @throws AssertionError if the arms differ, or Tessera throws
+     */
+    public void apply(Op op) {
+        ops.add(op);
+        Totals.OPERATIONS.incrementAndGet();
+        if (!applicable(op)) {
+            return;
+        }
+        List<Op.Clear> clears = op.type() == Op.Type.REMOVE_BOOK || op.type() == Op.Type.REMOVE_LOAN
+                || op.type() == Op.Type.REMOVE_BRANCH ? Op.clearsFor(monolith, op.args().get(0)) : List.of();
+        Map<String, List<String>> paths = paths(op, clears);
+        countKind(op, paths);
+        try {
+            op.apply(monolith, paths, clears);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("harness error: the monolith failed " + describe(op), e);
+        }
+        BiPredicate<Arm, Op> fault = faultForTesting;
+        if (fault == null || !fault.test(tessera, op)) {
+            try {
+                op.apply(tessera, paths, clears);
+            } catch (RuntimeException e) {
+                throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
+            }
+        }
+        applied++;
+        Totals.APPLIED.incrementAndGet();
+        if (Op.CHECKPOINTS.contains(op.type())) {
+            compare(op.type() == Op.Type.REOPEN, "after " + describe(op));
+        }
+    }
+
+    /** End the sequence: save and reopen both arms cold, then compare, resolving every reference. */
+    public void finish() {
+        try {
+            monolith.reopen();
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("harness error: the monolith failed to reopen", e);
+        }
+        try {
+            tessera.reopen();
+        } catch (RuntimeException e) {
+            throw mismatch("Tessera threw on the closing save and reopen: " + e, e);
+        }
+        compare(true, "at the end (saved and reopened cold)");
+        Totals.SEQUENCES.incrementAndGet();
+        Totals.UNLOADS.addAndGet(tessera.unloads());
+    }
+
+    @Override
+    public void close() {
+        delete(work);
+    }
+
+    private void compare(boolean resolve, String where) {
+        checkpoints++;
+        Totals.CHECKPOINTS.incrementAndGet();
+        List<String> expected = Dump.of(monolith.root(), resolve);
+        List<String> actual;
+        try {
+            actual = resolve ? tessera.unbounded(() -> Dump.of(tessera.root(), true)) : Dump.of(tessera.root(), false);
+        } catch (RuntimeException e) {
+            throw mismatch("Tessera threw while dumping " + where + ": " + e, e);
+        }
+        String difference = Dump.firstDifference(expected, actual);
+        if (difference != null) {
+            throw mismatch("the logical models differ " + where + " (monolith -, Tessera +):\n" + difference, null);
+        }
+        if (resolve) {
+            List<String> violations = tessera.unbounded(() -> Invariants.violations(tessera.root(), 5));
+            if (!violations.isEmpty()) {
+                throw mismatch("Tessera breaks an invariant " + where + ": " + violations, null);
+            }
+        }
+    }
+
+    private AssertionError mismatch(String message, Throwable cause) {
+        Totals.MISMATCHES.incrementAndGet();
+        AssertionError error = new AssertionError(cell + ", operation " + ops.size() + ": " + message);
+        if (cause != null) {
+            error.initCause(cause);
+        }
+        return error;
+    }
+
+    private String describe(Op op) {
+        return "operation " + ops.size() + " (" + op + ")";
+    }
+
+    /** Count the move kinds and repartitionings that actually apply, for the manipulation checks. */
+    private void countKind(Op op, Map<String, List<String>> paths) {
+        switch (op.type()) {
+            case SPLIT -> Totals.SPLITS.incrementAndGet();
+            case MERGE -> Totals.MERGES.incrementAndGet();
+            case MOVE_BOOK -> {
+                List<String> path = paths.get(op.args().get(0));
+                String from = path.size() >= 2 ? path.get(path.size() - 2) : Arm.idOf(monolith.root());
+                Set<String> local = tessera.librariesInRootPartition();
+                (local.contains(from) && local.contains(op.args().get(1)) ? Totals.MOVES_WITHIN : Totals.MOVES_ACROSS)
+                        .incrementAndGet();
+            }
+            default -> {
+            }
+        }
+    }
+
+    /** Whether every object the operation names exists in the monolith, and none it creates does. */
+    private boolean applicable(Op op) {
+        for (String id : op.operands()) {
+            if (monolith.byId(id) == null) {
+                return false;
+            }
+        }
+        for (String id : op.creates()) {
+            if (monolith.byId(id) != null) {
+                return false;
+            }
+        }
+        if (op.type() == Op.Type.MOVE_BOOK) {
+            EObject book = monolith.byId(op.args().get(0));
+            EObject target = monolith.byId(op.args().get(1));
+            if (book.eClass() != monolith.mm.book || target.eClass() != monolith.mm.library
+                    || book.eContainer() == target || isWithin(target, book)) {
+                return false;
+            }
+        }
+        if (op.type() == Op.Type.REMOVE_BRANCH && monolith.byId(op.args().get(0)).eContainer() == null) {
+            return false; // never the model root
+        }
+        return op.type() != Op.Type.REORDER || reorderable(op);
+    }
+
+    private static boolean isWithin(EObject object, EObject ancestor) {
+        for (EObject at = object; at != null; at = at.eContainer()) {
+            if (at == ancestor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean reorderable(Op op) {
+        EObject owner = monolith.byId(op.args().get(0));
+        int size = ((List<?>) owner.eGet(owner.eClass().getEStructuralFeature(op.args().get(1)))).size();
+        return Integer.parseInt(op.args().get(2)) < size && Integer.parseInt(op.args().get(3)) < size;
+    }
+
+    /** Every ID the operation will look up, with its containment path from the root, read off the monolith. */
+    private Map<String, List<String>> paths(Op op, List<Op.Clear> clears) {
+        Map<String, List<String>> paths = new LinkedHashMap<>();
+        for (String id : op.operands()) {
+            paths.put(id, path(id));
+        }
+        for (Op.Clear clear : clears) {
+            paths.putIfAbsent(clear.source(), path(clear.source()));
+        }
+        return paths;
+    }
+
+    private List<String> path(String id) {
+        List<String> path = new ArrayList<>();
+        for (EObject object = monolith.byId(id); object != null && object.eContainer() != null; object = object.eContainer()) {
+            path.add(0, Arm.idOf(object));
+        }
+        return path;
+    }
+
+    /** Replay a recorded sequence on its cell, from start to finish; the error a divergence raises, or none. */
+    public static void replay(Cell cell, List<Op> ops, Path parent) {
+        try (EquivalenceRun run = start(cell, parent)) {
+            for (Op op : ops) {
+                run.apply(op);
+            }
+            run.finish();
+        }
+    }
+
+    static void delete(Path directory) {
+        if (!Files.exists(directory)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

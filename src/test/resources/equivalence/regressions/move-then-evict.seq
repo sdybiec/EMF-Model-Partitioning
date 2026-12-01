@@ -1,0 +1,5 @@
+# Eviction saved and unloaded a partition before save() reconciled it; the moved book was a proxy by
+# then, so its referrers were never rewritten.
+cell: seed 1000116, 2000 objects, SHARDED, B = 4
+MOVE_BOOK olfp0-v4 olfp0-1en
+EVICT_NOW

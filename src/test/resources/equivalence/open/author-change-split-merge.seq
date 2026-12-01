@@ -1,0 +1,9 @@
+# OPEN: found by the jqwik property, shrunk by delta debugging; not yet fixed, so not replayed.
+# An author change, a split and a merge. After the closing save and a cold reopen, the writer's books
+# list in Tessera holds the book twice (books->[..., og6-2r, og6-2r]); the monolith holds it once.
+cell: seed 582, 500 objects, ROOT, B = 4
+SAVE
+SAVE
+SET_AUTHOR og6-2r og6-cg
+SPLIT og6-7t
+MERGE og6-2i

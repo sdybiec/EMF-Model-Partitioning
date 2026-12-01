@@ -1,0 +1,5 @@
+# As move-then-evict, with a second move after the eviction.
+cell: seed 1000101, 2000 objects, ROOT, B = 64
+MOVE_BOOK olfol-i olfol-ma
+EVICT_NOW
+MOVE_BOOK olfol-i olfol-9x
