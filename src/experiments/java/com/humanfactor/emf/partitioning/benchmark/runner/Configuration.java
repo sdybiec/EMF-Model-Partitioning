@@ -10,12 +10,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
  * One point of an experiment's design: what is measured (experiment, mode), on what (model size,
- * granularity, eviction budget, scenario parameters), and how often inside a fork (warmup and
+ * granularity, eviction budget, hub policy, partition size, object implementation, scenario parameters), and how often inside a fork (warmup and
  * measured iterations). Every measured row carries these columns, so a row is self-describing.
  *
  * @param experiment       the scenario's name, e.g. {@code cold-start}
@@ -23,21 +24,37 @@ import java.util.TreeMap;
  * @param modelSizeObjects total model objects
  * @param granularity      partition granularity ({@code none} for the monolith)
  * @param evictionBudget   resident-partition budget, or {@code null} where no eviction applies
+ * @param hubPolicy        where the model's shared writers live: {@code root} or {@code sharded}
+ *                         (docs/research/experiment-plan.md, "Hub policy"), or {@code none} for a model
+ *                         without them
+ * @param objectsPerPartition objects in each partition at the configuration's granularity (a branch, or
+ *                         a book), or {@code null} for the monolith, which is one file
+ * @param implementation   {@link #DYNAMIC} or {@link #GENERATED} model objects
  * @param warmup           unrecorded iterations before the measured ones, inside each fork
  * @param iterations       recorded iterations inside each fork
  * @param params           scenario-specific parameters (sorted, so encoding is canonical)
  */
 public record Configuration(String experiment, String mode, long modelSizeObjects, String granularity,
-                            Integer evictionBudget, int warmup, int iterations, Map<String, String> params) {
+                            Integer evictionBudget, String hubPolicy, Integer objectsPerPartition,
+                            String implementation, int warmup, int iterations, Map<String, String> params) {
 
     public static final String MONOLITH = "monolith";
     public static final String HAND_SPLIT = "hand-split";
     public static final String TESSERA = "tessera";
 
+    /** Dynamic EMF objects ({@code DynamicEObjectImpl}). */
+    public static final String DYNAMIC = "dynamic";
+    /** The generated {@code examples.extlib} classes. */
+    public static final String GENERATED = "generated";
+    public static final List<String> IMPLEMENTATIONS = List.of(DYNAMIC, GENERATED);
+
     public Configuration {
         params = Collections.unmodifiableMap(new TreeMap<>(params));
         if (warmup < 0 || iterations < 1) {
             throw new IllegalArgumentException("need warmup >= 0 and iterations >= 1");
+        }
+        if (!IMPLEMENTATIONS.contains(implementation)) {
+            throw new IllegalArgumentException("implementation must be one of " + IMPLEMENTATIONS + ": " + implementation);
         }
     }
 
@@ -55,14 +72,31 @@ public record Configuration(String experiment, String mode, long modelSizeObject
 
     /** The same point with warmup and iteration counts replaced where given. */
     public Configuration withIterations(Integer newWarmup, Integer newIterations) {
-        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
-                newWarmup == null ? warmup : newWarmup, newIterations == null ? iterations : newIterations, params);
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
+                objectsPerPartition, implementation, newWarmup == null ? warmup : newWarmup,
+                newIterations == null ? iterations : newIterations, params);
+    }
+
+    /** The same point with scenario parameter {@code key} set to {@code value}. */
+    public Configuration withParam(String key, String value) {
+        Map<String, String> newParams = new TreeMap<>(params);
+        newParams.put(key, value);
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
+                objectsPerPartition, implementation, warmup, iterations, newParams);
+    }
+
+    /** The same point with its model objects of {@code newImplementation}. */
+    public Configuration withImplementation(String newImplementation) {
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
+                objectsPerPartition, newImplementation, warmup, iterations, params);
     }
 
     /** A short human-readable name for logs and failure rows. */
     public String label() {
         return experiment + "/" + mode + "/" + modelSizeObjects + "/" + granularity
-                + (evictionBudget == null ? "" : "/budget=" + evictionBudget);
+                + (objectsPerPartition == null ? "" : "/s=" + objectsPerPartition)
+                + (evictionBudget == null ? "" : "/budget=" + evictionBudget)
+                + "/hub=" + hubPolicy + "/" + implementation;
     }
 
     /** Identifies the prepared model on disk: everything except how often it is measured. */
@@ -99,10 +133,19 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 params.put(key.substring(2), value);
             }
         });
-        String budget = fields.get("budget");
         return new Configuration(fields.get("experiment"), fields.get("mode"), Long.parseLong(fields.get("size")),
-                fields.get("granularity"), budget == null || budget.isEmpty() ? null : Integer.valueOf(budget),
+                fields.get("granularity"), optionalInt(fields.get("budget")), fields.get("hub"),
+                optionalInt(fields.get("per_partition")), fields.get("implementation"),
                 Integer.parseInt(fields.get("warmup")), Integer.parseInt(fields.get("iterations")), params);
+    }
+
+    /** A CSV or encoded cell for a value that may be absent. */
+    static String cell(Integer value) {
+        return value == null ? "" : value.toString();
+    }
+
+    static Integer optionalInt(String cell) {
+        return cell == null || cell.isEmpty() ? null : Integer.valueOf(cell);
     }
 
     private Map<String, String> fields() {
@@ -111,7 +154,10 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.put("mode", mode);
         fields.put("size", Long.toString(modelSizeObjects));
         fields.put("granularity", granularity);
-        fields.put("budget", evictionBudget == null ? "" : evictionBudget.toString());
+        fields.put("budget", cell(evictionBudget));
+        fields.put("hub", hubPolicy);
+        fields.put("per_partition", cell(objectsPerPartition));
+        fields.put("implementation", implementation);
         fields.put("warmup", Integer.toString(warmup));
         fields.put("iterations", Integer.toString(iterations));
         params.forEach((key, value) -> fields.put("p." + key, value));

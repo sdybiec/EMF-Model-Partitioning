@@ -10,6 +10,8 @@ import java.util.Map;
 
 import org.eclipse.emf.ecore.EObject;
 
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
 import com.humanfactor.emf.partitioning.benchmark.runner.Profile;
 import com.humanfactor.emf.partitioning.benchmark.runner.Recorder;
@@ -20,26 +22,25 @@ import com.humanfactor.emf.partitioning.benchmark.runner.Scenario;
  * persisted model in a fresh JVM and read one book's title. The monolith loads the whole document;
  * Tessera loads the root partition plus the one branch partition holding the book.
  *
- * <p>Differences from the harness, both deliberate (docs/research/experiment-plan.md):
+ * <p>Differences from the harness, all deliberate (docs/research/experiment-plan.md):
  * <ul>
- *   <li>The monolith is saved with UUIDs ({@code xmi:id}), like Tessera's partitions, so both modes
+ *   <li>The model is the {@link ExtendedLibraryGenerator}'s, under both hub policies, with a partition
+ *       per branch (and per writer region), instead of {@link BenchmarkModel}.</li>
+ *   <li>The monolith is saved with the same {@code xmi:id}s as Tessera's partitions, so both modes
  *       serialize the same information. The harness saved it without IDs.</li>
  *   <li>Memory is measured by the runner's memory method (settled heap, GC activity, RSS) rather than
  *       one forced-GC sample, and the model is built in a separate prepare fork, so the measured fork
  *       only ever opens it.</li>
  * </ul>
- *
- * <p>The model is {@link BenchmarkModel} (library, branches, shelves, books), as in the harness; the
- * experiments move to the extended {@code LibraryDataGenerator} once it exists.
  */
 public final class ColdStartScenario implements Scenario {
 
     static final String NAME = "cold-start";
 
-    /** Branch counts per profile; a model has 1 + 45 × branches objects. */
-    private static final Map<Profile, List<Integer>> BRANCHES = Map.of(
-            Profile.SMOKE, List.of(5),
-            Profile.FULL, List.of(222, 667, 2_222, 6_667, 22_222));
+    /** Target model sizes per profile; each configuration takes the nearest whole number of branches. */
+    private static final Map<Profile, List<Long>> SIZES = Map.of(
+            Profile.SMOKE, List.of(500L),
+            Profile.FULL, List.of(10_000L, 30_000L, 100_000L, 300_000L, 1_000_000L));
 
     @Override
     public String name() {
@@ -48,22 +49,22 @@ public final class ColdStartScenario implements Scenario {
 
     @Override
     public List<Configuration> configurations(Profile profile) {
-        BenchmarkModel model = new BenchmarkModel();
         List<Configuration> configs = new ArrayList<>();
-        for (int branches : BRANCHES.get(profile)) {
-            long objects = model.objectCount(branches, ScenarioSupport.SHELVES, ScenarioSupport.BOOKS);
-            Map<String, String> params = Map.of("branches", Integer.toString(branches));
-            // Cold by construction: no warmup, one measured iteration per fork, so every sample is a
-            // JVM that has never opened a model.
-            configs.add(new Configuration(NAME, Configuration.MONOLITH, objects, "none", null, 0, 1, params));
-            configs.add(new Configuration(NAME, Configuration.TESSERA, objects, "coarse", null, 0, 1, params));
+        for (long size : SIZES.get(profile)) {
+            for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
+                ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
+                configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
+                        null, Map.of()));
+                configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
+                        null, Map.of()));
+            }
         }
         return configs;
     }
 
     @Override
     public void prepare(Configuration config, Path directory) throws IOException {
-        ScenarioSupport.persist(config, directory, config.intParam("branches"));
+        ScenarioSupport.persist(config, directory);
     }
 
     @Override
@@ -71,13 +72,11 @@ public final class ColdStartScenario implements Scenario {
         // Everything that is not the model is set up before the baseline reading, so the retained delta
         // is the opened model alone.
         ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory, null);
-        BenchmarkModel model = cold.model();
 
         ScenarioSupport.MemoryWindow window = ScenarioSupport.MemoryWindow.open();
         long start = System.nanoTime();
         EObject library = cold.open(); // monolith: everything; Tessera: the root partition
-        EObject book = Bench.firstBook(model, library); // Tessera: + one branch partition
-        int titleLength = String.valueOf(book.eGet(model.bookTitle)).length();
+        int titleLength = ScenarioSupport.firstAccess(cold, library); // Tessera: + one branch partition
         long elapsed = System.nanoTime() - start;
         window.operationDone();
 

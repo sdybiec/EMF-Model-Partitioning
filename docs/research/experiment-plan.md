@@ -17,6 +17,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-11-30 | **JMH** goes in a Maven profile (`jmh`), test-scoped, in a later session. The runner's core does not depend on it. |
 | 2026-12-01 | **Generator built:** `ExtendedLibraryGenerator` (`src/experiments/java`, package `benchmark.data`). At its defaults it reproduces `LibraryDataGenerator` object for object, which a test proves. The scenarios move to it with workstream 3; the ports keep `BenchmarkModel` until then. |
 | 2026-12-01 | **Scenario ports done:** `cold-random-read`, `granularity-sweep` and `eviction-budget` join `cold-start`. Tessera's eviction is installed with `installEviction` and runs on every load, instead of the harnesses' manual `touch`/`onMemoryPressure`. The granularity sweep measures persisting and reading in separate forks. |
+| 2026-12-01 | **Scenarios on the extended generator:** all four scenarios generate their models with `ExtendedLibraryGenerator`, from the run seed, with its IDs in every mode. Every scenario runs both hub policies side by side (`ROOT` and `SHARDED`, regions of 16 branches). Object implementation is a run option (`--implementation`, default dynamic). The granularity sweep becomes the **partition-size sweep** (`partition-size-sweep`): at a fixed N, branch partitions of about 10, 100 and 1,000 objects and a partition per book, with the monolith as baseline, under the 10⁵-partition cap. `measurements.csv`, `summary.csv` and `failures.csv` gain three columns, appended: `hub_policy`, `objects_per_partition`, `implementation`. This answers part of [Open question 2](#open-questions): both policies are measured; which one is the headline is still open. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -653,8 +654,9 @@ gate the spec already requires before any performance comparison is trusted
 ## Results layout
 
 The runner writes the first five files today (formats in [README.md](README.md#output)). The rest
-arrive with the workstreams that produce them, and extra configuration columns (W, k, change kind,
-hub policy and so on) are added to the rows as those workstreams need them.
+arrive with the workstreams that produce them. Extra configuration columns (W, k, change kind and so
+on) are appended to the rows as those workstreams need them, as hub policy, partition size and object
+implementation already are.
 
 ```text
 docs/research/
@@ -664,7 +666,8 @@ docs/research/
   results/
     raw/<YYYY-MM-DD>-<short-commit>[-dirty][-N]/
       measurements.csv          experiment, mode, model_size_objects, granularity, eviction_budget,
-                                fork, iteration, metric, value, unit                      (built)
+                                fork, iteration, metric, value, unit, hub_policy,
+                                objects_per_partition, implementation                     (built)
       summary.csv               per configuration and metric: count, median, p25, p75, min, max,
                                 ci95_low, ci95_high                                       (built)
       failures.csv              configuration, fork, phase, exit_code, message            (built)
@@ -727,8 +730,7 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
      H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
      `BenchmarkModel` through the new runner keeps continuity with the published README tables.
 
-   Ported scenarios keep their harness's model (`BenchmarkModel`, for cold start) until the extension
-   exists, so their numbers stay comparable with the harness's.
+   The scenarios now use the extension; the JMH microbenchmarks keep `BenchmarkModel`.
 2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
    with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
    today's generator behaviour, be the headline?
