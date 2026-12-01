@@ -62,8 +62,10 @@ public final class EvictionBudgetScenario implements Scenario {
             ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, design.branches())
                     .withHubPolicy(hub, ScenarioSupport.REGION_SIZE);
             for (int budget : design.budgets()) {
-                configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        budget, Configuration.PARTITIONS, params));
+                for (String mode : ScenarioSupport.SPLIT_MODES) {
+                    configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH, model,
+                            budget, Configuration.PARTITIONS, params));
+                }
             }
         }
         return configs;

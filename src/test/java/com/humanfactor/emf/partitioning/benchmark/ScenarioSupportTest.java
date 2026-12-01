@@ -106,12 +106,12 @@ class ScenarioSupportTest {
         assertFalse(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() > 200_000));
         assertTrue(full.stream().anyMatch(c -> c.granularity().equals("book") && c.modelSizeObjects() < 200_000));
         for (int s : new int[] {10, 100, 1_000}) {
-            // 2 sizes × 2 phases × 2 hub policies
-            assertEquals(8, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
+            // 2 sizes × 2 phases × 2 hub policies × 2 split modes
+            assertEquals(16, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
         }
         // H3: one byte budget for every Tessera level's read phase, none for the monolith or the persist phase.
         for (Configuration config : full) {
-            boolean budgeted = config.mode().equals("tessera") && config.param("phase").equals("read");
+            boolean budgeted = !config.mode().equals("monolith") && config.param("phase").equals("read");
             assertEquals(budgeted ? Integer.valueOf(512 * 1024) : null, config.evictionBudget(), config.label());
             assertEquals(budgeted ? "bytes" : null, config.evictionBudgetUnit(), config.label());
         }

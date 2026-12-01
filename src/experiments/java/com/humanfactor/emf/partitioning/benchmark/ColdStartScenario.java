@@ -56,8 +56,10 @@ public final class ColdStartScenario implements Scenario {
                 ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
                         null, null, Map.of()));
-                configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        null, null, Map.of()));
+                for (String mode : ScenarioSupport.SPLIT_MODES) {
+                    configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH, model,
+                            null, null, Map.of()));
+                }
             }
         }
         return configs;

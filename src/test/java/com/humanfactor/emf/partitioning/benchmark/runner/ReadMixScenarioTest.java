@@ -33,6 +33,8 @@ class ReadMixScenarioTest {
         "monolith, root, 8, 0, 0",
         "tessera, root, 1, 0, 0",
         "tessera, sharded, 8, 1, 1",
+        "hand-split, root, 1, 0, 0",
+        "hand-split, sharded, 8, 1, 1",
     })
     void oneIterationMeasuresTheMixAndItsResidency(String mode, String hub, int w, int minLoads, int minUnloads,
                                                    @TempDir Path dir) throws Exception {
@@ -58,7 +60,7 @@ class ReadMixScenarioTest {
         } else {
             assertTrue(loads >= minLoads && unloads >= minUnloads, "W > B must reload and evict: " + loads + "/" + unloads);
         }
-        if (mode.equals("tessera")) {
+        if (!mode.equals("monolith")) {
             assertTrue(m.get("resident_resources") <= 4, "within the budget of 4: " + m.get("resident_resources"));
             assertTrue(m.containsKey("resident_bytes"));
         } else {
@@ -69,14 +71,14 @@ class ReadMixScenarioTest {
     @Test
     void designsCoverTheGridWithinTheBranchCount() {
         List<Configuration> full = new ReadMixScenario().configurations(Profile.FULL);
-        // 5 sizes × 4 W × 2 hub policies × 2 modes, less W = 256 at 10⁴ (112 branches) in both hub policies and modes
-        assertEquals(5 * 4 * 2 * 2 - 4, full.size());
+        // 5 sizes × 4 W × 2 hub policies × 3 modes, less W = 256 at 10⁴ (112 branches) in both hub policies and all modes
+        assertEquals(5 * 4 * 2 * 3 - 6, full.size());
         assertTrue(full.stream().allMatch(c -> c.workingSet() != null && c.warmup() == 5 && c.iterations() == 20));
-        assertTrue(full.stream().filter(c -> c.mode().equals("tessera"))
+        assertTrue(full.stream().filter(c -> !c.mode().equals("monolith"))
                 .allMatch(c -> c.evictionBudget() == 64 && c.evictionBudgetUnit().equals("partitions")));
         assertFalse(full.stream().anyMatch(c -> c.workingSet() > Integer.parseInt(c.param("branches"))));
         List<Configuration> pilot = new ReadMixScenario().configurations(Profile.PILOT);
-        assertEquals(2 * 2 * 2, pilot.size(), "N = 10⁴ and 10⁶, both hub policies and modes, W = 8");
+        assertEquals(2 * 2 * 3, pilot.size(), "N = 10⁴ and 10⁶, both hub policies, all three modes, W = 8");
         assertTrue(pilot.stream().allMatch(c -> c.workingSet() == 8));
     }
 
