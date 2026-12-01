@@ -165,6 +165,46 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${maven-surefire-plugin.version}</version>
       </plugin>
+      <!--
+        The experiment runner (docs/research/README.md) lives in src/experiments as TEST sources and
+        resources: it compiles and its smoke test runs with every `mvn test`, against this very commit,
+        and none of it can reach the published jar. It adds no dependencies.
+      -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.0</version>
+        <executions>
+          <execution>
+            <id>add-experiments-sources</id>
+            <phase>generate-test-sources</phase>
+            <goals>
+              <goal>add-test-source</goal>
+            </goals>
+            <configuration>
+              <sources>
+                <source>${project.basedir}/src/experiments/java</source>
+              </sources>
+            </configuration>
+          </execution>
+          <execution>
+            <id>add-experiments-resources</id>
+            <phase>generate-test-resources</phase>
+            <goals>
+              <goal>add-test-resource</goal>
+            </goals>
+            <configuration>
+              <resources>
+                <resource>
+                  <directory>${project.basedir}/src/experiments/resources</directory>
+                  <!-- Fills in ${project.version} for environment.json. -->
+                  <filtering>true</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
 			<!--
         Line/branch coverage. `mvn test` writes target/jacoco.exec and, after the
         tests run, an HTML/CSV/XML report under target/site/jacoco. The generated
@@ -584,6 +624,39 @@
                 </configuration>
               </execution>
             </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <!--
+      The experiment runner's command line (docs/research/README.md):
+
+        mvn -q -Pexperiments test-compile exec:exec                                     # smoke
+        mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full           # full
+
+      Further runner options go in -Dexperiment.args (the README lists them).
+
+      exec:exec starts a plain `java` on the test class path, so the forks the runner starts get the
+      same class path. Runs in the project directory, which the runner treats as the repository.
+    -->
+    <profile>
+      <id>experiments</id>
+      <properties>
+        <experiment.profile>smoke</experiment.profile>
+        <experiment.args></experiment.args>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>3.5.0</version>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <classpathScope>test</classpathScope>
+              <commandlineArgs>-classpath %classpath com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner --profile ${experiment.profile} ${experiment.args}</commandlineArgs>
+            </configuration>
           </plugin>
         </plugins>
       </build>
