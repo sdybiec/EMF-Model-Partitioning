@@ -15,6 +15,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-11-30 | **Generator:** the experiments use an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)). Until it exists, ported scenarios keep the model their harness used. |
 | 2026-11-30 | **Runner location:** test-scoped code in `src/experiments/java` (added as a test source root), not a standalone project. It always measures the commit it was built from, can reuse the package-private benchmark classes, and cannot reach the published jar ([guardrail 2](#guardrails)). |
 | 2026-11-30 | **JMH** goes in a Maven profile (`jmh`), test-scoped, in a later session. The runner's core does not depend on it. |
+| 2026-12-01 | **Generator built:** `ExtendedLibraryGenerator` (`src/experiments/java`, package `benchmark.data`). At its defaults it reproduces `LibraryDataGenerator` object for object, which a test proves. The scenarios move to it with workstream 3; the ports keep `BenchmarkModel` until then. |
 | 2026-12-01 | **Scenario ports done:** `cold-random-read`, `granularity-sweep` and `eviction-budget` join `cold-start`. Tessera's eviction is installed with `installEviction` and runs on every load, instead of the harnesses' manual `touch`/`onMemoryPressure`. The granularity sweep measures persisting and reading in separate forks. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
@@ -111,23 +112,40 @@ hide them. Each is a place where H1 or H2 could partly fail, and each gets its o
 
 ### Model generator
 
-Decided: an extension of `LibraryDataGenerator` ([Open question 1](#open-questions)), with these
-parameters:
+**Built** ([Open question 1](#open-questions), answered): `ExtendedLibraryGenerator` in
+`src/experiments/java`, package `com.humanfactor.emf.partitioning.benchmark.data`, documented in
+[README.md](README.md#model-generator). At `Config.defaults(seed, branches)` it reproduces
+`LibraryDataGenerator.Config.scale(seed, branches)` object for object, from the same sequence of random
+draws, and a test proves it. Its parameters:
 
-- **Deterministic IDs.** Every object gets an `xmi:id` derived from the seed before partitioning.
-  `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes, and every fork, carry
-  identical IDs.
-- **Hub policy.** `ROOT`: shared writers in the root, as today. `SHARDED`: shared writers in their own
-  partitions, grouped in regions of fixed size. Both are run, so the root-aggregate term can be
-  measured and then controlled for.
-- **Partition size.** Objects per branch are a parameter, which H3 needs. Per-branch content stays
-  fixed while N grows by adding branches, so k and W keep the same meaning at every N.
-- **Cross-partition density.** `crossPartitionProbability` ∈ {0, 0.2, 0.5}, applied to branch-to-branch
-  references, not only references to the root.
-- **Object implementation.** Dynamic EMF (`DynamicEObjectImpl`, from `extlibrary.ecore`) and the
-  generated `examples.extlib` classes, which are generated from the same `.ecore` with
-  `containmentProxies="true"`. Generated objects store features in fields, dynamic ones in a settings
-  array, so their per-object memory differs.
+- **Deterministic IDs.**
+  - `assignIds` gives every object an `xmi:id` of the form `o<seed in base 36>-<index in base 36>`, in
+    containment order, before partitioning.
+  - `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes and every fork carry
+    identical IDs. A test checks this by partitioning, reopening cold, and finding branches and books by
+    their generated IDs.
+- **Hub policy.**
+  - `ROOT`: shared writers in the root, as today.
+  - `SHARDED`: every `regionSize` branches get a *writer region* of their own, a library under the
+    root's `branches` (so a partition), and their cross-partition authors come only from it. That bounds
+    every partition's fan-in independently of N. A test checks the bound, and that under `ROOT` the
+    root's fan-in grows with N.
+  - Both are run, so the root-aggregate term can be measured and then controlled for.
+- **Partition size.**
+  - `withObjectsPerBranch(s)` sets each branch to exactly s objects in today's mix. Writers, books and
+    borrowers each keep at least one, so the minimum is 4.
+  - `forObjects` / `withObjects` pick the branch count for a target N.
+  - Per-branch content stays fixed while N grows by adding branches, so k and W keep the same meaning
+    at every N.
+- **Cross-partition density.** `crossPartitionProbability` ∈ {0, 0.2, 0.5}. With
+  `CrossAuthorTarget.OTHER_BRANCHES`, cross-partition authors are local writers of earlier branches, so
+  `Book.author ↔ Writer.books` references also run branch to branch, as loans' items already do.
+- **Object implementation.**
+  - `LibraryMetamodel.dynamic()` uses dynamic EMF (`DynamicEObjectImpl`, from `extlibrary.ecore`).
+  - `LibraryMetamodel.generated()` uses the generated `examples.extlib` classes, generated from the
+    same `.ecore` with `containmentProxies="true"`.
+  - Generated objects store features in fields and dynamic ones in a settings array, so their
+    per-object memory differs. A test checks that both produce the same model.
 
 With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25 loans: 89 objects) and
 21 root objects, N = 21 + 89 × branches.
@@ -664,7 +682,7 @@ docs/research/
 |---|---|---|
 | 0 | Answer the [open questions](#open-questions); commit this plan (pre-registration) | — |
 | 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks, and the four scenario ports (**built**); pilot | 0 |
-| 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test | 0 |
+| 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test (**built**) | 0 |
 | 3 | Workstream 1: hand-split baseline and byte-identity gate | 2 |
 | 4 | Workstream 5: equivalence suite; quick tier in CI, deep tier before results | 2, 3 |
 | 5 | Workstream 3: sweeps (pilot first, then confirmatory) | 1, 3, 4 |

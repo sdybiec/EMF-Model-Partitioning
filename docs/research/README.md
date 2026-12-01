@@ -244,6 +244,42 @@ It never contains a host name, a user name or an absolute path.
 configuration, phase, exit code (−1 for a timeout) and the last line of its output. It holds only a
 header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
 
+## Model generator
+
+The experiments' model generator is `ExtendedLibraryGenerator`, in `src/experiments/java`, package
+`com.humanfactor.emf.partitioning.benchmark.data`. It extends the workload package's
+`LibraryDataGenerator`, which generates an extended-library model of branches holding writers, books,
+borrowers and loans, from a seed and with power-law skew.
+
+**`Config.defaults(seed, branches)` reproduces `LibraryDataGenerator.Config.scale(seed, branches)`
+object for object.** It makes the same random draws in the same order, and
+`ExtendedLibraryGeneratorTest` proves it over several seeds and sizes. Every extension below is off in
+the defaults.
+
+| Setting | Values | What it controls |
+|---|---|---|
+| `hubPolicy`, `regionSize` | `ROOT` (default), `SHARDED` | Where the shared writers live. `ROOT` puts them in the root library: since `Writer.books` is the opposite of `Book.author`, they collect a reference from every cross-partition book, so the always-resident root partition grows with the model. `SHARDED` gives every `regionSize` branches a *writer region* of their own, named `Writer region k`. It is a library under the root's `branches`, so a partition, and those branches' cross-partition authors come only from it, so no partition grows with the number of branches |
+| `crossAuthorTarget` | `SHARED_WRITERS` (default), `OTHER_BRANCHES` | Whether a cross-partition author is a shared writer, or a local writer of a random earlier branch (no shared writers are then generated) |
+| `crossPartitionProbability` | 0.2 (default) | How often a book's author, or a loan's item, is in another partition |
+| `withObjectsPerBranch(s)` | default 89 | Each branch at exactly `s` objects, in today's mix of 8 writers : 40 books : 15 borrowers : 25 loans; at least 4 |
+| `forObjects(seed, n)`, `withObjects(n)` | | The branch count that brings the model closest to `n` objects; for example 11,236 branches for 10⁶ |
+| `LibraryMetamodel.dynamic()` / `.generated()` | | Dynamic EMF from `extlibrary.ecore`, or the generated `examples.extlib` classes from the same `.ecore`. They produce the same model, but memory per object differs |
+
+**What a generated model provides.**
+- **Branches and regions:** `GeneratedModel` lists the real `branches` and, separately, the writer
+  `regions`. Both are children of the root's `branches` feature, so a workload should pick from
+  `branches`.
+- **Size:** `Config.expectedObjects()` gives the total object count before generating.
+- **Deterministic IDs:** `ExtendedLibraryGenerator.assignIds(resource, seed)` gives every object an
+  `xmi:id`, `o<seed in base 36>-<index in base 36>` in containment order.
+  - Call it after adding the root to an `XMLResource` and before partitioning.
+  - Tessera keeps existing IDs, so partitions are named after them and every mode and fork shares
+    them. The test checks this by partitioning, reopening cold, and finding a branch and a book by
+    their generated IDs.
+
+The four scenario ports still use `BenchmarkModel`, like the harnesses they port. The experiments move
+to this generator with workstream 3.
+
 ## Memory method and its limits
 
 Each memory reading is taken the same way:
