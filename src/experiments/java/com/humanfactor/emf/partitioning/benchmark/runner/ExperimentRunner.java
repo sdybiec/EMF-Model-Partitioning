@@ -49,9 +49,9 @@ import java.util.regex.Pattern;
 public final class ExperimentRunner {
 
     static final String USAGE = """
-            usage: ExperimentRunner --profile smoke|full [options]
+            usage: ExperimentRunner --profile smoke|pilot|full [options]
               --experiment NAME   run only this experiment or microbenchmark (repeatable; default: all)
-              --forks N           forks per configuration (default: smoke 1, full 5)
+              --forks N           forks per configuration (default: smoke 1, pilot 30, full 5)
               --warmup N          unrecorded iterations per fork (default: the experiment's)
               --iterations N      recorded iterations per fork (default: the experiment's)
               --seed N            run seed: fork order, bootstrap and the scenarios' model data (default 1)
@@ -156,7 +156,7 @@ public final class ExperimentRunner {
                 }
             }
             if (profile == null) {
-                throw new IllegalArgumentException("--profile smoke|full is required");
+                throw new IllegalArgumentException("--profile smoke|pilot|full is required");
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
                     List.copyOf(jvmArgs), timeout, allowDirty, keepWork, implementation);
