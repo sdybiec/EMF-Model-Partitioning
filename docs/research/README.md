@@ -641,10 +641,16 @@ kept dump's terms, and MAT opens it.
 | `pass_branches` | count | Branches the eviction pass touched: W, or fewer when the model has under 2·W branches |
 | `branch_partitions` | count | P, the model's branch partitions, for the per-partition fit |
 
-`tools/heap_breakdown_report.py RUN-DIR [--csv OUT]` prints each term's median over forks at every N,
-per partition size, with its log–log slope over N. Where a run has more than one partition size, it
+`tools/heap_breakdown_report.py RUN-DIR [--out DIR]` prints each term's median over forks at every N,
+per partition size, with its slope over N: Theil–Sen over the per-fork values of log(term) against
+log(N), with a percentile bootstrap 95% interval (2,000 resamples of the forks within each size; the
+plan's [Statistics](experiment-plan.md#statistics)). Where a run has more than one partition size, it
 also fits each term as a + b·N + c·P over the R = 0 cells and prints b (bytes per object) and c (bytes
-per partition).
+per partition), each with a bootstrap interval. With one fork per cell the intervals collapse to the
+estimate. `--out DIR` writes the plan's deliverables: `memory-decomposition.csv` (every term per cell
+and size: median, quartiles, range, forks, slope and interval), `per-object-partition.csv` (the fits)
+and one stacked-area figure per mode, `heap-breakdown-<mode>.svg` (the terms against N at 89 objects a
+partition and R = 0, a panel per hub policy and checkpoint; light and dark).
 
 ## Adding an experiment
 
