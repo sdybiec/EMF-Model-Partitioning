@@ -58,9 +58,9 @@ public final class ColdRandomReadScenario implements Scenario {
             for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
                 ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
-                        null, params));
+                        null, null, params));
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        BUDGET, params));
+                        BUDGET, Configuration.PARTITIONS, params));
             }
         }
         return configs;
@@ -78,10 +78,11 @@ public final class ColdRandomReadScenario implements Scenario {
 
     /**
      * Open cold and read; records {@code open_time}, {@code read_time}, {@code open_read_time}, the
-     * memory window, and {@code resident_resources}. Shared with {@link PartitionSizeSweepScenario}.
+     * memory window, {@code resident_resources} and, for Tessera, {@code resident_bytes}. Shared with
+     * {@link PartitionSizeSweepScenario}.
      */
     static void coldRandomRead(Configuration config, Path directory, Recorder recorder) throws IOException {
-        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory, config.evictionBudget());
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory);
         int reads = config.intParam("reads");
         long seed = Long.parseLong(config.param("read_seed"));
 
@@ -97,7 +98,7 @@ public final class ColdRandomReadScenario implements Scenario {
         recorder.record("read_time", end - opened, "ns");
         recorder.record("open_read_time", end - start, "ns");
         window.close(recorder, cold.resourceSet());
-        recorder.record("resident_resources", cold.loadedResources(), "count");
+        cold.recordResidency(recorder);
         if (sink == Long.MIN_VALUE) {
             throw new IllegalStateException("unreachable");
         }

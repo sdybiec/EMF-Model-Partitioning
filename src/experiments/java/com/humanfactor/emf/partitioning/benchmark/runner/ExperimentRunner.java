@@ -68,7 +68,7 @@ public final class ExperimentRunner {
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
-            "implementation");
+            "implementation", "eviction_budget_unit");
 
     /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
     public static final String DATA_SEED_PARAM = "data_seed";
@@ -452,7 +452,8 @@ public final class ExperimentRunner {
         return List.of(config.experiment(), config.mode(), Long.toString(config.modelSizeObjects()),
                 config.granularity(), Configuration.cell(config.evictionBudget()), Integer.toString(fork), phase,
                 Integer.toString(outcome.exitCode()), outcome.message(), config.hubPolicy(),
-                Configuration.cell(config.objectsPerPartition()), config.implementation());
+                Configuration.cell(config.objectsPerPartition()), config.implementation(),
+                Configuration.cell(config.evictionBudgetUnit()));
     }
 
     private static Map<String, Object> gitSection(Git git, boolean dirty, boolean allowDirty) {

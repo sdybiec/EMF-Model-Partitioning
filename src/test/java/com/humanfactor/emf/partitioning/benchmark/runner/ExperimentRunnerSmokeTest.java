@@ -39,7 +39,7 @@ class ExperimentRunnerSmokeTest {
         List<String> lines = Files.readAllLines(run.resolve("measurements.csv"), StandardCharsets.UTF_8);
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
-                + "hub_policy,objects_per_partition,implementation", lines.get(0));
+                + "hub_policy,objects_per_partition,implementation,eviction_budget_unit", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -57,7 +57,8 @@ class ExperimentRunnerSmokeTest {
             Integer perPartition = mode.equals("monolith") ? null : 89;
             assertTrue(forMode.stream().allMatch(r -> r.experiment().equals("cold-start") && r.fork() == 1
                     && r.iteration() == 1 && r.modelSizeObjects() == sizes.get(r.hubPolicy())
-                    && r.evictionBudget() == null && r.implementation().equals("dynamic")
+                    && r.evictionBudget() == null && r.evictionBudgetUnit() == null
+                    && r.implementation().equals("dynamic")
                     && java.util.Objects.equals(r.objectsPerPartition(), perPartition)), mode);
             double openNanos = forMode.stream().filter(r -> r.metric().equals("open_first_access_time"))
                     .findFirst().orElseThrow().value();
@@ -67,7 +68,8 @@ class ExperimentRunnerSmokeTest {
         // summary.csv: one row per configuration and metric, with the agreed statistics.
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
-                + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation", summary.get(0));
+                + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit",
+                summary.get(0));
         long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric()).distinct().count();
         assertEquals(groups, summary.size() - 1);
         for (List<String> cells : Csv.read(run.resolve("summary.csv"))) {
@@ -125,6 +127,8 @@ class ExperimentRunnerSmokeTest {
             assertEquals(1.0, value(coldRead, "monolith", "none", null, null, "resident_resources"));
             double resident = value(coldRead, "tessera", "branch", 89, 4, "resident_resources");
             assertTrue(resident >= 1 && resident <= 4, hub + " resident " + resident);
+            assertTrue(coldRead.stream().filter(r -> r.mode().equals("tessera"))
+                    .allMatch(r -> "partitions".equals(r.evictionBudgetUnit())), "a count budget");
 
             // Eviction budget: residency never exceeds the budget.
             List<MeasurementRow> budget = rows.stream()
@@ -138,6 +142,8 @@ class ExperimentRunnerSmokeTest {
 
         // Partition-size sweep at about 1,000 objects: files per level are the root, the writer regions
         // (SHARDED: one per 16 branches), a partition per branch, and at the book level one per book.
+        // The read phase runs under one byte budget, 32 KiB, at every level.
+        int bytes = 32 * 1024;
         List<MeasurementRow> sweep = rows.stream().filter(r -> r.experiment().equals("partition-size-sweep")).toList();
         Map<String, Map<Integer, Double>> files = Map.of(
                 "root", Map.of(10, 1 + 98.0, 100, 1 + 10.0, 1, 1 + 11 + 440.0),
@@ -150,11 +156,14 @@ class ExperimentRunnerSmokeTest {
                 assertEquals(expected, value(forHub, "tessera", granularity, perPartition, null, "xmi_files"),
                         hub + " s=" + perPartition);
                 assertTrue(value(forHub, "tessera", granularity, perPartition, null, "persist_time") > 0);
-                assertTrue(value(forHub, "tessera", granularity, perPartition, 4, "read_time") > 0);
-                assertTrue(value(forHub, "tessera", granularity, perPartition, 4, "resident_resources") <= 4);
+                assertTrue(value(forHub, "tessera", granularity, perPartition, bytes, "read_time") > 0);
+                double residentBytes = value(forHub, "tessera", granularity, perPartition, bytes, "resident_bytes");
+                assertTrue(residentBytes > 0 && residentBytes <= bytes, hub + " s=" + perPartition + ": " + residentBytes);
             });
             // The fixed model size: every level within a branch of the 1,000-object target.
             forHub.forEach(r -> assertTrue(Math.abs(r.modelSizeObjects() - 1_000) <= 50, r.toString()));
+            forHub.stream().filter(r -> r.evictionBudget() != null)
+                    .forEach(r -> assertEquals("bytes", r.evictionBudgetUnit(), r.toString()));
         }
 
         long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.modelSizeObjects() + "|"

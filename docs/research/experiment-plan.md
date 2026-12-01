@@ -18,6 +18,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Generator built:** `ExtendedLibraryGenerator` (`src/experiments/java`, package `benchmark.data`). At its defaults it reproduces `LibraryDataGenerator` object for object, which a test proves. The scenarios move to it with workstream 3; the ports keep `BenchmarkModel` until then. |
 | 2026-12-01 | **Scenario ports done:** `cold-random-read`, `granularity-sweep` and `eviction-budget` join `cold-start`. Tessera's eviction is installed with `installEviction` and runs on every load, instead of the harnesses' manual `touch`/`onMemoryPressure`. The granularity sweep measures persisting and reading in separate forks. |
 | 2026-12-01 | **Scenarios on the extended generator:** all four scenarios generate their models with `ExtendedLibraryGenerator`, from the run seed, with its IDs in every mode. Every scenario runs both hub policies side by side (`ROOT` and `SHARDED`, regions of 16 branches). Object implementation is a run option (`--implementation`, default dynamic). The granularity sweep becomes the **partition-size sweep** (`partition-size-sweep`): at a fixed N, branch partitions of about 10, 100 and 1,000 objects and a partition per book, with the monolith as baseline, under the 10⁵-partition cap. `measurements.csv`, `summary.csv` and `failures.csv` gain three columns, appended: `hub_policy`, `objects_per_partition`, `implementation`. This answers part of [Open question 2](#open-questions): both policies are measured; which one is the headline is still open. |
+| 2026-12-01 | **H3 byte budget:** the partition-size sweep's read phase runs under a byte budget, the same at every level (smoke 32 KiB, full 512 KiB). It uses `setSizeEstimator` with on-disk partition bytes (`EvictionEstimators.fileBytes()`), and the root partition counts 0: it is protected anyway, and its size varies with the level and hub policy. A fourth column, `eviction_budget_unit` (`partitions` or `bytes`), is appended, and Tessera reads record `resident_bytes`. The pilot should check the full budget against the measured partition sizes. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -667,7 +668,8 @@ docs/research/
     raw/<YYYY-MM-DD>-<short-commit>[-dirty][-N]/
       measurements.csv          experiment, mode, model_size_objects, granularity, eviction_budget,
                                 fork, iteration, metric, value, unit, hub_policy,
-                                objects_per_partition, implementation                     (built)
+                                objects_per_partition, implementation,
+                                eviction_budget_unit                                      (built)
       summary.csv               per configuration and metric: count, median, p25, p75, min, max,
                                 ci95_low, ci95_high                                       (built)
       failures.csv              configuration, fork, phase, exit_code, message            (built)

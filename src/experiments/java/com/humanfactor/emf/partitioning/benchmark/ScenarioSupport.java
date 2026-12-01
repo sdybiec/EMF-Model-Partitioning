@@ -15,6 +15,7 @@ import java.util.Properties;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -32,7 +33,9 @@ import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
 import com.humanfactor.emf.partitioning.benchmark.runner.MemoryProbe;
 import com.humanfactor.emf.partitioning.benchmark.runner.Recorder;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
+import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.eviction.EvictionEstimators;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
@@ -91,7 +94,7 @@ final class ScenarioSupport {
      */
     static Configuration configuration(String experiment, String mode, String granularity,
                                        ExtendedLibraryGenerator.Config model, Integer evictionBudget,
-                                       Map<String, String> params) {
+                                       String evictionBudgetUnit, Map<String, String> params) {
         if (mode.equals(Configuration.MONOLITH) != granularity.equals(NONE)) {
             throw new IllegalArgumentException("the monolith, and only the monolith, has granularity " + NONE);
         }
@@ -106,7 +109,7 @@ final class ScenarioSupport {
         all.put("branch_objects", Integer.toString(model.objectsPerBranch()));
         all.put("region_size", Integer.toString(model.regionSize()));
         return new Configuration(experiment, mode, model.expectedObjects(), granularity, evictionBudget,
-                model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, 0, 1, all);
+                evictionBudgetUnit, model.hubPolicy().name().toLowerCase(Locale.ROOT), perPartition, Configuration.DYNAMIC, 0, 1, all);
     }
 
     /** The generator configuration {@code config} describes. */
@@ -236,32 +239,67 @@ final class ScenarioSupport {
         long loadedResources() {
             return resourceSet.getResources().stream().filter(Resource::isLoaded).count();
         }
+
+        /**
+         * On-disk bytes of the loaded resources other than the first: for Tessera, the resident
+         * partitions a {@link Configuration#BYTES} budget counts. The monolith's is 0, its one resource
+         * being the first.
+         */
+        long residentBytes() throws IOException {
+            long total = 0;
+            for (Resource resource : resourceSet.getResources()) {
+                if (resource.isLoaded() && !resource.getURI().equals(first) && resource.getURI().isFile()) {
+                    total += Files.size(Path.of(resource.getURI().toFileString()));
+                }
+            }
+            return total;
+        }
+
+        /** Record {@code resident_resources} and, for Tessera, {@code resident_bytes}. */
+        void recordResidency(Recorder recorder) throws IOException {
+            recorder.record("resident_resources", loadedResources(), "count");
+            if (manager != null) {
+                recorder.record("resident_bytes", residentBytes(), "bytes");
+            }
+        }
     }
 
     /**
      * Everything needed to open the persisted model, set up without loading it, so it stays outside the
-     * measured window. Tessera gets a fresh manager; with a non-null {@code evictionBudget} it also gets
-     * a {@link DefaultEvictionManager} with that resident-partition budget, installed through
+     * measured window. Tessera gets a fresh manager; where {@code config} has an eviction budget it also
+     * gets a {@link DefaultEvictionManager} with that budget, installed through
      * {@link DefaultPartitionManager#installEviction}, so eviction runs on every load as it would in an
      * application.
+     *
+     * <p>A {@link Configuration#BYTES} budget counts each resident partition's on-disk bytes
+     * ({@link EvictionEstimators#fileBytes}), <b>except the root partition's</b>, which counts 0. The
+     * root is held resident whatever the budget (the eviction manager protects an in-use model's root),
+     * and its size depends on the partition count and the hub policy, since it holds a proxy for each
+     * child partition and, under {@code ROOT}, the shared writers. Counting it would give every level
+     * of a sweep a different budget for the partitions the workload actually reads.
      */
-    static ColdModel coldModel(Configuration config, Path directory, Integer evictionBudget) throws IOException {
+    static ColdModel coldModel(Configuration config, Path directory) throws IOException {
         LibraryMetamodel mm = metamodel(config);
         BranchLayout layout = BranchLayout.of(config);
         if (config.mode().equals(Configuration.MONOLITH)) {
             return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null);
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
-        if (evictionBudget != null) {
-            DefaultEvictionManager eviction = new DefaultEvictionManager();
-            eviction.setResidentBudget(evictionBudget);
-            manager.installEviction(eviction);
-        }
         Properties prepared = new Properties();
         try (InputStream in = Files.newInputStream(directory.resolve(PREPARED))) {
             prepared.load(in);
         }
-        URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(prepared.getProperty("root"));
+        String rootId = prepared.getProperty("root");
+        if (config.evictionBudget() != null) {
+            DefaultEvictionManager eviction = new DefaultEvictionManager();
+            eviction.setResidentBudget(config.evictionBudget());
+            if (config.evictionBudgetUnit().equals(Configuration.BYTES)) {
+                ToLongFunction<Partition> onDisk = EvictionEstimators.fileBytes();
+                eviction.setSizeEstimator(partition -> partition.id().equals(rootId) ? 0 : onDisk.applyAsLong(partition));
+            }
+            manager.installEviction(eviction);
+        }
+        URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(rootId);
         return new ColdModel(mm, layout, manager.resourceSet(), root, manager);
     }
 

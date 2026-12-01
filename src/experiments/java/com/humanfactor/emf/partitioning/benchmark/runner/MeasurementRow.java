@@ -5,24 +5,26 @@ package com.humanfactor.emf.partitioning.benchmark.runner;
 import java.util.List;
 
 /**
- * One row of {@code measurements.csv}: one metric from one measured iteration of one fork. The last
- * three columns were added after the first ten, so the first ten keep their positions.
+ * One row of {@code measurements.csv}: one metric from one measured iteration of one fork. The columns
+ * after {@code unit} were added later, at the end, so the first ten keep their positions.
  */
 public record MeasurementRow(String experiment, String mode, long modelSizeObjects, String granularity,
                              Integer evictionBudget, int fork, int iteration, String metric, double value,
-                             String unit, String hubPolicy, Integer objectsPerPartition, String implementation) {
+                             String unit, String hubPolicy, Integer objectsPerPartition, String implementation,
+                             String evictionBudgetUnit) {
 
     /** The column order of {@code measurements.csv}. */
     public static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "iteration", "metric", "value", "unit", "hub_policy",
-            "objects_per_partition", "implementation");
+            "objects_per_partition", "implementation", "eviction_budget_unit");
 
     /** A row for {@code config}, as a microbenchmark adapter builds them. */
     public static MeasurementRow of(Configuration config, int fork, int iteration, String metric, double value,
                                     String unit) {
         return new MeasurementRow(config.experiment(), config.mode(), config.modelSizeObjects(),
                 config.granularity(), config.evictionBudget(), fork, iteration, metric, value, unit,
-                config.hubPolicy(), config.objectsPerPartition(), config.implementation());
+                config.hubPolicy(), config.objectsPerPartition(), config.implementation(),
+                config.evictionBudgetUnit());
     }
 
     static MeasurementRow of(Configuration config, int fork, Recorder.Measurement measurement) {
@@ -33,7 +35,8 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
     List<String> cells() {
         return List.of(experiment, mode, Long.toString(modelSizeObjects), granularity,
                 Configuration.cell(evictionBudget), Integer.toString(fork), Integer.toString(iteration), metric,
-                Csv.number(value), unit, hubPolicy, Configuration.cell(objectsPerPartition), implementation);
+                Csv.number(value), unit, hubPolicy, Configuration.cell(objectsPerPartition), implementation,
+                Configuration.cell(evictionBudgetUnit));
     }
 
     static MeasurementRow parse(List<String> cells) {
@@ -43,6 +46,7 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
         return new MeasurementRow(cells.get(0), cells.get(1), Long.parseLong(cells.get(2)), cells.get(3),
                 Configuration.optionalInt(cells.get(4)), Integer.parseInt(cells.get(5)),
                 Integer.parseInt(cells.get(6)), cells.get(7), Double.parseDouble(cells.get(8)), cells.get(9),
-                cells.get(10), Configuration.optionalInt(cells.get(11)), cells.get(12));
+                cells.get(10), Configuration.optionalInt(cells.get(11)), cells.get(12),
+                Configuration.emptyToNull(cells.get(13)));
     }
 }

@@ -45,11 +45,11 @@ class ScenarioSupportTest {
             throws Exception {
         ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, 40)
                 .withHubPolicy(hub, ScenarioSupport.REGION_SIZE);
-        Configuration config = ScenarioSupport.configuration("test", mode, granularity, model, null, Map.of())
+        Configuration config = ScenarioSupport.configuration("test", mode, granularity, model, null, null, Map.of())
                 .withParam(ExperimentRunner.DATA_SEED_PARAM, "5").withImplementation(implementation);
 
         ScenarioSupport.persist(config, dir); // also checks the generated object count against the column
-        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir, null);
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
         EObject root = cold.open();
         List<EObject> children = cold.mm().many(root, cold.mm().branches);
         assertEquals(40 + (hub == HubPolicy.SHARDED ? 3 : 0), children.size());
@@ -68,17 +68,21 @@ class ScenarioSupportTest {
     void configurationColumnsDescribeTheModel() {
         ExtendedLibraryGenerator.Config model = ScenarioSupport.model(HubPolicy.SHARDED, 10_000, 100);
         Configuration branch = ScenarioSupport.configuration("t", Configuration.TESSERA, ScenarioSupport.BRANCH,
-                model, 4, Map.of());
+                model, 4, Configuration.PARTITIONS, Map.of());
         assertEquals("sharded", branch.hubPolicy());
         assertEquals(100, branch.objectsPerPartition());
         assertEquals("dynamic", branch.implementation());
         assertEquals(model.expectedObjects(), branch.modelSizeObjects());
         assertEquals(1, ScenarioSupport.configuration("t", Configuration.TESSERA, ScenarioSupport.BOOK, model, 4,
-                Map.of()).objectsPerPartition());
+                Configuration.PARTITIONS, Map.of()).objectsPerPartition());
         assertNull(ScenarioSupport.configuration("t", Configuration.MONOLITH, ScenarioSupport.NONE, model, null,
-                Map.of()).objectsPerPartition());
+                null, Map.of()).objectsPerPartition());
         assertThrows(IllegalArgumentException.class, () -> ScenarioSupport.configuration("t",
-                Configuration.MONOLITH, ScenarioSupport.BRANCH, model, null, Map.of()));
+                Configuration.MONOLITH, ScenarioSupport.BRANCH, model, null, null, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> ScenarioSupport.configuration("t",
+                Configuration.TESSERA, ScenarioSupport.BRANCH, model, 4, null, Map.of()), "a budget needs a unit");
+        assertThrows(IllegalArgumentException.class, () -> ScenarioSupport.configuration("t",
+                Configuration.TESSERA, ScenarioSupport.BRANCH, model, null, Configuration.BYTES, Map.of()));
 
         // The generator configuration round-trips through the columns and parameters.
         Configuration seeded = branch.withParam(ExperimentRunner.DATA_SEED_PARAM, "9");
@@ -105,5 +109,35 @@ class ScenarioSupportTest {
             // 2 sizes × 2 phases × 2 hub policies
             assertEquals(8, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
         }
+        // H3: one byte budget for every Tessera level's read phase, none for the monolith or the persist phase.
+        for (Configuration config : full) {
+            boolean budgeted = config.mode().equals("tessera") && config.param("phase").equals("read");
+            assertEquals(budgeted ? Integer.valueOf(512 * 1024) : null, config.evictionBudget(), config.label());
+            assertEquals(budgeted ? "bytes" : null, config.evictionBudgetUnit(), config.label());
+        }
+    }
+
+    /**
+     * A byte budget bounds the on-disk bytes of the resident partitions other than the root, which
+     * stays resident and counts nothing. With 100-object branches (about 11.5 KB each) and a 30,000-byte
+     * budget, at most two branch partitions stay resident after 50 random reads over 40 branches.
+     */
+    @ParameterizedTest
+    @CsvSource({"ROOT", "SHARDED"})
+    void aByteBudgetBoundsTheResidentBytesOfAllButTheRoot(HubPolicy hub, @TempDir Path dir) throws Exception {
+        ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, 40)
+                .withHubPolicy(hub, ScenarioSupport.REGION_SIZE).withObjectsPerBranch(100);
+        Configuration config = ScenarioSupport.configuration("test", Configuration.TESSERA, ScenarioSupport.BRANCH,
+                model, 30_000, Configuration.BYTES, Map.of()).withParam(ExperimentRunner.DATA_SEED_PARAM, "5");
+        ScenarioSupport.persist(config, dir);
+
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
+        EObject root = cold.open();
+        ScenarioSupport.randomReads(cold, root, 50, 3);
+        long residentBytes = cold.residentBytes();
+        assertTrue(residentBytes > 0 && residentBytes <= 30_000, "resident bytes " + residentBytes);
+        long resident = cold.loadedResources();
+        assertTrue(resident >= 2 && resident <= 3, "the root plus one or two branches: " + resident);
+        assertTrue(cold.resourceSet().getResource(cold.first(), false).isLoaded(), "the root stays resident");
     }
 }

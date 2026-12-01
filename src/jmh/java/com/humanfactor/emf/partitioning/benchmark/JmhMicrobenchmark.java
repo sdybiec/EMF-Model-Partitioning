@@ -69,9 +69,9 @@ abstract class JmhMicrobenchmark implements Microbenchmark {
             Map<String, String> params = Map.of("branches", Integer.toString(branches),
                     "iteration_ms", Integer.toString(iterations[2]));
             // BenchmarkModel: dynamic objects, no hub; a coarse partition is one branch with its shelves and books.
-            configs.add(new Configuration(name, Configuration.MONOLITH, objects, "none", null, "none", null,
+            configs.add(new Configuration(name, Configuration.MONOLITH, objects, "none", null, null, "none", null,
                     Configuration.DYNAMIC, iterations[0], iterations[1], params));
-            configs.add(new Configuration(name, Configuration.TESSERA, objects, "coarse", null, "none",
+            configs.add(new Configuration(name, Configuration.TESSERA, objects, "coarse", null, null, "none",
                     1 + SHELVES + SHELVES * BOOKS, Configuration.DYNAMIC, iterations[0], iterations[1], params));
         }
         return configs;
