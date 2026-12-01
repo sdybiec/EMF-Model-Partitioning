@@ -685,6 +685,12 @@ replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`Re
    eviction pass"). The hand-split baseline gets the same rule, so the two split modes keep matching
    eviction semantics.
 
+With all four fixes the quick tier passes: 1,000 sequences, about 85,000 operations and 10,800
+checkpoints per fork, with no fresh-lookup divergence, every sequence deterministic across two forks,
+and unloads in every sequence (6.5 minutes on a 4-vCPU VM). As the design expected, the stale-handle
+condition diverges in most of its sequences (233 of 248): a kept handle into an evicted partition is a
+dead proxy.
+
 ## Guardrails
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
