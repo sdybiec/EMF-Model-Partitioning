@@ -163,6 +163,10 @@ The dumps after a reopen resolve every reference, so a stale href shows up as `!
 - sequences are deterministic;
 - the resolving dump marks a dangling reference.
 
+`EquivalenceRegressionTest` replays, in every `mvn test`, each minimal sequence the suite found against
+Tessera, on the cell it came from. All of them diverged before the fixes listed in the
+[plan](experiment-plan.md#findings).
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.

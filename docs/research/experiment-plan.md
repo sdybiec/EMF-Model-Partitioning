@@ -23,6 +23,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Pilot run** ([report](results/derived/2026-12-01-1b01175/pilot.md), raw data in `results/raw/2026-12-01-1b01175/`). The W = 8 steady-state read mix does not exist yet, so the pilot's cells are the built scenarios that span N: `cold-start` and `cold-random-read` at N = 10⁴ and 10⁶, both hub policies, monolith and Tessera, 30 forks each (`--profile pilot`), on a 4-vCPU shared cloud VM. 480 forks, none failed, every heap reading settled. **The gate fails, for time only.** Memory spread is at most 4% of the median at 10⁶ (5 to 26 forks reach a 2% half-width). 3 of the 8 timing cells at 10⁶ have an interquartile range above 20% of the median (13–26% across the 8), and several timing cells need the 50-fork cap. Per the plan, no confirmatory timing runs on this host; memory metrics are fit. [Open question 3](#open-questions) (hardware) now blocks the timing results. |
 | 2026-12-01 | **Steady-state read mix built** (`read-mix`). `POINT_READ`, `BROWSE` and `QUERY` in `WorkloadDriver`'s 35 : 20 : 10 proportions over W hot branches, W ∈ {1, 8, 64, 256}, Tessera at B = 64 partitions, 10,000 operations, 5 warmup + 20 measured iterations; cells with W above the branch count are left out. `QUERY` reads the borrowers of unreturned loans: `WorkloadDriver`'s query follows a loan's item into other branches, which is fan-out. The hot set and the operation sequence use fixed seeds in every fork, rather than per-fork seeds, so fork variance is measurement variance. Loads and unloads during the operations are counted from EMF's `isLoaded` notifications, for the W > B manipulation check. A `working_set` column is appended. The pilot profile now includes the W = 8 cells. |
 | 2026-12-01 | **Hand-split baseline built** ([workstream 1](#workstream-1-hand-split-emf-baseline)): `HandSplitModel`, plain EMF, 249 lines; the byte-identity gate passes. Its LRU is ordered by load, as Tessera's is under EMF navigation; it swaps an empty proxy in for an evicted tree; it is a third mode of every scenario. New scenario `update-save` (H2: change kinds A and S, k = 1, cold-open session, three modes) with `files_written` and `bytes_written` from a counting `URIHandler`, and a `change_kind` column. One shared constant, `XmiOptions`, holds the XMI load and save options for every mode. Found: at B = 1 both split modes evict the partition being read inside its own load. |
+| 2026-12-01 | **Equivalence suite built** ([workstream 5](#workstream-5-equivalence-test)). It found three Tessera bugs, all in re-homing or eviction after `attachModel`, and they are fixed ([findings](#findings)). The performance scenarios now open Tessera with `attachModel`, as the equivalence arm does, so pilot figures taken before this change are not directly comparable. |
 | 2026-12-01 | **JMH built:** `small-update` and `reference-hop` in `src/jmh/java`, found by the runner through `ServiceLoader`, smoke-tested in CI by a separate `-Pjmh` step. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -625,6 +626,49 @@ departs from the design above, and why:
   edits inside a partition, references with no opposite, save, evict and reopen.
 - **Sequences per tier.** Hub policy, budget and condition cycle across sequences: two arms with fresh
   lookup (half), three arms (a quarter), stale handles (a quarter).
+
+### Findings
+
+The first quick-tier run diverged in the fresh-lookup condition. Every divergence shrank to a few
+operations, and each was a Tessera bug, not a harness one. All of them involve re-homing or eviction
+in a session opened with `attachModel`, which no earlier test combined. Each minimal sequence is
+replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`ReopenedReparentTest`).
+
+1. **Saving under an eviction budget threw `ConcurrentModificationException`.** Minimal sequence:
+   any move, then a save. The save looks for loaded resources that reference a moved object, meaning
+   not to resolve proxies. But it read many-valued references through the live list, which resolves
+   each element. So the scan loaded partitions, and each load evicted another partition while the
+   scan was walking it.
+
+   *Fix:* read through `basicIterator()`, as the reference-index scan already did.
+2. **A moved book's referrers kept naming its old partition.** Minimal sequence: move a book to
+   another branch, then save (or remove it). After a reopen, its writer's `books` no longer resolved.
+   - The save only marked dirty the loaded referrers that held the book resolved. A referrer holding
+     a proxy re-saved the stale href; an unloaded referrer kept it on disk.
+   - The proxy rewrite that did exist skipped referrers not in the registry. After `attachModel` that
+     is every partition not loaded yet. It also skipped the book's new partition.
+   - Before the save, an opposite update could not find the book through the stale proxy.
+
+   *Fix:* the save rewrites every referrer the reverse-reference index names, loading it if needed.
+   A partition asked for an ID it does not hold looks in the other loaded partitions; IDs are unique
+   in a model.
+3. **Eviction got ahead of the save's maintenance.** Found by rerunning the quick tier on fixes 1 and
+   2. Minimal sequences: move a book, then evict now; or add a branch, point a reference at one of its
+   books, then evict now.
+   - The partition holding the moved book, or the new branch, was saved and unloaded before `save()`
+     reconciled it. By then the object was a proxy, so its referrers were never rewritten, and the
+     branch was never made a partition.
+   - An eviction save did not update the reverse-reference index, so later moves missed referrers
+     that only an eviction had saved.
+
+   *Fix:*
+   - Eviction keeps resident a partition holding an object whose maintenance is pending, as it already
+     keeps one whose save lost a store CAS.
+   - Eviction saves update the index.
+   - `save()` defers eviction until it has reconciled and saved.
+
+   The first change means a resident set can exceed its budget between saves, by the partitions that
+   gained new or moved objects since the last save.
 
 | | |
 |---|---|

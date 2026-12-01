@@ -169,6 +169,12 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   self-bounding — prefer it for a hard-cap deployment (§3).
 - **Dirty policy** — `REFUSE_DIRTY` cannot shed dirty partitions, so a burst of edits can pin
   memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters.
+- **Structural edits wait for `save()`** — a partition that has gained a contained object since the
+  last `save()` stays resident until that save, whatever the dirty policy. The object may be a move
+  from another partition or a new fragment root. `save()` rewrites the moved object's referrers and
+  turns a new fragment root into its own partition, and both need the object loaded. Plain attribute
+  and reference edits do not hold a partition. A long run of additions without a save grows the
+  resident set past budget by the partitions it touched, so `save()` at transaction boundaries.
 
 ### 1.6 Cap per-partition size for a true guarantee
 
