@@ -363,6 +363,55 @@ public final class EquivalenceRun implements AutoCloseable {
         }
     }
 
+    /** Whether replaying {@code ops} on {@code cell} diverges: the mismatch's message, or {@code null}. */
+    public static String divergence(Cell cell, List<Op> ops, Path parent) {
+        try {
+            replay(cell, ops, parent);
+            return null;
+        } catch (AssertionError mismatch) {
+            return mismatch.getMessage();
+        }
+    }
+
+    /**
+     * Shrink a failing sequence to a 1-minimal one by delta debugging (Zeller's ddmin): drop chunks of
+     * operations, halving the chunk size, while the rest still diverges. Each candidate is replayed
+     * exactly as recorded, so the IDs it names stay meaningful; an operation that names a removed object
+     * is skipped. {@code ops} must diverge.
+     */
+    public static List<Op> minimize(Cell cell, List<Op> ops, Path parent) {
+        List<Op> current = new ArrayList<>(ops);
+        int parts = 2;
+        while (current.size() >= 2) {
+            int chunk = (int) Math.ceil(current.size() / (double) parts);
+            boolean reduced = false;
+            for (int start = 0; start < current.size(); start += chunk) {
+                List<Op> candidate = new ArrayList<>(current.subList(0, start));
+                candidate.addAll(current.subList(Math.min(current.size(), start + chunk), current.size()));
+                if (divergence(cell, candidate, parent) != null) {
+                    current = candidate;
+                    parts = Math.max(parts - 1, 2);
+                    reduced = true;
+                    break;
+                }
+            }
+            if (!reduced) {
+                if (parts >= current.size()) {
+                    break;
+                }
+                parts = Math.min(current.size(), parts * 2);
+            }
+        }
+        return current;
+    }
+
+    /** {@code ops} on {@code cell} in the regression-case format: a {@code cell:} line, one operation per line. */
+    public static String format(Cell cell, List<Op> ops) {
+        StringBuilder text = new StringBuilder("cell: ").append(cell).append('\n');
+        ops.forEach(op -> text.append(op.toString().strip()).append('\n'));
+        return text.toString();
+    }
+
     static void delete(Path directory) {
         if (!Files.exists(directory)) {
             return;

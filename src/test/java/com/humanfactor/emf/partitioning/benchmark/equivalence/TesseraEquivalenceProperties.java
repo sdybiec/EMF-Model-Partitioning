@@ -15,6 +15,7 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.ShrinkingMode;
 import net.jqwik.api.state.Action;
 import net.jqwik.api.state.ActionChain;
 import net.jqwik.api.state.Transformer;
@@ -27,9 +28,13 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  * Tessera built from the same seed, leave the two with the same canonical state at every checkpoint
  * ({@link EquivalenceRun}).
  *
- * <p>jqwik generates each sequence from the model's current state, one operation at a time, and on a
- * mismatch shrinks it to a minimal failing sequence, which it prints with its seed. The smallest failing
- * sequence seen is also written to {@code target/equivalence-failures/minimal.seq}, in the format of the
+ * <p>jqwik generates each sequence from the model's current state, one operation at a time, and
+ * reports the seed of a failing try. A failing sequence is then shrunk by delta debugging over the
+ * operations as recorded, replayed exactly ({@link EquivalenceRun#minimize}), not by jqwik's own
+ * shrinking: its action-chain shrinking regenerates each state-dependent operation from a changed state,
+ * and in a check with a planted one-operation fault it had not got below twenty operations after two
+ * minutes, where delta debugging gets to the one operation in about a second. The minimal sequence is
+ * printed in the failure and written to {@code target/equivalence-failures/}, in the format of the
  * regression cases ({@code src/test/resources/equivalence/regressions}), so it can be committed as one.
  *
  * <p><b>Sizes.</b> The defaults are the CI size, run in every {@code mvn test}: 200 sequences
@@ -53,9 +58,8 @@ class TesseraEquivalenceProperties {
     private static final ThreadLocal<List<EquivalenceRun>> OPEN = ThreadLocal.withInitial(ArrayList::new);
     /** The cell of the current try: a parameter of its own, so jqwik shrinks it apart from the operations. */
     private static final ThreadLocal<EquivalenceRun.Cell> CELL = new ThreadLocal<>();
-    private static int smallestFailure = Integer.MAX_VALUE;
 
-    @Property
+    @Property(shrinking = ShrinkingMode.OFF) // delta debugging shrinks instead (class comment)
     void tesseraNeverChangesTheLogicalModel(@ForAll("cells") EquivalenceRun.Cell cell,
                                             @ForAll("sequences") ActionChain<EquivalenceRun> chain) {
         CELL.set(cell);
@@ -63,8 +67,7 @@ class TesseraEquivalenceProperties {
             EquivalenceRun run = chain.run();
             run.finish();
         } catch (AssertionError mismatch) {
-            chain.finalState().ifPresent(TesseraEquivalenceProperties::keepIfSmallest);
-            throw mismatch;
+            throw minimized(cell, chain, mismatch);
         } finally {
             OPEN.get().forEach(EquivalenceRun::close);
             OPEN.get().clear();
@@ -81,7 +84,8 @@ class TesseraEquivalenceProperties {
                 : Arbitraries.of(HubPolicy.ROOT, HubPolicy.SHARDED);
         Arbitrary<Integer> budgets = budget != null ? Arbitraries.just(Integer.valueOf(budget)) : Arbitraries.of(4, 64);
         return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets)
-                .as((seed, h, b) -> new EquivalenceRun.Cell(seed, objects, h, b));
+                .as((seed, h, b) -> new EquivalenceRun.Cell(seed, objects, h, b))
+                .dontShrink(); // shrinking the model would orphan the IDs the sequence names; shrink the sequence
     }
 
     @Provide
@@ -106,21 +110,34 @@ class TesseraEquivalenceProperties {
         }
     }
 
-    /** Write the run's sequence as a regression case if it is the smallest failure so far. */
-    private static synchronized void keepIfSmallest(EquivalenceRun run) {
-        if (run.ops().size() >= smallestFailure) {
-            return;
+    /**
+     * Shrink the failing sequence by delta debugging, write it to {@code target/equivalence-failures}, and
+     * return a mismatch that names the original failure, the cell and the minimal sequence.
+     */
+    private static AssertionError minimized(EquivalenceRun.Cell cell, ActionChain<EquivalenceRun> chain,
+                                            AssertionError mismatch) {
+        List<Op> ops = chain.finalState().map(EquivalenceRun::ops).orElse(List.of());
+        if (ops.isEmpty()) {
+            return mismatch;
         }
-        smallestFailure = run.ops().size();
-        StringBuilder text = new StringBuilder("# A minimal failing sequence; copy it into src/test/resources/"
-                + "equivalence/regressions once the cause is fixed.\n")
-                .append("cell: ").append(run.cell()).append('\n');
-        run.ops().forEach(op -> text.append(op).append('\n'));
+        List<Op> minimal = EquivalenceRun.minimize(cell, ops, WORK);
+        String sequence = EquivalenceRun.format(cell, minimal);
         try {
             Files.createDirectories(FAILURES);
-            Files.writeString(FAILURES.resolve("minimal.seq"), text);
+            Files.writeString(FAILURES.resolve("minimal-" + System.nanoTime() + ".seq"),
+                    "# " + firstLine(mismatch.getMessage()) + "\n" + sequence);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        AssertionError minimized = new AssertionError(mismatch.getMessage() + "\n\nShrunk from " + ops.size()
+                + " to " + minimal.size() + " operations (a regression case; replay it with EquivalenceRun.replay):\n"
+                + sequence + "\nMinimal sequence's divergence: " + EquivalenceRun.divergence(cell, minimal, WORK));
+        minimized.initCause(mismatch);
+        return minimized;
+    }
+
+    private static String firstLine(String text) {
+        int newline = text.indexOf('\n');
+        return newline < 0 ? text : text.substring(0, newline);
     }
 }
