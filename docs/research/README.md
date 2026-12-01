@@ -163,6 +163,9 @@ The dumps after a reopen resolve every reference, so a stale href shows up as `!
 - sequences are deterministic;
 - the resolving dump marks a dangling reference.
 
+**In CI**, the `equivalence` job of `ci.yml` runs the quick tier on every pull request, on pushes to
+`main` and on demand, and uploads the results as the `equivalence-quick` artifact.
+
 `EquivalenceRegressionTest` replays, in every `mvn test`, each minimal sequence the suite found against
 Tessera, on the cell it came from. All of them diverged before the fixes listed in the
 [plan](experiment-plan.md#findings).

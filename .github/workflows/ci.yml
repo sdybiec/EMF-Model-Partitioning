@@ -85,3 +85,40 @@ jobs:
           name: surefire-reports-jdk${{ matrix.java }}
           path: '**/target/surefire-reports/*.txt'
           if-no-files-found: ignore
+
+  # Workstream 5's gate (docs/research/experiment-plan.md): the equivalence suite's quick tier, 1,000
+  # seeded edit sequences applied to a monolith and to Tessera (and in a quarter of them the
+  # hand-split baseline), compared after every 10 operations and after cold reopens, each sequence in
+  # two JVMs. It fails on any divergence in the fresh-lookup condition or any nondeterminism. It takes
+  # minutes, not seconds, so it runs on pull requests, on main and by hand, not on every branch push;
+  # the build job above already replays every minimal sequence it has found (EquivalenceRegressionTest).
+  equivalence:
+    name: equivalence (quick tier)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      - name: Run the equivalence suite's quick tier
+        run: mvn -B -ntp -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"
+
+      # equivalence.csv, summary.txt, and for each divergence its cell, first difference and minimal
+      # sequence, ready to replay with Sequence.replay.
+      - name: Upload the equivalence results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: equivalence-quick
+          path: |
+            target/equivalence/*/equivalence.csv
+            target/equivalence/*/summary.txt
+            target/equivalence/*/divergences/
+          if-no-files-found: ignore
