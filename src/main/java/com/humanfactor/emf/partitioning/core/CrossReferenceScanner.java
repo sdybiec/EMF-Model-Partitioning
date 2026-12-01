@@ -5,7 +5,6 @@ package com.humanfactor.emf.partitioning.core;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -66,6 +65,21 @@ final class CrossReferenceScanner {
     }
 
     /**
+     * Whether the reverse-reference index names a referrer of {@code object} or anything in its subtree:
+     * whether, if it has moved partition, some href to it may need rewriting. Resolves nothing.
+     */
+    boolean hasIndexedReferrers(EObject object) {
+        for (var it = EcoreUtil.getAllContents(Collections.singleton(object), false); it.hasNext(); ) {
+            EObject next = (EObject) it.next();
+            String id = next.eIsProxy() ? null : idOf(next);
+            if (id != null && !index.referrers(id).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Mark every <em>loaded</em> resource that cross-references anything in {@code moved}'s subtree as
      * modified, so its href is re-serialized on save. Used for a reparent through a non-fragmenting
      * reference, whose id EMF reassigns — best-effort over loaded referrers only (spec §9.4).
@@ -101,15 +115,35 @@ final class CrossReferenceScanner {
         }
         URI newUri = resolver.proxyUri(targetPartition.id(), targetId);
         for (String referrerId : index.referrers(targetId)) {
-            DefaultPartition referrer = registry.byId(referrerId);
-            if (referrer == null || referrer.id().equals(targetPartition.id())) {
+            // The target's own partition is a referrer too when the object moved into the partition
+            // that referenced it: its proxy to the old location must be rewritten like any other.
+            Resource resource = referrerResource(referrerId);
+            if (resource == null) {
                 continue;
             }
-            Resource resource = referrer.resource();
-            ensureLoaded(resource);
             rewriteProxies(resource, targetId, newUri);
             resource.setModified(true); // referrer must be re-saved with the corrected href
         }
+    }
+
+    /**
+     * A referrer's resource, loaded. In a session that opened the model cold ({@code attachModel}), a
+     * partition is registered only once it has loaded, so an unloaded referrer the index names is not in
+     * the registry yet: load it by its partition URI, which registers it (register-on-load, §10.5).
+     * {@code null} for an index entry whose partition no longer exists.
+     */
+    private Resource referrerResource(String referrerId) {
+        DefaultPartition referrer = registry.byId(referrerId);
+        if (referrer != null) {
+            Resource resource = referrer.resource();
+            ensureLoaded(resource);
+            return resource;
+        }
+        URI uri = resolver.partitionResourceUri(referrerId);
+        if (!resourceSet.getURIConverter().exists(uri, null)) {
+            return null;
+        }
+        return resourceSet.getResource(uri, true);
     }
 
     private static void rewriteProxies(Resource resource, String targetId, URI newUri) {
@@ -121,15 +155,24 @@ final class CrossReferenceScanner {
         // resource's cross-document containment children (and, under an eviction budget, thrash
         // endlessly loading and re-evicting the whole model). We only inspect this resource's own
         // loaded objects — unloaded referrers are handled via the reverse-reference index (§9.4).
+        // As in forEachCrossReferenceValue: snapshot the objects, and read many-valued references
+        // through basicIterator(). eGet(ref, false) does not stop a many-valued list from resolving
+        // its elements as it is iterated, and resolving loads partitions; under an eviction budget a
+        // load evicts another partition, mutating the contents being walked
+        // (ConcurrentModificationException).
+        List<EObject> contents = new ArrayList<>();
         for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            EObject source = (EObject) it.next();
+            contents.add((EObject) it.next());
+        }
+        for (EObject source : contents) {
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer()) {
                     continue;
                 }
                 Object value = source.eGet(ref, false); // do not resolve proxies
                 if (ref.isMany()) {
-                    for (Object element : (Collection<?>) value) {
+                    for (var vit = ((InternalEList<?>) value).basicIterator(); vit.hasNext(); ) {
+                        Object element = vit.next();
                         if (element instanceof EObject e && !e.eIsProxy() && targets.contains(e)) {
                             return true;
                         }

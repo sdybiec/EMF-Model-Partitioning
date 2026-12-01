@@ -115,6 +115,58 @@ tree.
 The first pilot is [`2026-12-01-1b01175`](results/derived/2026-12-01-1b01175/pilot.md): memory is
 fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
 
+## Equivalence suite
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"
+#   --tier smoke|quick|deep   16 x 60 ops at N = 500 | 1,000 x 100 at N = 2,000 | 200 x 1,000 at N = 10^5
+#   --sequences N, --ops N, --seed N, --forks N (default 2), --out DIR (default target/equivalence)
+```
+
+Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)). Each sequence builds
+the same model, with the same IDs, as a monolith and in Tessera (and, in a quarter of the sequences,
+in the hand-split). It applies the same seeded operations to every arm and compares canonical dumps:
+
+- every 10 operations;
+- every 50, after saving and reopening every arm cold from disk;
+- at the end, saved and reopened.
+
+The dumps after a reopen resolve every reference, so a stale href shows up as `!id`.
+
+- **Operations.**
+  - Attribute edits; add or remove a book, a loan or a borrower.
+  - Move a book between branches; change a book's author, across partitions; point a loan at a book
+    in another branch.
+  - Reorder a list; add or remove a branch.
+  - Save, evict now, reopen.
+
+  Objects are named by persistent ID and looked up afresh along their containment path, except in
+  the stale-handle condition, which keeps `EObject` handles across operations.
+- **Budgets.** B = 4 (the root plus the three partitions the widest operation needs; thousands of
+  unloads per sequence) and B = 64.
+- **Determinism.** Every sequence runs in two JVMs, which must agree on a digest of every dump.
+
+**Output**, under `<out>/<tier>-<UTC time>/`:
+- `equivalence.csv`: one row per sequence and fork. It holds the cell (seed, size, hub policy,
+  budget, condition, arms); the operations applied, skipped and checkpoints compared; whether and
+  where it diverged; Tessera's loads and unloads (the manipulation check); cross-partition moves and
+  author changes; coverage per operation type; the dump digest; and whether the forks agreed.
+- `summary.txt`: totals per condition. The run fails (exit 1) on any fresh-lookup divergence or
+  nondeterminism; stale-handle divergences are reported, not failed.
+- `divergences/seq-<n>.txt`: the cell, the first difference (with the exception's stack, if any), and
+  for fresh lookup the sequence **shrunk to a minimal one** (delta debugging), ready to replay with
+  `Sequence.replay`.
+
+`EquivalenceHarnessTest` checks the harness itself in every `mvn test`:
+- the arms agree on an unedited model;
+- an injected fault is found and shrunk to the one operation that caused it;
+- sequences are deterministic;
+- the resolving dump marks a dangling reference.
+
+`EquivalenceRegressionTest` replays, in every `mvn test`, each minimal sequence the suite found against
+Tessera, on the cell it came from. All of them diverged before the fixes listed in the
+[plan](experiment-plan.md#findings).
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments.
@@ -378,10 +430,12 @@ deliberate omission. In brief:
 - **Saving** saves only the resources EMF's modification tracking marks as modified.
 - **Size:** 249 non-blank, non-comment lines; application code calls into it at 5 places.
 
-**B = 1 is degenerate in both split modes.** The root counts 1, so a partition a read loads is evicted
-inside its own load, and the read gets an empty proxy and reads nothing (`HandSplitModelTest`). The same
-happens under a byte budget smaller than one partition. `eviction-budget`'s B = 1 cells therefore measure
-loading and evicting, not reading.
+**B = 1 holds the root and the partition being read.** The root counts 1. Neither mode evicts the
+partition a load brings in during that load's own eviction pass, so at B = 1 a read keeps its partition
+until the next read loads another, one over budget; the same applies under a byte budget smaller than
+one partition (`HandSplitModelTest`). Until the equivalence suite's fixes (see the
+[plan](experiment-plan.md#findings)), both modes evicted it inside its own load, and the read got an
+empty proxy.
 
 ## Model generator
 

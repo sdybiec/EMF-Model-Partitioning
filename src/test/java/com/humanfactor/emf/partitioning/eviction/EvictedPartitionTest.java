@@ -52,6 +52,26 @@ class EvictedPartitionTest {
     }
 
     @Test
+    void aLoadNeverEvictsThePartitionBeingLoaded() {
+        Fixture f = partitioned(3);
+        evictAllBut(f, f.root);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setProtectRoots(false);
+        eviction.setResidentBudget(2);
+        f.mgr.installEviction(eviction);
+        eviction.pin(f.root);
+        List<EObject> branches = f.mm.many(f.root.root(), f.mm.branches);
+        eviction.pin(f.mgr.partitionOf(branches.get(0)));
+
+        EObject second = branches.get(1); // the pinned root and first branch fill the budget
+
+        assertFalse(second.eIsProxy(), "the load's own eviction pass spared it");
+        assertTrue(f.mgr.partitionOf(second).isLoaded());
+        EObject shelf = f.mm.many(second, f.mm.shelves).get(0);
+        assertEquals("Book 1", f.mm.getName(f.mm.many(shelf, f.mm.books).get(0)));
+    }
+
+    @Test
     void attachingAnEvictedModelReturnsItsLiveRoot() {
         Fixture f = partitioned(2);
         evictAllBut(f, null);

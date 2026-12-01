@@ -177,14 +177,14 @@ class HandSplitModelTest {
     }
 
     /**
-     * The degenerate budget, the same in both split modes: at B = 1 the root fills the budget, so the
-     * partition a read loads is evicted inside its own load, and the reader gets an empty proxy. Neither
-     * mode breaks the model doing it (the root keeps every branch), and both read nothing, which is why
-     * the eviction-budget sweep's B = 1 cells measure loading and evicting, not reading.
+     * The degenerate budget, the same in both split modes: at B = 1 the root fills the budget. Neither
+     * mode evicts the partition a read loads inside its own load (both once did, and the reader got an
+     * empty proxy), so each holds the root and the partition being read, one over budget, and evicts it
+     * when the next read loads another.
      */
     @ParameterizedTest
     @CsvSource({"tessera", "hand-split"})
-    void atABudgetOfOneTheReadPartitionIsEvictedInsideItsOwnLoad(String mode) throws IOException {
+    void atABudgetOfOneTheReadPartitionStaysForItsReader(String mode) throws IOException {
         ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, 40)
                 .withHubPolicy(HubPolicy.SHARDED, ScenarioSupport.REGION_SIZE).withObjectsPerBranch(100);
         Configuration config = ScenarioSupport.configuration("test", mode, ScenarioSupport.BRANCH, model, 1,
@@ -194,9 +194,13 @@ class HandSplitModelTest {
         EObject root = cold.open();
 
         EObject read = cold.branch(root, 5);
-        assertTrue(((InternalEObject) read).eIsProxy(), mode + ": the reader is handed an unresolved proxy");
-        assertTrue(cold.mm().many(read, cold.mm().books).isEmpty(), mode + ": so it reads nothing");
-        assertEquals(1, cold.loadedResources(), mode + ": only the root stays loaded");
+        assertFalse(((InternalEObject) read).eIsProxy(), mode + ": the reader is handed the loaded branch");
+        assertFalse(cold.mm().many(read, cold.mm().books).isEmpty(), mode + ": and reads its books");
+        assertEquals(2, cold.loadedResources(), mode + ": the root and the branch being read");
+
+        EObject next = cold.branch(root, 6);
+        assertFalse(cold.mm().many(next, cold.mm().books).isEmpty(), mode + ": the next read");
+        assertEquals(2, cold.loadedResources(), mode + ": evicts the branch read before");
         assertEquals(43, cold.mm().many(root, cold.mm().branches).size(), mode + ": the root keeps every branch");
     }
 

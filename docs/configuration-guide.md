@@ -169,6 +169,15 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   self-bounding — prefer it for a hard-cap deployment (§3).
 - **Dirty policy** — `REFUSE_DIRTY` cannot shed dirty partitions, so a burst of edits can pin
   memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters.
+- **Moves and new partitions wait for `save()`** — a partition that has gained a new fragment root, or
+  an object moved in from another partition that something references, stays resident until the next
+  `save()`, whatever the dirty policy. `save()` turns the new root into its own partition and rewrites
+  the moved object's referrers, and both need the object loaded. Other edits, including adding new
+  objects, do not hold a partition. Many moves without a save grow the resident set past budget by the
+  partitions they touched, so `save()` at transaction boundaries.
+- **The partition being loaded is spared** — the eviction pass that follows a load never evicts the
+  partition just loaded, so a reader is never handed an empty proxy, even when pins fill the budget.
+  Resident load can exceed the budget by that one partition until the next pass (§1.6).
 
 ### 1.6 Cap per-partition size for a true guarantee
 

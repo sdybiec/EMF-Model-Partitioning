@@ -97,6 +97,12 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final ModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
     private boolean maintenanceStarted;
+    /**
+     * True while {@link #save()} reconciles and saves: reconcile loads referrers to rewrite their proxies,
+     * and an eviction pass on each load could unload one before its rewrite is saved. The budget is
+     * enforced once the save is done.
+     */
+    private boolean evictionDeferred;
 
     /** Optional (spec §7.3): when installed, the manager drives eviction on every load/access. */
     private EvictionManager eviction;
@@ -253,21 +259,51 @@ public final class DefaultPartitionManager implements PartitionManager {
         });
     }
 
-    /** Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). */
+    /**
+     * Persist a dirty partition before eviction, honouring the store CAS (§7.3, §13.5). A partition
+     * holding an object whose maintenance is pending until the next {@link #save()} is kept resident
+     * instead ({@link #hasPendingMaintenance}): a new fragment root not yet materialized, or an object
+     * moved in whose referrers may still name its old partition. Unloaded, the object would be a proxy
+     * when {@code save()} reconciles, and its partition, or its referrers' hrefs, would never be fixed.
+     */
     private boolean saveDirtyForEviction(Partition partition) {
         DefaultPartition dp = (DefaultPartition) partition;
+        if (hasPendingMaintenance(dp.resource())) {
+            return false; // keep resident until save() reconciles it
+        }
         try {
             if (store != null) {
                 saveToStore(dp.resource(), dp);       // conditional If-Match write
             } else {
                 dp.resource().save(Collections.emptyMap());
             }
+            // As saveAll does: the reverse-reference index must name this partition as a referrer of
+            // what it now references, or a later move of a target cannot find it to rewrite (§9.4).
+            referenceIndex.setPartitionTargets(dp.id(), crossReferences.interPartitionTargets(dp.resource()));
+            referenceIndex.save();
             return true;
         } catch (ConflictException conflict) {
             return false; // lost-update conflict — keep resident, do not evict/discard
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save partition before eviction", e);
         }
+    }
+
+    /**
+     * Whether {@code resource} holds a new fragment root not yet materialized, or an object moved in
+     * that something may reference by a stale href: one the reverse-reference index names referrers
+     * for, in it or in its subtree. Adding new objects alone does not hold a partition resident.
+     */
+    private boolean hasPendingMaintenance(Resource resource) {
+        if (maintenanceCore.hasPendingNewRootIn(resource)) {
+            return true;
+        }
+        for (EObject moved : maintenanceCore.pendingMovesIn(resource)) {
+            if (crossReferences.hasIndexedReferrers(moved)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -329,9 +365,20 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
     }
 
+    /** Bound resident memory after {@code loaded} was loaded, without evicting it inside its own load. */
+    private void admit(DefaultPartition loaded) {
+        if (eviction instanceof DefaultEvictionManager dem && loaded != null) {
+            if (!evictionDeferred) {
+                dem.onAdmission(loaded);
+            }
+        } else {
+            enforceMemoryBudget();
+        }
+    }
+
     /** Run eviction to bring resident load back within budget, if eviction is installed. */
     private void enforceMemoryBudget() {
-        if (eviction != null) {
+        if (eviction != null && !evictionDeferred) {
             eviction.onMemoryPressure();
         }
     }
@@ -472,6 +519,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      * was removed from containment.
      */
     private void reconcile() {
+        // A new partition's objects moved out of their parent's partition, where an eviction may have
+        // saved references to them: rewritten like a move's below.
+        List<EObject> materialized = new ArrayList<>();
         for (EObject newRoot : maintenanceCore.drainNewFragmentRoots()) {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
@@ -484,15 +534,29 @@ public final class DefaultPartitionManager implements PartitionManager {
                 continue; // already the root of a managed partition
             }
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
+            materialized.add(newRoot);
         }
-        for (EObject removed : maintenanceCore.drainRemovals()) {
+        List<EObject> removals = maintenanceCore.drainRemovals();
+        for (EObject removed : removals) {
             DefaultPartition orphan = partitionRootedAt(removed);
             if (orphan != null) {
                 deletePartition(orphan);
             }
         }
-        // A reparent may have changed an object's partition; rewrite referrers' proxies (§9.4).
+        // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
+        // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
+        // loaded or not. Those proxies are rewritten, found through the reverse-reference index, or a
+        // stale href would be persisted and fail to resolve after a reopen. Only a moved object (removed
+        // from one container and added to another, as EMF signals a move) can have such proxies: a new
+        // one has no referrers on disk, and consulting the index for it would build the index's whole
+        // reverse map on a save that only added objects.
+        Set<EObject> removedOrMaterialized = Collections.newSetFromMap(new IdentityHashMap<>());
+        removedOrMaterialized.addAll(removals);
+        removedOrMaterialized.addAll(materialized);
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
+            if (removedOrMaterialized.contains(reparented)) {
+                crossReferences.updateReferrers(reparented);
+            }
             crossReferences.markInboundReferencesDirty(reparented);
         }
     }
@@ -801,11 +865,16 @@ public final class DefaultPartitionManager implements PartitionManager {
     @Override
     public void save() {
         locked(() -> {
-            if (maintenanceStarted) {
-                access.fireCommitBoundary(); // enforcement phase (§6.3)
+            evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
+            try {
+                if (maintenanceStarted) {
+                    access.fireCommitBoundary(); // enforcement phase (§6.3)
+                }
+                access.write(this::saveAll);
+            } finally {
+                evictionDeferred = false;
             }
-            access.write(this::saveAll);
-            enforceMemoryBudget(); // reconcile may have materialized new partitions (§7.3)
+            enforceMemoryBudget(); // reconcile may have materialized or loaded partitions (§7.3)
         });
     }
 
@@ -1127,6 +1196,22 @@ public final class DefaultPartitionManager implements PartitionManager {
         extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
     }
 
+    /** The object with ID {@code id} in a loaded partition other than {@code from}, or {@code null}. */
+    private EObject relocated(Resource from, String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        for (Resource resource : List.copyOf(resourceSet.getResources())) {
+            if (resource != from && resource.isLoaded() && resource instanceof XMLResource xml) {
+                EObject object = xml.getIDToEObjectMap().get(id);
+                if (object != null) {
+                    return object;
+                }
+            }
+        }
+        return null;
+    }
+
     /**
      * A partition's resource: UUID XMI, registered on load (§10.5), and released on unload (§7.3).
      */
@@ -1142,6 +1227,19 @@ public final class DefaultPartitionManager implements PartitionManager {
         @Override
         protected boolean useUUIDs() {
             return true;
+        }
+
+        /**
+         * An object this partition no longer holds may have moved to another partition since the last
+         * save (a reparent, §9.4). Referrers keep proxies to its old location until the save rewrites
+         * them, and EMF matches a proxy to its object only by resolving it: an opposite update (clearing
+         * a moved book's author, say) would miss it and leave a dangling entry. IDs are unique across
+         * the model, so look the ID up in the other loaded partitions before giving up.
+         */
+        @Override
+        public EObject getEObject(String uriFragment) {
+            EObject found = super.getEObject(uriFragment);
+            return found != null ? found : relocated(this, uriFragment);
         }
 
         @Override
@@ -1248,7 +1346,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 String modelId = catalog.modelIdOf(id);
                 registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
             }
-            enforceMemoryBudget(); // bound resident memory on every load (§7.3)
+            admit(registry.byResource(resource)); // bound resident memory on every load (§7.3)
         } finally {
             structuralLock.unlock();
         }
