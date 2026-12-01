@@ -60,7 +60,7 @@ public final class EvictionBudgetScenario implements Scenario {
                     .withHubPolicy(hub, ScenarioSupport.REGION_SIZE);
             for (int budget : design.budgets()) {
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        budget, params));
+                        budget, Configuration.PARTITIONS, params));
             }
         }
         return configs;
@@ -73,7 +73,7 @@ public final class EvictionBudgetScenario implements Scenario {
 
     @Override
     public void measure(Configuration config, Path directory, Recorder recorder) throws IOException {
-        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory, config.evictionBudget());
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory);
         EObject library = cold.open(); // the root partition, untimed
         int reads = config.intParam("reads");
         long seed = Long.parseLong(config.param("read_seed"));
@@ -86,7 +86,7 @@ public final class EvictionBudgetScenario implements Scenario {
 
         recorder.record("read_time", elapsed, "ns");
         window.close(recorder, cold.resourceSet());
-        recorder.record("resident_resources", cold.loadedResources(), "count");
+        cold.recordResidency(recorder);
         if (sink == Long.MIN_VALUE) {
             throw new IllegalStateException("unreachable");
         }

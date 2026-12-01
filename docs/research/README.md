@@ -144,7 +144,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `mode` | `monolith`, `hand-split` or `tessera` |
 | `model_size_objects` | Total objects in the model |
 | `granularity` | Partition granularity: `none` for the monolith; `branch` for a partition per branch (and per writer region), `book` for one per book as well. Microbenchmarks: `coarse`, a partition per `BenchmarkModel` branch |
-| `eviction_budget` | Resident-partition budget; empty where no eviction applies |
+| `eviction_budget` | Tessera's resident budget, in the unit of `eviction_budget_unit`; empty where no eviction applies |
 | `fork` | Fork number, from 1 |
 | `iteration` | Measured iteration within the fork, from 1 |
 | `metric` | Metric name (below) |
@@ -153,8 +153,9 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `hub_policy` | Where the model's shared writers live: `root` or `sharded` ([Model generator](#model-generator)); `none` for the microbenchmarks' `BenchmarkModel` |
 | `objects_per_partition` | Objects in each partition at this granularity: a branch's (89 by default), or 1 for `book`; empty for the monolith |
 | `implementation` | `dynamic` or `generated` model objects |
+| `eviction_budget_unit` | `partitions` (a count) or `bytes` (on-disk bytes of the resident partitions other than the root; see [Partition-size sweep](#scenarios-and-their-metrics)); empty where there is no budget |
 
-The last three columns came after the first ten, so they are appended: a reader that takes the first
+The last four columns came after the first ten, so they are appended: a reader that takes the first
 ten columns by position still works.
 
 ### Scenarios and their metrics
@@ -185,7 +186,7 @@ Sizes are targets: each configuration takes the whole number of branches that co
 |---|---|---|---|---|---|
 | `cold-start` | `ColdStartHarness` | monolith; Tessera `branch` | none | 500 / 10⁴, 3·10⁴, 10⁵, 3·10⁵, 10⁶ | Open the model and read one book's title |
 | `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera `branch` | 4 (Tessera) | 500 / 10⁴ … 10⁶ (5 sizes) | Open the model, then 50 random reads (seed 7), timed separately and together |
-| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | 4 (Tessera, read phase) | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
+| `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera `branch` at about 10, 100 and 1,000 objects a branch (smoke 10 and 100), and `book` | Tessera, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`) |
 | `eviction-budget` | `EvictionBudgetHarness` | Tessera `branch` | smoke 1, 4; full 1, 2, 4, 8, 16, 32, 64 | 8 / 64 branches (733 / 5,717 objects under `ROOT`) | Random reads only (smoke 40, full 400; seed 11), after an untimed cold open |
 
 - **Random reads:** each read picks a random branch and a random book in it and reads its title.
@@ -199,9 +200,22 @@ Sizes are targets: each configuration takes the whole number of branches that co
 
   `objects_per_partition` records the level. A level is left out where it would need more than 10⁵
   partitions (target size ÷ objects per partition), the plan's cap, so `book` runs at 10⁵ only. The
-  persist and read phases share the configuration columns and are told apart by metric name. The read
-  budget counts partitions, which favours small ones; H3's confirmatory runs need a byte budget, equal
-  across partition sizes, which arrives with workstream 3.
+  persist and read phases share the configuration columns and are told apart by metric name.
+- **The sweep's byte budget.** H3 compares partition sizes at equal resident bytes, so the read phase's
+  budget is in bytes and the same at every level; a partition count would favour small partitions.
+  - It counts each resident partition's on-disk XMI bytes (`EvictionEstimators.fileBytes()`), the
+    same at every level, so no expansion factor is needed.
+  - **The root partition counts 0.** It stays resident whatever the budget, because the eviction
+    manager protects an in-use model's root. Its size depends on the level and the hub policy: it
+    holds a proxy per child partition and, under `ROOT`, the shared writers. At 10⁵ objects it ranges
+    from about 47 KB to 710 KB. Counting it would leave each level a different budget for the
+    partitions the reads touch.
+  - The budget holds a few of the largest partitions, so the largest level is evicting, not
+    thrashing on a budget smaller than one partition. On disk a branch is about 1.3 KB at 10
+    objects, 11.5 KB at 100 and 114 KB at 1,000, and a book about 0.3 KB. The full profile's
+    512 KiB is about four 1,000-object branches; the smoke profile's 32 KiB is two 100-object
+    branches, or about 25 of 10 objects.
+  - `resident_bytes` records what the budget counted at the end of the reads.
 - **Eviction budget:** its random reads touch a random book of each chosen branch, where the harness
   only touched the branch. Under `SHARDED` the writer regions are partitions too, but the reads never
   load them.
@@ -218,6 +232,7 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `xmi_files` | count | partition-size-sweep (persist) | XMI files written: 1 for the monolith, one per partition for Tessera |
 | `bytes_on_disk` | bytes | partition-size-sweep (persist) | Total size of every file written, sidecars included (apparent size) |
 | `resident_resources` | count | cold-random-read, partition-size-sweep (read), eviction-budget | Resources loaded at the end: 1 for the monolith; resident partitions for Tessera |
+| `resident_bytes` | bytes | cold-random-read, partition-size-sweep (read), eviction-budget (Tessera only) | On-disk bytes of the resident partitions other than the root, at the end: what a byte budget counts |
 
 Every timed operation except `persist_time` also records the memory window:
 
@@ -236,11 +251,11 @@ The persist phase records the `gc_*` metrics only.
 ### `summary.csv`
 
 One row per configuration (`experiment`, `mode`, `model_size_objects`, `granularity`,
-`eviction_budget`, `hub_policy`, `objects_per_partition`, `implementation`) and metric (`metric`,
-`unit`), pooling every measured iteration of every fork. Columns:
+`eviction_budget`, `hub_policy`, `objects_per_partition`, `implementation`, `eviction_budget_unit`)
+and metric (`metric`, `unit`), pooling every measured iteration of every fork. Columns:
 
 - the configuration columns and the metric, as in `measurements.csv`, with `hub_policy`,
-  `objects_per_partition` and `implementation` appended at the end;
+  `objects_per_partition`, `implementation` and `eviction_budget_unit` appended at the end;
 - `count`, `median`, `p25`, `p75`, `min`, `max`;
 - `ci95_low` and `ci95_high`: a 95% confidence interval for the median.
 
@@ -274,7 +289,8 @@ It never contains a host name, a user name or an absolute path.
 
 `failures.csv` lists every prepare or measure fork that exited non-zero or timed out, with its
 configuration, phase, exit code (−1 for a timeout) and the last line of its output, with the
-configuration's `hub_policy`, `objects_per_partition` and `implementation` appended. It holds only a
+configuration's `hub_policy`, `objects_per_partition`, `implementation` and `eviction_budget_unit`
+appended. It holds only a
 header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
 
 ## Model generator

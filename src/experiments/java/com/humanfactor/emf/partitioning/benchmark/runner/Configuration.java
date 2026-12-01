@@ -23,7 +23,9 @@ import java.util.TreeMap;
  * @param mode             {@link #MONOLITH}, {@link #HAND_SPLIT} or {@link #TESSERA}
  * @param modelSizeObjects total model objects
  * @param granularity      partition granularity ({@code none} for the monolith)
- * @param evictionBudget   resident-partition budget, or {@code null} where no eviction applies
+ * @param evictionBudget   resident budget, or {@code null} where no eviction applies
+ * @param evictionBudgetUnit what the budget counts: {@link #PARTITIONS} or {@link #BYTES} (on-disk bytes
+ *                         of resident partitions); {@code null} exactly when there is no budget
  * @param hubPolicy        where the model's shared writers live: {@code root} or {@code sharded}
  *                         (docs/research/experiment-plan.md, "Hub policy"), or {@code none} for a model
  *                         without them
@@ -35,7 +37,7 @@ import java.util.TreeMap;
  * @param params           scenario-specific parameters (sorted, so encoding is canonical)
  */
 public record Configuration(String experiment, String mode, long modelSizeObjects, String granularity,
-                            Integer evictionBudget, String hubPolicy, Integer objectsPerPartition,
+                            Integer evictionBudget, String evictionBudgetUnit, String hubPolicy, Integer objectsPerPartition,
                             String implementation, int warmup, int iterations, Map<String, String> params) {
 
     public static final String MONOLITH = "monolith";
@@ -48,10 +50,20 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public static final String GENERATED = "generated";
     public static final List<String> IMPLEMENTATIONS = List.of(DYNAMIC, GENERATED);
 
+    /** A budget counting resident partitions. */
+    public static final String PARTITIONS = "partitions";
+    /** A budget counting the on-disk bytes of resident partitions. */
+    public static final String BYTES = "bytes";
+
     public Configuration {
         params = Collections.unmodifiableMap(new TreeMap<>(params));
         if (warmup < 0 || iterations < 1) {
             throw new IllegalArgumentException("need warmup >= 0 and iterations >= 1");
+        }
+        if ((evictionBudget == null) != (evictionBudgetUnit == null)
+                || (evictionBudgetUnit != null && !List.of(PARTITIONS, BYTES).contains(evictionBudgetUnit))) {
+            throw new IllegalArgumentException("a budget needs a unit (" + PARTITIONS + " or " + BYTES
+                    + "), and only a budget has one: " + evictionBudget + " " + evictionBudgetUnit);
         }
         if (!IMPLEMENTATIONS.contains(implementation)) {
             throw new IllegalArgumentException("implementation must be one of " + IMPLEMENTATIONS + ": " + implementation);
@@ -72,8 +84,9 @@ public record Configuration(String experiment, String mode, long modelSizeObject
 
     /** The same point with warmup and iteration counts replaced where given. */
     public Configuration withIterations(Integer newWarmup, Integer newIterations) {
-        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
-                objectsPerPartition, implementation, newWarmup == null ? warmup : newWarmup,
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation,
+                newWarmup == null ? warmup : newWarmup,
                 newIterations == null ? iterations : newIterations, params);
     }
 
@@ -81,21 +94,21 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public Configuration withParam(String key, String value) {
         Map<String, String> newParams = new TreeMap<>(params);
         newParams.put(key, value);
-        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
-                objectsPerPartition, implementation, warmup, iterations, newParams);
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, warmup, iterations, newParams);
     }
 
     /** The same point with its model objects of {@code newImplementation}. */
     public Configuration withImplementation(String newImplementation) {
-        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget, hubPolicy,
-                objectsPerPartition, newImplementation, warmup, iterations, params);
+        return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, newImplementation, warmup, iterations, params);
     }
 
     /** A short human-readable name for logs and failure rows. */
     public String label() {
         return experiment + "/" + mode + "/" + modelSizeObjects + "/" + granularity
                 + (objectsPerPartition == null ? "" : "/s=" + objectsPerPartition)
-                + (evictionBudget == null ? "" : "/budget=" + evictionBudget)
+                + (evictionBudget == null ? "" : "/budget=" + evictionBudget + (BYTES.equals(evictionBudgetUnit) ? "B" : ""))
                 + "/hub=" + hubPolicy + "/" + implementation;
     }
 
@@ -134,7 +147,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
             }
         });
         return new Configuration(fields.get("experiment"), fields.get("mode"), Long.parseLong(fields.get("size")),
-                fields.get("granularity"), optionalInt(fields.get("budget")), fields.get("hub"),
+                fields.get("granularity"), optionalInt(fields.get("budget")), emptyToNull(fields.get("budget_unit")),
+                fields.get("hub"),
                 optionalInt(fields.get("per_partition")), fields.get("implementation"),
                 Integer.parseInt(fields.get("warmup")), Integer.parseInt(fields.get("iterations")), params);
     }
@@ -142,6 +156,14 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     /** A CSV or encoded cell for a value that may be absent. */
     static String cell(Integer value) {
         return value == null ? "" : value.toString();
+    }
+
+    static String emptyToNull(String cell) {
+        return cell == null || cell.isEmpty() ? null : cell;
+    }
+
+    static String cell(String value) {
+        return value == null ? "" : value;
     }
 
     static Integer optionalInt(String cell) {
@@ -155,6 +177,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.put("size", Long.toString(modelSizeObjects));
         fields.put("granularity", granularity);
         fields.put("budget", cell(evictionBudget));
+        fields.put("budget_unit", cell(evictionBudgetUnit));
         fields.put("hub", hubPolicy);
         fields.put("per_partition", cell(objectsPerPartition));
         fields.put("implementation", implementation);

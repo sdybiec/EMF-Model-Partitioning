@@ -54,9 +54,9 @@ public final class ColdStartScenario implements Scenario {
             for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
                 ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE, model,
-                        null, Map.of()));
+                        null, null, Map.of()));
                 configs.add(ScenarioSupport.configuration(NAME, Configuration.TESSERA, ScenarioSupport.BRANCH, model,
-                        null, Map.of()));
+                        null, null, Map.of()));
             }
         }
         return configs;
@@ -71,7 +71,7 @@ public final class ColdStartScenario implements Scenario {
     public void measure(Configuration config, Path directory, Recorder recorder) throws IOException {
         // Everything that is not the model is set up before the baseline reading, so the retained delta
         // is the opened model alone.
-        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory, null);
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory);
 
         ScenarioSupport.MemoryWindow window = ScenarioSupport.MemoryWindow.open();
         long start = System.nanoTime();
