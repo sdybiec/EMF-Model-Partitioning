@@ -47,6 +47,10 @@ import com.sun.management.HotSpotDiagnosticMXBean;
  * {@code touched}. With R &gt; 0 an {@link ApplicationHolder} keeps the first R books read, across
  * evictions: by {@code evicted} they come from evicted partitions.
  *
+ * <p>Beside the N sweep at today's 89-object partitions, a <b>partition-size</b> factor runs partitions of
+ * other sizes at fixed N, with the working set held equal in objects ({@link #configurations}); the
+ * {@code objects_per_partition} column tells the cells apart.
+ *
  * <p>Metrics, each suffixed with its checkpoint ({@code @cold}, {@code @touched}, {@code @evicted}):
  * <ul>
  *   <li>{@code M_metadata}, {@code M_resident}, {@code M_application}: bytes per term;</li>
@@ -66,7 +70,8 @@ import com.sun.management.HotSpotDiagnosticMXBean;
  *   <li>{@code stubs}, the proxy count; for Tessera {@code registered_partitions} and
  *       {@code resident_partitions}.</li>
  * </ul>
- * And once per fork: {@code M_runtime} and {@code pass_branches}.
+ * And once per fork: {@code M_runtime}, {@code pass_branches} and {@code branch_partitions} (P, the
+ * model's branch partitions, for separating the terms that grow with P from those that grow with N).
  *
  * <p>Dump forks run at the <b>large heap</b> in every mode, labelled {@code heap_series} = {@code large}:
  * the analysis needs memory in proportion to the dump, and a live dump's contents do not depend on the
@@ -103,21 +108,38 @@ public final class HeapBreakdownScenario implements Scenario {
         }
     }
 
-    /** Per profile: sizes, the working set W (B = W + 1), and the R values. */
-    private record Design(List<Long> sizes, int workingSet, List<Integer> held) {
+    /**
+     * Per profile: the sizes of the N sweep (today's 89-object partitions), its working set W in partitions
+     * (B = W + 1) and R values; and the partition-size factor: the sizes at which partitions of each other
+     * size in {@code partitionSizes} also run, at R = 0.
+     */
+    private record Design(List<Long> sizes, int workingSet, List<Integer> held, List<Long> partitionSizeAt,
+                          List<Integer> partitionSizes) {
     }
 
     private static final Map<Profile, Design> DESIGN = Map.of(
-            Profile.SMOKE, new Design(List.of(2_000L), 2, List.of(0, 50)),
+            Profile.SMOKE, new Design(List.of(2_000L), 2, List.of(0, 50), List.of(2_000L), List.of(10)),
             Profile.FULL, new Design(List.of(10_000L, 100_000L, 1_000_000L, ScenarioSupport.EXPLORATORY_SIZE), 64,
-                    List.of(0, 1_000)));
+                    List.of(0, 1_000), List.of(100_000L, 1_000_000L), List.of(10, 1_000)));
 
     @Override
     public String name() {
         return NAME;
     }
 
-    /** Tessera and the hand-split, at every size and hub policy, with and without held objects. */
+    /**
+     * Tessera and the hand-split under both hub policies, in two factors:
+     * <ul>
+     *   <li>the <b>N sweep</b>: every size, today's 89-object partitions, W hot partitions, with and without
+     *       held objects;</li>
+     *   <li><b>partition size</b>: at the sizes in {@code partitionSizeAt}, partitions of each other size,
+     *       at R = 0. With N fixed, the partition count P = N / s moves on its own, which separates the
+     *       terms that grow with P (stubs, the root's entries for its children, sidecar shards) from those
+     *       that grow with N. The working set is held equal in <em>objects</em>, not partitions: W(s) =
+     *       W · 89 / s, rounded, so every size keeps about the same objects resident (64 · 89 ≈ 5,700 in the
+     *       full profile: W = 570 at s = 10, 6 at s = 1,000).</li>
+     * </ul>
+     */
     @Override
     public List<Configuration> configurations(Profile profile) {
         Design design = DESIGN.get(profile);
@@ -125,22 +147,39 @@ public final class HeapBreakdownScenario implements Scenario {
         if (design == null) {
             return configs; // no cells in this profile (the pilot)
         }
-        int w = design.workingSet();
         for (long size : design.sizes()) {
             for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
-                ExtendedLibraryGenerator.Config model = ScenarioSupport.model(hub, size);
-                int history = Math.min(2 * w, model.branches());
                 for (int r : design.held()) {
-                    for (String mode : ScenarioSupport.SPLIT_MODES) {
-                        configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, mode,
-                                ScenarioSupport.BRANCH, model, w + 1, Configuration.PARTITIONS, Map.of())
-                                .withWorkingSet(w).withHistoryAndHeld(history, r)
-                                .withHeapSeries(Configuration.HEAP_LARGE), profile, FORKS));
-                    }
+                    addCells(configs, profile, ScenarioSupport.model(hub, size), design.workingSet(), r);
+                }
+            }
+        }
+        for (long size : design.partitionSizeAt()) {
+            for (HubPolicy hub : ScenarioSupport.HUB_POLICIES) {
+                for (int perPartition : design.partitionSizes()) {
+                    int w = workingSetFor(design.workingSet(), perPartition);
+                    addCells(configs, profile, ScenarioSupport.model(hub, size, perPartition), w, 0);
                 }
             }
         }
         return configs;
+    }
+
+    /** W partitions of {@code perPartition} objects holding about as many objects as {@code w} of today's. */
+    static int workingSetFor(int w, int perPartition) {
+        return Math.max(1, Math.round((float) w * ScenarioSupport.model(HubPolicy.SHARDED, 1).objectsPerBranch()
+                / perPartition));
+    }
+
+    private static void addCells(List<Configuration> configs, Profile profile, ExtendedLibraryGenerator.Config model,
+                                 int w, int held) {
+        int history = Math.min(2 * w, model.branches());
+        for (String mode : ScenarioSupport.SPLIT_MODES) {
+            configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH,
+                    model, w + 1, Configuration.PARTITIONS, Map.of())
+                    .withWorkingSet(w).withHistoryAndHeld(history, held)
+                    .withHeapSeries(Configuration.HEAP_LARGE), profile, FORKS));
+        }
     }
 
     @Override
@@ -160,6 +199,7 @@ public final class HeapBreakdownScenario implements Scenario {
         int[] order = ScenarioSupport.hotSet(cold.layout().branches(), config.sessionHistory(),
                 new Random(HOT_SET_SEED)); // the first W are the hot set, the rest the eviction pass
         recorder.record("pass_branches", order.length - w, "count");
+        recorder.record("branch_partitions", cold.layout().branches(), "count");
 
         checkpoint("cold", config, directory, recorder, cold, runtime, application, root);
         for (int i = 0; i < w; i++) {

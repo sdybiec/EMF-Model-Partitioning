@@ -590,6 +590,11 @@ R ∈ {0, 1,000} objects held by the application, both hub policies, N ∈ {10�
 smoke profile runs N = 2,000, W = 2, R ∈ {0, 50}. 3 forks per cell, all at the large heap (dump forks
 are never timed).
 
+**Partition size** is a second factor: at N = 10⁵ and 10⁶, partitions of 10 and 1,000 objects beside
+the sweep's 89 (`objects_per_partition`), at R = 0, with the working set held equal in objects
+(W = 570, 64 and 6 partitions; the smoke profile adds s = 10 at W = 18). With N fixed the partition
+count P moves on its own, which separates per-object from per-partition growth.
+
 Each fork reads the settled heap with an empty resource set and manager (`M_runtime`), opens the model,
 and takes three checkpoints: `cold` (the root only), `touched` (the W hot branches read) and `evicted`
 (W further branches read, so the hot set is evicted). At each it settles the heap, dumps it
@@ -634,9 +639,12 @@ kept dump's terms, and MAT opens it.
 | `stubs@c` | count | Proxy objects in the dump |
 | `registered_partitions@c`, `resident_partitions@c` | count | Tessera's `statistics()` |
 | `pass_branches` | count | Branches the eviction pass touched: W, or fewer when the model has under 2·W branches |
+| `branch_partitions` | count | P, the model's branch partitions, for the per-partition fit |
 
 `tools/heap_breakdown_report.py RUN-DIR [--csv OUT]` prints each term's median over forks at every N,
-with its log–log slope over N.
+per partition size, with its log–log slope over N. Where a run has more than one partition size, it
+also fits each term as a + b·N + c·P over the R = 0 cells and prints b (bytes per object) and c (bytes
+per partition).
 
 ## Adding an experiment
 
