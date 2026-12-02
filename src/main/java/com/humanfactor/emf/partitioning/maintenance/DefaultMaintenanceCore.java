@@ -115,6 +115,33 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
         }
     }
 
+    /**
+     * The objects that became fragment roots since the last drain, not yet materialized: a snapshot, for
+     * consistency checks. Reconciling one needs it loaded (spec §6.3, §7.3).
+     */
+    public List<EObject> pendingNewRoots() {
+        synchronized (lock) {
+            return List.copyOf(pendingNewRoots);
+        }
+    }
+
+    /** The objects removed from containment since the last drain: a snapshot, for consistency checks. */
+    public List<EObject> pendingRemovals() {
+        synchronized (lock) {
+            return List.copyOf(pendingRemovals);
+        }
+    }
+
+    /**
+     * Every object moved since the last drain, loaded or not: as {@link #pendingMoves()}, with the moved objects
+     * an eviction has since turned into proxies. A snapshot, for consistency checks.
+     */
+    public List<EObject> pendingMovesIncludingEvicted() {
+        synchronized (lock) {
+            return pendingReferenceUpdates.stream().filter(pendingRemovals::contains).toList();
+        }
+    }
+
     /** Take and clear the objects that became fragment roots (new partitions). */
     public List<EObject> drainNewFragmentRoots() {
         synchronized (lock) {
