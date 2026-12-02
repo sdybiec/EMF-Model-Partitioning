@@ -878,8 +878,37 @@ as well; none was specific to the store. Each fix has a core-level test (`Evicti
     a partition, stale proxies to pending moves are rewritten in it, and, for the objects moved into it,
     in every loaded partition.
 
-With fixes 11–16 the CI-size property, at 2,000 sequences a run, passed every run on fresh seeds (6,000 sequences in three runs, files and the store mixed). The long
-run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
+With fixes 11–16 the CI-size property, at 2,000 sequences a run, passed every run on fresh seeds
+(6,000 sequences in three runs, files and the store mixed).
+
+**Fourth round, the access strategy and the eviction managers (findings 17–19).** The property
+draws EMF Transaction, and the fair and weighted eviction managers, as well. CI had never built the
+`emf-transaction` profile, so neither the transactional strategy's tests nor any test of the manager
+under it ran there; the build job now runs the whole suite with it. Each fix has a core-level test
+(`TransactionEvictionTest`, under the profile, and `EvictionPersistenceTest`), and each minimal
+sequence is a regression case; the two found under EMF Transaction replay only with the profile.
+
+17. **An eviction pass inside an EMF Transaction write transaction lost the transaction's moves.** The
+    transactional change source delivers a transaction's changes when it commits, so an eviction pass
+    before then, after an application moved an object and loaded another partition, saved and unloaded
+    the partition the object had moved into: the move, reported at the commit, named a proxy, and its
+    referrers' hrefs went stale. *Fix:* while a write transaction is open, eviction does not save a dirty
+    partition (`ModelAccessStrategy.hasUndeliveredChanges`); clean ones are still evicted.
+18. **A merge deleted its partition's file while hrefs to an object moved out of it still named the
+    file.** The save re-homes a move; until then such an href names a file that no longer exists.
+    Resolving it left an empty resource for the deleted file, which, under EMF Transaction, whose change
+    recorder resolves a list whenever it changes, stayed marked loaded and hid the partition when a split
+    created it again. *Fix:* the merge re-homes pending moves before deleting the file.
+19. **Removing a branch left a new nested partition on disk** when that partition was still loaded and
+    unsaved, kept resident by the fair manager's floor, but the branch had been evicted and reloaded:
+    the reloaded branch holds a proxy for it with no file to load, and the walk for nested partitions
+    skipped it. *Fix:* the walk takes a proxy naming a partition the session knows for that partition.
+
+The round also corrected the harness: the persisted-state check counted a same-file `href="#id"`,
+which XMI writes for an entry in a list that also references other files, as a reference to another
+partition. With fixes 17–19 the property passed three runs of 2,000 sequences with the profile on,
+one with EMF Transaction fixed. The long run is still to do; it gates the confirmatory results
+([guardrail 6](#guardrails)).
 
 ## Guardrails
 

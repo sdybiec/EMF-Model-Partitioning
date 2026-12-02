@@ -56,8 +56,8 @@ class EquivalenceRegressionTest {
                 ops.add(Op.parse(line));
             }
         }
-        org.junit.jupiter.api.Assumptions.assumeTrue(cell.access().available(),
-                () -> cell.access() + " needs -Pemf-transaction");
+        EquivalenceRun.Access access = cell.access();
+        org.junit.jupiter.api.Assumptions.assumeTrue(access.available(), () -> access + " needs -Pemf-transaction");
         try (EquivalenceRun run = EquivalenceRun.start(cell, work)) {
             ops.forEach(run::apply);
             run.finish();
