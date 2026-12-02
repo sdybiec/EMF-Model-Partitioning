@@ -42,9 +42,8 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *   <li><b>R3 no unmanaged partition</b>: every loaded resource at a partition URI is a registered partition;</li>
  *   <li><b>R4 one model</b>: a partition belongs to the model of the partition holding its root, and to the
  *       model the catalog records for it;</li>
- *   <li><b>R5 linked</b>: a partition's root leads, by its containers, to the model's root, to a persisted
- *       parent (a proxy), or to an object whose removal is pending until the save; and the container it names
- *       holds it. A root with no container is <em>unlinked</em>, loaded by its URI rather than through its
+ *   <li><b>R5 linked</b>: a partition's root is in its model or removed since the last save, as
+ *       {@link ModelMembership} judges; and the container it names holds it. A root with no container is <em>unlinked</em>, loaded by its URI rather than through its
  *       parent: then its parent, if loaded, holds a proxy for it, which navigation resolves to it;</li>
  *   <li><b>R6 eviction accounting</b>: the eviction manager counts exactly the loaded partitions;</li>
  *   <li><b>R7 nothing left over</b>: no structural move holds partitions, and no operation is half done;</li>
@@ -71,11 +70,14 @@ public final class PartitionInvariants {
     }
 
     private final State state;
+    private final ModelMembership membership;
     private final int limit;
     private final List<String> found = new ArrayList<>();
 
     private PartitionInvariants(State state, int limit) {
         this.state = state;
+        this.membership = new ModelMembership(state.registry(), state.maintenance().pendingRemovals(),
+                state.maintenance().pendingMovesIncludingEvicted());
         this.limit = limit;
     }
 
@@ -212,41 +214,24 @@ public final class PartitionInvariants {
                 add("R5 partition " + partition.id() + "'s root names a container that does not hold it");
             }
         }
-        Set<EObject> removals = Collections.newSetFromMap(new IdentityHashMap<>());
-        removals.addAll(state.maintenance().pendingRemovals());
-        EObject top = root;
-        for (int depth = 0; depth < 10_000; depth++) {
-            if (removals.contains(top)) {
-                return; // removed since the last save: the save deletes it
+        switch (membership.of(root)) {
+            case IN_MODEL, UNDER_PERSISTED_PARENT, REMOVED -> { } // in the model, or the save deletes it
+            case UNLINKED -> {
+                if (container != null) {
+                    return; // under a partition that is itself unlinked: its own check covers it
+                }
+                // Loaded by its URI (a referrer being re-homed, say), not through its parent, which links it when
+                // navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy.
+                String parentId = state.containingPartition().get(partition.id());
+                DefaultPartition parent = parentId == null ? null : state.registry().byId(parentId);
+                if (parent != null && parent.isLoaded() && !holdsProxyFor(parent, partition.id())) {
+                    add("R5 partition " + partition.id() + " is detached from its model: its parent " + parentId
+                            + " is loaded and holds neither it nor a proxy for it, and no removal is pending");
+                }
             }
-            InternalEObject up = ((InternalEObject) top).eInternalContainer();
-            if (up == null) {
-                break;
-            }
-            if (up.eIsProxy()) {
-                return; // under a persisted parent
-            }
-            top = up;
+            case DETACHED -> add("R5 partition " + partition.id()
+                    + " is detached from its model, and no removal is pending");
         }
-        DefaultPartition owner = state.registry().byRoot(top);
-        if (owner != null && owner.id().equals(owner.modelId())) {
-            return; // in the model
-        }
-        if (owner != null && owner != partition) {
-            return; // under a partition that is itself unlinked: its own check covers it
-        }
-        if (owner == partition) {
-            // Unlinked: loaded by its URI (a referrer being re-homed, say), not through its parent, which links it
-            // when navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy.
-            String parentId = state.containingPartition().get(partition.id());
-            DefaultPartition parent = parentId == null ? null : state.registry().byId(parentId);
-            if (parent != null && parent.isLoaded() && !holdsProxyFor(parent, partition.id())) {
-                add("R5 partition " + partition.id() + " is detached from its model: its parent " + parentId
-                        + " is loaded and holds neither it nor a proxy for it, and no removal is pending");
-            }
-            return;
-        }
-        add("R5 partition " + partition.id() + " is detached from its model, and no removal is pending");
     }
 
     /** Whether {@code parent} holds a containment proxy for partition {@code childId}'s root. Resolves nothing. */
