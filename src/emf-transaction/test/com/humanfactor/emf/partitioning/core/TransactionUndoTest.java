@@ -305,6 +305,7 @@ class TransactionUndoTest {
         EObject branch = cold.accessStrategy().read(() -> mm.many(coldRoot, mm.branches).get(B)); // the book: a proxy
         execute(coldDomain, "remove B", () -> mm.many(coldRoot, mm.branches).remove(branch));
         cold.save(); // deletes B's partition and its book's
+        assertFalse(cold.hasPendingMaintenance(), "loading the book into the removed branch is no edit");
         coldDomain.getCommandStack().undo();
         cold.save();
 
