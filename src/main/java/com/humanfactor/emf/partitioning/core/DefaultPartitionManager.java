@@ -279,6 +279,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private boolean saveDirtyForEviction(Partition partition) {
         DefaultPartition dp = (DefaultPartition) partition;
+        if (access.hasUndeliveredChanges()) {
+            return false; // an open transaction's changes are not pending maintenance yet: keep it until the commit
+        }
         if (hasPendingMaintenance(dp.resource())) {
             return false; // keep resident until save() reconciles it
         }
