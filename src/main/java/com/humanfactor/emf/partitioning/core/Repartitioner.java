@@ -19,7 +19,6 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
-import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 
 /**
@@ -377,30 +376,17 @@ final class Repartitioner {
 
     /**
      * Load the partition {@code proxy}, a containment proxy in a removed subtree, stands for, and put its live root
-     * in the proxy's place, so the subtree holds it whole. Quietly: no maintenance delta, as the save is under way.
+     * in the proxy's place, so the subtree holds it whole. Quietly: nothing records it as an edit.
      * Returns the live root, or {@code null} if it cannot be loaded.
      */
-    @SuppressWarnings("unchecked")
     private EObject linkInPlace(EObject proxy) {
         InternalEObject container = ((InternalEObject) proxy).eInternalContainer();
         EReference feature = proxy.eContainmentFeature(); // reads the container's class; never resolves
         EObject live = m.resourceSet.getEObject(((InternalEObject) proxy).eProxyURI(), true);
-        if (live == null || live.eIsProxy() || container == null || feature == null) {
-            return live;
-        }
-        m.access.changeSource().suspend();
-        try {
-            if (feature.isMany()) {
-                InternalEList<EObject> children = (InternalEList<EObject>) container.eGet(feature, false);
-                int index = children.basicIndexOf(proxy);
-                if (index >= 0) {
-                    children.setUnique(index, live);
-                }
-            } else if (container.eGet(feature, false) == proxy) {
-                container.eSet(feature, live);
-            }
-        } finally {
-            m.access.changeSource().resume();
+        if (live != null && !live.eIsProxy()) {
+            // With delivery off, as eviction swaps a proxy in: neither maintenance nor a transaction's recorder,
+            // which would take it for an edit at the commit, nor modification tracking sees the swap back.
+            PartitionResource.replaceInContainer(container, feature, proxy, live);
         }
         return live;
     }

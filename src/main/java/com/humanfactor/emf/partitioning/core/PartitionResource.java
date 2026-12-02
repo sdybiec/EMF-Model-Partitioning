@@ -221,7 +221,7 @@ final class PartitionResource extends XMIResourceImpl {
      * maintenance (§6.1) nor modification tracking sees it: the container's serialized form, an {@code href} to the
      * same URI, does not change.
      */
-    private static void replaceInContainer(InternalEObject container, EReference containment, EObject object,
+    static void replaceInContainer(InternalEObject container, EReference containment, EObject object,
                                            EObject replacement) {
         if (container == null || containment == null) {
             return;
