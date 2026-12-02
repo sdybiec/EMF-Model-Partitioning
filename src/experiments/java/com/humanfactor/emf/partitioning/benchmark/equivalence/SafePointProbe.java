@@ -31,7 +31,13 @@ import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
  *
  * <p>Edits only: the checkpoints compare the arms by walking the whole model, which in one operation would hold the
  * whole model under either design. Arguments: the output CSV, then optionally sequences per cell (default 40),
- * operations per sequence (default 50) and model sizes in objects, comma-separated (default 2000).
+ * operations per sequence (default 50) and model sizes in objects, comma-separated (default 2000). The design
+ * review's table came from:
+ * <pre>{@code
+ * mvn -q -Pexperiments test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
+ * java -cp target/test-classes:target/classes:$(cat target/cp.txt) \
+ *     com.humanfactor.emf.partitioning.benchmark.equivalence.SafePointProbe target/safe-point-probe.csv 30 50 2000,10000
+ * }</pre>
  */
 public final class SafePointProbe {
 

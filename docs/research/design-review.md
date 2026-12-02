@@ -192,7 +192,8 @@ but never stated:
 
 **After the fixes:**
 - all 31 regression sequences pass with the rules checked;
-- the property passed RESULT_PROPERTY.
+- the property passed 1,500 sequences with the profile on, across every dimension, including undo and redo on
+  EMF Transaction cells.
 
 ## 6. The decision: evict only between operations?
 
@@ -217,7 +218,79 @@ application's own navigation, when EMF resolves a proxy. So the boundary has to 
 It records, per edit, the most partitions loaded at once, counted from outside Tessera by the resources' load and
 unload notifications. Each sequence must still pass the comparisons and the invariants.
 
-RESULT_PROBE
+Setup:
+- PLAIN access, files, the default eviction manager;
+- 30 sequences of 50 operations per cell;
+- B counts partitions, the root included.
+
+Results:
+
+| Model | Hub | B | Eviction | Edits | Most over B | p99 | p95 |
+|---|---|---|---|---|---|---|---|
+| 2,000 objects, 23–25 partitions | ROOT | 4 | as now | 1,175 | 6 | 3 | 2 |
+| | | | between operations | 1,175 | 17 | 10 | 2 |
+| | | 16 | as now | 1,174 | 1 | 1 | 1 |
+| | | | between operations | 1,174 | 9 | 4 | 1 |
+| | SHARDED | 4 | as now | 1,175 | 5 | 4 | 2 |
+| | | | between operations | 1,175 | 15 | 7 | 2 |
+| | | 16 | as now | 1,174 | 1 | 1 | 1 |
+| | | | between operations | 1,174 | 11 | 4 | 1 |
+| 10,000 objects, 113–119 partitions | ROOT | 4 | as now | 1,180 | 6 | 3 | 2 |
+| | | | between operations | 1,180 | 83 | 37 | 4 |
+| | | 16 | as now | 1,186 | 1 | 1 | 1 |
+| | | | between operations | 1,186 | 96 | 31 | 2 |
+| | | 64 | as now | 1,174 | 2 | 1 | 1 |
+| | | | between operations | 1,174 | 49 | 27 | 2 |
+| | SHARDED | 4 | as now | 1,178 | 7 | 4 | 2 |
+| | | | between operations | 1,178 | 22 | 8 | 3 |
+| | | 16 | as now | 1,187 | 1 | 1 | 1 |
+| | | | between operations | 1,187 | 20 | 8 | 2 |
+| | | 64 | as now | 1,173 | 1 | 1 | 1 |
+| | | | between operations | 1,173 | 22 | 5 | 2 |
+
+(At B = 64 the 2,000-object models never reach the budget. The probe's Javadoc gives the command that
+reproduces this table and writes every edit's peak to a CSV.)
+
+**What it shows:**
+
+- **Correctness.** Every sequence passed the comparisons and the invariants with eviction between operations.
+  That is the simplicity it promises: none of group A can happen.
+- **Typical edits cost the same.** At the 95th percentile the two designs are within one or two partitions.
+  Both run over B about as often, because the reactive pass leaves a few partitions over the budget between
+  operations under either design.
+- **The tail is an order of magnitude worse.** Three edits make it:
+  - removing a book (up to 83 over B);
+  - removing a branch (96);
+  - changing a book's author (71).
+
+  Each updates the opposite references in every partition that refers to the object. With eviction between
+  operations, all of those stay loaded until the edit ends. On the ROOT model, one removal held 96 of 113
+  partitions over a budget of 16: 85% of the model. Today's design saves and evicts those referrers as it goes,
+  and stays within 7.
+- **A whole-model walk in one operation** (the comparisons, an export, a validation) would hold the whole model
+  between operations, by construction. Today the look-ahead sparing bounds it.
+- **Under EMF Transaction, writes already work between operations.** The gate (finding 17) puts off eviction
+  until a write transaction commits, so those edits already reach these peaks there. Saving a referrer half
+  way through a transaction would break its atomicity.
+
+**The decision.** Evicting only between operations is not acceptable as Tessera's only rule. One ordinary edit
+can load most of the model, which breaks the claim that cost tracks the working set. But the measurements locate
+where the in-operation eviction actually earns its keep: **clean partitions read in passing**. That is, a walk's
+finished branches, and the referrers an edit only reads. The rest of group A comes from evicting partitions the
+operation has changed or is about to change. Of the eight group A findings:
+
+| Findings | What went wrong | Still possible if mid-operation eviction takes only clean partitions? |
+|---|---|---|
+| 1, 3, 7, 17, 22 | Saving or unloading a partition with changes an operation, a save or maintenance still needed | No |
+| 4, 9, 15 | A walk's own partitions were unloaded under it | Yes: these need the walk's position (§7, item 3) |
+
+So the recommendation is:
+- **Changed partitions are evicted only between operations.** Under EMF Transaction, between transactions,
+  which it already does for writes.
+- **Clean partitions may be evicted inside an operation**, sparing what the operation is walking.
+
+The bound becomes **B, plus what the current operation has changed, plus its walk's spine**. That is the most
+an atomic operation must hold anyway, and it is the same bound for plain access and EMF Transaction.
 
 ## 7. Recommendations
 
@@ -230,9 +303,16 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
    plan (objects moved, partitions created, partitions deleted) and apply it to the nine location records in one
    fixed order. Findings 6, 13, 18, 25 and 27 were each one record or one order missed. This also gives the
    access-strategy SPI a single "repartitioned" event instead of a hook per fix.
-3. **Evict at boundaries**, as section 6 decides. Then:
-   - remove the guards the boundary makes redundant: suspension, the gate, look-ahead sparing and deferral;
-   - keep pins and holds, which are the application's own requests.
+3. **Evict changed partitions only between operations**, as section 6 decides; mid-operation passes take clean
+   partitions only. That removes:
+   - deferral during the save;
+   - the gate;
+   - the eviction saver's refusals;
+   - most of the saver itself.
+
+   Pins and holds stay: they are the application's own requests. The walk heuristics (the spared set and the
+   look-ahead per depth) would go too if Tessera offered its own traversal that evicts behind itself, since it
+   knows where it is in the tree. EMF's iterators make the eviction manager guess.
 4. **An explicit lifecycle per partition.** Store the state of section 3 as one value with checked transitions,
    once 1–3 have shrunk the set of states.
 5. **Fail fast on dead copies.** Report a write to an object of an evicted partition, instead of losing it

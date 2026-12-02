@@ -940,6 +940,17 @@ regression case.
     the undone branch, no longer in the model, a partition with a fresh id. *Fix:* the reconcile skips
     a new root in no resource.
 
+**Sixth round, the partition invariants (findings 27–28).** The [design review](design-review.md) wrote down
+the rules Tessera's in-memory state keeps between operations (`PartitionInvariants`), and the property now
+checks them after every operation.
+
+27. **A new partition's ID map named another partition's objects:** the save that made a new branch a partition
+    recorded the ids of a book promoted inside it. *Fix:* fragmenting skips a child that already roots a
+    partition.
+28. **A removal undone and redone before the save left a nested partition on disk:** after the redo, EMF
+    Transaction's change description holds the removed branch, and the save took a branch with a container for
+    moved, not removed. *Fix:* a removal counts as a move only if the object's containers lead into the model.
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
