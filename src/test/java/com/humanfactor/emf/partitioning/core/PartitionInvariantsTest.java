@@ -138,14 +138,21 @@ class PartitionInvariantsTest {
         } finally {
             root.eSetDeliver(true);
         }
-        assertReported("R5 partition " + branchIds[2] + " is detached from its model, and no removal is pending",
-                false);
+        assertReported("R5 partition " + branchIds[2] + " is detached from its model", false);
     }
 
     @Test
     void r5ARemovalPendingUntilTheSaveIsNotAViolation() {
         mm.many(root, mm.branches).remove(branch(2));
         assertEquals(List.of(), PartitionInvariants.atRest(session, LIMIT));
+    }
+
+    @Test
+    void r5APartitionLoadedByItsUriIsUnlinkedNotDetached() {
+        URI d = new DefaultPartitionUriResolver(base).partitionResourceUri(branchIds[3]);
+        EObject branchD = session.resourceSet().getResource(d, true).getContents().get(0); // as a referrer is loaded
+        assertEquals(null, branchD.eContainer(), "loaded by its URI, not through the library");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, LIMIT), "the library holds a proxy for it");
     }
 
     @Test
@@ -168,6 +175,30 @@ class PartitionInvariantsTest {
         mm.add(root, mm.branches, added); // a new fragment root, in the root's partition until the save
         session.partitionById(rootId).resource().unload(); // what eviction must never do before the save
         assertReported("R8 a new fragment root awaiting its partition was evicted", false);
+    }
+
+    @Test
+    void r8AMovedObjectEvictedWhileALoadedReferrerStillNamesItsOldPartition() {
+        mm.add(bookOf(3), mm.relatedBooks, bookOf(2)); // D's book refers to C's
+        session.save();
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure(); // D's reference to C's book is a proxy now, naming C
+        eviction.setResidentBudget(Long.MAX_VALUE);
+        bookOf(3); // D loaded again, its reference still a proxy
+        EObject c = bookOf(2);
+        mm.add(shelfOf(0), mm.books, c); // C's book moves to A: re-homed at the save, if still loaded
+        session.partitionById(branchIds[0]).resource().unload(); // what eviction must never do before the save
+        assertReported("R8 object " + ((InternalEObject) c).eProxyURI().fragment() + " moved to partition "
+                + branchIds[0] + " and was evicted, but partition " + branchIds[3] + " still names it in partition "
+                + branchIds[2], false);
+    }
+
+    @Test
+    void r9AnIdMapNamingAnObjectOfAnotherPartition() {
+        bookOf(0);
+        EObject b = bookOf(1);
+        ((XMLResource) session.partitionById(branchIds[0]).resource()).setID(b, "p-foreign");
+        assertReported("R9 partition " + branchIds[0] + "'s ID map names p-foreign, which is in ", false);
     }
 
     @Test

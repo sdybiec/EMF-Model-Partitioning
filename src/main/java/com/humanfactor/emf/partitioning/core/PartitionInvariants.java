@@ -44,11 +44,14 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *       model the catalog records for it;</li>
  *   <li><b>R5 linked</b>: a partition's root leads, by its containers, to the model's root, to a persisted
  *       parent (a proxy), or to an object whose removal is pending until the save; and the container it names
- *       holds it;</li>
+ *       holds it. A root with no container is <em>unlinked</em>, loaded by its URI rather than through its
+ *       parent: then its parent, if loaded, holds a proxy for it, which navigation resolves to it;</li>
  *   <li><b>R6 eviction accounting</b>: the eviction manager counts exactly the loaded partitions;</li>
  *   <li><b>R7 nothing left over</b>: no structural move holds partitions, and no operation is half done;</li>
- *   <li><b>R8 maintenance can run</b>: no new fragment root awaiting materialization has been evicted, nor a
- *       moved object whose referrers are still to be re-homed.</li>
+ *   <li><b>R8 maintenance can run</b>: no new fragment root awaiting materialization has been evicted; and a
+ *       moved object that was evicted, which the save no longer re-homes, is named at its old partition by no
+ *       loaded partition;</li>
+ *   <li><b>R9 ID maps</b>: a loaded partition's ID map names only objects the partition holds.</li>
  * </ul>
  *
  * <p><b>Saved</b>, right after {@link DefaultPartitionManager#save()}, also:
@@ -64,7 +67,7 @@ public final class PartitionInvariants {
     /** A manager's bookkeeping, as {@link DefaultPartitionManager#inspect} hands it over. */
     record State(ResourceSet resourceSet, PartitionUriResolver resolver, PartitionRegistry registry,
                  PartitionCatalog catalog, ReverseReferenceIndex index, DefaultMaintenanceCore maintenance,
-                 EvictionManager eviction, boolean quiescent) {
+                 EvictionManager eviction, Map<String, String> containingPartition, boolean quiescent) {
     }
 
     private final State state;
@@ -76,12 +79,12 @@ public final class PartitionInvariants {
         this.limit = limit;
     }
 
-    /** The violations of the at-rest rules (R1-R8), at most {@code limit}; empty if none. */
+    /** The violations of the at-rest rules (R1-R9), at most {@code limit}; empty if none. */
     public static List<String> atRest(DefaultPartitionManager manager, int limit) {
         return manager.inspect(state -> new PartitionInvariants(state, limit).checkAtRest().found);
     }
 
-    /** The violations of the at-rest and the saved rules (R1-R8, S1-S3), at most {@code limit}; empty if none. */
+    /** The violations of the at-rest and the saved rules (R1-R9, S1-S3), at most {@code limit}; empty if none. */
     public static List<String> saved(DefaultPartitionManager manager, int limit) {
         return manager.inspect(state -> {
             PartitionInvariants check = new PartitionInvariants(state, limit).checkAtRest();
@@ -166,6 +169,14 @@ public final class PartitionInvariants {
         if (partition.root() != root) {
             add("R2 partition " + id + " records another root than its resource holds");
         }
+        if (partition.resource() instanceof XMLResource xml) {
+            xml.getIDToEObjectMap().forEach((objectId, object) -> {
+                if (object.eResource() != xml) {
+                    add("R9 partition " + id + "'s ID map names " + objectId + ", which is "
+                            + (object.eResource() == null ? "in no resource" : "in " + object.eResource().getURI()));
+                }
+            });
+        }
     }
 
     private void model(DefaultPartition partition) {
@@ -218,9 +229,39 @@ public final class PartitionInvariants {
             top = up;
         }
         DefaultPartition owner = state.registry().byRoot(top);
-        if (owner == null || !owner.id().equals(owner.modelId())) {
-            add("R5 partition " + partition.id() + " is detached from its model, and no removal is pending");
+        if (owner != null && owner.id().equals(owner.modelId())) {
+            return; // in the model
         }
+        if (owner != null && owner != partition) {
+            return; // under a partition that is itself unlinked: its own check covers it
+        }
+        if (owner == partition) {
+            // Unlinked: loaded by its URI (a referrer being re-homed, say), not through its parent, which links it
+            // when navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy.
+            String parentId = state.containingPartition().get(partition.id());
+            DefaultPartition parent = parentId == null ? null : state.registry().byId(parentId);
+            if (parent != null && parent.isLoaded() && !holdsProxyFor(parent, partition.id())) {
+                add("R5 partition " + partition.id() + " is detached from its model: its parent " + parentId
+                        + " is loaded and holds neither it nor a proxy for it, and no removal is pending");
+            }
+            return;
+        }
+        add("R5 partition " + partition.id() + " is detached from its model, and no removal is pending");
+    }
+
+    /** Whether {@code parent} holds a containment proxy for partition {@code childId}'s root. Resolves nothing. */
+    private boolean holdsProxyFor(DefaultPartition parent, String childId) {
+        for (var it = EcoreUtil.getAllContents(parent.resource(), false); it.hasNext(); ) {
+            EObject object = (EObject) it.next();
+            if (object.eIsProxy()) {
+                it.prune();
+                URI uri = ((InternalEObject) object).eProxyURI();
+                if (uri != null && childId.equals(state.resolver().fragmentRootIdIfPartition(uri.trimFragment()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void evictionAccounting() {
@@ -250,14 +291,61 @@ public final class PartitionInvariants {
                         + ((InternalEObject) root).eProxyURI());
             }
         }
+        // A moved object that was evicted is no longer re-homed at the save (only loaded moves are), so no loaded
+        // partition may still name its old partition. (One that roots its own partition kept its partition.)
         for (EObject moved : state.maintenance().pendingMovesIncludingEvicted()) {
             if (!moved.eIsProxy()) {
                 continue;
             }
-            String id = ((InternalEObject) moved).eProxyURI().fragment();
-            if (id != null && !state.index().referrers(id).isEmpty()) {
-                add("R8 object " + id + " moved, and was evicted before its referrers " + state.index().referrers(id)
-                        + " were re-homed");
+            URI uri = ((InternalEObject) moved).eProxyURI();
+            String id = uri == null ? null : uri.fragment();
+            String now = uri == null ? null : state.resolver().fragmentRootIdIfPartition(uri.trimFragment());
+            if (id == null || now == null || now.equals(id)) {
+                continue;
+            }
+            for (DefaultPartition partition : state.registry().snapshot()) {
+                if (!partition.isLoaded() || partition.id().equals(now)) {
+                    continue;
+                }
+                forEachCrossReferenceProxy(partition, proxyUri -> {
+                    String named = state.resolver().fragmentRootIdIfPartition(proxyUri.trimFragment());
+                    if (id.equals(proxyUri.fragment()) && named != null && !named.equals(now)) {
+                        add("R8 object " + id + " moved to partition " + now + " and was evicted, but partition "
+                                + partition.id() + " still names it in partition " + named
+                                + ": nothing re-homes it now");
+                    }
+                });
+            }
+        }
+    }
+
+    private static void forEachCrossReferenceProxy(DefaultPartition partition,
+                                                   java.util.function.Consumer<URI> action) {
+        List<EObject> objects = new ArrayList<>();
+        for (var it = EcoreUtil.getAllContents(partition.resource(), false); it.hasNext(); ) {
+            EObject object = (EObject) it.next();
+            if (object.eIsProxy()) {
+                it.prune();
+            } else {
+                objects.add(object);
+            }
+        }
+        for (EObject object : objects) {
+            for (EReference reference : object.eClass().getEAllReferences()) {
+                if (reference.isContainment() || reference.isContainer() || !reference.isChangeable()) {
+                    continue;
+                }
+                Object value = object.eGet(reference, false);
+                if (reference.isMany()) {
+                    for (var values = ((InternalEList<?>) value).basicIterator(); values.hasNext(); ) {
+                        if (values.next() instanceof InternalEObject target && target.eIsProxy()
+                                && target.eProxyURI() != null) {
+                            action.accept(target.eProxyURI());
+                        }
+                    }
+                } else if (value instanceof InternalEObject target && target.eIsProxy() && target.eProxyURI() != null) {
+                    action.accept(target.eProxyURI());
+                }
             }
         }
     }
@@ -278,9 +366,11 @@ public final class PartitionInvariants {
             }
             if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
                 loaded.add(partition);
-                for (String objectId : xml.getIDToEObjectMap().keySet()) {
-                    holderOf.put(objectId, partition);
-                }
+                xml.getIDToEObjectMap().forEach((objectId, object) -> {
+                    if (object.eResource() == xml) {
+                        holderOf.put(objectId, partition);
+                    }
+                });
             }
         }
         for (DefaultPartition partition : loaded) {
