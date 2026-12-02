@@ -338,8 +338,9 @@ public class DefaultEvictionManager implements EvictionManager {
      * <p>Nor does it evict the partitions that contain {@code admitted}: code navigating from a parent
      * loads the child, so the parents are in use ({@link #addWithAncestors}). A partition loaded by
      * resolving a containment proxy is not yet linked to its container when this pass runs: EMF links it
-     * once the load returns. Its parents are then unknown, and the pass is put off to the next admission,
-     * which spares this one with its ancestors, linked by then. One pass is put off at a time, so a walk
+     * once the load returns. Its loader can say which partition holds the proxy
+     * ({@link #onAdmission(Partition, Partition)}); when it cannot, the parents are unknown, and the pass is put
+     * off to the next admission, which spares this one with its ancestors, linked by then. One pass is put off at a time, so a walk
      * that loads a run of such partitions still evicts on every other load.
      *
      * <p>Nor does it evict what a walk has resolved ahead and not yet received. EMF's content iterators
@@ -360,6 +361,20 @@ public class DefaultEvictionManager implements EvictionManager {
      * before it, and one partition per level of nesting.
      */
     public void onAdmission(Partition admitted) {
+        onAdmission(admitted, null);
+    }
+
+    /**
+     * As {@link #onAdmission(Partition)}, told the partition {@code admitted} was reached from, when its loader
+     * knows it: the partition whose list holds {@code admitted}'s root as a containment proxy. An admitted
+     * partition not yet linked to its container is then placed by its parent rather than left unknown, and its
+     * pass is not put off: the parent and its ancestors are spared. A walk that went into an already resident
+     * partition needs that, since no admission recorded it: without the parent, the pass of a load inside it
+     * evicted it, and the walk carried on in its dead tree.
+     *
+     * @param parent the partition {@code admitted} was reached from, or {@code null} if unknown
+     */
+    public void onAdmission(Partition admitted, Partition parent) {
         Set<Partition> spared = new LinkedHashSet<>();
         synchronized (lock) {
             for (Partition ahead : List.copyOf(lookAhead.values())) {
@@ -369,6 +384,10 @@ public class DefaultEvictionManager implements EvictionManager {
             }
         }
         int depth = addWithAncestors(admitted, spared);
+        if (depth == UNLINKED && parent != null && parent != admitted && parent.isLoaded() && resident.contains(parent)) {
+            int parentDepth = addWithAncestors(parent, spared);
+            depth = parentDepth == UNLINKED ? UNLINKED : parentDepth + 1;
+        }
         Partition previous = lastAdmitted;
         lastAdmitted = admitted;
         if (previous != null && previous != admitted && resident.contains(previous)) {

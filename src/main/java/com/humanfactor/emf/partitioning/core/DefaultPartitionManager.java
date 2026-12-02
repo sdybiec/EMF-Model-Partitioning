@@ -96,6 +96,14 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private final PartitionRegistry registry = new PartitionRegistry();
 
+    /**
+     * Partition id to the id of the partition whose list holds its root as a proxy: recorded when that partition
+     * is loaded from disk, or when the child is evicted and leaves a proxy there. A hint for the eviction pass of
+     * the child's next load ({@link #containingPartitionOf}); an entry outlived by a restructure only spares a
+     * partition needlessly. Written on unload, which takes no manager lock.
+     */
+    private final Map<String, String> containingPartition = new ConcurrentHashMap<>();
+
     private final DefaultMaintenanceCore maintenanceCore;
     private final ModelAccessStrategy access;
     private final DefaultConcurrencyController concurrency = new DefaultConcurrencyController();
@@ -280,6 +288,11 @@ public final class DefaultPartitionManager implements PartitionManager {
             // content if it were added back before the save. Keep it resident until then.
             return false;
         }
+        // A move is re-homed at the save, and a referrer whose reference was made since the last save, and
+        // became a proxy when its target's partition was evicted, is found then only if it is still loaded.
+        // Eviction must not write such a stale href, nor drop the moved object it names from memory first.
+        crossReferences.rewriteLoadedProxies(maintenanceCore.pendingMovesIn(dp.resource()));
+        crossReferences.rewriteProxiesIn(dp.resource(), maintenanceCore.pendingMoves());
         try {
             if (store != null) {
                 saveToStore(dp.resource(), dp);       // conditional If-Match write
@@ -290,6 +303,8 @@ public final class DefaultPartitionManager implements PartitionManager {
             // what it now references, or a later move of a target cannot find it to rewrite (§9.4).
             referenceIndex.setPartitionTargets(dp.id(), crossReferences.interPartitionTargets(dp.resource()));
             referenceIndex.save();
+            catalog.put(dp.id(), dp.modelId()); // a partition first written by eviction is in the model too
+            catalog.save();
             return true;
         } catch (ConflictException conflict) {
             return false; // lost-update conflict — keep resident, do not evict/discard
@@ -347,10 +362,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      * {@link #partition}. With no store installed, partitions persist to the base URI's scheme
      * directly (the local filesystem for {@code file:} URIs).
      *
-     * <p>Partition objects are stored under the base URI; the reverse-reference index and
-     * partition catalog sidecars persist next to them only when the base URI is a
-     * filesystem path — for a non-file store they remain in-memory for the session
-     * (persisting them through the store is a follow-up).
+     * <p>Partition objects are stored under the base URI, and the reverse-reference index and
+     * partition catalog sidecars next to them: they are read and written through the same
+     * {@code URIConverter}, so through the store.
      */
     public void installStore(PartitionStore store) {
         Objects.requireNonNull(store, "store");
@@ -398,11 +412,45 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
     }
 
+    /**
+     * The partition whose list holds {@code partition}'s root as a proxy, if it is resident: the partition a load of
+     * {@code partition} was reached from. EMF links a partition loaded through a containment proxy to its container
+     * only once the load returns, so the eviction pass of the load cannot see the parent; {@link #containingPartition}
+     * remembers it. {@code null} if unknown or not resident.
+     */
+    private DefaultPartition containingPartitionOf(DefaultPartition partition) {
+        String parentId = containingPartition.get(partition.id());
+        DefaultPartition parent = parentId == null ? null : registry.byId(parentId);
+        return parent != null && parent != partition && parent.isLoaded() ? parent : null;
+    }
+
+    /**
+     * Record {@code partition} as the containing partition of every partition whose root its newly loaded contents
+     * hold as a proxy. Reads the contents without resolving anything.
+     */
+    private void recordNestedPartitions(Resource resource, DefaultPartition partition) {
+        for (var it = EcoreUtil.getAllProperContents(resource, false); it.hasNext(); ) {
+            InternalEObject object = (InternalEObject) it.next();
+            if (object.eIsProxy()) {
+                it.prune();
+                String childId = object.eProxyURI() == null ? null : partitionIdFromUri(object.eProxyURI());
+                if (childId != null) {
+                    containingPartition.put(childId, partition.id());
+                }
+            }
+        }
+    }
+
     /** Bound resident memory after {@code loaded} was loaded, without evicting it inside its own load. */
     private void admit(DefaultPartition loaded) {
+        admit(loaded, null);
+    }
+
+    /** As {@link #admit(DefaultPartition)}, knowing the partition {@code loaded} was reached from, if any. */
+    private void admit(DefaultPartition loaded, DefaultPartition parent) {
         if (eviction instanceof DefaultEvictionManager dem && loaded != null) {
             if (!evictionDeferred) {
-                dem.onAdmission(loaded);
+                dem.onAdmission(loaded, parent);
             }
         } else {
             enforceMemoryBudget();
@@ -577,6 +625,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                 continue;
             }
             DefaultPartition orphan = partitionRootedAt(removed);
+            if (orphan != null && stillContained(orphan, removed)) {
+                continue; // a partition root moved, then evicted: the eviction detached the object recorded here
+            }
             if (orphan != null) {
                 deletePartition(orphan);
             }
@@ -849,6 +900,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                     reapplyIds(root, capturedIds);
                     parentResource.setModified(true);
                     crossReferences.updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
+                    // The parent now holds the merged objects' references. Its index entry is recorded at its next
+                    // save; until then, keep them indexed, or a target of theirs that moves before that save is
+                    // not held for re-homing and its referrer keeps a stale proxy.
+                    referenceIndex.mergeInto(partition.id(), parent.id());
                     deletePartition((DefaultPartition) partition);
                 });
             } finally {
@@ -1171,6 +1226,18 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Whether {@code partition}, whose root was {@code recorded} when a removal was recorded, is still in the
+     * model under another object. Evicting a partition swaps a fresh proxy into its parent's list in place of
+     * its old root ({@link ManagedResource#doUnload}), which detaches the old root: a partition root moved and
+     * then evicted before the save leaves a removal whose object has no container, while the partition's current
+     * root, the proxy, has one.
+     */
+    private static boolean stillContained(DefaultPartition partition, EObject recorded) {
+        EObject current = partition.root();
+        return current != null && current != recorded && ((InternalEObject) current).eInternalContainer() != null;
+    }
+
+    /**
      * Delete every partition rooted inside {@code removed}'s subtree, which left the model with it. Walks
      * containment without resolving. A nested partition not loaded in this session is a proxy in the
      * walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
@@ -1412,6 +1479,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 DefaultPartition owner = partition;
                 if (owner != null) {
                     owner.unloaded(stub);
+                    if (parents.get(i) != null && parents.get(i).eResource() instanceof ManagedResource holder
+                            && holder.partition != null) {
+                        containingPartition.put(owner.id(), holder.partition.id()); // for its reload's pass
+                    }
                 }
             }
         }
@@ -1454,7 +1525,11 @@ public final class DefaultPartitionManager implements PartitionManager {
             return;
         }
         boolean deliver = container.eDeliver();
+        boolean replacementDelivers = replacement.eDeliver();
         container.eSetDeliver(false);
+        // Linking the replacement attaches it to the container's resource, modification-tracking adapter and
+        // all, and its own notification of its new container would then mark that resource modified.
+        replacement.eSetDeliver(false);
         try {
             if (containment.isMany()) {
                 @SuppressWarnings("unchecked")
@@ -1468,6 +1543,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
         } finally {
             container.eSetDeliver(deliver);
+            replacement.eSetDeliver(replacementDelivers);
         }
     }
 
@@ -1501,7 +1577,11 @@ public final class DefaultPartitionManager implements PartitionManager {
                 String modelId = catalog.modelIdOf(id);
                 registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
             }
-            admit(registry.byResource(resource)); // bound resident memory on every load (§7.3)
+            DefaultPartition loaded = registry.byResource(resource);
+            if (loaded != null) {
+                recordNestedPartitions(resource, loaded);
+                admit(loaded, containingPartitionOf(loaded)); // bound resident memory on every load (§7.3)
+            }
         } finally {
             structuralLock.unlock();
         }

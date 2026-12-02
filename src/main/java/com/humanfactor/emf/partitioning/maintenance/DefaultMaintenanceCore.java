@@ -103,6 +103,18 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
         }
     }
 
+    /**
+     * Every object moved since the last drain that is still loaded, in whichever resource: as
+     * {@link #pendingMovesIn}, for all resources.
+     */
+    public List<EObject> pendingMoves() {
+        synchronized (lock) {
+            return pendingReferenceUpdates.stream()
+                    .filter(o -> pendingRemovals.contains(o) && !o.eIsProxy() && o.eResource() != null)
+                    .toList();
+        }
+    }
+
     /** Take and clear the objects that became fragment roots (new partitions). */
     public List<EObject> drainNewFragmentRoots() {
         synchronized (lock) {

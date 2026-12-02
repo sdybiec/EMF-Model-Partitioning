@@ -120,6 +120,35 @@ public final class LibraryMetamodel {
         owner.getEStructuralFeatures().add(attr);
     }
 
+    /**
+     * Give {@code containment} a container reference as its opposite, named {@code name}, on the contained
+     * class: as the extended library's {@code Library.branches} and {@code Library.parentBranch}. Call it
+     * before creating instances. A partition loaded from disk then names its parent by {@code href}, and
+     * linking an object into the containment notifies on the object as well as on its container.
+     */
+    public EReference addContainerReference(EReference containment, String name) {
+        EReference container = F.createEReference();
+        container.setName(name);
+        container.setEType(containment.getEContainingClass());
+        container.setEOpposite(containment);
+        containment.setEOpposite(container);
+        ((EClass) containment.getEType()).getEStructuralFeatures().add(container);
+        return container;
+    }
+
+    /**
+     * Add a pair of many-valued cross references between {@code owner} and {@code type}, each the other's
+     * opposite, as the extended library's {@code Writer.books} and {@code Book.author}. Call it before creating
+     * instances. Returns the reference on {@code owner}; its opposite is {@code getEOpposite()}.
+     */
+    public EReference addOppositeReferences(EClass owner, String name, EClass type, String oppositeName) {
+        EReference forward = crossReference(name, owner, type);
+        EReference backward = crossReference(oppositeName, type, owner);
+        forward.setEOpposite(backward);
+        backward.setEOpposite(forward);
+        return forward;
+    }
+
     private EReference containment(String name, EClass owner, EClass type) {
         return reference(name, owner, type, true);
     }

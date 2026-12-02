@@ -86,6 +86,33 @@ final class CrossReferenceScanner {
         rewriteLoadedProxies(newUris);
     }
 
+    /**
+     * Rewrite, in every loaded partition, the proxies that name an object of {@code moved}'s subtrees at a
+     * location it has left: the part of {@link #updateReferrers(Collection)} that needs no index and loads
+     * nothing.
+     */
+    void rewriteLoadedProxies(Collection<EObject> moved) {
+        rewriteLoadedProxies(newLocations(moved));
+    }
+
+    /** As {@link #rewriteLoadedProxies(Collection)}, in {@code resource} alone. */
+    void rewriteProxiesIn(Resource resource, Collection<EObject> moved) {
+        if (!moved.isEmpty()) {
+            rewriteProxiesIn(resource, newLocations(moved));
+        }
+    }
+
+    private Map<String, URI> newLocations(Collection<EObject> moved) {
+        Map<String, URI> newUris = new HashMap<>();
+        for (EObject root : moved) {
+            newLocation(root, newUris);
+            for (var it = root.eAllContents(); it.hasNext(); ) {
+                newLocation(it.next(), newUris);
+            }
+        }
+        return newUris;
+    }
+
     /** Record where {@code target} now lives, if it has an ID and a managed partition. */
     private void newLocation(EObject target, Map<String, URI> newUris) {
         String targetId = idOf(target);
@@ -104,22 +131,28 @@ final class CrossReferenceScanner {
             return;
         }
         for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
-            if (!resource.isLoaded()) {
-                continue;
+            if (resource.isLoaded()) {
+                rewriteProxiesIn(resource, newUris);
             }
-            boolean[] rewritten = {false};
-            forEachCrossReferenceValue(resource, value -> {
-                if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
-                    URI newUri = newUris.get(e.eProxyURI().fragment());
-                    if (newUri != null && !newUri.equals(e.eProxyURI())) {
-                        e.eSetProxyURI(newUri);
-                        rewritten[0] = true;
-                    }
+        }
+    }
+
+    private void rewriteProxiesIn(Resource resource, Map<String, URI> newUris) {
+        if (newUris.isEmpty()) {
+            return;
+        }
+        boolean[] rewritten = {false};
+        forEachCrossReferenceValue(resource, value -> {
+            if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
+                URI newUri = newUris.get(e.eProxyURI().fragment());
+                if (newUri != null && !newUri.equals(e.eProxyURI())) {
+                    e.eSetProxyURI(newUri);
+                    rewritten[0] = true;
                 }
-            });
-            if (rewritten[0]) {
-                resource.setModified(true); // re-saved with the corrected href
             }
+        });
+        if (rewritten[0]) {
+            resource.setModified(true); // re-saved with the corrected href
         }
     }
 
