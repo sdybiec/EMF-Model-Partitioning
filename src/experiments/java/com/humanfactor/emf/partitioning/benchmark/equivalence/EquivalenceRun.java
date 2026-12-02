@@ -21,6 +21,7 @@ import org.eclipse.emf.ecore.EObject;
 
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.core.PartitionInvariants;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 
@@ -334,17 +335,37 @@ public final class EquivalenceRun implements AutoCloseable {
         }
         applied++;
         Totals.APPLIED.incrementAndGet();
+        boolean saved = op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN;
+        checkInvariants(saved, "right after " + describe(op));
         if (op.type() == Op.Type.SAVE) {
             checkNothingPending("right after " + describe(op));
         }
         if (Op.CHECKPOINTS.contains(op.type())) {
             compare(op.type() == Op.Type.REOPEN, "after " + describe(op));
+            checkInvariants(saved, "after " + describe(op) + " and its comparison");
         }
         if (op.type() == Op.Type.SAVE) {
             checkEvictable("after " + describe(op) + " and its comparison");
         }
         if (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN) {
             checkPersisted("after " + describe(op));
+        }
+    }
+
+    /**
+     * Tessera's in-memory state keeps the rules it keeps between operations ({@link PartitionInvariants}): after
+     * every operation, and after the comparison that reads the model; after a save or a reopen, the saved rules too.
+     */
+    private void checkInvariants(boolean saved, String where) {
+        List<String> violations;
+        try {
+            violations = saved ? PartitionInvariants.saved(tessera.manager(), 5)
+                    : PartitionInvariants.atRest(tessera.manager(), 5);
+        } catch (RuntimeException e) {
+            throw mismatch("checking Tessera's invariants " + where + " threw: " + e, e);
+        }
+        if (!violations.isEmpty()) {
+            throw mismatch("Tessera broke its invariants " + where + ": " + violations, null);
         }
     }
 
@@ -400,6 +421,12 @@ public final class EquivalenceRun implements AutoCloseable {
         } catch (RuntimeException e) {
             throw new IllegalStateException("harness error: the monolith failed to reopen", e);
         }
+        try {
+            tessera.save();
+        } catch (RuntimeException e) {
+            throw mismatch("Tessera threw on the closing save: " + e, e);
+        }
+        checkInvariants(true, "after the closing save");
         try {
             tessera.reopen();
         } catch (RuntimeException e) {
