@@ -2,6 +2,7 @@
 
 package com.humanfactor.emf.partitioning.access;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -85,6 +86,39 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     /** The undo history's partition limit ({@link #setUndoHistoryPartitionLimit}). */
     public int undoHistoryPartitionLimit() {
         return history().partitionLimit();
+    }
+
+    /**
+     * Turn undo off, or back on, for every transaction on the editing domain: off, EMF Transaction records nothing
+     * ({@code OPTION_NO_UNDO} becomes a default transaction option), so no command can be undone, the history holds
+     * no partition resident, and editing a list of proxies no longer loads their partitions (the change recorder
+     * reads a changed list resolved, to record its old value). Turning it off flushes the history. A transaction
+     * started with {@code OPTION_NO_UNDO} set to {@code false} records all the same. On by default.
+     */
+    public void setUndoEnabled(boolean enabled) {
+        TransactionalEditingDomain.DefaultOptions defaults = defaults();
+        Map<Object, Object> options = new HashMap<>(defaults.getDefaultTransactionOptions());
+        if (enabled) {
+            options.remove(Transaction.OPTION_NO_UNDO);
+        } else {
+            options.put(Transaction.OPTION_NO_UNDO, Boolean.TRUE);
+        }
+        defaults.setDefaultTransactionOptions(options);
+        if (!enabled) {
+            domain.getCommandStack().flush();
+        }
+    }
+
+    /** Whether transactions on the editing domain record undo ({@link #setUndoEnabled}). */
+    public boolean isUndoEnabled() {
+        return !Boolean.TRUE.equals(defaults().getDefaultTransactionOptions().get(Transaction.OPTION_NO_UNDO));
+    }
+
+    private TransactionalEditingDomain.DefaultOptions defaults() {
+        if (domain instanceof TransactionalEditingDomain.DefaultOptions defaults) {
+            return defaults;
+        }
+        throw new IllegalStateException("the editing domain does not take default transaction options: " + domain);
     }
 
     private HistoryCommandStack history() {

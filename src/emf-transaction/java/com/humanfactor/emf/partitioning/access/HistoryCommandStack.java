@@ -15,6 +15,7 @@ import org.eclipse.emf.transaction.ResourceSetChangeEvent;
 import org.eclipse.emf.transaction.ResourceSetListenerImpl;
 import org.eclipse.emf.transaction.RollbackException;
 import org.eclipse.emf.transaction.Transaction;
+import org.eclipse.emf.transaction.TransactionalEditingDomain;
 import org.eclipse.emf.transaction.impl.TransactionalCommandStackImpl;
 
 /**
@@ -27,6 +28,10 @@ import org.eclipse.emf.transaction.impl.TransactionalCommandStackImpl;
  * on the undo or the redo side, the partitions of the objects its notifications came from are held
  * ({@link PartitionHolds}); they are released when it leaves the history: flushed, discarded by a new command
  * after an undo, or dropped as below.
+ *
+ * <p>A command executed without recording undo ({@code OPTION_NO_UNDO}, given or a default of the domain, as
+ * {@code EmfTransactionModelAccessStrategy.setUndoEnabled(false)} sets) flushes the history: it cannot be undone,
+ * and no command before it can be undone correctly past its changes.
  *
  * <p>The history holds at most {@link #setPartitionLimit a limit} of distinct partitions. When a new command
  * takes it past the limit, the oldest commands leave the history until it is back within it, the newest last:
@@ -99,6 +104,12 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         } finally {
             collecting.set(outer);
         }
+        if (!recordsUndo(options)) {
+            // Nothing was recorded, so this command cannot be undone, nor can any before it be undone correctly
+            // past its changes; EMF's stack would offer them all the same.
+            flush();
+            return;
+        }
         if (holds != null && containsIdentical(command) && command.canUndo() && !entries.containsKey(command)) {
             Set<String> ids = holds.partitionIdsOf(notifiers);
             entries.put(command, new Entry(ids, holds.hold(ids)));
@@ -132,6 +143,15 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     public void dispose() {
         super.dispose();
         releaseDeparted();
+    }
+
+    /** Whether a transaction with {@code options} records undo: unless {@code OPTION_NO_UNDO}, given or by default. */
+    private boolean recordsUndo(Map<?, ?> options) {
+        Object noUndo = options != null && options.containsKey(Transaction.OPTION_NO_UNDO)
+                ? options.get(Transaction.OPTION_NO_UNDO)
+                : getDomain() instanceof TransactionalEditingDomain.DefaultOptions defaults
+                        ? defaults.getDefaultTransactionOptions().get(Transaction.OPTION_NO_UNDO) : null;
+        return !Boolean.TRUE.equals(noUndo);
     }
 
     /** Release what the commands no longer in the history held. */

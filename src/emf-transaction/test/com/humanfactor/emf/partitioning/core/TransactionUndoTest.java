@@ -124,6 +124,41 @@ class TransactionUndoTest {
         assertEquals(List.of("B"), coldNames(B));
     }
 
+    /**
+     * With undo turned off, nothing is recorded: no command can be undone, and an edit of a list of proxies loads
+     * none of their partitions, as under plain access. Without it, EMF's change recorder reads the list resolved
+     * to record its old value.
+     */
+    @Test
+    void withUndoOffNothingIsRecordedAndNothingLoaded() {
+        command("link", () -> {
+            mm.add(book(A), mm.relatedBooks, book(B));
+            mm.add(book(A), mm.relatedBooks, book(C));
+        });
+        session.save();
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        EmfTransactionModelAccessStrategy coldAccess = (EmfTransactionModelAccessStrategy) cold.accessStrategy();
+        coldAccess.setUndoEnabled(false);
+        assertFalse(coldAccess.isUndoEnabled());
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject a = coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(A), mm.shelves).get(0), mm.books).get(0));
+        long loaded = cold.partitions().stream().filter(Partition::isLoaded).count();
+        TransactionalEditingDomain coldDomain = coldAccess.editingDomain();
+        try {
+            ((TransactionalCommandStack) coldDomain.getCommandStack()).execute(new RecordingCommand(coldDomain, "unlink") {
+                @Override
+                protected void doExecute() {
+                    ((org.eclipse.emf.common.util.EList<?>) a.eGet(mm.relatedBooks, false)).remove(1);
+                }
+            }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
+        } catch (InterruptedException | org.eclipse.emf.transaction.RollbackException e) {
+            throw new IllegalStateException(e);
+        }
+        assertEquals(loaded, cold.partitions().stream().filter(Partition::isLoaded).count(),
+                "the edit loaded no partition");
+        assertFalse(coldDomain.getCommandStack().canUndo(), "and nothing can be undone");
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void command(String label, Runnable edit) {
