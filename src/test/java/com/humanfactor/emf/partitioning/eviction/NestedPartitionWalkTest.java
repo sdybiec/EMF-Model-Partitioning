@@ -97,6 +97,40 @@ class NestedPartitionWalkTest {
     }
 
     /**
+     * As above, with a pass put off when the walk reaches branch 1: the last load was of a book in branch 0,
+     * which was not linked to its shelf when its pass ran. The pass of the first book load in branch 1 is
+     * then not put off again, and it must still spare branch 1. The manager knows which partition's list
+     * holds the book's proxy, branch 1, and says so.
+     */
+    @Test
+    void aWalkSparesTheBranchItIsInAfterAPassWasPutOff() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = manager(base);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(4); // the root, both branches and book 0.0: the budget is full
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        List<EObject> branches = mm.many(root, mm.branches);
+        EObject walked = branches.get(1);
+        assertFalse(mm.many(walked, mm.shelves).isEmpty(), "branch 1 is loaded");
+        EObject other = mm.many(mm.many(branches.get(0), mm.shelves).get(0), mm.books).get(0);
+        assertEquals("Book 0.0", mm.getName(other), "then branch 0, and a book partition in it");
+        assertTrue(session.partitionOf(walked).isLoaded(), "branch 1 is still resident when the walk goes in");
+
+        List<String> names = new ArrayList<>();
+        for (EObject book : mm.many(mm.many(walked, mm.shelves).get(0), mm.books)) {
+            assertFalse(book.eIsProxy(), "a book read during the walk is loaded, not a dead proxy");
+            names.add(mm.getName(book));
+        }
+        List<String> expected = new ArrayList<>();
+        for (int k = 0; k < BOOKS; k++) {
+            expected.add("Book 1." + k);
+        }
+        assertEquals(expected, names, "every book of branch 1 read with its name");
+    }
+
+    /**
      * {@code eAllContents} over the nested partitions at B = 2, the root and one more. EMF's content
      * iterators resolve one element ahead at every level: returning branch 0, the walk's iterator has
      * already resolved branch 1, and the walk then goes into branch 0, whose book loads must not evict
