@@ -300,6 +300,32 @@ So the recommendation is:
 The bound becomes **B, plus what the current operation has changed, plus its walk's spine**. That is the most
 an atomic operation must hold anyway, and it is the same bound for plain access and EMF Transaction.
 
+**Built and measured.** Item 3 adds operation scopes:
+- `DefaultEvictionManager.operation()`;
+- `DefaultPartitionManager.operation()`;
+- `PlainModelAccessStrategy.write` runs as one;
+- so do the save, splits and merges.
+
+Inside a scope, eviction passes take clean partitions only; the end of the scope runs a pass. Outside any scope,
+eviction works as before. The harness makes its edits through `write`, so with item 3 in, every edit in the probe
+is an operation. The same probe, rerun:
+
+| 10,000 objects | B | Most over B: before item 3 | Most over B: between operations only | Most over B: operations |
+|---|---|---|---|---|
+| ROOT | 4 | 6 | 83 | 10 |
+| ROOT | 16 | 1 | 96 | 7 |
+| ROOT | 64 | 2 | 49 | 2 |
+| SHARDED | 4 | 7 | 22 | 16 |
+| SHARDED | 16 | 1 | 20 | 5 |
+| SHARDED | 64 | 1 | 22 | 1 |
+
+What this shows:
+- **Same typical cost.** At the 95th percentile all three designs are within a partition or two.
+- **A higher worst case, for a reason.** It rises by what an edit changes: the worst, a branch removal, changes
+  every partition that refers to the branch, and those now stay until the edit ends.
+- **Ten times better than evicting only between operations,** which held up to 96 over budget.
+- **Correctness.** Every sequence passed, and the property passed 3,000 sequences with the invariants checked.
+
 ## 7. Recommendations
 
 In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
@@ -307,7 +333,10 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 **Progress:**
 - **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
 - **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
-- **Item 3 waits on a decision** about what counts as an operation boundary under plain access (section 6).
+- **Item 3 is done:** operation scopes, on branch `claude/eviction-operations`.
+  - Unbracketed edits keep the old behaviour.
+  - The guards that exist only for them (deferral during the save, the eviction saver's refusals) can go once
+    unbracketed eviction of changed partitions is retired in a major version.
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes
