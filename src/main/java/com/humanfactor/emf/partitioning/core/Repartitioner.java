@@ -19,6 +19,7 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 
 /**
@@ -334,6 +335,7 @@ final class Repartitioner {
         Map<String, DefaultPartition> nested = new LinkedHashMap<>();
         while (!subtrees.isEmpty()) {
             EObject top = subtrees.pop();
+            List<EObject> proxies = new ArrayList<>(); // linked once the walk of this subtree is done
             for (var it = EcoreUtil.getAllContents(Collections.singleton(top), false); it.hasNext(); ) {
                 EObject object = (EObject) it.next();
                 if (object == top) {
@@ -348,23 +350,58 @@ final class Repartitioner {
                     }
                     // A partition this session knows may hold another root object than this proxy: its parent was
                     // evicted and reloaded while it stayed loaded, unsaved perhaps, with no file to load yet.
-                    partition = m.registry.byId(id);
-                    if (partition == null) {
-                        if (!m.resourceSet.getURIConverter().exists(uri, null)) {
-                            continue;
-                        }
-                        m.resourceSet.getResource(uri, true);
-                        partition = m.registry.byId(id);
+                    if (m.registry.byId(id) == null && !m.resourceSet.getURIConverter().exists(uri, null)) {
+                        continue;
                     }
-                    if (partition != null && partition.isLoaded()) {
-                        subtrees.push(partition.root()); // a proxy's contents are not in this walk
-                    }
+                    proxies.add(object);
+                    continue;
                 }
                 if (partition != null && !partition.id().equals(partition.modelId())) {
                     nested.putIfAbsent(partition.id(), partition);
                 }
             }
+            for (EObject proxy : proxies) {
+                // Load it, in its place in the removed subtree: the save deletes its file, and the subtree may come
+                // back whole, by an undo or the application adding it again. A proxy to a deleted file could not.
+                EObject live = linkInPlace(proxy);
+                String id = m.resolver.fragmentRootIdIfPartition(((InternalEObject) proxy).eProxyURI().trimFragment());
+                DefaultPartition partition = id == null ? null : m.registry.byId(id);
+                if (partition != null && partition.isLoaded()) {
+                    nested.putIfAbsent(partition.id(), partition);
+                    subtrees.push(live != null && !live.eIsProxy() ? live : partition.root()); // walk inside it too
+                }
+            }
         }
         return nested.values();
+    }
+
+    /**
+     * Load the partition {@code proxy}, a containment proxy in a removed subtree, stands for, and put its live root
+     * in the proxy's place, so the subtree holds it whole. Quietly: no maintenance delta, as the save is under way.
+     * Returns the live root, or {@code null} if it cannot be loaded.
+     */
+    @SuppressWarnings("unchecked")
+    private EObject linkInPlace(EObject proxy) {
+        InternalEObject container = ((InternalEObject) proxy).eInternalContainer();
+        EReference feature = proxy.eContainmentFeature(); // reads the container's class; never resolves
+        EObject live = m.resourceSet.getEObject(((InternalEObject) proxy).eProxyURI(), true);
+        if (live == null || live.eIsProxy() || container == null || feature == null) {
+            return live;
+        }
+        m.access.changeSource().suspend();
+        try {
+            if (feature.isMany()) {
+                InternalEList<EObject> children = (InternalEList<EObject>) container.eGet(feature, false);
+                int index = children.basicIndexOf(proxy);
+                if (index >= 0) {
+                    children.setUnique(index, live);
+                }
+            } else if (container.eGet(feature, false) == proxy) {
+                container.eSet(feature, live);
+            }
+        } finally {
+            m.access.changeSource().resume();
+        }
+        return live;
     }
 }
