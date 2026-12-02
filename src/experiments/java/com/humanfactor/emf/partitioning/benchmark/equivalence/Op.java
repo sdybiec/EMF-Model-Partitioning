@@ -5,7 +5,7 @@ package com.humanfactor.emf.partitioning.benchmark.equivalence;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -224,7 +224,9 @@ record Op(Type type, List<String> args) {
      */
     static List<Clear> clearsFor(Arm.Monolith monolith, String removedId) {
         EObject removed = monolith.byId(removedId);
-        Set<EObject> subtree = new HashSet<>();
+        // In containment order, never in hash order: the Tessera arm applies the clears in this order, which
+        // decides what it loads and so what eviction unloads, and identity hashes differ from JVM to JVM.
+        Set<EObject> subtree = new LinkedHashSet<>();
         subtree.add(removed);
         removed.eAllContents().forEachRemaining(subtree::add);
         List<Clear> clears = new ArrayList<>();
@@ -240,9 +242,10 @@ record Op(Type type, List<String> args) {
                 }
             }
         }
-        Collection<Collection<EStructuralFeature.Setting>> usages =
-                EcoreUtil.UsageCrossReferencer.findAll(subtree, monolith.resource()).values();
-        for (Collection<EStructuralFeature.Setting> settings : usages) { // incoming references with no opposite
+        Map<EObject, Collection<EStructuralFeature.Setting>> usages =
+                EcoreUtil.UsageCrossReferencer.findAll(subtree, monolith.resource());
+        for (EObject used : subtree) { // incoming references with no opposite, by target in containment order
+            Collection<EStructuralFeature.Setting> settings = usages.getOrDefault(used, List.of());
             for (EStructuralFeature.Setting setting : settings) {
                 EReference reference = (EReference) setting.getEStructuralFeature();
                 if (subtree.contains(setting.getEObject()) || reference.isContainment() || reference.isContainer()
