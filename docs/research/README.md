@@ -47,7 +47,7 @@ Together they take about two minutes and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix` and `update-save`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown` and `equivalence`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -137,68 +137,84 @@ fit (spread at most 4%), timing fails the gate on the 4-vCPU cloud VM it ran on.
 The second, [`2026-12-01-d2a04d8`](results/derived/2026-12-01-d2a04d8/pilot.md), ran the same cells
 plus `read-mix` on a dedicated workstation (4-core i5-4670K, 23 GiB, JDK 21) and **passes the gate**:
 every cell at 10⁶ has an interquartile range within 10.3% of its median. It measured commit `d2a04d8`,
-before the hand-split, the Tessera fixes of the equivalence suite and workstream 3, at a 4 GiB heap.
+before the hand-split, the first equivalence suite's Tessera fixes and workstream 3, at a 4 GiB heap.
 It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
 
-## Equivalence suite
+## Equivalence property
 
-```bash
-mvn -q -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"
-#   --tier smoke|quick|deep   16 x 60 ops at N = 500 | 1,000 x 100 at N = 2,000 | 200 x 1,000 at N = 10^5
-#   --sequences N, --ops N, --seed N, --forks N (default 2), --out DIR (default target/equivalence)
-#   --resume RUN-DIR   continue a run cut short, with the same tier, sizes and seed
-```
+Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)): Tessera never changes
+the logical model. `TesseraEquivalenceProperties`, a jqwik property, builds the same model with the
+same IDs as a monolith and in Tessera, applies the same random sequence of operations to both, and
+compares canonical dumps:
+- after every save, reopen, eviction pass, split and merge;
+- at the end, after saving and reopening both cold.
 
-Each fork appends a sequence's row to its `fork-<k>.csv` as soon as the sequence finishes, so a run cut
-short keeps what it did, and `--resume` runs only the sequences without a row. A deep-tier run takes
-hours (about 3 minutes a sequence on a 4-vCPU VM), so this matters there.
-
-Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)). Each sequence builds
-the same model, with the same IDs, as a monolith and in Tessera (and, in a quarter of the sequences,
-in the hand-split). It applies the same seeded operations to every arm and compares canonical dumps:
-
-- every 10 operations;
-- every 50, after saving and reopening every arm cold from disk;
-- at the end, saved and reopened.
-
-The dumps after a reopen resolve every reference, so a stale href shows up as `!id`.
+Every dump after a reopen resolves every reference, so a stale href shows up as `!id`. The end also
+checks invariants: no dangling reference, every opposite paired.
 
 - **Operations.**
   - Attribute edits; add or remove a book, a loan or a borrower.
-  - Move a book between branches; change a book's author, across partitions; point a loan at a book
-    in another branch.
+  - Move a book, within its partition or across partitions; change a book's author, across
+    partitions; point a loan at a book in another branch.
   - Reorder a list; add or remove a branch.
+  - Split a book (or a branch merged earlier) into a partition of its own; merge one back.
   - Save, evict now, reopen.
 
-  Objects are named by persistent ID and looked up afresh along their containment path, except in
-  the stale-handle condition, which keeps `EObject` handles across operations.
-- **Budgets.** B = 4 (the root plus the three partitions the widest operation needs; thousands of
-  unloads per sequence) and B = 64.
-- **Determinism.** Every sequence runs in two JVMs, which must agree on a digest of every dump.
+  Objects are named by persistent ID and looked up afresh along their containment path.
+- **Cells.** A data seed, the hub policy (`ROOT` or `SHARDED`) and the budget, B = 4 (the root plus the
+  three partitions the widest operation needs) or 64, vary across sequences.
+- **On a failure** the property shrinks the sequence by delta debugging over the recorded operations,
+  prints it with the cell, and writes it to `target/equivalence-failures/minimal-*.seq`, in the format of
+  the regression cases.
 
-**Output**, under `<out>/<tier>-<UTC time>/`:
-- `equivalence.csv`: one row per sequence and fork. It holds the cell (seed, size, hub policy,
-  budget, condition, arms); the operations applied, skipped and checkpoints compared; whether and
-  where it diverged; Tessera's loads and unloads (the manipulation check); cross-partition moves and
-  author changes; coverage per operation type; the dump digest; and whether the forks agreed.
-- `summary.txt`: totals per condition. The run fails (exit 1) on any fresh-lookup divergence or
-  nondeterminism; stale-handle divergences are reported, not failed.
-- `divergences/seq-<n>.txt`: the cell, the first difference (with the exception's stack, if any), and
-  for fresh lookup the sequence **shrunk to a minimal one** (delta debugging), ready to replay with
-  `Sequence.replay`.
+**The CI size runs in every `mvn test`:** 200 sequences of 50 operations on about 500 objects, about
+20 seconds. On its own, with other sizes:
 
-`EquivalenceHarnessTest` checks the harness itself in every `mvn test`:
-- the arms agree on an unedited model;
-- an injected fault is found and shrunk to the one operation that caused it;
-- sequences are deterministic;
-- the resolving dump marks a dangling reference.
+```bash
+mvn test -Dtest=TesseraEquivalenceProperties -Djqwik.tries.default=1000 -Dequivalence.length=100 \
+    -Dequivalence.objects=2000 -Dequivalence.hub=SHARDED -Dequivalence.budget=4
+```
 
-**In CI**, the `equivalence` job of `ci.yml` runs the quick tier on every pull request, on pushes to
-`main` and on demand, and uploads the results as the `equivalence-quick` artifact.
+jqwik reruns a failing seed first. Delete `target/jqwik-database` to start from fresh seeds.
 
-`EquivalenceRegressionTest` replays, in every `mvn test`, each minimal sequence the suite found against
-Tessera, on the cell it came from. All of them diverged before the fixes listed in the
+**The long run** goes through the runner, which records its totals:
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+    -Dexperiment.args="--experiment equivalence --timeout 10800"
+```
+
+- **Size:** 2,500 sequences of 100 operations a cell, on 2,000 objects, in four cells: hub policy ×
+  budget, one fork each. That is about half an hour a cell on a 4-core machine; the timeout above
+  allows three hours a fork.
+- **Overrides:** `EQUIVALENCE_SEQUENCES` and `EQUIVALENCE_LENGTH` set other sizes. The smoke profile
+  runs 3 sequences of 15 per cell.
+- **Totals**, as measurement rows of experiment `equivalence`: `sequences`, `divergences`, `operations`,
+  `operations_applied`, `checkpoints`, `mismatches`, `unloads`, `splits`, `merges`,
+  `moves_within_partition`, `moves_across_partitions` and `wall_time`. Shrinking's replays are not
+  counted.
+- **A divergence** is a finding, not a failed fork. The fork records it, writes the minimal sequence
+  to `EQUIVALENCE_FAILURES` (default `target/equivalence-failures`), and goes on to its sequence
+  count, up to 10 divergences. **The run passes when `divergences` is 0 in every cell.**
+- **Seeds:** jqwik draws fresh seeds per launch, so a run is not repeatable as a whole; every
+  divergence is, from its minimal sequence.
+
+**Regression cases.** Each minimal sequence a failure produced is a file in
+`src/test/resources/equivalence/regressions/`, with a note on its cause and fix. `EquivalenceRegressionTest`
+replays every one in every `mvn test`. All of them diverged before the fixes listed in the
 [plan](experiment-plan.md#findings).
+
+`EquivalenceHarnessTest` checks the harness itself:
+- the arms agree on an unedited model;
+- a planted fault is caught at the next checkpoint and shrunk to its one operation;
+- splits and merges change the partitions but not the model;
+- the invariant check and the resolving dump catch what they should.
+
+`EquivalenceScenarioTest` checks the long run's scenario: its cells, its totals, and what it does with
+a divergence.
+
+**Part B**, EMF's contracts under Tessera, is the [compatibility matrix](compatibility-matrix.md),
+asserted by `ContractCharacterizationTest` in every `mvn test`.
 
 ## Microbenchmarks
 
@@ -497,12 +513,22 @@ deliberate omission. In brief:
 - **Saving** saves only the resources EMF's modification tracking marks as modified.
 - **Size:** 249 non-blank, non-comment lines; application code calls into it at 5 places.
 
-**B = 1 holds the root and the partition being read.** The root counts 1. Neither mode evicts the
-partition a load brings in during that load's own eviction pass, so at B = 1 a read keeps its partition
-until the next read loads another, one over budget; the same applies under a byte budget smaller than
-one partition (`HandSplitModelTest`). Until the equivalence suite's fixes (see the
-[plan](experiment-plan.md#findings)), both modes evicted it inside its own load, and the read got an
-empty proxy.
+**B = 1 holds the root, the partition being read and the one read before it.** The root counts 1.
+Neither mode's eviction pass after a load evicts:
+- the partition just loaded, which is being read;
+- the one loaded before it. EMF's content iterators resolve one element ahead, so a walk's next load
+  comes before the walk has received the partition loaded last.
+
+So at B = 1 a read keeps its partition and the previous one, two over budget, and the next read evicts
+the oldest. The same applies under a byte budget smaller than one partition (`HandSplitModelTest`).
+Tessera also spares the partitions containing the one loaded, and the last one loaded at each level of
+partition nesting; the hand-split partitions one level only.
+
+History, from the [plan's findings](experiment-plan.md#findings):
+- until the first equivalence suite's fixes, both modes evicted a partition inside its own load, and
+  the read got an empty proxy;
+- until #32, they evicted the partition loaded before it, and a walk at B = 2 read most of the model as
+  proxies.
 
 ## Model generator
 

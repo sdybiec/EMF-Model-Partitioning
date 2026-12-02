@@ -33,6 +33,12 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-01 | **Partition size is a factor of the heap breakdown** ([details](#built-heap-breakdown), [deviations](deviations.md)). At N = 10⁵ and 10⁶, partitions of 10 and 1,000 objects run beside the N sweep's 89, at R = 0, under both hub policies and in both split modes (16 more cells, 48 in all). The working set is held equal in objects (W = 570, 64 and 6 partitions), so the resident hot set does not move with the partition size. With N fixed the partition count moves on its own, so each term is fitted as a + b·N + c·P, and b (bytes per object) and c (bytes per partition) are reported beside the log–log slopes. H1's criterion is unchanged. |
 | 2026-12-01 | **Heap breakdown rerun** with the eviction fix and the partition-size factor ([report](results/derived/2026-12-01-cb34fcc/heap-breakdown.md), raw data in `results/raw/2026-12-01-cb34fcc/`; 48 cells, one fork each). Under `SHARDED` every term's per-object coefficient is zero: Tessera's heap grows with the partition count, about 900 B per partition at `cold` and 1 KB after an eviction pass, and about 80% of that is EMF's (stubs, the root's entries, intern pools), which the hand-split pays to within 2%. Under `ROOT` the root's writers add about 17 B per object. Tessera's sidecar metadata is about 170–180 B per partition once every shard has been touched. No evicted tree is retained in any cell. |
 | 2026-12-02 | **Third pilot: workstream 3's design, three modes, on the workstation** ([report](results/derived/2026-12-01-e600356/pilot.md), raw data in `results/raw/2026-12-01-e600356/`; 6 h 18 min for 1,440 forks). `cold-start`, `cold-random-read` (W = 64, B = 16) and `read-mix` (W = 8, B = 64) at N = 10⁴ and 10⁶, both hub policies, monolith (both heap series), hand-split and Tessera, 30 forks each, on the i5-4670K (JDK 21; equal heap 1 GiB, large heap 12 GiB). No fork failed, and every heap reading settled. **The gate passes:** all 80 cells within the 20% bound. **Fork counts for the confirmatory runs:** cold timings 20 (the floor), warm timings 10, memory 5 except the hand-split's sharded cells at 10⁶, which reach the cap of 50 (below). **Results** (exploratory: two sizes, a commit before the eviction changes of #31 and #32, which alter residency under B = 16): at 10⁶, Tessera is within 10% of the hand-split on every timing cell (0.90–1.02×), cold-starts in 8–21% of the monolith's time, and retains 8.7 MiB (`SHARDED`) or 24.5 MiB (`ROOT`) of heap against the monolith's 320 MiB; the read mix runs at 1.14× the monolith. At 10⁴ Tessera is up to 10% slower than the hand-split. **Two hand-split anomalies to explain before the confirmatory runs:** its retained heap in `cold-random-read` at 10⁶, `SHARDED`, is bimodal across forks (15 near 10.7 MiB, 15 near 12.0 MiB), which is what drives that cell to 50 forks; and in `cold-random-read` at 10⁴ it retains 3.0–3.2 MiB, about as much as the monolith, against Tessera's 0.9–1.1 MiB. `tools/research/pilot_report.py` now keys cells by heap series (it had pooled the monolith's two series into one cell), reads the per-series JVM entry, and shows sub-millisecond times in µs; the second pilot's report is regenerated with the same numbers. |
+| 2026-12-02 | **Equivalence, second version: a jqwik property** ([workstream 5](#workstream-5-equivalence-test), [deviations](deviations.md)). Approved by the user: `TesseraEquivalenceProperties` replaces the custom suite, keeping its arms and dumps. jqwik generates the sequences, delta debugging shrinks a failing one, splits and merges join the operations, and the hand-split arm and the stale-handle condition leave the property. Its CI size (200 sequences of 50 operations) runs in every `mvn test`, so the separate `equivalence` job of `ci.yml` is removed. The long run goes through the runner (`--experiment equivalence`). |
+| 2026-12-02 | **Five more Tessera bugs, found by the property and fixed** in [#31](https://github.com/sdybiec/EMF-Model-Partitioning/pull/31) ([findings](#findings) 5–9): a moved-then-promoted partition deleted, a merge leaving unsaved stale references, eviction saving a removed branch, removed subtrees leaving nested partitions, and a walk's load evicting the partition it was iterating. Each has a core test and a regression sequence. |
+| 2026-12-02 | **Eviction spares what a reader is in the middle of** ([#32](https://github.com/sdybiec/EMF-Model-Partitioning/pull/32), [#33](https://github.com/sdybiec/EMF-Model-Partitioning/pull/33); finding 10). EMF's content iterators resolve one element ahead, so a load's eviction pass now also spares the partition loaded just before, and the last one loaded at each nesting depth; both modes, Tessera and the hand-split. **This changes what workstream 3's small-budget cells measure:** at B = 1 a read holds the root, the partition being read and the one read before it, 3 partitions, not 2 ([deviations](deviations.md)). The third pilot ran before it. |
+| 2026-12-02 | **Two eviction APIs, from Part B:** `DefaultEvictionManager.suspend()`, a scope with no eviction for whole-model passes such as validation ([#34](https://github.com/sdybiec/EMF-Model-Partitioning/pull/34)), and `DefaultPartitionManager.hold(EObject...)`, which keeps the partitions of kept references resident ([#35](https://github.com/sdybiec/EMF-Model-Partitioning/pull/35)). Both in the configuration guide (§1.5, §1.7), with tested examples. Separate reviewed changes ([guardrail 1](#guardrails)). |
+| 2026-12-02 | **Part B built: the [compatibility matrix](compatibility-matrix.md).** Nine EMF contracts in four columns (monolith, plain EMF on Tessera's partition files, Tessera with room, Tessera under a budget), each cell asserted by `ContractCharacterizationTest`. Tessera keeps the model, walks and opposites; under eviction it changes object references (adapters, identity, kept references), as the hand-split does, and holds keep them. Rows 2, 3, 5 and 7 are plain EMF's own behaviour on any split model. |
+| 2026-12-02 | **Maven plugins pinned** ([#36](https://github.com/sdybiec/EMF-Model-Partitioning/pull/36)). CI failed twice to download the unpinned `maven-resources-plugin` 3.4.0, and once got HTTP 429 from Central; the default lifecycle plugins are now pinned. Central's rate limit still applies. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -694,40 +700,49 @@ gate the spec already requires before any performance comparison is trusted
 - **Determinism check.** Every seed runs in two separate forks, which must produce identical dumps.
   That catches iteration-order nondeterminism, for example over `HashMap`s.
 
-**Built:** package `benchmark.equivalence` in `src/experiments/java` (`EquivalenceSuite`, `Sequence`,
-`Op`, `Arm`, `Dump`), run with
-`mvn -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="--tier quick"`. How it
-departs from the design above, and why:
+**Built** (the second version; the first, a custom seeded suite, is described in the decision log and
+found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` in `src/experiments/java`
+(`EquivalenceRun`, `Op`, `Arm`, `Dump`, `Invariants`, `EquivalenceScenario`), and the property
+`TesseraEquivalenceProperties` in `src/test/java`. How it departs from the design above
+([deviations](deviations.md)), and why:
 
-- **No jqwik.** A custom seeded generator records every operation, and a failing sequence is shrunk by
-  delta debugging (ddmin), as the design allows. No new dependency; it runs in the default build.
-- **B = 4 and 64, not 1, 2 and 64.** The root counts toward B. B = 1 holds only the root and the
-  partition being loaded, and B = 2 cannot hold the two partitions a move needs. The widest operation (changing a book's author, or clearing a reference before a
-  removal) needs the root and three partitions at once, so B = 4 is the tightest budget every operation
-  can run under; partitions still unload and reload constantly (thousands of unloads per sequence).
-- **Pinning, as an application would.** An operation pins each partition it touches while it works,
-  and unpins it when it is done (after each step of a removal). The configuration guide asks this of
-  code actively working with a partition, and warns to keep pins well under budget.
-- **Tessera opens with `attachModel`**, the documented way to reopen a model, so edits are observed
-  and saves run Tessera's maintenance (re-homing, partition creation). The performance scenarios now
-  open Tessera this way too; until this change they opened the root resource directly, which never
-  started maintenance.
-- **Derived steps from the reference arm.** A removal first clears every reference crossing the
-  removed subtree's boundary (both ends of an opposite). The steps are computed from the monolith at
-  apply time, so a shrunk sequence stays consistent, and every arm applies the same EMF calls,
-  resolving an opposite's far end before changing it.
-- **Resolving dumps.** A proxy's ID is right even when its location is stale, so the dump after every
-  reopen, and at the end of every sequence (which always ends saved and reopened), resolves every
-  reference: one that no longer resolves is written `!id`. Eviction is suspended for that dump only, so
-  the check cannot evict a list's owner while resolving its entries.
-- **The third arm** runs in a quarter of the sequences, with the operations the hand-split supports:
-  edits inside a partition, references with no opposite, save, evict and reopen.
-- **Sequences per tier.** Hub policy, budget and condition cycle across sequences: two arms with fresh
-  lookup (half), three arms (a quarter), stale handles (a quarter).
+- **jqwik generates; delta debugging shrinks.** The property generates each sequence from the model's
+  current state, one operation at a time (`ActionChain`). A failing sequence is shrunk by delta
+  debugging over the operations as recorded, replayed exactly (`EquivalenceRun.minimize`), and written
+  as a regression case. jqwik's own shrinking is off: it regenerates each state-dependent operation
+  from a changed state, and with a planted one-operation fault it had not got below twenty operations
+  after two minutes, where delta debugging reaches the one operation in about a second.
+- **Two sizes.** The CI size runs in every `mvn test`: 200 sequences of 50 operations on a model of about
+  500 objects, about 20 seconds. The long run goes through the experiment runner
+  (`--experiment equivalence`; [README](README.md#equivalence-property)): in the full profile, 2,500
+  sequences of 100 operations a cell, on 2,000 objects, one fork per cell of hub policy (`ROOT`,
+  `SHARDED`) × budget (4, 64), with its totals recorded as measurement rows.
+- **Checkpoints are operations.** Both arms are compared after every save, reopen, eviction pass, split
+  and merge, which the generator draws among the edits, and at the end, saved and reopened cold. Every
+  comparison after a reopen resolves every reference, and the end also checks invariants: no dangling
+  reference, every opposite paired.
+- **Split and merge.** `SPLIT` promotes a book (or a branch merged earlier) to a partition of its own;
+  `MERGE` inlines one back into its parent's. Both are no-ops for the monolith, so the logical model
+  must not change.
+- **Two arms, fresh lookup only.** The hand-split arm and the stale-handle condition are gone from the
+  property: the stale-handle condition is characterized in Part B, below, as a property of EMF's unload.
+- **Kept from the first version:** B = 4 and 64 (the root counts toward B, and the widest operation needs
+  the root and three partitions); pinning what an operation touches, as an application would; Tessera
+  opened with `attachModel`; the steps of a removal derived from the monolith; resolving dumps.
+- **Regression cases.** Each minimal sequence a failure produced is in
+  `src/test/resources/equivalence/regressions/`, with a note on its cause and fix, and
+  `EquivalenceRegressionTest` replays them all in every `mvn test`.
+
+**Part B, EMF's contracts:** [compatibility matrix](compatibility-matrix.md). Nine contracts an
+application relies on beyond the model's content (adapters, load notifications, traversals,
+identity, validation, opposites, kept references), each in four columns: the monolith, plain EMF on
+Tessera's partition files, Tessera with room, and Tessera under a budget. `ContractCharacterizationTest`
+asserts every cell.
 
 ### Findings
 
-The first quick-tier runs diverged in the fresh-lookup condition. Every divergence shrank to a few
+**First round, the first version's suite (findings 1–4).** The first quick-tier runs diverged in the
+fresh-lookup condition. Every divergence shrank to a few
 operations, and each was a Tessera bug, not a harness one. All of them involve re-homing or eviction
 in a session opened with `attachModel`, which no earlier test combined. Each minimal sequence is
 replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`ReopenedReparentTest`).
@@ -783,11 +798,47 @@ replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`Re
    eviction pass"). The hand-split baseline gets the same rule, so the two split modes keep matching
    eviction semantics.
 
-With all four fixes the quick tier passes: 1,000 sequences, about 85,000 operations and 10,800
+With all four fixes the first version's quick tier passed: 1,000 sequences, about 85,000 operations and 10,800
 checkpoints per fork, with no fresh-lookup divergence, every sequence deterministic across two forks,
 and unloads in every sequence (6.5 minutes on a 4-vCPU VM). As the design expected, the stale-handle
 condition diverges in most of its sequences (233 of 248): a kept handle into an evicted partition is a
 dead proxy.
+
+**Second round, the jqwik property (findings 5–9).** The property adds splits and merges, and draws
+reopens, evictions and saves among the edits. It diverged again, every divergence shrank to two to five
+operations, and every one was a Tessera bug. All were fixed in [#31](https://github.com/sdybiec/EMF-Model-Partitioning/pull/31),
+each with a core-level test (`RepartitionPendingEditsTest`, `RemovedPartitionTest`,
+`NestedPartitionWalkTest`), and each minimal sequence is a regression case.
+
+5. **A moved object promoted before the save lost its partition.** `reconcile` took the move's removal
+   for a removal from the model and deleted the partition the object now roots. *Fix:* a removed object
+   that has a container again is not deleted.
+6. **A merge left unsaved references naming the deleted partition.** It rewrote the proxies only of
+   referrers the persisted reverse index names. *Fix:* loaded proxies to the merged partition are
+   rewritten too.
+7. **Eviction saved a removed branch,** whose partition could reference an object removed after it
+   (`DanglingHREFException`). *Fix:* a partition no longer in the model stays resident until `save()`
+   deletes it.
+8. **A removal left the partitions nested inside it** on disk and in the catalog. *Fix:* `reconcile`
+   deletes them, loading any the session had not loaded.
+9. **A walk's load evicted the partition it was iterating.** EMF's `unload()` proxifies in place, so the
+   walk read dead proxies. *Fix:* an admission's eviction pass spares the loaded partition's ancestors;
+   a partition loaded through a containment proxy is linked to its container only after its load
+   returns, so its pass waits for the next admission.
+
+**Part B (finding 10).** Characterizing `eAllContents` under a budget found that EMF's content iterators
+resolve one element ahead, and that a load's eviction pass could unload that element before the walk
+received it: at B = 2, a walk read 377 of 466 objects as proxies. *Fix:* the pass also spares the
+partition loaded just before ([#32](https://github.com/sdybiec/EMF-Model-Partitioning/pull/32), one level
+of partitions) and the last one loaded at each nesting depth
+([#33](https://github.com/sdybiec/EMF-Model-Partitioning/pull/33)). Part B also led to two API additions,
+not fixes: a scope suspending eviction for whole-model passes such as validation
+([#34](https://github.com/sdybiec/EMF-Model-Partitioning/pull/34)), and holds keeping kept references
+live ([#35](https://github.com/sdybiec/EMF-Model-Partitioning/pull/35)).
+
+With fixes 5–9 the CI-size property passed six runs in a row on fresh seeds (1,200 sequences), and it
+runs in every `mvn test` since. The long run is still to do; it gates the confirmatory results
+([guardrail 6](#guardrails)).
 
 ## Guardrails
 
@@ -833,7 +884,7 @@ dead proxy.
 5. **Fine-grained partitions are capped** at 10⁵ partitions per model in confirmatory runs (see
    [Fine-grained partitions: cap](#fine-grained-partitions-cap)).
 6. **The equivalence gate comes first.** No performance result is published from a commit whose
-   workstream 5 deep tier has an unexplained divergence.
+   workstream 5 long run (`--experiment equivalence`, full profile) has an unexplained divergence.
 7. **The README's indicative numbers stay** until confirmatory results replace them, and are then
    replaced from derived tables, not retyped.
 
@@ -918,7 +969,9 @@ docs/research/
       sha256.csv                file, sha256                                              (built)
       min-heap.csv              configuration, probe_xmx_mb, fork, completed, gc_time_fraction
       memory-decomposition.csv  configuration, fork, term, bytes
-      equivalence.csv           tier, seed, fork, ops, checkpoints, divergences, first_divergence_op, coverage...
+                                (the equivalence long run writes its totals here too, as
+                                experiment `equivalence`: sequences, divergences, operations,
+                                checkpoints, unloads, splits, merges, moves               (built))
     derived/<same id>/          tables and figures generated from raw/ by checked-in scripts
 ```
 
@@ -930,7 +983,7 @@ docs/research/
 | 1 | Workstream 2: runner, environment record, CSV writers, JMH profile and microbenchmarks, and the four scenario ports (**built**); pilot | 0 |
 | 2 | Extended generator (in `src/experiments/java`), with its equivalence-to-today test (**built**) | 0 |
 | 3 | Workstream 1: hand-split baseline and byte-identity gate (**built**; external review pending) | 2 |
-| 4 | Workstream 5: equivalence suite (**built**); quick tier in CI (**built**), deep tier before results | 2, 3 |
+| 4 | Workstream 5: equivalence property (**built**; CI size in every `mvn test`), long run before results; Part B compatibility matrix (**built**) | 2, 3 |
 | 5 | Workstream 3: sweeps (pilot first, then confirmatory) | 1, 3, 4 |
 | 6 | Workstream 4: heap-dump decomposition | 1, 5 |
 | 7 | Analysis, figures, paper tables; README numbers replaced from derived tables | 5, 6 |
