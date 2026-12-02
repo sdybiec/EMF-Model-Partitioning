@@ -5,6 +5,8 @@ package com.humanfactor.emf.partitioning.access;
 import java.util.Collection;
 import java.util.Set;
 
+import org.eclipse.emf.common.util.URI;
+
 /**
  * What the partition manager lets its access strategy do to keep partitions resident
  * ({@link ModelAccessStrategy#attach}): for a strategy that keeps state about the model beyond a
@@ -28,4 +30,14 @@ public interface PartitionHolds {
      * own, and running it twice does nothing.
      */
     Runnable hold(Set<String> partitionIds);
+
+    /**
+     * The URI a proxy should carry now: {@code proxyUri} with its partition replaced by the loaded partition that
+     * holds its target, if that is another; else {@code proxyUri}. For a strategy that keeps proxies beyond a
+     * transaction, as an undo history does in its recorded changes: a split or merge moves objects to other
+     * partitions, and rewrites the proxies in loaded partitions, not those. Loads nothing.
+     */
+    default URI relocated(URI proxyUri) {
+        return proxyUri;
+    }
 }
