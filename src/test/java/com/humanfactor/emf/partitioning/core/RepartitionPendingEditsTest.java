@@ -193,6 +193,31 @@ class RepartitionPendingEditsTest {
 
     // --- helpers ------------------------------------------------------------------------------------
 
+    /**
+     * A book of a new branch promoted to a partition of its own before the save keeps its own ids when the
+     * save makes the branch a partition: the branch's partition records only the objects it holds. It recorded
+     * the book's, and those of the book's contents, in its ID map, though they are in the book's partition.
+     */
+    @Test
+    void aNewBranchsPartitionRecordsNoIdsOfAPartitionPromotedInIt() {
+        DefaultPartitionManager session = manager();
+        EObject root = session.attachModel(rootId).root();
+        EObject branch = mm.create(mm.branch);
+        mm.add(root, mm.branches, branch);
+        EObject shelf = mm.create(mm.shelf);
+        mm.add(branch, mm.shelves, shelf);
+        EObject promoted = book(shelf, "P");
+        session.promoteToPartition(promoted);
+        session.save();
+
+        XMLResource branchPartition = (XMLResource) session.partitionOf(branch).resource();
+        assertTrue(session.partitionOf(promoted).resource() != branchPartition, "the book is a partition of its own");
+        branchPartition.getIDToEObjectMap().forEach((id, object) -> assertTrue(object.eResource() == branchPartition,
+                () -> "the branch's partition records " + id + ", which is in " + object.eResource().getURI()));
+        assertEquals(session.partitionOf(promoted).id(), ((XMLResource) promoted.eResource()).getID(promoted),
+                "the book's id is its partition's");
+    }
+
     private DefaultPartitionManager manager() {
         DefaultPartitionManager m = new DefaultPartitionManager(base);
         m.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);

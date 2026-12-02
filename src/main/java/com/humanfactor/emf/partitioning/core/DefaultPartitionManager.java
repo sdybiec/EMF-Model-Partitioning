@@ -591,9 +591,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      * was removed from containment.
      */
     private void reconcile() {
-        // A new partition's objects moved out of their parent's partition, where an eviction may have
-        // saved references to them: rewritten like a move's below.
-        List<EObject> materialized = new ArrayList<>();
+        Repartition plan = new Repartition();
         for (EObject newRoot : maintenanceCore.drainNewFragmentRoots()) {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
@@ -610,8 +608,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (owner != null && owner.root() == newRoot) {
                 continue; // already the root of a managed partition
             }
-            materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
-            materialized.add(newRoot);
+            plan.newRoots.add(newRoot);
         }
         ModelMembership membership = membership(); // before the removals are drained
         List<EObject> removals = maintenanceCore.drainRemovals();
@@ -626,9 +623,11 @@ public final class DefaultPartitionManager implements PartitionManager {
                 continue; // a partition root moved, then evicted: the eviction detached the object recorded here
             }
             if (orphan != null) {
-                deletePartition(orphan);
+                plan.deletions.putIfAbsent(orphan.id(), orphan);
             }
-            deleteNestedPartitions(removed); // its subtree left the model with it
+            for (DefaultPartition nested : nestedPartitions(removed)) { // its subtree left the model with it
+                plan.deletions.putIfAbsent(nested.id(), nested);
+            }
         }
         // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
         // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
@@ -637,17 +636,95 @@ public final class DefaultPartitionManager implements PartitionManager {
         // from one container and added to another, as EMF signals a move) can have such proxies: a new
         // one has no referrers on disk, and consulting the index for it would build the index's whole
         // reverse map on a save that only added objects.
-        Set<EObject> removedOrMaterialized = Collections.newSetFromMap(new IdentityHashMap<>());
-        removedOrMaterialized.addAll(removals);
-        removedOrMaterialized.addAll(materialized);
-        List<EObject> moved = new ArrayList<>();
+        Set<EObject> removedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        removedSet.addAll(removals);
         for (EObject reparented : maintenanceCore.drainReferenceUpdates()) {
-            if (removedOrMaterialized.contains(reparented)) {
-                moved.add(reparented);
+            if (removedSet.contains(reparented)) {
+                plan.rehome.add(reparented);
             }
+            plan.reparented.add(reparented);
+        }
+        apply(plan);
+    }
+
+    /**
+     * A change to how the model is cut into partitions (spec §5, §6.3, §14), which {@link #apply} makes to every
+     * record of where objects are, in one order (docs/research/design-review.md, item 2). A split, a merge and the
+     * save's reconcile each build one.
+     */
+    private static final class Repartition {
+        /** Objects to become partitions of their own, in their parent's model. */
+        final List<EObject> newRoots = new ArrayList<>();
+        /** Partitions whose roots go back into the partition that holds them; then they are deleted. */
+        final List<DefaultPartition> merges = new ArrayList<>();
+        /** Objects that moved: their referrers' proxies must follow them. New roots and merged roots join them. */
+        final Set<EObject> rehome = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** Objects added to a container since the last save: what references them is marked for saving. */
+        final List<EObject> reparented = new ArrayList<>();
+        /** Partitions to delete: removed from the model, or merged. */
+        final Map<String, DefaultPartition> deletions = new LinkedHashMap<>();
+        /** Whether to hold the partitions made resident until the caller releases its operands. */
+        boolean holdOperands;
+        /** The partitions made, in the order of {@link #newRoots}. */
+        final List<DefaultPartition> created = new ArrayList<>();
+    }
+
+    /**
+     * Make {@code plan}'s change, in this order, whatever asked for it:
+     * <ol>
+     *   <li>make the new partitions: resources, ids, registry;</li>
+     *   <li>merge: roots back into their parents' resources, ids reapplied, index entries merged;</li>
+     *   <li>mark the referrers of reparented objects for saving;</li>
+     *   <li>re-home: rewrite every proxy, loaded or found through the index, to a moved object, and, when
+     *       partitions are deleted, to every object moved since the last save, whose referrers may still name a
+     *       file about to go;</li>
+     *   <li>delete: files, registry, index and catalog entries.</li>
+     * </ol>
+     * Re-homing comes before deleting, so no href is ever left naming a deleted file (finding 18).
+     */
+    private void apply(Repartition plan) {
+        for (EObject root : plan.newRoots) {
+            DefaultPartition created = materializePartition(root, captureIds(root), modelIdOf(root)); // same model
+            plan.created.add(created);
+            if (plan.holdOperands) {
+                holdOperand(created);
+            }
+            EObject container = root.eContainer();
+            if (container != null && container.eResource() != null) {
+                container.eResource().setModified(true); // the parent now references it by href
+            }
+            plan.rehome.add(root);
+        }
+        for (DefaultPartition merged : plan.merges) {
+            EObject root = merged.root();
+            Resource parentResource = root.eContainer().eResource();
+            DefaultPartition parent = registry.byResource(parentResource);
+            Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
+            merged.resource().getContents().remove(root); // reverts to the parent's resource
+            reapplyIds(root, capturedIds);
+            parentResource.setModified(true);
+            // The parent now holds the merged objects' references. Its index entry is recorded at its next save;
+            // until then, keep them indexed, or a target of theirs that moves before that save is not found for
+            // re-homing and its referrer keeps a stale proxy.
+            referenceIndex.mergeInto(merged.id(), parent.id());
+            plan.rehome.add(root);
+            plan.deletions.putIfAbsent(merged.id(), merged);
+        }
+        for (EObject reparented : plan.reparented) {
             crossReferences.markInboundReferencesDirty(reparented);
         }
-        crossReferences.updateReferrers(moved); // one pass over the loaded partitions for all of them
+        List<EObject> rehome = new ArrayList<>(plan.rehome);
+        if (!plan.deletions.isEmpty()) {
+            // An object moved out of a partition being deleted is re-homed at the save, and until then its
+            // referrers' hrefs name that partition's file. Re-home the pending moves now.
+            for (EObject moved : maintenanceCore.pendingMoves()) {
+                if (plan.rehome.add(moved)) {
+                    rehome.add(moved);
+                }
+            }
+        }
+        crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
+        plan.deletions.values().forEach(this::deletePartition);
     }
 
     /**
@@ -661,6 +738,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 if (strategy.isFragmenting(containment)) {
                     materializePartition(child, capturedIds, modelId); // same model, new partition
                     verifyCrossDocumentLink(object, containment, child);
+                } else if (registry.containsRoot(child)) {
+                    // Already a partition of its own, promoted before this one was made (§14.1): its objects
+                    // and their ids stay in its resource, so this partition's ID map must not name them.
+                    continue;
                 } else {
                     setId(currentResource, child, idFor(child, capturedIds));
                     fragmentChildren(child, currentResource, capturedIds, modelId);
@@ -794,18 +875,12 @@ public final class DefaultPartitionManager implements PartitionManager {
             // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
             access.changeSource().suspend();
             try {
-                DefaultPartition[] holder = new DefaultPartition[1];
-                access.write(() -> {
-                    Map<EObject, String> capturedIds = captureIds(target); // preserve ids across the move (§9.3)
-                    holder[0] = materializePartition(target, capturedIds, modelIdOf(target)); // same model
-                    holdOperand(holder[0]);
-                    if (parentResource != null) {
-                        parentResource.setModified(true); // parent now references via href
-                    }
-                    crossReferences.updateReferrers(target); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-                });
+                Repartition plan = new Repartition();
+                plan.newRoots.add(target);
+                plan.holdOperands = true;
+                access.write(() -> apply(plan));
                 enforceMemoryBudget(); // a new partition became resident (§7.3)
-                return holder[0];
+                return plan.created.get(0);
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
@@ -882,8 +957,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (container == null) {
             throw new IllegalStateException("cannot inline the top-level root partition");
         }
-        Resource parentResource = container.eResource();
-        DefaultPartition parent = registry.byResource(parentResource);
+        DefaultPartition parent = registry.byResource(container.eResource());
         locked(() -> {
             // Hold the parent (the inline target) and the partition being merged resident so a
             // mid-operation eviction cannot unload our operands (§14.5).
@@ -892,22 +966,9 @@ public final class DefaultPartitionManager implements PartitionManager {
             // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
             access.changeSource().suspend();
             try {
-                access.write(() -> {
-                    Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
-                    partition.resource().getContents().remove(root); // reverts to parent's resource
-                    reapplyIds(root, capturedIds);
-                    parentResource.setModified(true);
-                    crossReferences.updateReferrers(root); // rewrite proxies in partitions that reference the moved subtree (§9.4)
-                    // The parent now holds the merged objects' references. Its index entry is recorded at its next
-                    // save; until then, keep them indexed, or a target of theirs that moves before that save is
-                    // not held for re-homing and its referrer keeps a stale proxy.
-                    referenceIndex.mergeInto(partition.id(), parent.id());
-                    // An object moved out of the merged partition since the last save is re-homed at the save,
-                    // and until then its referrers' hrefs name this partition's file, which is about to be
-                    // deleted: resolving one would find no file. Re-home the pending moves now.
-                    crossReferences.updateReferrers(maintenanceCore.pendingMoves());
-                    deletePartition((DefaultPartition) partition);
-                });
+                Repartition plan = new Repartition();
+                plan.merges.add((DefaultPartition) partition);
+                access.write(() -> apply(plan));
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
@@ -1242,13 +1303,13 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Delete every partition rooted inside {@code removed}'s subtree, which left the model with it. Walks
-     * containment without resolving. A nested partition not loaded in this session is a proxy in the
-     * walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
-     * catalog and index entries, and its own subtree walked. Runs inside {@code save()}, where eviction
-     * is deferred, so nothing the walk has reached is unloaded under it. Deletes once the walk is done.
+     * Every partition rooted inside {@code removed}'s subtree, which left the model with it, for the save to
+     * delete. Walks containment without resolving. A nested partition not loaded in this session is a proxy in
+     * the walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
+     * catalog and index entries, and its own subtree walked. Runs inside {@code save()}, where eviction is
+     * deferred, so nothing the walk has reached is unloaded under it.
      */
-    private void deleteNestedPartitions(EObject removed) {
+    private Collection<DefaultPartition> nestedPartitions(EObject removed) {
         Deque<EObject> subtrees = new ArrayDeque<>();
         subtrees.push(removed);
         Map<String, DefaultPartition> nested = new LinkedHashMap<>();
@@ -1285,7 +1346,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 }
             }
         }
-        nested.values().forEach(this::deletePartition);
+        return nested.values();
     }
 
     /**
