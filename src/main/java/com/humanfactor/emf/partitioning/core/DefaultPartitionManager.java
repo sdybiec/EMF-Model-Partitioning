@@ -650,6 +650,45 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Keep the partitions holding {@code objects} resident until the returned scope is closed, so that the
+     * references to them stay live objects: not stale proxies, still {@code ==} to what navigation returns,
+     * with their adapters (§7.3; see {@link DefaultEvictionManager#hold}):
+     * <pre>{@code
+     * try (DefaultEvictionManager.Hold held = manager.hold(book)) {
+     *     ... // book stays loaded, whatever else is loaded meanwhile
+     * }
+     * }</pre>
+     * With no eviction manager installed nothing is evicted, and the scope does nothing. With an eviction
+     * manager other than a {@link DefaultEvictionManager}, it pins the partitions and unpins them on close.
+     *
+     * @throws IllegalArgumentException if an object is a proxy (re-navigate to it first), or is not in a
+     *         partition of this manager
+     */
+    public DefaultEvictionManager.Hold hold(EObject... objects) {
+        List<Partition> partitions = new ArrayList<>();
+        for (EObject object : objects) {
+            if (object.eIsProxy()) {
+                throw new IllegalArgumentException("a proxy holds nothing; re-navigate to the object first: "
+                        + ((InternalEObject) object).eProxyURI());
+            }
+            Partition partition = partitionOf(object);
+            if (partition == null) {
+                throw new IllegalArgumentException("not in a partition of this manager: " + object);
+            }
+            partitions.add(partition);
+        }
+        EvictionManager installed = locked(() -> eviction);
+        if (installed instanceof DefaultEvictionManager dem) {
+            return dem.hold(partitions.toArray(Partition[]::new));
+        }
+        if (installed == null) {
+            return new DefaultEvictionManager.Hold(() -> { });
+        }
+        partitions.forEach(installed::pin);
+        return new DefaultEvictionManager.Hold(() -> partitions.forEach(installed::unpin));
+    }
+
+    /**
      * Reload one partition fresh from the store, discarding any unsaved local edits and refreshing
      * its compare-and-set token to the store's current version (spec §13.5). This is the clean way
      * to recover from a {@link ConflictException}: the

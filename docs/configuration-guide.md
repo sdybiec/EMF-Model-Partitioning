@@ -164,6 +164,24 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   with, to keep a partition resident under an in-flight transaction, or to keep an *idle* model's
   root warm (auto-protection releases it once the model has no other resident partition). Pin
   narrowly and `unpin` promptly; keep `Σ(pinned sizes)` well under budget.
+- **Holds — keep references live across evictions.** Eviction unloads a partition with EMF's
+  `unload()`, which turns its objects into proxies in place. A reference your code keeps across an
+  eviction is then stale: it reads its attributes as last loaded, a write through it is lost, it is no
+  longer `==` to the object navigation returns, and adapters attached to it are gone (an
+  `EContentAdapter` on the resource set attaches itself to the reloaded objects). Re-navigate from a
+  resident root to get the live object, or hold the objects you keep, which keeps their partitions
+  resident until the scope closes:
+  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#hold -->
+  ```java
+  Book book = root.getBranches().get(0).getBooks().get(0);
+  try (DefaultEvictionManager.Hold held = manager.hold(book)) { // its partition stays resident
+      readEveryBranch(root);   // … loads that evict other partitions …
+      book.setTitle("Second edition"); // book is still the live object, not a stale proxy
+  }
+  ```
+  Holds are counted pins: each scope releases only its own, and closing one never unpins what you
+  pinned. Held partitions count against the budget, as pins do. A hold does not stop a partition from
+  being deleted, merged into another or refreshed from the store.
 - **Floors / quotas** — with `FairEvictionManager` floors are additive (`groups × floor`); bound
   them. With `WeightedEvictionManager` quotas are *shares of the budget*, so they are
   self-bounding — prefer it for a hard-cap deployment (§3).

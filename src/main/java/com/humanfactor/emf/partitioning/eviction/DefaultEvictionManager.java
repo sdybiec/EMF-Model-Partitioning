@@ -5,8 +5,10 @@ package com.humanfactor.emf.partitioning.eviction;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.ToLongFunction;
@@ -55,6 +57,8 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Operands held resident for the duration of a structural move (§14.5); see {@link #holdResident}. */
     private final Set<Partition> heldForOperation = new LinkedHashSet<>();
     private final Object lock = new Object();
+    /** Open {@link Hold}s per partition; a held partition is never evicted. Guarded by {@code lock}. */
+    private final Map<Partition, Integer> holds = new HashMap<>();
 
     private volatile long residentBudget = Long.MAX_VALUE;
     private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
@@ -150,8 +154,76 @@ public class DefaultEvictionManager implements EvictionManager {
             resident.remove(partition);
             pinned.remove(partition);
             heldForOperation.remove(partition);
+            holds.remove(partition);
             if (lastAdmitted == partition) {
                 lastAdmitted = null;
+            }
+        }
+    }
+
+    /**
+     * Keep {@code partitions} resident until the returned scope is closed: a scoped, counted pin (§7.3).
+     * Most callers hold objects rather than partitions: {@code DefaultPartitionManager.hold(EObject...)}.
+     *
+     * <p>Eviction unloads a partition with EMF's {@code unload()}, which turns its objects into proxies in
+     * place. A reference kept across an eviction then sees a stale proxy: its attributes read as last
+     * loaded, a write through it is lost, it is no longer {@code ==} to the object re-navigation returns,
+     * and adapters attached to it are gone. Code that keeps references across loads holds their partitions:
+     * <pre>{@code
+     * try (DefaultEvictionManager.Hold held = manager.hold(book)) {
+     *     ... // book stays loaded, whatever else is loaded meanwhile
+     * }
+     * }</pre>
+     *
+     * <p>Unlike {@link #pin}, holds are counted: each scope releases only its own, and closing one never
+     * unpins a partition a caller pinned. A hold keeps a partition from eviction only; a partition deleted
+     * or merged into another ({@code inlinePartition}) or refreshed from the store is still unloaded. Keep
+     * what is held well under the budget, as with pins: held partitions count against it.
+     *
+     * @return the open scope; close it, best with try-with-resources
+     */
+    public Hold hold(Partition... partitions) {
+        List<Partition> held = List.of(partitions);
+        synchronized (lock) {
+            for (Partition partition : held) {
+                holds.merge(partition, 1, Integer::sum);
+            }
+        }
+        return new Hold(() -> {
+            synchronized (lock) {
+                for (Partition partition : held) {
+                    holds.computeIfPresent(partition, (p, count) -> count == 1 ? null : count - 1);
+                }
+            }
+        });
+    }
+
+    /** Whether an open {@link Hold} holds {@code partition}. */
+    public boolean isHeld(Partition partition) {
+        synchronized (lock) {
+            return holds.containsKey(partition);
+        }
+    }
+
+    /**
+     * A scope keeping partitions resident ({@link DefaultEvictionManager#hold}). Closing it twice does
+     * nothing. Closing it evicts nothing by itself: the next eviction pass may.
+     */
+    public static final class Hold implements AutoCloseable {
+
+        private final Runnable release;
+        private boolean closed;
+
+        /** A scope that runs {@code release} once, on its first close. */
+        public Hold(Runnable release) {
+            this.release = release;
+        }
+
+        @Override
+        public synchronized void close() {
+            if (!closed) {
+                closed = true;
+                release.run();
             }
         }
     }
@@ -321,7 +393,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private Partition firstEvictable(Set<Partition> exclude) {
         for (Partition partition : resident) {
             if (exclude.contains(partition) || pinned.contains(partition)
-                    || heldForOperation.contains(partition)) {
+                    || heldForOperation.contains(partition) || holds.containsKey(partition)) {
                 continue;
             }
             if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {
