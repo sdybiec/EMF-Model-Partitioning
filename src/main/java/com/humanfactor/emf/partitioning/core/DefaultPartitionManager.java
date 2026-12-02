@@ -1351,6 +1351,23 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Load the partition {@code proxy}, a containment proxy in a removed subtree, stands for, and put its live root
+     * in the proxy's place, so the subtree holds it whole. Quietly: nothing records it as an edit.
+     * Returns the live root, or {@code null} if it cannot be loaded.
+     */
+    private EObject linkInPlace(EObject proxy) {
+        InternalEObject container = ((InternalEObject) proxy).eInternalContainer();
+        EReference feature = proxy.eContainmentFeature(); // reads the container's class; never resolves
+        EObject live = resourceSet.getEObject(((InternalEObject) proxy).eProxyURI(), true);
+        if (live != null && !live.eIsProxy()) {
+            // With delivery off, as eviction swaps a proxy in: neither maintenance nor a transaction's recorder,
+            // which would take it for an edit at the commit, nor modification tracking sees the swap back.
+            replaceInContainer(container, feature, proxy, live);
+        }
+        return live;
+    }
+
+    /**
      * Every partition rooted inside {@code removed}'s subtree, which left the model with it, for the save to
      * delete. Walks containment without resolving. A nested partition not loaded in this session is a proxy in
      * the walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
@@ -1363,6 +1380,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         Map<String, DefaultPartition> nested = new LinkedHashMap<>();
         while (!subtrees.isEmpty()) {
             EObject top = subtrees.pop();
+            List<EObject> proxies = new ArrayList<>(); // linked once the walk of this subtree is done
             for (var it = EcoreUtil.getAllContents(Collections.singleton(top), false); it.hasNext(); ) {
                 EObject object = (EObject) it.next();
                 if (object == top) {
@@ -1377,20 +1395,25 @@ public final class DefaultPartitionManager implements PartitionManager {
                     }
                     // A partition this session knows may hold another root object than this proxy: its parent was
                     // evicted and reloaded while it stayed loaded, unsaved perhaps, with no file to load yet.
-                    partition = registry.byId(id);
-                    if (partition == null) {
-                        if (!resourceSet.getURIConverter().exists(uri, null)) {
-                            continue;
-                        }
-                        resourceSet.getResource(uri, true);
-                        partition = registry.byId(id);
+                    if (registry.byId(id) == null && !resourceSet.getURIConverter().exists(uri, null)) {
+                        continue;
                     }
-                    if (partition != null && partition.isLoaded()) {
-                        subtrees.push(partition.root()); // a proxy's contents are not in this walk
-                    }
+                    proxies.add(object);
+                    continue;
                 }
                 if (partition != null && !partition.id().equals(partition.modelId())) {
                     nested.putIfAbsent(partition.id(), partition);
+                }
+            }
+            for (EObject proxy : proxies) {
+                // Load it, in its place in the removed subtree: the save deletes its file, and the subtree may come
+                // back whole, by an undo or the application adding it again. A proxy to a deleted file could not.
+                EObject live = linkInPlace(proxy);
+                String id = resolver.fragmentRootIdIfPartition(((InternalEObject) proxy).eProxyURI().trimFragment());
+                DefaultPartition partition = id == null ? null : registry.byId(id);
+                if (partition != null && partition.isLoaded()) {
+                    nested.putIfAbsent(partition.id(), partition);
+                    subtrees.push(live != null && !live.eIsProxy() ? live : partition.root()); // walk inside it too
                 }
             }
         }
