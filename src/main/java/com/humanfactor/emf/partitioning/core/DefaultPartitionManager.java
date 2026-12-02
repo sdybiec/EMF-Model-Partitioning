@@ -29,6 +29,10 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.common.notify.Notification;
+import org.eclipse.emf.common.notify.Notifier;
+import org.eclipse.emf.common.notify.impl.AdapterImpl;
+import org.eclipse.emf.ecore.EAttribute;
+import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -142,6 +146,10 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private final ReentrantLock structuralLock = new ReentrantLock();
 
+    /** What a write to a dead copy does (item 5 of docs/research/design-review.md). */
+    private volatile StaleWritePolicy staleWritePolicy = StaleWritePolicy.REJECT;
+    private final StaleWriteGuard staleWriteGuard = new StaleWriteGuard();
+
     // Cheap, load-safe statistics counters (spec §12).
     private final LongAdder statResolves = new LongAdder();
     private final LongAdder statResolveMisses = new LongAdder();
@@ -227,6 +235,16 @@ public final class DefaultPartitionManager implements PartitionManager {
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.attach(new StrategyHolds());
         this.access.onCommitBoundary(this::reconcile);
+    }
+
+    /**
+     * What a write to a dead copy does: an object of a partition unloaded (evicted, refreshed or released) while the
+     * application kept a reference to it. By default ({@link StaleWritePolicy#REJECT}) it throws {@link
+     * StaleObjectException}, where EMF would let it change the dead copy and be lost. Applies to partitions unloaded
+     * from now on.
+     */
+    public void setStaleWritePolicy(StaleWritePolicy policy) {
+        this.staleWritePolicy = Objects.requireNonNull(policy, "policy");
     }
 
     /** The transaction-support strategy in use (spec §11); plain-EMF by default. */
@@ -1681,6 +1699,10 @@ public final class DefaultPartitionManager implements PartitionManager {
 
         @Override
         protected void doUnload() {
+            List<EObject> dead = new ArrayList<>(); // this partition's own objects, to guard once they are dead copies
+            if (staleWritePolicy == StaleWritePolicy.REJECT) {
+                getAllProperContents(getContents()).forEachRemaining(dead::add);
+            }
             List<EObject> roots = new ArrayList<>(getContents());
             List<InternalEObject> parents = new ArrayList<>(roots.size());
             List<EReference> features = new ArrayList<>(roots.size());
@@ -1703,6 +1725,45 @@ public final class DefaultPartitionManager implements PartitionManager {
                     }
                 }
             }
+            for (EObject object : dead) {
+                object.eAdapters().add(staleWriteGuard); // EMF's unload cleared their adapters
+            }
+        }
+    }
+
+    /**
+     * Rejects a write to a dead copy ({@link StaleWritePolicy#REJECT}): a change to an attribute or a containment of
+     * an object unloaded with its partition. A change to a non-containment reference passes: EMF makes one on a
+     * dead copy itself, when a live object changes the other end of a two-way reference that holds it.
+     */
+    private static final class StaleWriteGuard extends AdapterImpl {
+
+        @Override
+        public void notifyChanged(Notification notification) {
+            if (notification.isTouch() || notification.getEventType() == Notification.RESOLVE
+                    || notification.getEventType() == Notification.REMOVING_ADAPTER) {
+                return;
+            }
+            Object feature = notification.getFeature();
+            boolean ownState = feature instanceof EAttribute
+                    || feature instanceof EReference reference && reference.isContainment();
+            if (!ownState || !(notification.getNotifier() instanceof InternalEObject dead)) {
+                return;
+            }
+            throw new StaleObjectException(dead.eClass().getName() + "." + ((EStructuralFeature) feature).getName()
+                    + " was changed on a dead copy of " + dead.eProxyURI() + ": its partition was unloaded while this"
+                    + " reference was kept, so the change would be lost. Re-navigate to the live object, or hold its"
+                    + " partition while you keep the object (DefaultPartitionManager.hold).");
+        }
+
+        @Override
+        public boolean isAdapterForType(Object type) {
+            return type == StaleWriteGuard.class;
+        }
+
+        @Override
+        public void setTarget(Notifier newTarget) {
+            // one guard for every dead copy: no single target
         }
     }
 
