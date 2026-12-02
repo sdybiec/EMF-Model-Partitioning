@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.ToLongFunction;
 
 import org.eclipse.emf.common.util.URI;
@@ -57,6 +58,8 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Operands held resident for the duration of a structural move (§14.5); see {@link #holdResident}. */
     private final Set<Partition> heldForOperation = new LinkedHashSet<>();
     private final Object lock = new Object();
+    /** Open {@link Suspension}s; no eviction pass runs while there is one. Guarded by {@code lock}. */
+    private int suspensions;
     /** Open {@link Hold}s per partition; a held partition is never evicted. Guarded by {@code lock}. */
     private final Map<Partition, Integer> holds = new HashMap<>();
 
@@ -70,6 +73,14 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile Partition lastAdmitted;
     /** Whether the last admission's pass was put off until its partition was linked to its container. */
     private volatile boolean admissionPassDeferred;
+    /**
+     * Per nesting depth (the model root 0, a partition in it 1, ...), the last partition admitted at that
+     * depth: what a walk's iterator at that level may have resolved ahead and not yet returned. Guarded by
+     * {@code lock}.
+     */
+    private final TreeMap<Integer, Partition> lookAhead = new TreeMap<>();
+    /** {@link #addWithAncestors}'s answer for a partition not yet linked to its container. */
+    private static final int UNLINKED = -1;
 
     @Override
     public void setResidentBudget(long budget) {
@@ -158,6 +169,7 @@ public class DefaultEvictionManager implements EvictionManager {
             if (lastAdmitted == partition) {
                 lastAdmitted = null;
             }
+            lookAhead.values().removeIf(ahead -> ahead == partition);
         }
     }
 
@@ -248,6 +260,68 @@ public class DefaultEvictionManager implements EvictionManager {
         }
     }
 
+    /**
+     * Suspend eviction until the returned scope is closed, for a pass that needs the whole model resident at
+     * once (§7.3). Closing it runs an eviction pass, which brings resident load back within budget.
+     *
+     * <p>Some passes hold more of the model than any budget short of the whole model can keep: EMF's
+     * {@code Diagnostician} resolves every cross-reference and then checks the target, so under a budget
+     * the next resolution can evict the previous target first, and validation reports an unresolved proxy
+     * that is not. Exporting or copying the model ({@code EcoreUtil.copyAll}) and {@code
+     * EcoreUtil.resolveAll} are others. Run them inside this scope:
+     * <pre>{@code
+     * try (DefaultEvictionManager.Suspension whole = eviction.suspend()) {
+     *     EcoreUtil.resolveAll(root);
+     *     diagnostic = Diagnostician.INSTANCE.validate(root);
+     * }
+     * }</pre>
+     * While the scope is open, every partition the pass loads stays resident: memory grows to the whole
+     * model, so the model must fit in the heap. The scope applies to this manager, so to every thread using
+     * it, and scopes nest: eviction resumes when the last one closes. Pins, the dirty policy and
+     * {@link #onMemoryPressure()} are unchanged by it, except that no pass evicts while it is open.
+     *
+     * @return the open scope; close it, best with try-with-resources
+     */
+    public Suspension suspend() {
+        synchronized (lock) {
+            suspensions++;
+        }
+        return new Suspension();
+    }
+
+    /** Whether a {@link Suspension} is open. */
+    public boolean isSuspended() {
+        synchronized (lock) {
+            return suspensions > 0;
+        }
+    }
+
+    /** A scope with eviction suspended ({@link DefaultEvictionManager#suspend()}). Closing it twice does nothing. */
+    public final class Suspension implements AutoCloseable {
+
+        private boolean closed;
+
+        private Suspension() {
+        }
+
+        /** Resume eviction, if this was the last open scope, and run an eviction pass. */
+        @Override
+        public void close() {
+            boolean resumed;
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+                suspensions--;
+                resumed = suspensions == 0;
+            }
+            if (resumed) {
+                onMemoryPressure(); // back within budget
+            }
+        }
+    }
+
     @Override
     public void onMemoryPressure() {
         admissionPassDeferred = false;
@@ -268,28 +342,57 @@ public class DefaultEvictionManager implements EvictionManager {
      * which spares this one with its ancestors, linked by then. One pass is put off at a time, so a walk
      * that loads a run of such partitions still evicts on every other load.
      *
-     * <p>Nor does it evict the partition admitted before {@code admitted}, or that one's ancestors. EMF's
-     * content iterators ({@code eContents()}, {@code eAllContents()}, {@code EcoreUtil.getAllContents} when
-     * resolving) resolve one element ahead: about to return a child, the iterator resolves the next one, and
-     * that load's pass would evict the child the reader has not yet received. The reader would then walk
-     * the child's evicted tree, every object a proxy with its last-loaded values. The previous admission is
-     * usually that child; or, after a deferred pass, the partition the reader went into. Resident load can
-     * then exceed the budget by two partitions until the next pass: the one admitted and the one before it.
+     * <p>Nor does it evict what a walk has resolved ahead and not yet received. EMF's content iterators
+     * ({@code eContents()}, {@code eAllContents()}, {@code EcoreUtil.getAllContents} when resolving)
+     * resolve one element ahead: about to return a child, the iterator resolves the next one, and that
+     * load's pass would evict the child the reader has not yet received, which the reader would then walk
+     * as an evicted tree, every object a proxy with its last-loaded values. A walk holds one such element
+     * per level of the tree, so the pass spares, with their ancestors:
+     * <ul>
+     *   <li>the partition admitted before {@code admitted}: usually the child about to be returned, or,
+     *       after a deferred pass, the partition the reader went into;</li>
+     *   <li>per nesting depth, the last partition admitted at that depth: with partitions nested in
+     *       partitions, the iterator one level up resolved its next branch before the walk went into the
+     *       previous one, and the loads inside it must not evict that branch. A load at depth d drops the
+     *       entries deeper than d: in a depth-first walk, their subtrees are done.</li>
+     * </ul>
+     * Resident load can then exceed the budget until the next pass by the partition admitted, the one
+     * before it, and one partition per level of nesting.
      */
     public void onAdmission(Partition admitted) {
         Set<Partition> spared = new LinkedHashSet<>();
-        boolean linked = addWithAncestors(admitted, spared);
+        synchronized (lock) {
+            for (Partition ahead : List.copyOf(lookAhead.values())) {
+                if (ahead != admitted && resident.contains(ahead)) {
+                    addWithAncestors(ahead, spared);
+                }
+            }
+        }
+        int depth = addWithAncestors(admitted, spared);
         Partition previous = lastAdmitted;
         lastAdmitted = admitted;
         if (previous != null && previous != admitted && resident.contains(previous)) {
-            addWithAncestors(previous, spared);
+            int previousDepth = addWithAncestors(previous, spared); // linked by now, if it was not
+            if (previousDepth != UNLINKED) {
+                readAhead(previous, previousDepth);
+            }
         }
-        if (!linked && !admissionPassDeferred) {
+        if (depth != UNLINKED) {
+            readAhead(admitted, depth);
+        } else if (!admissionPassDeferred) {
             admissionPassDeferred = true; // the next admission spares this one and its ancestors
             return;
         }
         admissionPassDeferred = false;
         evictToTarget(spared);
+    }
+
+    /** Record {@code partition} as the last admitted at {@code depth}, dropping the deeper entries. */
+    private void readAhead(Partition partition, int depth) {
+        synchronized (lock) {
+            lookAhead.tailMap(depth, false).clear();
+            lookAhead.put(depth, partition);
+        }
     }
 
     /**
@@ -300,25 +403,29 @@ public class DefaultEvictionManager implements EvictionManager {
      * parent's lists would carry on in a dead tree, reading proxies that cannot resolve from their
      * proxied owner.
      *
-     * <p>Returns whether the partition's place in the model is known: it is linked to its container (or
-     * names it by a proxy), or it is a model root. {@code false} for a partition not yet linked.
+     * <p>Returns the partition's nesting depth, the partitions above it (0 for a model root), when its
+     * place in the model is known: it is linked to its container, or names it by a proxy, or it is a model
+     * root. {@link #UNLINKED} for a partition not yet linked. Above a container whose partition is not
+     * resident the depth is not known; the partitions counted up to there stand for it.
      *
      * <p>Reads containers without resolving: a container that is a proxy (a partition loaded from disk
      * names its parent by {@code href} when the containment has a container reference as its opposite) is
      * matched to a resident partition by its URI.
      */
-    private boolean addWithAncestors(Partition partition, Set<Partition> spared) {
+    private int addWithAncestors(Partition partition, Set<Partition> spared) {
         spared.add(partition);
         if (!partition.isLoaded()) {
-            return true;
+            return 0;
         }
         EObject object = partition.root();
         if (object == null || ((InternalEObject) object).eInternalContainer() == null) {
             // A partition with no container is a model root; or it is not linked yet.
-            return object == null || partition.id().equals(partition.modelId());
+            return object == null || partition.id().equals(partition.modelId()) ? 0 : UNLINKED;
         }
+        int partitionsAbove = 0;
         synchronized (lock) {
-            for (int depth = 0; object != null && depth < 64; depth++) {
+            Partition below = partition;
+            for (int steps = 0; object != null && steps < 10_000; steps++) {
                 InternalEObject container = ((InternalEObject) object).eInternalContainer();
                 if (container == null) {
                     break;
@@ -327,13 +434,17 @@ public class DefaultEvictionManager implements EvictionManager {
                 if (parent == null) {
                     break; // the container's partition is not resident: nothing above it to spare
                 }
+                if (parent != below) {
+                    partitionsAbove++; // crossed into the partition above
+                    below = parent;
+                }
                 spared.add(parent);
                 object = container.eIsProxy()
                         ? parent.resource().getEObject(container.eProxyURI().fragment())
                         : container;
             }
         }
-        return true;
+        return partitionsAbove;
     }
 
     /** The resident partition holding {@code object}, or {@code null}; never loads anything. */
@@ -353,6 +464,9 @@ public class DefaultEvictionManager implements EvictionManager {
 
     private void evictToTarget(Set<Partition> spared) {
         synchronized (lock) {
+            if (suspensions > 0) {
+                return; // a whole-model pass is running: see suspend()
+            }
             if (residentLoad() <= residentBudget) {
                 return; // below the high-water mark — nothing to do
             }

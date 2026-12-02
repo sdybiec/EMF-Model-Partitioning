@@ -193,9 +193,20 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   the moved object's referrers, and both need the object loaded. Other edits, including adding new
   objects, do not hold a partition. Many moves without a save grow the resident set past budget by the
   partitions they touched, so `save()` at transaction boundaries.
-- **The partition being loaded is spared** — the eviction pass that follows a load never evicts the
-  partition just loaded, so a reader is never handed an empty proxy, even when pins fill the budget.
-  Resident load can exceed the budget by that one partition until the next pass (§1.6).
+- **What a reader is in the middle of is spared** — the eviction pass that follows a load never
+  evicts:
+  - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the
+    budget;
+  - the partitions that contain it, which a reader navigating down from a parent is still iterating;
+  - what a walk has resolved but not yet received. EMF's content iterators (`eContents()`,
+    `eAllContents()`, a resolving `EcoreUtil.getAllContents`) resolve one element ahead at every level
+    of the tree, so the pass also spares the partition loaded just before, and the last one loaded at
+    each level of partition nesting.
+
+  Without this, a walk would carry on through an evicted tree, reading proxies with their last-loaded
+  values. Resident load can exceed the budget by these partitions until the next pass: the one just
+  loaded, the one before it, and one per level of nesting (§1.6). Code that keeps its own references
+  across loads, beyond what an iterator holds, must pin what it holds.
 
 ### 1.6 Cap per-partition size for a true guarantee
 
@@ -218,6 +229,33 @@ possible when a partition is the smallest loadable unit.
 > **Note on initial partitioning.** `partition(monolith)` migrates a model that is *already in
 > memory*, so that one-time operation peaks at roughly the monolith's size regardless of the
 > budget. The cap governs the ongoing, lazily-loaded resident set across many models.
+
+
+### 1.7 Run whole-model passes in a suspension scope
+
+Some passes need the whole model resident at once, and no budget short of the whole model can serve
+them. EMF's `Diagnostician` resolves every cross-reference and then checks the target, so under a
+budget the next resolution can evict the previous target first, and validation reports an
+unresolved proxy that is not. Exporting or copying the model, and `EcoreUtil.resolveAll`, are
+others. Run such a pass with eviction suspended:
+
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#whole-model-pass -->
+```java
+Diagnostic diagnostic;
+try (DefaultEvictionManager.Suspension whole = eviction.suspend()) { // no eviction until closed
+    EcoreUtil.resolveAll(root);  // the default Diagnostician walks without resolving
+    diagnostic = Diagnostician.INSTANCE.validate(root);
+}                                // closing it evicts back within the budget
+```
+
+While the scope is open, every partition the pass loads stays resident, so memory grows to the whole
+model: the model must fit in the heap. Closing the scope runs an eviction pass, which brings resident
+load back within the budget. The scope applies to the eviction manager, and so to every thread using
+it; scopes nest, and eviction resumes when the last one closes.
+
+`resolveAll` comes first because EMF's default `Diagnostician` walks the model without resolving
+proxies while its own checks resolve them. On a model whose partitions are not all loaded it fails,
+with or without Tessera: it reaches a containment proxy that a check has just replaced, and throws.
 
 ---
 
