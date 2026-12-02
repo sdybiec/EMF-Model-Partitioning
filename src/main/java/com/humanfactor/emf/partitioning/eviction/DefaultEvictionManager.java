@@ -62,7 +62,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
     private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
     private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
-    /** The last partition admitted: the next pass spares it, with its ancestors, if its own was put off. */
+    /** The last partition admitted: the next admission's pass spares it, with its ancestors. */
     private volatile Partition lastAdmitted;
     /** Whether the last admission's pass was put off until its partition was linked to its container. */
     private volatile boolean admissionPassDeferred;
@@ -194,21 +194,25 @@ public class DefaultEvictionManager implements EvictionManager {
      * resolving a containment proxy is not yet linked to its container when this pass runs: EMF links it
      * once the load returns. Its parents are then unknown, and the pass is put off to the next admission,
      * which spares this one with its ancestors, linked by then. One pass is put off at a time, so a walk
-     * that loads a run of such partitions still evicts on every other load, and resident load exceeds
-     * the budget by at most one more partition until then.
+     * that loads a run of such partitions still evicts on every other load.
+     *
+     * <p>Nor does it evict the partition admitted before {@code admitted}, or that one's ancestors. EMF's
+     * content iterators ({@code eContents()}, {@code eAllContents()}, {@code EcoreUtil.getAllContents} when
+     * resolving) resolve one element ahead: about to return a child, the iterator resolves the next one, and
+     * that load's pass would evict the child the reader has not yet received. The reader would then walk
+     * the child's evicted tree, every object a proxy with its last-loaded values. The previous admission is
+     * usually that child; or, after a deferred pass, the partition the reader went into. Resident load can
+     * then exceed the budget by two partitions until the next pass: the one admitted and the one before it.
      */
     public void onAdmission(Partition admitted) {
         Set<Partition> spared = new LinkedHashSet<>();
         boolean linked = addWithAncestors(admitted, spared);
         Partition previous = lastAdmitted;
         lastAdmitted = admitted;
-        if (admissionPassDeferred) {
-            // The previous admission's pass was put off; it is linked now, and its ancestors are the
-            // path the reader took to this load.
-            if (previous != null && previous != admitted && resident.contains(previous)) {
-                addWithAncestors(previous, spared);
-            }
-        } else if (!linked) {
+        if (previous != null && previous != admitted && resident.contains(previous)) {
+            addWithAncestors(previous, spared);
+        }
+        if (!linked && !admissionPassDeferred) {
             admissionPassDeferred = true; // the next admission spares this one and its ancestors
             return;
         }
