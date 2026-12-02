@@ -1733,8 +1733,10 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /**
      * Rejects a write to a dead copy ({@link StaleWritePolicy#REJECT}): a change to an attribute or a containment of
-     * an object unloaded with its partition. A change to a non-containment reference passes: EMF makes one on a
-     * dead copy itself, when a live object changes the other end of a two-way reference that holds it.
+     * an object unloaded with its partition. Two changes EMF makes to a dead copy itself pass: to a non-containment
+     * reference, when a live object changes the other end of a two-way reference that holds it; and removing a live
+     * child from its containment, when {@code eContainer()} resolves the dead copy a child of another partition still
+     * names as its container, and moves the child to the live one.
      */
     private static final class StaleWriteGuard extends AdapterImpl {
 
@@ -1749,6 +1751,12 @@ public final class DefaultPartitionManager implements PartitionManager {
                     || feature instanceof EReference reference && reference.isContainment();
             if (!ownState || !(notification.getNotifier() instanceof InternalEObject dead)) {
                 return;
+            }
+            if (notification.getEventType() == Notification.REMOVE
+                    && notification.getOldValue() instanceof InternalEObject child
+                    && child.eInternalContainer() != null && child.eInternalContainer() != dead
+                    && !child.eInternalContainer().eIsProxy()) {
+                return; // EMF moving a live child to its live container, resolving the dead copy it named (eContainer)
             }
             throw new StaleObjectException(dead.eClass().getName() + "." + ((EStructuralFeature) feature).getName()
                     + " was changed on a dead copy of " + dead.eProxyURI() + ": its partition was unloaded while this"

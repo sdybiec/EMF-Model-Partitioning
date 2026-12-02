@@ -97,6 +97,28 @@ class StaleWriteTest {
         assertEquals(0, mm.many(a, cites).size());
     }
 
+    /**
+     * Book A is a partition of its own; its shelf's partition, branch A's, is evicted and loaded again while A stays.
+     * A's container is then the shelf's dead copy, until {@code eContainer()} resolves it to the live shelf and moves
+     * A there: EMF's doing, which passes. The equivalence property found it, removing such a book.
+     */
+    @Test
+    void emfMovingALiveChildOffItsDeadContainerPasses() {
+        EObject a = bookOf(0);
+        Partition book = session.promoteToPartition(a);
+        session.save();
+        try (DefaultEvictionManager.Hold held = session.hold(a)) {
+            evictAllBut(); // branch A goes, book A stays
+        }
+        assertTrue(((org.eclipse.emf.ecore.InternalEObject) a).eInternalContainer().eIsProxy(), "a dead copy");
+        EObject shelf = a.eContainer(); // resolves, and moves A to the live shelf
+        assertTrue(!shelf.eIsProxy() && mm.many(shelf, mm.books).contains(a));
+        mm.many(shelf, mm.books).remove(a); // and the application's removal reaches the live shelf
+        session.save();
+        assertEquals(0, mm.many(mm.many(mm.many(manager().attachModel(rootId).root(), mm.branches).get(0), mm.shelves)
+                .get(0), mm.books).size(), "removed for good: " + book.id());
+    }
+
     @Test
     void aWriteToAReleasedModelsObjectIsRejected() {
         EObject c = bookOf(2);
