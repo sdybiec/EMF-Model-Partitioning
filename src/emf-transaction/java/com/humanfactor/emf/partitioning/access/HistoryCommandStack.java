@@ -6,17 +6,25 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.emf.common.command.Command;
 import org.eclipse.emf.common.notify.Notification;
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.change.ChangeDescription;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.transaction.ResourceSetChangeEvent;
 import org.eclipse.emf.transaction.ResourceSetListenerImpl;
 import org.eclipse.emf.transaction.RollbackException;
 import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
 import org.eclipse.emf.transaction.impl.TransactionalCommandStackImpl;
+import org.eclipse.emf.transaction.util.CompositeChangeDescription;
 
 /**
  * The transactional command stack of an editing domain whose resource set a partition manager splits into
@@ -46,12 +54,17 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     private final Map<Command, Entry> entries = new IdentityHashMap<>();
     /** The notifiers of the command being executed on this thread, collected at its commit; else {@code null}. */
     private final ThreadLocal<Set<Object>> collecting = new ThreadLocal<>();
+    /** The recorded changes of the command being executed on this thread, taken at its commit; else {@code null}. */
+    private final ThreadLocal<ChangeDescription[]> recording = new ThreadLocal<>();
     private PartitionHolds holds;
     private int partitionLimit = DEFAULT_PARTITION_LIMIT;
     private boolean listening;
 
-    /** A command in the history: the objects it changed, the partitions they are in, and what holds those. */
-    private record Entry(Set<Object> notifiers, Set<String> partitionIds, Runnable release) {
+    /**
+     * A command in the history: the objects it changed, the partitions they are in, what holds those, and its
+     * recorded changes, which its undo and redo apply ({@code null} if not known).
+     */
+    private record Entry(Set<Object> notifiers, Set<String> partitionIds, Runnable release, ChangeDescription change) {
     }
 
     /** Hold the history's partitions through {@code partitionHolds} from now on. */
@@ -97,12 +110,16 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     @Override
     protected void doExecute(Command command, Map<?, ?> options) throws InterruptedException, RollbackException {
         Set<Object> notifiers = new LinkedHashSet<>();
+        ChangeDescription[] change = new ChangeDescription[1];
         Set<Object> outer = collecting.get();
+        ChangeDescription[] outerChange = recording.get();
         collecting.set(notifiers);
+        recording.set(change);
         try {
             super.doExecute(command, options);
         } finally {
             collecting.set(outer);
+            recording.set(outerChange);
         }
         if (!recordsUndo(options)) {
             // Nothing was recorded, so this command cannot be undone, nor can any before it be undone correctly
@@ -112,7 +129,7 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
         if (holds != null && containsIdentical(command) && command.canUndo() && !entries.containsKey(command)) {
             Set<String> ids = holds.partitionIdsOf(notifiers);
-            entries.put(command, new Entry(notifiers, ids, holds.hold(ids)));
+            entries.put(command, new Entry(notifiers, ids, holds.hold(ids), change[0]));
         }
         boolean trimmed = trim();
         releaseDeparted();
@@ -134,11 +151,12 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
         for (Map.Entry<Command, Entry> each : entries.entrySet()) {
             Entry entry = each.getValue();
+            relocateProxies(entry.change());
             Set<String> ids = holds.partitionIdsOf(entry.notifiers());
             if (!ids.equals(entry.partitionIds())) {
                 Runnable release = holds.hold(ids); // hold the new before releasing the old: none is let go between
                 entry.release().run();
-                each.setValue(new Entry(entry.notifiers(), ids, release));
+                each.setValue(new Entry(entry.notifiers(), ids, release, entry.change()));
             }
         }
         if (trim()) {
@@ -168,6 +186,75 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     public void dispose() {
         super.dispose();
         releaseDeparted();
+    }
+
+    /**
+     * Point the proxies in {@code change}, the values an undo or redo would put back, at where their targets are now.
+     * A merge or split moves objects to other partitions and rewrites the proxies in loaded partitions, but not
+     * these: an undo would put back a reference to a partition the merge deleted. Resolves nothing.
+     */
+    private void relocateProxies(ChangeDescription change) {
+        relocateProxies(change, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private void relocateProxies(ChangeDescription change, Set<EObject> visited) {
+        if (change == null) {
+            return;
+        }
+        if (change instanceof CompositeChangeDescription composite) {
+            // A transaction's changes nest its children's; the composite's own maps are views over them that EMF
+            // cannot iterate (BasicEMap fails with an ArrayStoreException), so each child is walked instead.
+            for (ChangeDescription child : childrenOf(composite)) {
+                relocateProxies(child, visited);
+            }
+            return;
+        }
+        relocateWithin(change, visited); // feature and list changes, and the objects an undo puts back
+    }
+
+    /**
+     * Point the proxies {@code root}'s tree refers to at where their targets are now, and those of the detached
+     * objects it refers to: what a removal took out of the model, kept whole for the undo that puts it back, with
+     * its own references as they were. Resolves nothing.
+     */
+    private void relocateWithin(EObject root, Set<EObject> visited) {
+        for (var contents = EcoreUtil.getAllContents(java.util.List.of(root), false); contents.hasNext(); ) {
+            Object next = contents.next();
+            if (!(next instanceof EObject object) || object.eIsProxy() || !visited.add(object)) {
+                continue;
+            }
+            for (var values = ((InternalEList<?>) object.eCrossReferences()).basicIterator(); values.hasNext(); ) {
+                if (!(values.next() instanceof InternalEObject value)) {
+                    continue;
+                }
+                if (value.eIsProxy()) {
+                    URI now = value.eProxyURI() == null ? null : holds.relocated(value.eProxyURI());
+                    if (now != null && !now.equals(value.eProxyURI())) {
+                        value.eSetProxyURI(now);
+                    }
+                } else if (value.eResource() == null && !visited.contains(value)) {
+                    EObject top = value;
+                    while (top.eContainer() != null && !top.eContainer().eIsProxy()) {
+                        top = top.eContainer();
+                    }
+                    if (top.eResource() == null) {
+                        relocateWithin(top, visited); // detached: no merge or split rewrote it
+                    }
+                }
+            }
+        }
+    }
+
+    /** The changes a composite holds. EMF Transaction keeps them private; 1.10 names the field {@code changes}. */
+    @SuppressWarnings("unchecked")
+    private static List<ChangeDescription> childrenOf(CompositeChangeDescription composite) {
+        try {
+            java.lang.reflect.Field changes = CompositeChangeDescription.class.getDeclaredField("changes");
+            changes.setAccessible(true);
+            return List.copyOf((List<ChangeDescription>) changes.get(composite));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return List.of(); // another EMF Transaction: leave the proxies as recorded
+        }
     }
 
     /** Whether a transaction with {@code options} records undo: unless {@code OPTION_NO_UNDO}, given or by default. */
@@ -237,6 +324,11 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         public void resourceSetChanged(ResourceSetChangeEvent event) {
             Set<Object> notifiers = collecting.get();
             Transaction transaction = event.getTransaction();
+            ChangeDescription[] change = recording.get();
+            if (change != null && transaction != null && !Boolean.TRUE.equals(
+                    transaction.getOptions().get(Transaction.OPTION_IS_UNDO_REDO_TRANSACTION))) {
+                change[0] = transaction.getChangeDescription();
+            }
             if (notifiers == null || transaction != null
                     && Boolean.TRUE.equals(transaction.getOptions().get(Transaction.OPTION_IS_UNDO_REDO_TRANSACTION))) {
                 return;
