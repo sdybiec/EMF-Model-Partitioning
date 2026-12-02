@@ -85,6 +85,17 @@ final class ReverseReferenceIndex {
     }
 
     /**
+     * Fold {@code from}'s targets into {@code into}'s, for a merge that moves {@code from}'s objects, and
+     * their references, into {@code into}. Until {@code into} is next saved, which records its targets from
+     * its content, the index then still names a referrer for every target {@code from} referenced.
+     */
+    void mergeInto(String from, String into) {
+        Set<String> merged = new java.util.HashSet<>(targetsOf(into));
+        merged.addAll(targetsOf(from));
+        setPartitionTargets(into, merged);
+    }
+
+    /**
      * Partitions that reference {@code targetId} (a copy).
      *
      * <p>Builds the reverse map from every shard the first time it is asked, and keeps it after. The

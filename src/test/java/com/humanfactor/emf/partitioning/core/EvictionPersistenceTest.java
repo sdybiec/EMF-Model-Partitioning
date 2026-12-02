@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.ExtensibleURIConverterImpl;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
+
+/**
+ * What eviction leaves behind, on disk and in memory, when it runs between edits and the save. The
+ * equivalence property's checks of the persisted state (docs/research/experiment-plan.md, workstream 5)
+ * found each of these:
+ * <ul>
+ *   <li>evicting a partition marked its parent modified, so a model just saved had a dirty partition;</li>
+ *   <li>a partition first written by eviction, not by a save, was missing from the partition catalog;</li>
+ *   <li>a merge dropped the merged partition's entry from the reverse-reference index, so a target of
+ *       its references that moved before the next save kept a stale href in the referrer;</li>
+ *   <li>a partition root moved and then evicted before the save was taken for removed from the model,
+ *       and the save deleted its partition;</li>
+ *   <li>eviction wrote a stale href, to an object moved since its target's partition was evicted, that a
+ *       reference made since the last save held; reloaded, the reference was in its list twice.</li>
+ * </ul>
+ *
+ * <p>The model: branches A to D, a partition each, one shelf each, one book on each shelf ("A" to "D").
+ * Branches name their library by a container reference, the opposite of the library's branches, as in
+ * the extended library; and a book's {@code cites} has {@code citedBy} as its opposite, as a writer's books
+ * have a book's author.
+ */
+class EvictionPersistenceTest {
+
+    private static final int A = 0;
+    private static final int B = 1;
+    private static final int D = 3;
+
+    @TempDir
+    Path tmp;
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+    private URI base;
+    private String rootId;
+    private String[] branchIds;
+    private String[] bookIds;
+    private org.eclipse.emf.ecore.EReference cites;
+
+    @BeforeEach
+    void persistModel() {
+        mm.addContainerReference(mm.branches, "library");
+        cites = mm.addOppositeReferences(mm.book, "cites", mm.book, "citedBy");
+        base = URI.createFileURI(tmp.toString());
+        DefaultPartitionManager builder = manager();
+        Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        for (int i = 0; i < 4; i++) {
+            EObject branch = mm.create(mm.branch);
+            mm.add(library, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            EObject book = mm.create(mm.book);
+            mm.setName(book, String.valueOf((char) ('A' + i)));
+            mm.add(shelf, mm.books, book);
+        }
+        mono.getContents().add(library);
+        rootId = builder.partition(mono).id();
+        List<EObject> branches = mm.many(library, mm.branches);
+        branchIds = branches.stream().map(b -> builder.partitionOf(b).id()).toArray(String[]::new);
+        bookIds = branches.stream().map(b -> ((XMLResource) b.eResource()).getID(bookOf(b))).toArray(String[]::new);
+        builder.save();
+    }
+
+    /** Evicting a partition puts a proxy for its root in its parent's list; that is not an edit of the parent. */
+    @Test
+    void evictingAPartitionLeavesItsParentClean() {
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        assertEquals("A", mm.getName(bookOf(mm.many(root, mm.branches).get(A))), "branch A is loaded");
+        Partition rootPartition = session.partitionById(rootId);
+        assertFalse(rootPartition.isDirty(), "loading A is not an edit of the root");
+
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+
+        assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A was evicted");
+        assertFalse(rootPartition.isDirty(), "nor is evicting it");
+    }
+
+    /**
+     * A book promoted to a partition of its own and evicted before the save is written by the eviction,
+     * and is clean by the save. The catalog, which says which model a partition belongs to, must list it.
+     */
+    @Test
+    void aPartitionFirstWrittenByEvictionIsCataloged() {
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        EObject book = bookOf(mm.many(root, mm.branches).get(A));
+        session.promoteToPartition(book);
+        String bookPartition = session.partitionOf(book).id();
+
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(bookPartition).isLoaded(), "the book's partition was evicted");
+        assertTrue(Files.exists(partitionFile(bookPartition)), "and written by the eviction");
+        session.save();
+
+        PartitionCatalog catalog = new PartitionCatalog(new ExtensibleURIConverterImpl(), base);
+        assertEquals(rootId, catalog.modelIdOf(bookPartition), "the catalog lists it, in the root's model");
+    }
+
+    /**
+     * Book A is its own partition and references book D. A is merged back into its branch, and book D then
+     * moves to branch B. Until branch A is saved, which records its references, the index must still name a
+     * referrer of book D: otherwise the move is not held for re-homing, eviction writes it out before the
+     * save, and branch A's href keeps naming D's partition, which no longer holds book D.
+     */
+    @Test
+    void aMergeKeepsTheMergedPartitionsReferencesIndexed() {
+        DefaultPartitionManager builder = manager();
+        EObject built = builder.attachModel(rootId).root();
+        builder.promoteToPartition(bookOf(mm.many(built, mm.branches).get(A)));
+        builder.save();
+        DefaultPartitionManager referrer = manager(); // the reference is indexed under book A's partition alone
+        EObject linked = referrer.attachModel(rootId).root();
+        EObject a = bookOf(mm.many(linked, mm.branches).get(A));
+        mm.add(a, mm.relatedBooks, bookOf(mm.many(linked, mm.branches).get(D)));
+        String aPartition = referrer.partitionOf(a).id();
+        referrer.save();
+
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        EObject merged = bookOf(mm.many(root, mm.branches).get(A));
+        assertEquals(aPartition, session.partitionOf(merged).id(), "book A roots its own partition");
+        session.inlinePartition(session.partitionOf(merged));
+        EObject d = bookOf(mm.many(root, mm.branches).get(D));
+        mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, d);
+        eviction.pin(session.partitionById(branchIds[A]));
+        eviction.setResidentBudget(2); // the root and branch A
+        eviction.onMemoryPressure();
+        session.save();
+
+        assertFalse(read(partitionFile(branchIds[A])).contains(fileName(branchIds[D])),
+                "branch A's href to book D no longer names D's partition");
+        EObject again = manager().attachModel(rootId).root();
+        EObject reference = mm.many(bookOf(mm.many(again, mm.branches).get(A)), mm.relatedBooks).get(0);
+        assertFalse(reference.eIsProxy(), "book A's reference to book D resolves after a cold reopen");
+        assertEquals("D", mm.getName(reference));
+    }
+
+    /**
+     * Book A is its own partition. It moves to branch B's shelf, and its partition is evicted before the
+     * save. Eviction puts a proxy for the book in B's shelf in place of the object the move recorded, which
+     * is left with no container; the save must not take that for the book leaving the model.
+     */
+    @Test
+    void aPartitionRootMovedAndThenEvictedKeepsItsPartition() {
+        DefaultPartitionManager builder = manager();
+        EObject built = builder.attachModel(rootId).root();
+        builder.promoteToPartition(bookOf(mm.many(built, mm.branches).get(A)));
+        builder.save();
+        String aPartition = bookIds[A];
+
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        EObject a = bookOf(mm.many(root, mm.branches).get(A));
+        assertEquals(aPartition, session.partitionOf(a).id(), "book A roots its own partition");
+        mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
+        eviction.pin(session.partitionById(branchIds[A]));
+        eviction.pin(session.partitionById(branchIds[B]));
+        eviction.setResidentBudget(3);
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(aPartition).isLoaded(), "book A's partition was evicted");
+        session.save();
+
+        assertTrue(Files.exists(partitionFile(aPartition)), "book A's partition was not deleted");
+        EObject again = manager().attachModel(rootId).root();
+        List<EObject> onB = mm.many(shelfOf(mm.many(again, mm.branches).get(B)), mm.books);
+        assertEquals(List.of("B", "A"), onB.stream().map(mm::getName).toList(), "branch B's shelf holds book A");
+        assertTrue(mm.many(shelfOf(mm.many(again, mm.branches).get(A)), mm.books).isEmpty(), "and A's is empty");
+    }
+
+    /**
+     * Book B cites book A, a reference made since the last save, which the index does not know. A's branch is
+     * evicted, so B holds a proxy to book A in A's partition; book A then moves onto B's shelf, and B's branch
+     * is evicted. Its file must not name A's partition for book A: reloaded, book A's {@code citedBy}, saved
+     * in the same file, adds A to B's {@code cites} beside the proxy, and B cites A twice.
+     */
+    @Test
+    void evictionWritesNoStaleHrefToAMovedObject() {
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        EObject b = bookOf(mm.many(root, mm.branches).get(B));
+        mm.add(b, cites, bookOf(mm.many(root, mm.branches).get(A)));
+        eviction.pin(session.partitionById(branchIds[B]));
+        eviction.setResidentBudget(2); // the root and branch B
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A's branch was evicted");
+
+        EObject a = bookOf(mm.many(root, mm.branches).get(A));
+        mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
+        eviction.unpin(session.partitionById(branchIds[B]));
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(branchIds[B]).isLoaded(), "B's branch was evicted too");
+
+        assertFalse(read(partitionFile(branchIds[B])).contains(fileName(branchIds[A])),
+                "B's file names no location in A's partition");
+        List<EObject> onB = mm.many(shelfOf(mm.many(root, mm.branches).get(B)), mm.books);
+        assertEquals(List.of("B", "A"), onB.stream().map(mm::getName).toList());
+        assertEquals(List.of("A"), mm.many(onB.get(0), cites).stream().map(mm::getName).toList(),
+                "B cites A once");
+        session.save();
+        EObject again = manager().attachModel(rootId).root();
+        EObject cold = bookOf(mm.many(again, mm.branches).get(B));
+        assertEquals(List.of("A"), mm.many(cold, cites).stream().map(mm::getName).toList(),
+                "and once after a cold reopen");
+    }
+
+    // --- helpers ------------------------------------------------------------------------------------
+
+    private DefaultPartitionManager manager() {
+        DefaultPartitionManager m = new DefaultPartitionManager(base);
+        m.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        m.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        return m;
+    }
+
+    private EObject shelfOf(EObject branch) {
+        return mm.many(branch, mm.shelves).get(0);
+    }
+
+    private EObject bookOf(EObject branch) {
+        return mm.many(shelfOf(branch), mm.books).get(0);
+    }
+
+    private String fileName(String partitionId) {
+        return new DefaultPartitionUriResolver(base).partitionResourceUri(partitionId).lastSegment();
+    }
+
+    private Path partitionFile(String id) {
+        return Path.of(new DefaultPartitionUriResolver(base).partitionResourceUri(id).toFileString());
+    }
+
+    private static String read(Path file) {
+        try {
+            return Files.readString(file);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+}
