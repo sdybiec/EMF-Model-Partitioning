@@ -78,6 +78,14 @@ jobs:
       - name: Build and smoke-test the JMH microbenchmarks
         run: mvn -B -ntp -Pjmh test -Dtest=MicrobenchmarkSmokeTest -Dsurefire.failIfNoSpecifiedTests=false
 
+      # The EMF Transaction access strategy (spec §11) builds only with -Pemf-transaction, so the steps
+      # above never compile it or run its tests: the strategy's own, the manager under it, and its
+      # eviction test. This runs the whole suite with the profile, where the equivalence property also
+      # draws the transactional access strategy.
+      - name: Build and test with the EMF Transaction access strategy
+        if: matrix.java == '17'
+        run: mvn -B -ntp -Pemf-transaction test
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
