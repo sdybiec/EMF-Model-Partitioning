@@ -595,6 +595,24 @@ public class DefaultEvictionManager implements EvictionManager {
         }
     }
 
+    /**
+     * The partitions this manager counts as resident, least recently used first: a snapshot, for consistency
+     * checks. Each should be loaded, and every loaded partition of the manager it serves should be here.
+     */
+    public List<Partition> residentPartitions() {
+        return residentInLruOrder();
+    }
+
+    /**
+     * Whether a structural move holds partitions resident ({@link #holdResident}). It releases them when it
+     * completes, so between operations nothing is held this way.
+     */
+    public boolean holdsOperands() {
+        synchronized (lock) {
+            return !heldForOperation.isEmpty();
+        }
+    }
+
     private boolean evict(Partition partition) {
         if (!partition.isLoaded()) {
             // Already unloaded (by a caller's own resource().unload(), or a refresh): nothing to free, and above

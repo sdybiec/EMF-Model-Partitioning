@@ -1667,6 +1667,16 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
     }
 
+    /**
+     * Evaluate {@code inspection} over this manager's bookkeeping, under the structural lock, for
+     * {@link PartitionInvariants}. It must only read: it resolves, loads and changes nothing.
+     */
+    <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
+        return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
+                referenceIndex, maintenanceCore, eviction,
+                decidedIds.isEmpty() && !evictionDeferred)));
+    }
+
     /** The fragment-root id if {@code uri} addresses a partition file, else {@code null}. */
     private String partitionIdFromUri(URI uri) {
         return resolver.fragmentRootIdIfPartition(uri);

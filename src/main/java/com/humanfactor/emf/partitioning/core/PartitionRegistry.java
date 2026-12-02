@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 import org.eclipse.emf.ecore.EObject;
@@ -82,6 +83,14 @@ final class PartitionRegistry {
     }
 
     /** A stable snapshot, safe to iterate while a lazy load registers another partition mid-loop. */
+    /** Every partition in either map, each once: where the maps agree, as {@link #snapshot()}. */
+    List<DefaultPartition> everyEntry() {
+        Set<DefaultPartition> each = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        each.addAll(byResource.values());
+        each.addAll(byId.values());
+        return new ArrayList<>(each);
+    }
+
     List<DefaultPartition> snapshot() {
         return new ArrayList<>(byResource.values());
     }
