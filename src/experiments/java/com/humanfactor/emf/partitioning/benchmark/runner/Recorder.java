@@ -30,7 +30,7 @@ public final class Recorder {
         }
     }
 
-    List<Measurement> measurements() {
+    public List<Measurement> measurements() {
         return List.copyOf(measurements);
     }
 }

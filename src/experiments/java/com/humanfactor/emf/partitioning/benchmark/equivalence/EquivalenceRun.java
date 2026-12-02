@@ -67,8 +67,8 @@ public final class EquivalenceRun implements AutoCloseable {
     }
 
     /**
-     * Totals over every sequence run in this JVM: what the long run reports. A passing property runs each
-     * sequence once; a failing one also counts the sequences its shrinking replays.
+     * Totals over every sequence run in this JVM: what the long run reports. The property restores them
+     * after shrinking a failing sequence, so the replays shrinking runs are not counted.
      */
     public static final class Totals {
         public static final AtomicLong SEQUENCES = new AtomicLong();
@@ -99,6 +99,20 @@ public final class EquivalenceRun implements AutoCloseable {
             all.put("moves_within_partition", MOVES_WITHIN.get());
             all.put("moves_across_partitions", MOVES_ACROSS.get());
             return all;
+        }
+
+        /** Set every total back to what {@link #snapshot} returned. */
+        public static void restore(Map<String, Long> snapshot) {
+            SEQUENCES.set(snapshot.get("sequences"));
+            OPERATIONS.set(snapshot.get("operations"));
+            APPLIED.set(snapshot.get("operations_applied"));
+            CHECKPOINTS.set(snapshot.get("checkpoints"));
+            MISMATCHES.set(snapshot.get("mismatches"));
+            UNLOADS.set(snapshot.get("unloads"));
+            SPLITS.set(snapshot.get("splits"));
+            MERGES.set(snapshot.get("merges"));
+            MOVES_WITHIN.set(snapshot.get("moves_within_partition"));
+            MOVES_ACROSS.set(snapshot.get("moves_across_partitions"));
         }
 
         public static void reset() {

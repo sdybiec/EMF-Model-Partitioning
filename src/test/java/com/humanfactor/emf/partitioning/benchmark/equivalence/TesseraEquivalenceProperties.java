@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -39,8 +40,8 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *
  * <p><b>Sizes.</b> The defaults are the CI size, run in every {@code mvn test}: 200 sequences
  * ({@code jqwik.tries.default} in {@code junit-platform.properties}) of 50 operations on a model of
- * about 500 objects. The long run sets them by system property, and runs through the experiment runner
- * ({@code --experiment equivalence}, see {@code EquivalenceScenario}), which records the totals:
+ * about 500 objects. The long run runs through the experiment runner ({@link EquivalenceScenario}), which
+ * sets them by system property and records the totals; they can also be set on a plain {@code mvn test}:
  * <ul>
  *   <li>{@code jqwik.tries.default}: sequences;</li>
  *   <li>{@code equivalence.length}: operations per sequence;</li>
@@ -51,8 +52,15 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  */
 class TesseraEquivalenceProperties {
 
-    static final Path WORK = Path.of("target", "equivalence-work");
-    static final Path FAILURES = Path.of("target", "equivalence-failures");
+    /** Scratch space for the arms' files; {@code equivalence.work} overrides it. Read at use, not at class load. */
+    static Path work() {
+        return Path.of(System.getProperty("equivalence.work", "target/equivalence-work"));
+    }
+
+    /** Where minimal sequences are written; {@code equivalence.failures} overrides it. */
+    static Path failures() {
+        return Path.of(System.getProperty("equivalence.failures", "target/equivalence-failures"));
+    }
 
     /** Every run this thread opened, closed when the try ends, whether it passed or not. */
     private static final ThreadLocal<List<EquivalenceRun>> OPEN = ThreadLocal.withInitial(ArrayList::new);
@@ -96,7 +104,7 @@ class TesseraEquivalenceProperties {
     }
 
     private static EquivalenceRun open() {
-        EquivalenceRun run = EquivalenceRun.start(CELL.get(), WORK);
+        EquivalenceRun run = EquivalenceRun.start(CELL.get(), work());
         OPEN.get().add(run);
         return run;
     }
@@ -120,18 +128,26 @@ class TesseraEquivalenceProperties {
         if (ops.isEmpty()) {
             return mismatch;
         }
-        List<Op> minimal = EquivalenceRun.minimize(cell, ops, WORK);
+        Map<String, Long> totals = EquivalenceRun.Totals.snapshot(); // shrinking's replays are not counted
+        List<Op> minimal;
+        String divergence;
+        try {
+            minimal = EquivalenceRun.minimize(cell, ops, work());
+            divergence = EquivalenceRun.divergence(cell, minimal, work());
+        } finally {
+            EquivalenceRun.Totals.restore(totals);
+        }
         String sequence = EquivalenceRun.format(cell, minimal);
         try {
-            Files.createDirectories(FAILURES);
-            Files.writeString(FAILURES.resolve("minimal-" + System.nanoTime() + ".seq"),
+            Files.createDirectories(failures());
+            Files.writeString(failures().resolve("minimal-" + System.nanoTime() + ".seq"),
                     "# " + firstLine(mismatch.getMessage()) + "\n" + sequence);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         AssertionError minimized = new AssertionError(mismatch.getMessage() + "\n\nShrunk from " + ops.size()
                 + " to " + minimal.size() + " operations (a regression case; replay it with EquivalenceRun.replay):\n"
-                + sequence + "\nMinimal sequence's divergence: " + EquivalenceRun.divergence(cell, minimal, WORK));
+                + sequence + "\nMinimal sequence's divergence: " + divergence);
         minimized.initCause(mismatch);
         return minimized;
     }
