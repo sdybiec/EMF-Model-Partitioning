@@ -43,4 +43,13 @@ public interface Partition {
 
     /** Optimistic-concurrency version stamp (§10.2). */
     long version();
+
+    /**
+     * Whether this partition has a stored copy to load again: false for one made in this session and not saved
+     * yet. Eviction never discards such a partition's changes, whatever its dirty policy, since nothing could bring
+     * it back.
+     */
+    default boolean isStored() {
+        return true;
+    }
 }

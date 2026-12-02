@@ -29,6 +29,12 @@ final class DefaultPartition implements Partition {
     private volatile EObject root;
     private final AtomicLong version = new AtomicLong();
     private volatile String storeToken; // the store's native token (ETag) last observed, §13.2
+    private volatile PartitionState state;
+
+    DefaultPartition(String id, String modelId, Resource resource, EObject root, PartitionState state) {
+        this(id, modelId, resource, root);
+        this.state = Objects.requireNonNull(state, "state");
+    }
 
     DefaultPartition(String id, String modelId, Resource resource, EObject root) {
         this.id = Objects.requireNonNull(id, "id");
@@ -65,6 +71,31 @@ final class DefaultPartition implements Partition {
     }
 
     /** Called on unload with the empty proxy that now stands for the root, so the old tree is not kept. */
+    /** Where this partition is in its life. */
+    PartitionState state() {
+        PartitionState current = state;
+        return current != null ? current : resource.isLoaded() ? PartitionState.LOADED : PartitionState.EVICTED;
+    }
+
+    /**
+     * Move to {@code next}.
+     *
+     * @throws IllegalStateException if this partition's state may not become {@code next}: a bug, or an
+     *         application acting on a partition behind the manager's back
+     */
+    synchronized void moveTo(PartitionState next) {
+        PartitionState current = state();
+        if (!current.mayBecome(next)) {
+            throw new IllegalStateException("partition " + id + " cannot go from " + current + " to " + next);
+        }
+        state = next;
+    }
+
+    @Override
+    public boolean isStored() {
+        return state() != PartitionState.NEW;
+    }
+
     void unloaded(EObject rootProxy) {
         root = rootProxy;
     }

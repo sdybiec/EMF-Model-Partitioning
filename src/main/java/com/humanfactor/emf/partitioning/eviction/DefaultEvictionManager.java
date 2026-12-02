@@ -613,6 +613,9 @@ public class DefaultEvictionManager implements EvictionManager {
             if ((dirtyPolicy == DirtyPolicy.REFUSE_DIRTY || operations > 0) && partition.isDirty()) {
                 continue; // inside an operation, its changes stay until it ends: see operation()
             }
+            if (dirtyPolicy == DirtyPolicy.FORCE && !partition.isStored() && partition.isDirty()) {
+                continue; // never saved: discarding its changes would lose the partition itself (Partition.isStored)
+            }
             if (protectRoots && isInUseModelRoot(partition)) {
                 continue; // hold a model's root while the model is being navigated (§7.3)
             }
