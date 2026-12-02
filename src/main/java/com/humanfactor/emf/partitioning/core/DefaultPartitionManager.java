@@ -904,6 +904,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                     // save; until then, keep them indexed, or a target of theirs that moves before that save is
                     // not held for re-homing and its referrer keeps a stale proxy.
                     referenceIndex.mergeInto(partition.id(), parent.id());
+                    // An object moved out of the merged partition since the last save is re-homed at the save,
+                    // and until then its referrers' hrefs name this partition's file, which is about to be
+                    // deleted: resolving one would find no file. Re-home the pending moves now.
+                    crossReferences.updateReferrers(maintenanceCore.pendingMoves());
                     deletePartition((DefaultPartition) partition);
                 });
             } finally {
@@ -1259,11 +1263,19 @@ public final class DefaultPartitionManager implements PartitionManager {
                 if (partition == null && object.eIsProxy()) {
                     URI uri = ((InternalEObject) object).eProxyURI().trimFragment();
                     String id = resolver.fragmentRootIdIfPartition(uri);
-                    if (id == null || nested.containsKey(id) || !resourceSet.getURIConverter().exists(uri, null)) {
+                    if (id == null || nested.containsKey(id)) {
                         continue;
                     }
-                    resourceSet.getResource(uri, true);
+                    // A partition this session knows may hold another root object than this proxy: its parent was
+                    // evicted and reloaded while it stayed loaded, unsaved perhaps, with no file to load yet.
                     partition = registry.byId(id);
+                    if (partition == null) {
+                        if (!resourceSet.getURIConverter().exists(uri, null)) {
+                            continue;
+                        }
+                        resourceSet.getResource(uri, true);
+                        partition = registry.byId(id);
+                    }
                     if (partition != null && partition.isLoaded()) {
                         subtrees.push(partition.root()); // a proxy's contents are not in this walk
                     }
