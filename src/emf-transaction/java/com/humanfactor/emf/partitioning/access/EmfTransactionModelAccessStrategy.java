@@ -7,11 +7,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import org.eclipse.emf.common.notify.Notification;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.edit.provider.ComposedAdapterFactory;
 import org.eclipse.emf.transaction.RollbackException;
 import org.eclipse.emf.transaction.impl.InternalTransaction;
 import org.eclipse.emf.transaction.impl.InternalTransactionalEditingDomain;
+import org.eclipse.emf.transaction.impl.TransactionChangeRecorder;
 import org.eclipse.emf.transaction.impl.TransactionalEditingDomainImpl;
 import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
@@ -66,11 +72,90 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     public static TransactionalEditingDomain newEditingDomain(ResourceSet resourceSet) {
         TransactionalEditingDomainImpl domain = new TransactionalEditingDomainImpl(
                 new ComposedAdapterFactory(ComposedAdapterFactory.Descriptor.Registry.INSTANCE),
-                new HistoryCommandStack(), resourceSet);
+                new HistoryCommandStack(), resourceSet) {
+            @Override
+            protected TransactionChangeRecorder createChangeRecorder(ResourceSet recorded) {
+                return new PartitionAwareRecorder(this, recorded);
+            }
+        };
         if (TransactionalEditingDomain.Factory.INSTANCE instanceof TransactionalEditingDomainImpl.FactoryImpl factory) {
             factory.mapResourceSet(domain); // as the factory does, so TransactionUtil finds the domain
         }
         return domain;
+    }
+
+    /**
+     * EMF Transaction's change recorder, recording what a proxy in a list of cross-partition references stands for,
+     * where that matters. In a partitioned model such a list holds proxies, and when an edit's inverse update removed
+     * one (setting a book's author removes the book from its old writer's books, matching the book to a proxy for
+     * it), EMF recorded the proxy as the removed value. Undoing the edit then restored the proxy, and the opposite
+     * end, restored too, added the live object beside it: the list held the object twice. A monolith has no
+     * proxies. So for a reference with an opposite, a removed or replaced proxy is recorded as the object it stands
+     * for, if that is loaded (then the undo's re-add finds it in place), and a {@code RESOLVE}, which is not an
+     * edit, is not recorded at all.
+     */
+    private static final class PartitionAwareRecorder extends TransactionChangeRecorder {
+
+        PartitionAwareRecorder(InternalTransactionalEditingDomain domain, ResourceSet resourceSet) {
+            super(domain, resourceSet);
+        }
+
+        @Override
+        public void notifyChanged(Notification notification) {
+            super.notifyChanged(withLoadedOldValue(notification));
+        }
+
+        @Override
+        protected boolean shouldRecord(EStructuralFeature feature, EReference containment, Notification notification,
+                                       EObject eObject) {
+            return notification.getEventType() != Notification.RESOLVE
+                    && super.shouldRecord(feature, containment, notification, eObject);
+        }
+
+        /** {@code notification}, its old value the loaded object a proxy stood for, where that is so and matters. */
+        private static Notification withLoadedOldValue(Notification notification) {
+            int type = notification.getEventType();
+            if ((type != Notification.REMOVE && type != Notification.SET && type != Notification.REMOVE_MANY)
+                    || !(notification.getFeature() instanceof EReference reference) || reference.getEOpposite() == null
+                    || reference.isContainment() || !(notification.getNotifier() instanceof InternalEObject notifier)) {
+                return notification;
+            }
+            Object oldValue = notification.getOldValue();
+            Object loaded;
+            if (type == Notification.REMOVE_MANY && oldValue instanceof java.util.List<?> removed) {
+                java.util.List<Object> values = new java.util.ArrayList<>(removed.size());
+                boolean changed = false;
+                for (Object value : removed) {
+                    Object live = loadedFor(value, notifier);
+                    changed |= live != value;
+                    values.add(live);
+                }
+                loaded = changed ? values : oldValue;
+            } else {
+                loaded = loadedFor(oldValue, notifier);
+            }
+            if (loaded == oldValue) {
+                return notification;
+            }
+            return new org.eclipse.emf.ecore.impl.ENotificationImpl(notifier, type, reference, loaded,
+                    notification.getNewValue(), notification.getPosition(), notification.wasSet());
+        }
+
+        /** The loaded object {@code value} stands for if it is a proxy whose target is loaded; else {@code value}. */
+        private static Object loadedFor(Object value, InternalEObject context) {
+            if (!(value instanceof InternalEObject proxy) || !proxy.eIsProxy() || context.eResource() == null
+                    || context.eResource().getResourceSet() == null) {
+                return value;
+            }
+            org.eclipse.emf.common.util.URI uri = proxy.eProxyURI();
+            org.eclipse.emf.ecore.resource.Resource target =
+                    context.eResource().getResourceSet().getResource(uri.trimFragment(), false);
+            if (target == null || !target.isLoaded()) {
+                return value; // resolving would load a partition; a proxy to an unloaded one is undone as a proxy
+            }
+            EObject live = target.getEObject(uri.fragment());
+            return live == null || live.eIsProxy() ? value : live;
+        }
     }
 
     /**
@@ -127,6 +212,14 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         }
         throw new IllegalStateException("the editing domain's command stack is not a HistoryCommandStack;"
                 + " create the domain with EmfTransactionModelAccessStrategy.newEditingDomain");
+    }
+
+    /** The undo history's objects may be in other partitions now: hold those. */
+    @Override
+    public void onRepartitioned() {
+        if (domain.getCommandStack() instanceof HistoryCommandStack history) {
+            history.refresh();
+        }
     }
 
     /** Hold the undo history's partitions resident through the manager, where the command stack can. */
@@ -199,13 +292,19 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     }
 
     /**
-     * Whether a read-write transaction is active on this domain: its notifications reach the change source only
-     * at commit (a post-commit listener).
+     * Whether a read-write transaction is open on this thread, the active one or one it is nested in (a read
+     * inside an application's command is a read-only child of the command's transaction): its notifications reach
+     * the change source only at commit (a post-commit listener).
      */
     @Override
     public boolean hasUndeliveredChanges() {
-        Transaction active = ((InternalTransactionalEditingDomain) domain).getActiveTransaction();
-        return active != null && !active.isReadOnly() && active.getOwner() == Thread.currentThread();
+        for (Transaction open = ((InternalTransactionalEditingDomain) domain).getActiveTransaction(); open != null;
+             open = open.getParent()) {
+            if (!open.isReadOnly()) {
+                return open.getOwner() == Thread.currentThread();
+            }
+        }
+        return false;
     }
 
     @Override

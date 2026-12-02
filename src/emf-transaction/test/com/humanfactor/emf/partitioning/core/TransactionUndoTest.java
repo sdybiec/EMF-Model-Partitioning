@@ -55,9 +55,11 @@ class TransactionUndoTest {
     private TransactionalEditingDomain domain;
     private CommandStack stack;
     private EObject root;
+    private org.eclipse.emf.ecore.EReference cites;
 
     @BeforeEach
     void persistModel() {
+        cites = mm.addOppositeReferences(mm.book, "cites", mm.book, "citedBy");
         base = URI.createFileURI(tmp.toString());
         DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
@@ -125,6 +127,79 @@ class TransactionUndoTest {
     }
 
     /**
+     * Book A cites book B, across partitions, and its {@code cites} holds B as a proxy until something resolves it.
+     * A command removes the citation from B's side: the inverse update removes B from A's list, matching B to the
+     * proxy. Undoing it restores both sides, and A must cite B once, as the live book. EMF's recorder recorded the
+     * proxy as what A's list lost, and the undo put it back beside the live book the opposite end re-added.
+     */
+    @Test
+    void undoingAnEditOfACrossPartitionOppositeRestoresItOnce() {
+        command("cite", () -> mm.add(book(A), cites, book(B)));
+        session.save();
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        EmfTransactionModelAccessStrategy coldAccess = (EmfTransactionModelAccessStrategy) cold.accessStrategy();
+        TransactionalEditingDomain coldDomain = coldAccess.editingDomain();
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject a = coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(A), mm.shelves).get(0), mm.books).get(0));
+        assertTrue(((org.eclipse.emf.ecore.util.InternalEList<?>) a.eGet(cites, false)).basicGet(0)
+                instanceof EObject proxy && proxy.eIsProxy(), "A holds B as a proxy");
+        execute(coldDomain, "uncite", () -> {
+            EObject b = mm.many(mm.many(mm.many(coldRoot, mm.branches).get(B), mm.shelves).get(0), mm.books).get(0);
+            java.util.List<?> citedBy = (java.util.List<?>) b.eGet(mm.book.getEStructuralFeature("citedBy"));
+            assertEquals(a, citedBy.get(0), "B's citedBy resolves to A"); // B's side holds A as a proxy too
+            citedBy.remove(a);
+        });
+        assertTrue(mm.many(a, cites).isEmpty(), "A cites nothing");
+
+        coldDomain.getCommandStack().undo();
+        assertEquals(List.of("B"), coldAccess.read(() -> mm.many(a, cites).stream().map(mm::getName).toList()),
+                "A cites B once again");
+    }
+
+    /**
+     * A command removes branch B; the save deletes its partition; the application undoes the removal. The branch must
+     * come back whole, and the next save make it a partition again: the save had unloaded the removed partition,
+     * turning the very objects the undo puts back into proxies.
+     */
+    @Test
+    void undoingARemovalAfterTheSaveDeletedItsPartitionBringsItBack() {
+        EObject removed = read(() -> mm.many(root, mm.branches).get(B));
+        command("remove", () -> mm.many(root, mm.branches).remove(removed));
+        session.save();
+        assertFalse(java.nio.file.Files.exists(partitionFile(branchIds[B])), "the save deleted B's partition");
+
+        stack.undo();
+        assertEquals(List.of("B"), names(shelf(B)), "B is back, with its book");
+        session.save();
+        assertTrue(java.nio.file.Files.exists(partitionFile(branchIds[B])), "and is a partition again");
+        assertEquals(List.of("B"), coldNames(B));
+    }
+
+    /**
+     * A command adds a branch; it is undone before a save, and redone after. The branch must keep its id: the save
+     * made the undone branch, a fragment root added since the last save but no longer in the model, a partition
+     * with a new id, and deleted it, and the redo brought the branch back with that id.
+     */
+    @Test
+    void aBranchAddedUndoneSavedAndRedoneKeepsItsId() {
+        EObject[] added = new EObject[1];
+        command("add a branch", () -> {
+            added[0] = mm.create(mm.branch);
+            mm.add(root, mm.branches, added[0]);
+        });
+        String id = ((org.eclipse.emf.ecore.xmi.XMLResource) added[0].eResource()).getID(added[0]);
+        stack.undo();
+        session.save();
+        stack.redo();
+        session.save();
+
+        assertEquals(id, session.partitionOf(added[0]).id(), "the redone branch's partition is named for its id");
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        EObject cold = mm.many(again, mm.branches).get(3);
+        assertEquals(id, ((org.eclipse.emf.ecore.xmi.XMLResource) cold.eResource()).getID(cold), "and keeps it on disk");
+    }
+
+    /**
      * With undo turned off, nothing is recorded: no command can be undone, and an edit of a list of proxies loads
      * none of their partitions, as under plain access. Without it, EMF's change recorder reads the list resolved
      * to record its old value.
@@ -160,6 +235,24 @@ class TransactionUndoTest {
     }
 
     // --- helpers ------------------------------------------------------------------------------------
+
+    private void execute(TransactionalEditingDomain on, String label, Runnable edit) {
+        try {
+            ((TransactionalCommandStack) on.getCommandStack()).execute(new RecordingCommand(on, label) {
+                @Override
+                protected void doExecute() {
+                    edit.run();
+                }
+            }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
+        } catch (InterruptedException | org.eclipse.emf.transaction.RollbackException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Path partitionFile(String id) {
+        return Path.of(new com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver(base)
+                .partitionResourceUri(id).toFileString());
+    }
 
     private void command(String label, Runnable edit) {
         try {

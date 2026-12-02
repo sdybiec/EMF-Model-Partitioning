@@ -133,6 +133,68 @@ class UndoHistoryHoldsTest {
         assertEquals(List.of("C"), coldNames(C));
     }
 
+    /**
+     * A command that loads a partition after another was loaded has an eviction pass to run inside its transaction.
+     * An unload there would be recorded with the command, and undoing the command would replay it, putting the dead
+     * tree back in place of the live one. The pass waits for the transaction to close.
+     */
+    @Test
+    void noEvictionRunsInsideACommand() {
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        eviction.setResidentBudget(2); // the root and one branch
+        command("rename after reading", () -> {
+            assertEquals("A", mm.getName(book(A)));
+            assertEquals("C", mm.getName(book(C))); // so that A is no longer the partition loaded last
+            mm.setName(book(B), "renamed"); // loading B would evict A, inside the command
+        });
+        assertTrue(session.partitionById(branchIds[A]).isLoaded(), "A was not evicted inside the command");
+
+        stack.undo();
+        assertEquals("A", mm.getName(book(A)), "A reads whole after the undo");
+        assertEquals("B", mm.getName(book(B)));
+        eviction.onMemoryPressure();
+        session.save();
+        assertEquals(List.of("A"), coldNames(A));
+        assertEquals(List.of("B"), coldNames(B));
+    }
+
+    /**
+     * A command adds a branch with a book, and another moves the book to A's shelf; the save makes the new branch a
+     * partition of its own. The move's undo needs that partition, which did not exist when the move ran: what the
+     * history holds follows its objects into the partitions a save, a split or a merge puts them in.
+     */
+    @Test
+    void theHistoryHoldsFollowItsObjectsIntoNewPartitions() {
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject[] added = new EObject[2];
+        command("add a branch", () -> {
+            EObject branch = mm.create(mm.branch);
+            mm.add(root, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            EObject book = mm.create(mm.book);
+            mm.setName(book, "N");
+            mm.add(shelf, mm.books, book);
+            added[0] = branch;
+            added[1] = book;
+        });
+        command("move", () -> mm.add(shelf(A), mm.books, added[1]));
+        session.save();
+        Partition created = session.partitionOf(added[0]);
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertTrue(created.isLoaded(), "the new branch's partition is held for the move's undo");
+
+        stack.undo();
+        assertEquals(List.of("A"), names(shelf(A)));
+        assertEquals(List.of("N"), read(() -> mm.many(mm.many(added[0], mm.shelves).get(0), mm.books).stream()
+                .map(mm::getName).toList()), "the book is back on the new branch's shelf");
+        session.save();
+        assertEquals(List.of("N"), coldNames(3));
+    }
+
     /** Flushing the history, or a new command discarding undone ones, releases what they held. */
     @Test
     void partitionsAreReleasedWhenTheirCommandsLeaveTheHistory() {

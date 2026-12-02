@@ -497,6 +497,10 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
     another command stack does not hold the history's partitions, and undo is unsafe once one is
     evicted.
   - Install the eviction manager before editing: holds taken earlier go to no eviction manager.
+  - No eviction pass runs while a write transaction is open: an unload there would be recorded
+    with the application's command and replayed by its undo. The pass waits for the next load or
+    pass after the commit, so a long command that loads many partitions can exceed the budget
+    until it commits.
   - **Turn undo off** with `setUndoEnabled(false)` when the application does not need it. EMF
     Transaction then records nothing, no partition is held for the history, and editing a list
     of cross-partition references no longer loads every partition they point to: with undo on,

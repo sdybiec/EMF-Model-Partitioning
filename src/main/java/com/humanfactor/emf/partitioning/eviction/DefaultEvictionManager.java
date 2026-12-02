@@ -66,6 +66,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile long residentBudget = Long.MAX_VALUE;
     private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
     private volatile DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
+    private volatile java.util.function.BooleanSupplier evictionGate = () -> true;
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
     private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
     private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
@@ -133,6 +134,17 @@ public class DefaultEvictionManager implements EvictionManager {
      * {@code If-Match} ETag CAS, keeping a partition resident (rather than clobbering a concurrent
      * write) when the CAS conflicts (§13.5).
      */
+    /**
+     * When eviction may run at all, asked before every pass. The partition manager sets it: under an access
+     * strategy whose transactions record changes, as EMF Transaction's do for undo, an unload inside an open write
+     * transaction would be recorded with the application's command, and undoing the command would replay it. The
+     * pass is put off, not lost: the next one, once the gate opens, brings residency back within budget. Always open
+     * by default.
+     */
+    public void setEvictionGate(java.util.function.BooleanSupplier gate) {
+        this.evictionGate = Objects.requireNonNull(gate, "gate");
+    }
+
     public void setDirtySaver(DirtySaver saver) {
         this.dirtySaver = Objects.requireNonNull(saver, "saver");
     }
@@ -485,6 +497,9 @@ public class DefaultEvictionManager implements EvictionManager {
         synchronized (lock) {
             if (suspensions > 0) {
                 return; // a whole-model pass is running: see suspend()
+            }
+            if (!evictionGate.getAsBoolean()) {
+                return; // not now: see setEvictionGate
             }
             if (residentLoad() <= residentBudget) {
                 return; // below the high-water mark — nothing to do

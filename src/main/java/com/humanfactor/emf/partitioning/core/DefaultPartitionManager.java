@@ -261,6 +261,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                 // SAVE_THEN_EVICT honours the store's ETag CAS (§13.5); a conflict keeps the
                 // partition resident rather than clobbering a concurrent write.
                 dem.setDirtySaver(this::saveDirtyForEviction);
+                // An unload inside an open write transaction of a recording access strategy would be recorded with
+                // the application's command, and undone with it: put the pass off until the transaction closes.
+                dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
             }
             if (evictionManager != null) {
                 for (DefaultPartition partition : registry.all()) {
@@ -613,6 +616,11 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
             }
+            if (newRoot.eResource() == null) {
+                // Added and removed again since the last save (an undo, say): not in the model. Making it a
+                // partition would give it a new id, which a redo putting it back would then keep.
+                continue;
+            }
             if (registry.containsRoot(newRoot)) {
                 continue; // already its own partition
             }
@@ -818,6 +826,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
+                access.onRepartitioned(); // what holds partitions for objects may need to follow them
             }
         });
     }
@@ -919,6 +928,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
+                access.onRepartitioned(); // what holds partitions for objects may need to follow them
             }
         });
     }
@@ -1016,6 +1026,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     access.fireCommitBoundary(); // enforcement phase (§6.3)
                 }
                 access.write(this::saveAll);
+                access.onRepartitioned(); // before the pass below: reconcile may have made or deleted partitions
             } finally {
                 evictionDeferred = false;
             }
@@ -1347,6 +1358,13 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private void deletePartition(DefaultPartition partition) {
         try {
+            // Detach a removed partition's content rather than let delete() unload it: unloading would turn the
+            // objects into proxies in place, and an undo of the removal (EMF Transaction) puts these very objects
+            // back. Detached, they stay whole, and the save after the undo makes them a partition again.
+            Resource resource = partition.resource();
+            if (resource.isLoaded() && !resource.getContents().isEmpty()) {
+                resource.getContents().clear();
+            }
             partition.resource().delete(Collections.emptyMap());
         } catch (IOException e) {
             throw new UncheckedIOException("failed to delete orphaned partition", e);
