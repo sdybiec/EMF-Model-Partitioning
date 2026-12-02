@@ -169,7 +169,7 @@ The harness already checked the persisted state after each save and reopen (`Per
 
 ## 5. What checking the rules found
 
-**Two bugs**, each fixed as its own change:
+**Three bugs**, each fixed as its own change:
 
 27. **A new partition's ID map named another partition's objects** (R9). When the save made a new branch a
     partition, it recorded the ids of a book promoted inside it, and of the book's contents, in the branch's ID
@@ -180,6 +180,14 @@ The harness already checked the persisted state after each save and reopen (`Per
     removed objects, so the removed branch had a container. The save took that to mean the branch had moved,
     not been removed. *Fix:* a removal counts as a move only if the object's containers lead into the model
     (branch `claude/redo-removal-fix`).
+29. **An undo after a merge put back a reference to the merged partition's deleted file** (S2, at the closing
+    save). Removing a loan kept the loan whole for the undo, its reference to a book as it was: a proxy naming
+    the book's partition. A merge then moved the book into its parent's partition and deleted that file,
+    rewriting the proxies in loaded partitions, but not in the detached loan. The undo put the loan back, and the
+    save wrote the stale reference. (A reopen still found the book, by looking its id up in the loaded
+    partitions, but only while the book's new partition was loaded.) *Fix:* after a repartition, the undo
+    history points the proxies in its recorded changes, and in the detached objects they would put back, at
+    where their targets are now (branch `claude/undo-history-proxies`).
 
 **Three rules had to be corrected** against real sessions. Each correction is a design rule the code relies on
 but never stated:
@@ -190,9 +198,9 @@ but never stated:
 - **S2.** An object's partition is the resource holding it, not every ID map that names it (finding 27 was the
   reverse case).
 
-**After the fixes:**
-- all 31 regression sequences pass with the rules checked;
-- the property passed 1,500 sequences with the profile on, across every dimension, including undo and redo on
+**After the fixes, and items 1 and 2 of section 7:**
+- all 33 regression sequences pass with the rules checked;
+- the property passed 3,000 sequences with the profile on, across every dimension, including undo and redo on
   EMF Transaction cells.
 
 ## 6. The decision: evict only between operations?
@@ -295,6 +303,11 @@ an atomic operation must hold anyway, and it is the same bound for plain access 
 ## 7. Recommendations
 
 In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
+
+**Progress:**
+- **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
+- **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
+- **Item 3 waits on a decision** about what counts as an operation boundary under plain access (section 6).
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes
