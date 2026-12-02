@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -37,6 +38,8 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.core.StaleObjectException;
+import com.humanfactor.emf.partitioning.core.StaleWritePolicy;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 
 /**
@@ -289,12 +292,20 @@ class ContractCharacterizationTest {
     void oppositesAcrossACrossPartitionMoveAndReopen() {
         List<String> expected = null;
         for (Arm arm : List.of(monolith("m"), tessera("t64", 64), tessera("t4", 4))) {
-            EObject root = arm.root();
-            List<EObject> branches = branchesWithBooks(root);
-            EObject book = mm.many(branches.get(0), mm.books).get(0);
+            List<EObject> branches = branchesWithBooks(arm.root());
+            String fromId = Arm.idOf(branches.get(0));
+            String toId = Arm.idOf(branches.get(1));
+            // The walk above loaded every branch, and under a budget evicted most: look the two up again, and hold
+            // them, as an application keeping references across loads must (section 7).
+            EObject to = branch(arm, toId);
+            arm.hold(to);
+            EObject from = branch(arm, fromId);
+            arm.hold(from);
+            EObject book = mm.many(from, mm.books).get(0);
             String bookId = Arm.idOf(book);
             String writerId = Arm.idOf((EObject) book.eGet(mm.bookAuthor));
-            mm.many(branches.get(1), mm.books).add(book);
+            mm.many(to, mm.books).add(book);
+            arm.releaseHeld();
 
             List<String> seen = new ArrayList<>();
             seen.add("moved: " + opposites(arm, bookId, writerId));
@@ -316,9 +327,10 @@ class ContractCharacterizationTest {
     // --- 7. Stale references --------------------------------------------------------------------------
 
     /**
-     * A reference kept across an eviction: on the monolith it stays live. Under Tessera it is a proxy, reads its
-     * attributes as last loaded, and a write through it is lost: not seen by navigation, not saved. A hold keeps
-     * it live, and its write is saved.
+     * A reference kept across an eviction: on the monolith it stays live. Under Tessera it is a proxy and reads its
+     * attributes as last loaded; a write through it throws {@link StaleObjectException}, where EMF would let it be
+     * lost. With {@link StaleWritePolicy#IGNORE} it is lost, as before: not seen by navigation, not saved. A hold
+     * keeps it live, and its write is saved.
      */
     @Test
     void staleReferencesAcrossAnEviction() {
@@ -335,10 +347,16 @@ class ContractCharacterizationTest {
         tessera.evictNow();
         assertTrue(handle.eIsProxy(), "tessera: the reference is a proxy");
         assertEquals(title, handle.eGet(mm.bookTitle), "tessera: it reads the last-loaded value");
+        EObject stale = handle;
+        assertThrows(StaleObjectException.class, () -> stale.eSet(mm.bookPages, 999), "tessera: the write is rejected");
+
+        tessera.manager().setStaleWritePolicy(StaleWritePolicy.IGNORE);
+        handle = follow(tessera.root());
+        tessera.evictNow();
         handle.eSet(mm.bookPages, 999);
-        assertNotEquals(999, follow(tessera.root()).eGet(mm.bookPages), "tessera: navigation does not see the write");
+        assertNotEquals(999, follow(tessera.root()).eGet(mm.bookPages), "tessera, ignored: navigation does not see it");
         tessera.reopen();
-        assertNotEquals(999, follow(tessera.root()).eGet(mm.bookPages), "tessera: nor is it saved");
+        assertNotEquals(999, follow(tessera.root()).eGet(mm.bookPages), "tessera, ignored: nor is it saved");
 
         handle = follow(tessera.root());
         try (DefaultEvictionManager.Hold held = tessera.manager().hold(handle)) {
@@ -381,6 +399,16 @@ class ContractCharacterizationTest {
 
     private EObject firstBook(EObject root) {
         return mm.many(branchesWithBooks(root).get(0), mm.books).get(0);
+    }
+
+    /** The branch with {@code id}, navigated to from the root again. */
+    private EObject branch(Arm arm, String id) {
+        for (EObject branch : mm.many(arm.root(), mm.branches)) {
+            if (id.equals(Arm.idOf(branch))) {
+                return branch;
+            }
+        }
+        throw new AssertionError("no branch " + id);
     }
 
     private List<EObject> branchesWithBooks(EObject root) {
