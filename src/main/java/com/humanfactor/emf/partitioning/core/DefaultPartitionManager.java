@@ -28,6 +28,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.emf.common.notify.Notification;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -308,6 +309,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             } else {
                 dp.resource().save(Collections.emptyMap());
             }
+            dp.moveTo(PartitionState.LOADED); // stored now, if it was new
             // As saveAll does: the reverse-reference index must name this partition as a referrer of
             // what it now references, or a later move of a target cannot find it to rewrite (§9.4).
             referenceIndex.setPartitionTargets(dp.id(), crossReferences.interPartitionTargets(dp.resource()));
@@ -863,6 +865,10 @@ public final class DefaultPartitionManager implements PartitionManager {
      * @return the partition's fresh root object, or {@code null} if it has no contents
      */
     public EObject refresh(Partition partition) {
+        if (!partition.isStored()) {
+            throw new IllegalStateException("partition " + partition.id()
+                    + " has never been saved: there is no stored copy to refresh it from");
+        }
         return locked(() -> {
             Resource resource = ((DefaultPartition) partition).resource();
             if (resource.isLoaded()) {
@@ -1153,6 +1159,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
             for (DefaultPartition partition : membersOf(modelId)) {
+                partition.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
                 Resource resource = partition.resource();
                 if (resource.isLoaded()) {
                     resource.unload();
@@ -1289,7 +1296,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private DefaultPartition register(String id, String modelId, Resource resource, EObject root) {
-        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
+        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root, PartitionState.NEW);
         registry.add(partition);
         linkResource(partition);
         statCreated.increment();
@@ -1304,7 +1311,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     private DefaultPartition registerLoaded(String id, String modelId, Resource resource, EObject root) {
         resource.setTrackingModification(true);
-        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root);
+        DefaultPartition partition = new DefaultPartition(id, modelId, resource, root, PartitionState.LOADED);
         partition.setVersion(concurrency.currentVersion(partition)); // align with any retained stamp
         if (store != null) {
             partition.setStoreToken(store.versionToken(resource.getURI())); // ETag we are editing against (§13.5)
@@ -1467,6 +1474,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     private void deletePartition(DefaultPartition partition) {
+        partition.moveTo(PartitionState.DELETED); // first: the delete below unloads it, which is not an eviction
         try {
             // Detach a removed partition's content rather than let delete() unload it: unloading would turn the
             // objects into proxies in place, and an undo of the removal (EMF Transaction) puts these very objects
@@ -1510,6 +1518,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     resource.save(Collections.emptyMap()); // tracking resets isModified to false
                     partition.setVersion(concurrency.verifyAndBump(partition, partition.version()));
                 }
+                partition.moveTo(PartitionState.LOADED); // stored now, if it was new
                 referenceIndex.setPartitionTargets(partition.id(), crossReferences.interPartitionTargets(resource));
                 catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 statSaves.increment();
@@ -1651,6 +1660,25 @@ public final class DefaultPartitionManager implements PartitionManager {
          * opposite, a partition loaded from disk names its parent by {@code href}, so its root's container is a
          * proxy for the parent rather than the parent itself.
          */
+        /**
+         * Unloading this partition (an eviction, a refresh, or an application's own call) begins here, before
+         * anything is unloaded. One made in this session and never saved cannot be unloaded: it has no stored copy,
+         * so it would be lost, and its parent's reference to it saved dangling.
+         */
+        @Override
+        protected Notification setLoaded(boolean loaded) {
+            DefaultPartition owner = partition;
+            if (!loaded && isLoaded() && owner != null) {
+                switch (owner.state()) {
+                    case NEW -> throw new IllegalStateException("partition " + owner.id()
+                            + " has never been saved: unloading it would lose it; save first");
+                    case LOADED -> owner.moveTo(PartitionState.EVICTED);
+                    default -> { } // deleted or released: the manager is already letting go of it
+                }
+            }
+            return super.setLoaded(loaded);
+        }
+
         @Override
         protected void doUnload() {
             List<EObject> roots = new ArrayList<>(getContents());
@@ -1753,6 +1781,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         try {
             DefaultPartition partition = registry.byResource(resource);
             if (partition != null) {
+                partition.moveTo(PartitionState.LOADED);
                 registry.rekeyRoot(partition); // the reload brought back a new root object
                 trackResident(partition); // reloaded after eviction — resident again
                 if (store != null) {

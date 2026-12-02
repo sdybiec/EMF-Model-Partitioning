@@ -51,7 +51,9 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *   <li><b>R8 maintenance can run</b>: no new fragment root awaiting materialization has been evicted; and a
  *       moved object that was evicted, which the save no longer re-homes, is named at its old partition by no
  *       loaded partition;</li>
- *   <li><b>R9 ID maps</b>: a loaded partition's ID map names only objects the partition holds.</li>
+ *   <li><b>R9 ID maps</b>: a loaded partition's ID map names only objects the partition holds;</li>
+ *   <li><b>R10 lifecycle</b>: a registered partition is new, loaded or evicted ({@link PartitionState}), and is
+ *       loaded exactly when its state says so.</li>
  * </ul>
  *
  * <p><b>Saved</b>, right after {@link DefaultPartitionManager#save()}, also:
@@ -59,7 +61,8 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *   <li><b>S1 nothing pending</b>: no partition is dirty and no maintenance is pending;</li>
  *   <li><b>S2 references current</b>: every proxy in a loaded partition names the partition that holds its
  *       target now, one this model has; a containment proxy names a partition by its root;</li>
- *   <li><b>S3 cataloged</b>: the catalog records every partition, under its model.</li>
+ *   <li><b>S3 cataloged</b>: the catalog records every partition, under its model;</li>
+ *   <li><b>S4 stored</b>: no partition is new: every one has a stored copy.</li>
  * </ul>
  */
 public final class PartitionInvariants {
@@ -82,12 +85,12 @@ public final class PartitionInvariants {
         this.limit = limit;
     }
 
-    /** The violations of the at-rest rules (R1-R9), at most {@code limit}; empty if none. */
+    /** The violations of the at-rest rules (R1-R10), at most {@code limit}; empty if none. */
     public static List<String> atRest(DefaultPartitionManager manager, int limit) {
         return manager.inspect(state -> new PartitionInvariants(state, limit).checkAtRest().found);
     }
 
-    /** The violations of the at-rest and the saved rules (R1-R9, S1-S3), at most {@code limit}; empty if none. */
+    /** The violations of the at-rest and the saved rules (R1-R10, S1-S4), at most {@code limit}; empty if none. */
     public static List<String> saved(DefaultPartitionManager manager, int limit) {
         return manager.inspect(state -> {
             PartitionInvariants check = new PartitionInvariants(state, limit).checkAtRest();
@@ -103,6 +106,7 @@ public final class PartitionInvariants {
         for (DefaultPartition partition : state.registry().everyEntry()) {
             registeredResources.add(partition.resource());
             registry(partition, inResourceSet);
+            lifecycle(partition);
             if (partition.isLoaded()) {
                 loadedShape(partition);
                 model(partition);
@@ -134,6 +138,16 @@ public final class PartitionInvariants {
         }
         maintenanceCanRun();
         return this;
+    }
+
+    private void lifecycle(DefaultPartition partition) {
+        PartitionState state = partition.state();
+        boolean loaded = partition.resource().isLoaded();
+        if (state == PartitionState.DELETED || state == PartitionState.RELEASED) {
+            add("R10 partition " + partition.id() + " is registered but " + state);
+        } else if (loaded != (state != PartitionState.EVICTED)) {
+            add("R10 partition " + partition.id() + " is " + state + " but " + (loaded ? "loaded" : "not loaded"));
+        }
     }
 
     private void registry(DefaultPartition partition, Set<Resource> inResourceSet) {
@@ -352,6 +366,9 @@ public final class PartitionInvariants {
             String cataloged = state.catalog().modelIdOf(partition.id());
             if (cataloged == null) {
                 add("S3 partition " + partition.id() + " is not in the catalog");
+            }
+            if (partition.state() == PartitionState.NEW) {
+                add("S4 partition " + partition.id() + " has never been saved");
             }
         }
         Map<String, DefaultPartition> holderOf = holders();
