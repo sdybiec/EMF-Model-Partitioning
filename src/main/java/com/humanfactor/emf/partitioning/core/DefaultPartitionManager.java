@@ -818,6 +818,29 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Run an operation of the application's (§7.3; docs/research/design-review.md, item 3): until the returned scope
+     * is closed, eviction keeps the partitions it changes loaded and evicts only unchanged ones, and closing it runs
+     * a pass, which may then save and evict them. An operation's changes are never saved half way, and a walk inside
+     * one stays bounded:
+     * <pre>{@code
+     * try (DefaultEvictionManager.Operation op = manager.operation()) {
+     *     ... // edits: their partitions stay loaded until here
+     * }
+     * }</pre>
+     * {@code PlainModelAccessStrategy.write} runs its action as one, and this manager runs its own (save, split,
+     * merge) as ones. Under EMF Transaction, no eviction runs at all while a write transaction is open. With no
+     * {@link DefaultEvictionManager} installed, the scope does nothing.
+     */
+    public DefaultEvictionManager.Operation operation() {
+        EvictionManager installed = locked(() -> eviction);
+        if (!(installed instanceof DefaultEvictionManager dem)) {
+            return new DefaultEvictionManager.Operation(() -> { });
+        }
+        DefaultEvictionManager.Operation inner = dem.operation();
+        return new DefaultEvictionManager.Operation(() -> locked(inner::close)); // its pass under the structural lock
+    }
+
+    /**
      * Reload one partition fresh from the store, discarding any unsaved local edits and refreshing
      * its compare-and-set token to the store's current version (spec §13.5). This is the clean way
      * to recover from a {@link ConflictException}: the
@@ -857,6 +880,12 @@ public final class DefaultPartitionManager implements PartitionManager {
      * re-serializes it as an href. Call {@link #save()} to persist.
      */
     public Partition promoteToPartition(EObject object) {
+        try (DefaultEvictionManager.Operation op = operation()) {
+            return promote(object);
+        }
+    }
+
+    private Partition promote(EObject object) {
         return locked(() -> {
             // Resolve a proxy operand (e.g. its partition was evicted between the caller reading it
             // and this call) so we never move a proxy shell into a new partition (§14.5).
@@ -946,6 +975,12 @@ public final class DefaultPartitionManager implements PartitionManager {
      * {@link #save()} to persist the parent's now-inline content.
      */
     public void inlinePartition(Partition partition) {
+        try (DefaultEvictionManager.Operation op = operation()) {
+            inline(partition);
+        }
+    }
+
+    private void inline(Partition partition) {
         // An evicted partition is loaded first, through its parent: its root is moved out of its contents, which
         // an unloaded resource does not have, and only resolving it in its container's list reconnects the
         // reloaded root to that container.
@@ -1063,6 +1098,12 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public void save() {
+        try (DefaultEvictionManager.Operation op = operation()) {
+            saveAsOperation();
+        }
+    }
+
+    private void saveAsOperation() {
         locked(() -> {
             evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
             try {
@@ -1354,6 +1395,11 @@ public final class DefaultPartitionManager implements PartitionManager {
      * installed when a hold is taken, as {@link #hold} does.
      */
     private final class StrategyHolds implements PartitionHolds {
+
+        @Override
+        public AutoCloseable operation() {
+            return DefaultPartitionManager.this.operation();
+        }
 
         @Override
         public URI relocated(URI proxyUri) {

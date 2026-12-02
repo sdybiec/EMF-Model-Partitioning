@@ -46,7 +46,8 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *       {@link ModelMembership} judges; and the container it names holds it. A root with no container is <em>unlinked</em>, loaded by its URI rather than through its
  *       parent: then its parent, if loaded, holds a proxy for it, which navigation resolves to it;</li>
  *   <li><b>R6 eviction accounting</b>: the eviction manager counts exactly the loaded partitions;</li>
- *   <li><b>R7 nothing left over</b>: no structural move holds partitions, and no operation is half done;</li>
+ *   <li><b>R7 nothing left over</b>: no structural move holds partitions, no operation scope is open, and no
+ *       operation is half done;</li>
  *   <li><b>R8 maintenance can run</b>: no new fragment root awaiting materialization has been evicted; and a
  *       moved object that was evicted, which the save no longer re-homes, is named at its old partition by no
  *       loaded partition;</li>
@@ -127,6 +128,9 @@ public final class PartitionInvariants {
         }
         if (state.eviction() instanceof DefaultEvictionManager dem && dem.holdsOperands()) {
             add("R7 a structural move still holds partitions resident");
+        }
+        if (state.eviction() instanceof DefaultEvictionManager dem && dem.isInOperation()) {
+            add("R7 an operation is still open");
         }
         maintenanceCanRun();
         return this;
