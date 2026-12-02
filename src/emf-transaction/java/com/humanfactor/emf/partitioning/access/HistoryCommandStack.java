@@ -50,8 +50,8 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     private int partitionLimit = DEFAULT_PARTITION_LIMIT;
     private boolean listening;
 
-    /** A command in the history, and what it holds resident. */
-    private record Entry(Set<String> partitionIds, Runnable release) {
+    /** A command in the history: the objects it changed, the partitions they are in, and what holds those. */
+    private record Entry(Set<Object> notifiers, Set<String> partitionIds, Runnable release) {
     }
 
     /** Hold the history's partitions through {@code partitionHolds} from now on. */
@@ -112,11 +112,36 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
         if (holds != null && containsIdentical(command) && command.canUndo() && !entries.containsKey(command)) {
             Set<String> ids = holds.partitionIdsOf(notifiers);
-            entries.put(command, new Entry(ids, holds.hold(ids)));
+            entries.put(command, new Entry(notifiers, ids, holds.hold(ids)));
         }
         boolean trimmed = trim();
         releaseDeparted();
         if (trimmed) {
+            notifyListeners();
+        }
+    }
+
+    /**
+     * Hold the partitions the history's objects are in now. A save makes a new fragment root a partition of its
+     * own, a split moves objects into one, a merge out of one: a command's objects may no longer be where they were
+     * when it ran, and the partitions they are in now are what its undo needs. The partition manager calls this
+     * after each ({@link ModelAccessStrategy#onRepartitioned}). May drop old commands, if the history now holds
+     * more partitions than the limit.
+     */
+    void refresh() {
+        if (holds == null) {
+            return;
+        }
+        for (Map.Entry<Command, Entry> each : entries.entrySet()) {
+            Entry entry = each.getValue();
+            Set<String> ids = holds.partitionIdsOf(entry.notifiers());
+            if (!ids.equals(entry.partitionIds())) {
+                Runnable release = holds.hold(ids); // hold the new before releasing the old: none is let go between
+                entry.release().run();
+                each.setValue(new Entry(entry.notifiers(), ids, release));
+            }
+        }
+        if (trim()) {
             notifyListeners();
         }
     }
