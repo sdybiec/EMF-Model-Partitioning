@@ -326,6 +326,10 @@ abstract class Arm {
             return manager;
         }
 
+        DefaultEvictionManager eviction() {
+            return eviction;
+        }
+
         /**
          * The IDs of the libraries in the model root's partition: the root, and any branch merged into it.
          * Read from the root's branch list without resolving, so it loads nothing.

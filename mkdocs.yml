@@ -99,6 +99,7 @@ not_in_nav: |
   research/README.md
   research/experiment-plan.md
   research/deviations.md
+  research/compatibility-matrix.md
   research/results/**
 
 # Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.
