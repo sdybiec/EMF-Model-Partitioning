@@ -36,7 +36,12 @@ import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
  *   <li>a partition root moved and then evicted before the save was taken for removed from the model,
  *       and the save deleted its partition;</li>
  *   <li>eviction wrote a stale href, to an object moved since its target's partition was evicted, that a
- *       reference made since the last save held; reloaded, the reference was in its list twice.</li>
+ *       reference made since the last save held; reloaded, the reference was in its list twice;</li>
+ *   <li>a merge deleted the merged partition's file while hrefs to an object moved out of it since the last
+ *       save still named it, so until the save they resolved to nothing;</li>
+ *   <li>removing a branch left a nested partition on disk when that partition was new and still loaded
+ *       but the branch had been evicted and reloaded since: the reloaded branch holds a proxy for it, with
+ *       no file yet to load.</li>
  * </ul>
  *
  * <p>The model: branches A to D, a partition each, one shelf each, one book on each shelf ("A" to "D").
@@ -48,6 +53,7 @@ class EvictionPersistenceTest {
 
     private static final int A = 0;
     private static final int B = 1;
+    private static final int C = 2;
     private static final int D = 3;
 
     @TempDir
@@ -241,6 +247,75 @@ class EvictionPersistenceTest {
                 "and once after a cold reopen");
     }
 
+    /**
+     * Book C, on C's shelf, references book A; book A moves to B's shelf, and A's branch is then merged into the
+     * root's partition, whose file the merge deletes. C's reference is a proxy to A's partition, which the save
+     * would re-home; the merge must re-home it first, or it names a file that no longer exists. Resolving such an
+     * href creates an empty resource for the deleted file, which under EMF Transaction stays in the resource
+     * set marked loaded and hides the partition when a split creates it again.
+     */
+    @Test
+    void aMergeLeavesNoHrefToItsDeletedFileForAnObjectMovedOutOfIt() {
+        DefaultPartitionManager builder = manager();
+        EObject built = builder.attachModel(rootId).root();
+        mm.add(bookOf(mm.many(built, mm.branches).get(C)), mm.relatedBooks, bookOf(mm.many(built, mm.branches).get(A)));
+        builder.save();
+
+        DefaultPartitionManager session = manager();
+        EObject root = session.attachModel(rootId).root();
+        EObject c = bookOf(mm.many(root, mm.branches).get(C));
+        assertTrue(((org.eclipse.emf.ecore.util.InternalEList<?>) c.eGet(mm.relatedBooks, false)).basicGet(0)
+                instanceof EObject proxy && proxy.eIsProxy(), "C holds book A as a proxy to A's partition");
+        EObject a = bookOf(mm.many(root, mm.branches).get(A));
+        mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
+        session.inlinePartition(session.partitionById(branchIds[A]));
+        assertFalse(Files.exists(partitionFile(branchIds[A])), "the merge deleted A's partition file");
+        Object held = ((org.eclipse.emf.ecore.util.InternalEList<?>) c.eGet(mm.relatedBooks, false)).basicGet(0);
+        assertFalse(held instanceof org.eclipse.emf.ecore.InternalEObject proxy && proxy.eIsProxy()
+                && proxy.eProxyURI().trimFragment().equals(partitionUri(branchIds[A])),
+                "C's href no longer names A's deleted partition: " + held);
+
+        EObject reference = mm.many(c, mm.relatedBooks).get(0);
+        assertFalse(reference.eIsProxy(), "before the save, C's reference resolves to book A");
+        assertEquals("A", mm.getName(reference));
+        session.save();
+        EObject again = manager().attachModel(rootId).root();
+        EObject cold = mm.many(bookOf(mm.many(again, mm.branches).get(C)), mm.relatedBooks).get(0);
+        assertEquals("A", mm.getName(cold), "and after the save and a cold reopen");
+    }
+
+    /**
+     * Book A is promoted to a partition of its own and kept loaded, unsaved, while its branch is evicted and
+     * reloaded: the reloaded branch holds a proxy for book A, whose partition has no file yet. Removing the
+     * branch must remove book A's partition with it, not save it as an orphan.
+     */
+    @Test
+    void removingABranchRemovesANewNestedPartitionItsReloadHoldsAsAProxy() {
+        DefaultPartitionManager session = manager();
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        EObject a = bookOf(mm.many(root, mm.branches).get(A));
+        session.promoteToPartition(a);
+        Partition book = session.partitionOf(a);
+        eviction.pin(book);
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A's branch was evicted");
+        assertTrue(book.isLoaded() && !Files.exists(partitionFile(book.id())), "book A's partition is loaded, unsaved");
+
+        EObject branch = mm.many(root, mm.branches).get(A); // reloads the branch
+        assertTrue(((org.eclipse.emf.ecore.util.InternalEList<?>) shelfOf(branch).eGet(mm.books, false)).basicGet(0)
+                instanceof EObject held && held.eIsProxy(), "the reloaded branch holds book A as a proxy");
+        mm.many(root, mm.branches).remove(branch);
+        eviction.unpin(book);
+        session.save();
+
+        assertFalse(Files.exists(partitionFile(book.id())), "book A's partition was not saved as an orphan");
+        PartitionCatalog catalog = new PartitionCatalog(new ExtensibleURIConverterImpl(), base);
+        assertEquals(null, catalog.modelIdOf(book.id()), "nor left in the catalog");
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private DefaultPartitionManager manager() {
@@ -260,6 +335,10 @@ class EvictionPersistenceTest {
 
     private String fileName(String partitionId) {
         return new DefaultPartitionUriResolver(base).partitionResourceUri(partitionId).lastSegment();
+    }
+
+    private URI partitionUri(String id) {
+        return new DefaultPartitionUriResolver(base).partitionResourceUri(id);
     }
 
     private Path partitionFile(String id) {
