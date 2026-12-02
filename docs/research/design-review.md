@@ -169,7 +169,7 @@ The harness already checked the persisted state after each save and reopen (`Per
 
 ## 5. What checking the rules found
 
-**Four bugs**, each fixed as its own change:
+**Five bugs**, each fixed as its own change:
 
 27. **A new partition's ID map named another partition's objects** (R9). When the save made a new branch a
     partition, it recorded the ids of a book promoted inside it, and of the book's contents, in the branch's ID
@@ -194,6 +194,13 @@ The harness already checked the persisted state after each save and reopen (`Per
     stored copy, so it was gone, and the save wrote its parent's reference to it dangling. *Fix:*
     `Partition.isStored()`, and `FORCE` never discards a partition without a stored copy. Unloading or refreshing
     one throws (branch `claude/partition-lifecycle`).
+
+31. **An undo after the save lost a partition nested in the removed one, never loaded** (found by the property while
+    item 6 was tested). Book B was its own partition inside branch B. In a later session the branch was read, but the
+    book stayed a proxy in it. Removing the branch and saving deleted the book's file without loading it, and undoing
+    the removal put the branch back with a proxy to that file. Finding 24's fix had kept a removed partition's content,
+    but only a loaded one's. *Fix:* the save loads each such partition into its place in the removed subtree, with
+    delivery off, before deleting it (branch `claude/removed-nested-partitions`).
 
 **Three rules had to be corrected** against real sessions. Each correction is a design rule the code relies on
 but never stated:
@@ -339,6 +346,13 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 **Progress:**
 - **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
 - **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
+- **Item 6 is done:** branch `claude/split-manager`. `DefaultPartitionManager` went from 1,892 lines to 1,207, with
+  three package-private classes beside it:
+  - `PartitionResource`: a partition's resource on load and unload, and the dead-copy guard;
+  - `Repartitioner`: reconcile, the plan and `apply`;
+  - `PartitionPersistence`: the save, store writes, the eviction saver and deletion.
+
+  No behaviour changed; the property found finding 31 while it was tested.
 - **Item 5 is done:** branch `claude/stale-writes`. A write to an attribute or a containment of a dead copy
   throws `StaleObjectException` instead of being lost; `StaleWritePolicy.IGNORE` restores the silent loss. Two
   changes EMF itself makes to dead copies pass:
