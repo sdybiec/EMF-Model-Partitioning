@@ -288,6 +288,29 @@ class TransactionUndoTest {
         assertEquals("B", mm.getName(referred));
     }
 
+    /**
+     * Book B is a partition of its own, inside branch B; in a fresh session neither is loaded until the branch is
+     * read, and then the book is still a proxy in it. Removing the branch and saving deletes both partitions; undoing
+     * the removal must bring the book back. The save deleted the book's file without loading it, and the undo put
+     * the branch back with a proxy to that file: the book was lost.
+     */
+    @Test
+    void anUndoAfterTheSaveBringsBackAPartitionNestedInTheRemovedOneThatWasNeverLoaded() {
+        session.promoteToPartition(book(B));
+        session.save();
+
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        TransactionalEditingDomain coldDomain = ((EmfTransactionModelAccessStrategy) cold.accessStrategy()).editingDomain();
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject branch = cold.accessStrategy().read(() -> mm.many(coldRoot, mm.branches).get(B)); // the book: a proxy
+        execute(coldDomain, "remove B", () -> mm.many(coldRoot, mm.branches).remove(branch));
+        cold.save(); // deletes B's partition and its book's
+        coldDomain.getCommandStack().undo();
+        cold.save();
+
+        assertEquals(List.of("B"), coldNames(B), "B is back with its book");
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void execute(TransactionalEditingDomain on, String label, Runnable edit) {
