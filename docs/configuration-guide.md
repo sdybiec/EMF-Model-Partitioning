@@ -201,6 +201,33 @@ possible when a partition is the smallest loadable unit.
 > memory*, so that one-time operation peaks at roughly the monolith's size regardless of the
 > budget. The cap governs the ongoing, lazily-loaded resident set across many models.
 
+
+### 1.7 Run whole-model passes in a suspension scope
+
+Some passes need the whole model resident at once, and no budget short of the whole model can serve
+them. EMF's `Diagnostician` resolves every cross-reference and then checks the target, so under a
+budget the next resolution can evict the previous target first, and validation reports an
+unresolved proxy that is not. Exporting or copying the model, and `EcoreUtil.resolveAll`, are
+others. Run such a pass with eviction suspended:
+
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#whole-model-pass -->
+```java
+Diagnostic diagnostic;
+try (DefaultEvictionManager.Suspension whole = eviction.suspend()) { // no eviction until closed
+    EcoreUtil.resolveAll(root);  // the default Diagnostician walks without resolving
+    diagnostic = Diagnostician.INSTANCE.validate(root);
+}                                // closing it evicts back within the budget
+```
+
+While the scope is open, every partition the pass loads stays resident, so memory grows to the whole
+model: the model must fit in the heap. Closing the scope runs an eviction pass, which brings resident
+load back within the budget. The scope applies to the eviction manager, and so to every thread using
+it; scopes nest, and eviction resumes when the last one closes.
+
+`resolveAll` comes first because EMF's default `Diagnostician` walks the model without resolving
+proxies while its own checks resolve them. On a model whose partitions are not all loaded it fails,
+with or without Tessera: it reaches a containment proxy that a check has just replaced, and throws.
+
 ---
 
 ## 2. Choosing partition granularity

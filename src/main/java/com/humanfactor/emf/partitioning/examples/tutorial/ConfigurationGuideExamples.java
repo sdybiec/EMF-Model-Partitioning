@@ -8,8 +8,12 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.emf.common.util.Diagnostic;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.Diagnostician;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.humanfactor.emf.partitioning.coordination.LeaseLockService;
 import com.humanfactor.emf.partitioning.coordination.LockUnavailableException;
@@ -76,6 +80,52 @@ public final class ConfigurationGuideExamples {
         visitAllBranches(root);
         long rootBytes = EvictionEstimators.heapBytes(6.0).applyAsLong(root);
         return new BoundedMemory(manager.partitions().size(), resident(manager), rootBytes);
+    }
+
+    // --- §1.7 Run whole-model passes in a suspension scope ----------------------------------------
+
+    /**
+     * @param partitions      partitions in the model
+     * @param residentDuring  partitions resident inside the scope, after the pass
+     * @param residentAfter   partitions resident once the scope is closed
+     * @param problems        the validation's diagnostics under the budget, in the scope
+     * @param problemsUnbounded the same validation's diagnostics with no budget at all
+     */
+    public record WholeModelPass(int partitions, long residentDuring, long residentAfter, int problems,
+                                 int problemsUnbounded) {
+    }
+
+    /** Validate a model whose budget is smaller than the model, with eviction suspended for the pass. */
+    public static WholeModelPass wholeModelPass(Path dir) {
+        URI base = URI.createFileURI(dir.toString());
+        DefaultPartitionManager builder = new DefaultPartitionManager(base);
+        register(builder);
+        String modelId = builder.partition(monolith(builder, base, "library.xmi", 6, 4)).id();
+        builder.save();
+
+        DefaultPartitionManager unbounded = new DefaultPartitionManager(base);
+        register(unbounded);
+        EObject everything = unbounded.attachModel(modelId).root();
+        EcoreUtil.resolveAll(everything);
+        int problemsUnbounded = Diagnostician.INSTANCE.validate(everything).getChildren().size();
+
+        DefaultPartitionManager manager = new DefaultPartitionManager(base);
+        register(manager);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2); // the root and one branch, of 7 partitions
+        manager.installEviction(eviction);
+        EObject root = manager.attachModel(modelId).root();
+        long residentDuring;
+        // snippet:start whole-model-pass
+        Diagnostic diagnostic;
+        try (DefaultEvictionManager.Suspension whole = eviction.suspend()) { // no eviction until closed
+            EcoreUtil.resolveAll(root);  // the default Diagnostician walks without resolving
+            diagnostic = Diagnostician.INSTANCE.validate(root);
+            residentDuring = resident(manager); // snippet:hide
+        }                                // closing it evicts back within the budget
+        // snippet:end whole-model-pass
+        return new WholeModelPass(manager.partitions().size(), residentDuring, resident(manager),
+                diagnostic.getChildren().size(), problemsUnbounded);
     }
 
     // --- §2 Choosing partition granularity -----------------------------------------------------

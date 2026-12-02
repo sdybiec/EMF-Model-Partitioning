@@ -34,6 +34,14 @@ class ConfigurationGuideExamplesTest {
     }
 
     @Test
+    void aWholeModelPassRunsWithEvictionSuspended() {
+        ConfigurationGuideExamples.WholeModelPass r = ConfigurationGuideExamples.wholeModelPass(tmp);
+        assertEquals(r.partitions(), r.residentDuring(), "the pass holds the whole model while the scope is open");
+        assertTrue(r.residentAfter() <= 2, "closing the scope evicts back to the budget: " + r.residentAfter());
+        assertEquals(r.problemsUnbounded(), r.problems(), "the same diagnostics as with no budget");
+    }
+
+    @Test
     void twoFragmentingContainmentsCutPerBranchAndPerBook() {
         ConfigurationGuideExamples.Boundaries r = ConfigurationGuideExamples.twoLevelBoundaries(tmp);
         assertEquals(r.expected(), r.partitions(), "root + one partition per branch + one per book");
