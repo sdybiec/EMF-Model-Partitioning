@@ -42,6 +42,14 @@ class ConfigurationGuideExamplesTest {
     }
 
     @Test
+    void aHoldKeepsAReferenceLiveAcrossEvictions() {
+        ConfigurationGuideExamples.HeldReference r = ConfigurationGuideExamples.heldReference(tmp);
+        assertTrue(r.liveWhileHeld(), "the held book was not evicted");
+        assertTrue(r.sameObject(), "navigation returns the held object");
+        assertTrue(r.staleAfter(), "without the hold, the same loads evict it");
+    }
+
+    @Test
     void twoFragmentingContainmentsCutPerBranchAndPerBook() {
         ConfigurationGuideExamples.Boundaries r = ConfigurationGuideExamples.twoLevelBoundaries(tmp);
         assertEquals(r.expected(), r.partitions(), "root + one partition per branch + one per book");

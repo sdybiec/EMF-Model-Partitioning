@@ -128,6 +128,48 @@ public final class ConfigurationGuideExamples {
                 diagnostic.getChildren().size(), problemsUnbounded);
     }
 
+    // --- §1.5 Holds: references kept across evictions ---------------------------------------------
+
+    /**
+     * @param liveWhileHeld  the held book was still a loaded object after every branch was read and an
+     *                       eviction pass ran
+     * @param sameObject     navigation returned the held object itself
+     * @param staleAfter     once the hold was closed, the same reads and pass turned the reference into a proxy
+     */
+    public record HeldReference(boolean liveWhileHeld, boolean sameObject, boolean staleAfter) {
+    }
+
+    /** Keep a reference live across evictions under a budget of the root and one branch. */
+    public static HeldReference heldReference(Path dir) {
+        URI base = URI.createFileURI(dir.toString());
+        DefaultPartitionManager builder = new DefaultPartitionManager(base);
+        register(builder);
+        String modelId = builder.partition(monolith(builder, base, "library.xmi", 6, 4)).id();
+        builder.save();
+
+        DefaultPartitionManager manager = new DefaultPartitionManager(base);
+        register(manager);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2);
+        manager.installEviction(eviction);
+        Library root = (Library) manager.attachModel(modelId).root();
+        boolean live;
+        boolean same;
+        // snippet:start hold
+        Book book = root.getBranches().get(0).getBooks().get(0);
+        try (DefaultEvictionManager.Hold held = manager.hold(book)) { // its partition stays resident
+            readEveryBranch(root);   // … loads that evict other partitions …
+            eviction.onMemoryPressure(); // snippet:hide
+            live = !book.eIsProxy(); // snippet:hide
+            same = book == root.getBranches().get(0).getBooks().get(0); // snippet:hide
+            book.setTitle("Second edition"); // book is still the live object, not a stale proxy
+        }
+        // snippet:end hold
+        readEveryBranch(root);
+        eviction.onMemoryPressure();
+        return new HeldReference(live, same, book.eIsProxy());
+    }
+
     // --- §2 Choosing partition granularity -----------------------------------------------------
 
     /** @param partitions partitions created; {@code expected} = root + one per branch + one per book */
@@ -348,6 +390,12 @@ public final class ConfigurationGuideExamples {
         Resource monolith = manager.resourceSet().createResource(base.appendSegment(name));
         monolith.getContents().add(SampleLibrary.build(branches, booksPerBranch));
         return monolith;
+    }
+
+    private static void readEveryBranch(Library root) {
+        for (Library branch : root.getBranches()) {
+            branch.getBooks().size(); // resolve → load
+        }
     }
 
     private static void visitAllBranches(Partition modelRoot) {
