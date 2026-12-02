@@ -940,7 +940,7 @@ regression case.
     the undone branch, no longer in the model, a partition with a fresh id. *Fix:* the reconcile skips
     a new root in no resource.
 
-**Sixth round, the partition invariants (findings 27–29).** The [design review](design-review.md) wrote down
+**Sixth round, the partition invariants (findings 27–30).** The [design review](design-review.md) wrote down
 the rules Tessera's in-memory state keeps between operations (`PartitionInvariants`), and the property now
 checks them after every operation.
 
@@ -954,6 +954,9 @@ checks them after every operation.
     undo kept held a proxy naming the book's old partition, which the merge rewrote only in loaded partitions.
     *Fix:* after a repartition, the undo history points the proxies in its recorded changes, and in the detached
     objects they would put back, at where their targets are now.
+30. **Under `FORCE`, eviction lost a partition never saved,** and the save wrote its parent's reference to it
+    dangling. Found by writing each partition's lifecycle down as checked transitions (design review, item 4).
+    *Fix:* `FORCE` never discards a partition without a stored copy.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 

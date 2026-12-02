@@ -169,7 +169,7 @@ The harness already checked the persisted state after each save and reopen (`Per
 
 ## 5. What checking the rules found
 
-**Three bugs**, each fixed as its own change:
+**Four bugs**, each fixed as its own change:
 
 27. **A new partition's ID map named another partition's objects** (R9). When the save made a new branch a
     partition, it recorded the ids of a book promoted inside it, and of the book's contents, in the branch's ID
@@ -188,6 +188,12 @@ The harness already checked the persisted state after each save and reopen (`Per
     partitions, but only while the book's new partition was loaded.) *Fix:* after a repartition, the undo
     history points the proxies in its recorded changes, and in the detached objects they would put back, at
     where their targets are now (branch `claude/undo-history-proxies`).
+
+30. **Under `FORCE`, eviction lost a partition made since the last save** (found by writing the lifecycle's
+    transitions down, item 4). It unloaded the partition without saving, as `FORCE` says. But the partition had no
+    stored copy, so it was gone, and the save wrote its parent's reference to it dangling. *Fix:*
+    `Partition.isStored()`, and `FORCE` never discards a partition without a stored copy. Unloading or refreshing
+    one throws (branch `claude/partition-lifecycle`).
 
 **Three rules had to be corrected** against real sessions. Each correction is a design rule the code relies on
 but never stated:
@@ -333,6 +339,10 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 **Progress:**
 - **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
 - **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
+- **Item 4 is done:** `PartitionState`, on branch `claude/partition-lifecycle`. Each partition's state is held as
+  one value (new, loaded, evicted, deleted, released) and changed only through checked transitions. The
+  invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
+  transitions down found finding 30.
 - **Item 3 is done:** operation scopes, on branch `claude/eviction-operations`.
   - Unbracketed edits keep the old behaviour.
   - The guards that exist only for them (deferral during the save, the eviction saver's refusals) can go once
