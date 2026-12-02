@@ -96,6 +96,36 @@ class NestedPartitionWalkTest {
         assertEquals(expected, names, "every book of branch 1 read with its name");
     }
 
+    /**
+     * {@code eAllContents} over the nested partitions at B = 2, the root and one more. EMF's content
+     * iterators resolve one element ahead at every level: returning branch 0, the walk's iterator has
+     * already resolved branch 1, and the walk then goes into branch 0, whose book loads must not evict
+     * branch 1 before the walk gets back to it; and inside a shelf, likewise for the next book.
+     */
+    @Test
+    void eAllContentsAtABudgetOfTwoVisitsNoEvictedObject() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = manager(base);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2);
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+
+        List<String> names = new ArrayList<>();
+        int proxies = 0;
+        for (var walk = root.eAllContents(); walk.hasNext(); ) {
+            EObject object = walk.next();
+            if (object.eIsProxy()) {
+                proxies++;
+            } else if (object.eClass() == mm.book) {
+                names.add(mm.getName(object));
+            }
+        }
+        assertEquals(0, proxies, "no object visited is a proxy of an evicted partition");
+        assertEquals(BRANCHES * BOOKS, names.size(), "every book read with its name: " + names);
+    }
+
     /** Persist the model of the first test, every book a partition inside its branch's; return the root id. */
     private String persist(URI base) {
         DefaultPartitionManager builder = manager(base);
