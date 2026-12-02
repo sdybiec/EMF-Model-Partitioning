@@ -7,11 +7,10 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.resource.ResourceSet;
-import org.eclipse.emf.transaction.RecordingCommand;
 import org.eclipse.emf.transaction.RollbackException;
+import org.eclipse.emf.transaction.impl.InternalTransaction;
 import org.eclipse.emf.transaction.impl.InternalTransactionalEditingDomain;
 import org.eclipse.emf.transaction.Transaction;
-import org.eclipse.emf.transaction.TransactionalCommandStack;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
 
 import com.humanfactor.emf.partitioning.maintenance.DeltaSource;
@@ -19,9 +18,15 @@ import com.humanfactor.emf.partitioning.maintenance.DeltaSource;
 /**
  * EMF Transaction {@link ModelAccessStrategy} (spec §11.3) — the batched, transactional
  * counterpart to {@link PlainModelAccessStrategy}. Reads run inside a read transaction
- * (so lazy proxy resolution during navigation is permitted, §7.1); writes run as a
- * {@code RecordingCommand} on the transactional command stack (atomic, rollback-able,
- * §11.3 Layer-1); the change source delivers a deduped batch of deltas per commit.
+ * (so lazy proxy resolution during navigation is permitted, §7.1); the manager's own writes
+ * run inside a write transaction (atomic, rolled back on failure, §11.3 Layer-1); the change
+ * source delivers a deduped batch of deltas per commit.
+ *
+ * <p><b>Undo.</b> The application's edits are its own commands on the editing domain's command
+ * stack, and undoing them is its business. The manager's writes (a save's maintenance and the
+ * save, a split, a merge) are not commands: they record no undo, and are never on the
+ * application's undo stack, so its {@code undo()} undoes its own last command, never the
+ * manager's work, which the next save reconciles like any edit.
  *
  * <p><b>Opt-in:</b> compiled only under the {@code emf-transaction} Maven profile, since
  * EMF Transaction is an Eclipse p2 bundle. The default build uses the plain strategy.
@@ -70,23 +75,41 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         return typed;
     }
 
+    /**
+     * The manager's write transactions: no undo recorded (they are not commands, and are never on the
+     * application's undo stack; recording would also resolve, and so load, every list they change), and no
+     * EMF Validation on commit (partitioning does not use the model validation service, and skipping it keeps
+     * the runtime dependency set minimal).
+     */
+    private static final Map<String, Boolean> MANAGER_WRITE = Map.of(
+            Transaction.OPTION_NO_UNDO, Boolean.TRUE,
+            Transaction.OPTION_NO_VALIDATION, Boolean.TRUE);
+
+    /**
+     * Run the manager's {@code action} in a write transaction of its own, not a command: nothing reaches the
+     * command stack. Inside an application's transaction it is a child transaction, and its changes are not part
+     * of what that transaction's command undoes.
+     */
     @Override
     public void write(Runnable action) {
-        TransactionalCommandStack stack = (TransactionalCommandStack) domain.getCommandStack();
+        InternalTransaction transaction;
         try {
-            // Skip EMF Validation on commit — partitioning does not use the model
-            // validation service, and it keeps the runtime dependency set minimal.
-            stack.execute(new RecordingCommand(domain) {
-                @Override
-                protected void doExecute() {
-                    action.run();
-                }
-            }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
+            transaction = ((InternalTransactionalEditingDomain) domain).startTransaction(false, MANAGER_WRITE);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("write transaction interrupted", e);
+        }
+        boolean committed = false;
+        try {
+            action.run();
+            transaction.commit();
+            committed = true;
         } catch (RollbackException e) {
             throw new IllegalStateException("write transaction rolled back", e);
+        } finally {
+            if (!committed && transaction.isActive()) {
+                transaction.rollback();
+            }
         }
     }
 
