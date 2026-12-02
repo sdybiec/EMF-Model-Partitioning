@@ -32,13 +32,12 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  * would visit its evicted tree, every object a proxy with its last-loaded values, and any write through one
  * would be lost. The contract characterization of workstream 5 found it (docs/research/experiment-plan.md).
  *
- * <p>The model is the extended library's, one level of partitions below the root, as the experiments
- * partition by branch. A branch names its parent ({@code parentBranch}, the opposite of the containment), so
+ * <p>The model is the extended library's, partitioned by branch, as the experiments partition it, and, in
+ * the nested case, every book a partition of its own inside its branch's. A branch names its parent ({@code parentBranch}, the opposite of the containment), so
  * a branch partition loaded from disk is linked to the root as it loads, and its admission pass runs at once.
+ *
  * (A partition with no container reference is linked only after its load returns, and its pass waits for the
- * next admission, which spares it: that case was already safe.) Partitions
- * nested inside partitions are not covered: there, the iterator one level up has resolved a branch ahead
- * while the walk is still inside the previous one, and the loads inside it can evict that branch.
+ * next admission, which spares it: {@code NestedPartitionWalkTest} covers that case.)
  */
 class LookAheadWalkTest {
 
@@ -81,6 +80,24 @@ class LookAheadWalkTest {
     @Test
     void aResolvingGetAllContentsVisitsNoEvictedObject() {
         assertWalkReadsEveryBook(EcoreUtil.getAllContents(open(), true));
+    }
+
+    /**
+     * With every book a partition inside its branch's: the walk's iterator over the branches has resolved
+     * the next branch before the walk goes into the previous one, and the book loads inside it must not
+     * evict that branch.
+     */
+    @Test
+    void eAllContentsOverNestedPartitionsVisitsNoEvictedObject() {
+        DefaultPartitionManager builder = manager();
+        Library library = (Library) builder.attachModel(rootId).root();
+        for (Library branch : library.getBranches()) {
+            for (Book book : List.copyOf(branch.getBooks())) {
+                builder.promoteToPartition(book);
+            }
+        }
+        builder.save();
+        assertWalkReadsEveryBook(open().eAllContents());
     }
 
     private EObject open() {

@@ -175,9 +175,20 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   the moved object's referrers, and both need the object loaded. Other edits, including adding new
   objects, do not hold a partition. Many moves without a save grow the resident set past budget by the
   partitions they touched, so `save()` at transaction boundaries.
-- **The partition being loaded is spared** — the eviction pass that follows a load never evicts the
-  partition just loaded, so a reader is never handed an empty proxy, even when pins fill the budget.
-  Resident load can exceed the budget by that one partition until the next pass (§1.6).
+- **What a reader is in the middle of is spared** — the eviction pass that follows a load never
+  evicts:
+  - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the
+    budget;
+  - the partitions that contain it, which a reader navigating down from a parent is still iterating;
+  - what a walk has resolved but not yet received. EMF's content iterators (`eContents()`,
+    `eAllContents()`, a resolving `EcoreUtil.getAllContents`) resolve one element ahead at every level
+    of the tree, so the pass also spares the partition loaded just before, and the last one loaded at
+    each level of partition nesting.
+
+  Without this, a walk would carry on through an evicted tree, reading proxies with their last-loaded
+  values. Resident load can exceed the budget by these partitions until the next pass: the one just
+  loaded, the one before it, and one per level of nesting (§1.6). Code that keeps its own references
+  across loads, beyond what an iterator holds, must pin what it holds.
 
 ### 1.6 Cap per-partition size for a true guarantee
 
