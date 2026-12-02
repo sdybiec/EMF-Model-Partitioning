@@ -1673,7 +1673,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
         return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
-                referenceIndex, maintenanceCore, eviction,
+                referenceIndex, maintenanceCore, eviction, Map.copyOf(containingPartition),
                 decidedIds.isEmpty() && !evictionDeferred)));
     }
 
