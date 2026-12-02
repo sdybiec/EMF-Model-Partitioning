@@ -56,6 +56,8 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Operands held resident for the duration of a structural move (§14.5); see {@link #holdResident}. */
     private final Set<Partition> heldForOperation = new LinkedHashSet<>();
     private final Object lock = new Object();
+    /** Open {@link Suspension}s; no eviction pass runs while there is one. Guarded by {@code lock}. */
+    private int suspensions;
 
     private volatile long residentBudget = Long.MAX_VALUE;
     private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
@@ -183,6 +185,68 @@ public class DefaultEvictionManager implements EvictionManager {
     public void releaseHeld() {
         synchronized (lock) {
             heldForOperation.clear();
+        }
+    }
+
+    /**
+     * Suspend eviction until the returned scope is closed, for a pass that needs the whole model resident at
+     * once (§7.3). Closing it runs an eviction pass, which brings resident load back within budget.
+     *
+     * <p>Some passes hold more of the model than any budget short of the whole model can keep: EMF's
+     * {@code Diagnostician} resolves every cross-reference and then checks the target, so under a budget
+     * the next resolution can evict the previous target first, and validation reports an unresolved proxy
+     * that is not. Exporting or copying the model ({@code EcoreUtil.copyAll}) and {@code
+     * EcoreUtil.resolveAll} are others. Run them inside this scope:
+     * <pre>{@code
+     * try (DefaultEvictionManager.Suspension whole = eviction.suspend()) {
+     *     EcoreUtil.resolveAll(root);
+     *     diagnostic = Diagnostician.INSTANCE.validate(root);
+     * }
+     * }</pre>
+     * While the scope is open, every partition the pass loads stays resident: memory grows to the whole
+     * model, so the model must fit in the heap. The scope applies to this manager, so to every thread using
+     * it, and scopes nest: eviction resumes when the last one closes. Pins, the dirty policy and
+     * {@link #onMemoryPressure()} are unchanged by it, except that no pass evicts while it is open.
+     *
+     * @return the open scope; close it, best with try-with-resources
+     */
+    public Suspension suspend() {
+        synchronized (lock) {
+            suspensions++;
+        }
+        return new Suspension();
+    }
+
+    /** Whether a {@link Suspension} is open. */
+    public boolean isSuspended() {
+        synchronized (lock) {
+            return suspensions > 0;
+        }
+    }
+
+    /** A scope with eviction suspended ({@link DefaultEvictionManager#suspend()}). Closing it twice does nothing. */
+    public final class Suspension implements AutoCloseable {
+
+        private boolean closed;
+
+        private Suspension() {
+        }
+
+        /** Resume eviction, if this was the last open scope, and run an eviction pass. */
+        @Override
+        public void close() {
+            boolean resumed;
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+                suspensions--;
+                resumed = suspensions == 0;
+            }
+            if (resumed) {
+                onMemoryPressure(); // back within budget
+            }
         }
     }
 
@@ -328,6 +392,9 @@ public class DefaultEvictionManager implements EvictionManager {
 
     private void evictToTarget(Set<Partition> spared) {
         synchronized (lock) {
+            if (suspensions > 0) {
+                return; // a whole-model pass is running: see suspend()
+            }
             if (residentLoad() <= residentBudget) {
                 return; // below the high-water mark — nothing to do
             }
