@@ -186,7 +186,11 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   them. With `WeightedEvictionManager` quotas are *shares of the budget*, so they are
   self-bounding — prefer it for a hard-cap deployment (§3).
 - **Dirty policy** — `REFUSE_DIRTY` cannot shed dirty partitions, so a burst of edits can pin
-  memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters.
+  memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters. `FORCE` discards
+  unsaved changes, but never a partition made since the last save (a split, or a new fragment root's).
+  Such a partition has no stored copy, so discarding it would lose it and leave its parent's reference
+  to it dangling; it stays loaded until the save. For the same reason, unloading or refreshing one
+  throws.
 - **Moves and new partitions wait for `save()`** — a partition that has gained a new fragment root, or
   an object moved in from another partition that something references, stays resident until the next
   `save()`, whatever the dirty policy. `save()` turns the new root into its own partition and rewrites
