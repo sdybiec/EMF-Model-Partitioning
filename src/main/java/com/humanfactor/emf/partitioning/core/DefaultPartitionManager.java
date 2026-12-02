@@ -291,7 +291,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (hasPendingMaintenance(dp.resource())) {
             return false; // keep resident until save() reconciles it
         }
-        if (!inModel(dp)) {
+        if (!membership().of(dp).inModel()) {
             // Removed from the model since the last save, alone or with an ancestor: save() deletes it.
             // Saving it could write references to objects removed after it; unloading it would lose its
             // content if it were added back before the save. Keep it resident until then.
@@ -322,28 +322,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
     }
 
-    /**
-     * Whether {@code partition}'s root is still in a model: its containers lead up to the root of a model
-     * partition. A container that is a proxy stands for a persisted parent and counts as in the model.
-     * Resolves nothing.
-     */
-    private boolean inModel(DefaultPartition partition) {
-        if (!partition.isLoaded()) {
-            return true;
-        }
-        EObject top = partition.root();
-        for (int depth = 0; depth < 10_000; depth++) {
-            InternalEObject container = ((InternalEObject) top).eInternalContainer();
-            if (container == null) {
-                break;
-            }
-            if (container.eIsProxy()) {
-                return true;
-            }
-            top = container;
-        }
-        DefaultPartition owner = registry.byRoot(top);
-        return owner != null && owner.id().equals(owner.modelId());
+    /** Judges what is in the model against the removals and moves pending until the next save. */
+    private ModelMembership membership() {
+        return new ModelMembership(registry, maintenanceCore.pendingRemovals(),
+                maintenanceCore.pendingMovesIncludingEvicted());
     }
 
     /**
@@ -631,13 +613,12 @@ public final class DefaultPartitionManager implements PartitionManager {
             materializePartition(newRoot, captureIds(newRoot), modelIdOf(newRoot)); // inherit parent's model
             materialized.add(newRoot);
         }
+        ModelMembership membership = membership(); // before the removals are drained
         List<EObject> removals = maintenanceCore.drainRemovals();
-        Set<EObject> removalSet = Collections.newSetFromMap(new IdentityHashMap<>());
-        removalSet.addAll(removals);
         for (EObject removed : removals) {
             // EMF signals a move as a removal and an add. A moved object is still in the model: it may
             // root a partition now (promoted after the move), which must not be taken for an orphan.
-            if (stillInModel(removed, removalSet)) {
+            if (membership.of(removed).inModel()) {
                 continue;
             }
             DefaultPartition orphan = partitionRootedAt(removed);
@@ -667,28 +648,6 @@ public final class DefaultPartitionManager implements PartitionManager {
             crossReferences.markInboundReferencesDirty(reparented);
         }
         crossReferences.updateReferrers(moved); // one pass over the loaded partitions for all of them
-    }
-
-    /**
-     * Whether {@code removed}, recorded as removed from a container since the last save, is in the model still:
-     * moved, not removed. Having a container is not enough: what EMF Transaction's redo removes, its change
-     * description holds, to put back on another undo. Its containers lead to the model's root, to a persisted
-     * parent (a proxy), or to the root of a partition loaded by its URI and not yet linked to its parent; and not
-     * to an object itself removed. Resolves nothing.
-     */
-    private boolean stillInModel(EObject removed, Set<EObject> removals) {
-        EObject top = removed;
-        for (int depth = 0; depth < 10_000; depth++) {
-            InternalEObject container = ((InternalEObject) top).eInternalContainer();
-            if (container == null) {
-                break;
-            }
-            if (container.eIsProxy()) {
-                return true;
-            }
-            top = container;
-        }
-        return !removals.contains(top) && registry.byRoot(top) != null;
     }
 
     /**
