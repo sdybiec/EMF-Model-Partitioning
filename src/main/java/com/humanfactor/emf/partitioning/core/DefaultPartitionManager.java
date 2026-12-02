@@ -632,10 +632,12 @@ public final class DefaultPartitionManager implements PartitionManager {
             materialized.add(newRoot);
         }
         List<EObject> removals = maintenanceCore.drainRemovals();
+        Set<EObject> removalSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        removalSet.addAll(removals);
         for (EObject removed : removals) {
             // EMF signals a move as a removal and an add. A moved object is still in the model: it may
             // root a partition now (promoted after the move), which must not be taken for an orphan.
-            if (((InternalEObject) removed).eInternalContainer() != null) {
+            if (stillInModel(removed, removalSet)) {
                 continue;
             }
             DefaultPartition orphan = partitionRootedAt(removed);
@@ -665,6 +667,28 @@ public final class DefaultPartitionManager implements PartitionManager {
             crossReferences.markInboundReferencesDirty(reparented);
         }
         crossReferences.updateReferrers(moved); // one pass over the loaded partitions for all of them
+    }
+
+    /**
+     * Whether {@code removed}, recorded as removed from a container since the last save, is in the model still:
+     * moved, not removed. Having a container is not enough: what EMF Transaction's redo removes, its change
+     * description holds, to put back on another undo. Its containers lead to the model's root, to a persisted
+     * parent (a proxy), or to the root of a partition loaded by its URI and not yet linked to its parent; and not
+     * to an object itself removed. Resolves nothing.
+     */
+    private boolean stillInModel(EObject removed, Set<EObject> removals) {
+        EObject top = removed;
+        for (int depth = 0; depth < 10_000; depth++) {
+            InternalEObject container = ((InternalEObject) top).eInternalContainer();
+            if (container == null) {
+                break;
+            }
+            if (container.eIsProxy()) {
+                return true;
+            }
+            top = container;
+        }
+        return !removals.contains(top) && registry.byRoot(top) != null;
     }
 
     /**
