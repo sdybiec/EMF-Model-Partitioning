@@ -160,15 +160,15 @@ class ExperimentRunnerSmokeTest {
             assertTrue(coldRead.stream().filter(r -> !r.mode().equals("monolith"))
                     .allMatch(r -> "partitions".equals(r.evictionBudgetUnit())), "a count budget");
 
-            // Eviction budget: residency never exceeds the budget, except that the partition being read
-            // stays while it is read: at B = 1, the root and that partition.
+            // Eviction budget: residency never exceeds the budget, except that the partition being read and
+            // the one read before it stay: at B = 1, the root and those two.
             List<MeasurementRow> budget = rows.stream()
                     .filter(r -> r.experiment().equals("eviction-budget") && r.hubPolicy().equals(hub)
                             && r.heapSeries().equals("equal")).toList();
             for (String split : SPLIT_MODES) {
                 for (int b : List.of(1)) {
                     double held = value(budget, split, "branch", 89, b, "resident_resources");
-                    assertTrue(held >= 1 && held <= Math.max(b, 2), split + " " + hub + " budget " + b + " held " + held);
+                    assertTrue(held >= 1 && held <= b + 2, split + " " + hub + " budget " + b + " held " + held);
                     assertTrue(value(budget, split, "branch", 89, b, "read_time") > 0);
                 }
                 // B = 1 reloads; B = all partitions loads each partition once.

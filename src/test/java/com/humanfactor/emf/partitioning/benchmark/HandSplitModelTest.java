@@ -160,7 +160,8 @@ class HandSplitModelTest {
         EObject first = branch(root, 0);
         mm.set(mm.many(first, mm.books).get(0), mm.bookTitle, "Saved by eviction");
         int slot = 1; // branch 0 sits after region 0
-        mm.many(branch(root, 1), mm.books).size(); // loads branch 1, which evicts branch 0
+        mm.many(branch(root, 1), mm.books).size(); // loads branch 1; branch 0, loaded just before, stays
+        mm.many(branch(root, 2), mm.books).size(); // loads branch 2, which evicts branch 0
 
         assertFalse(first.eResource() != null && first.eResource().isLoaded(), "branch 0 was evicted");
         Object held = ((InternalEList<?>) root.eGet(mm.branches, false)).basicGet(slot);
@@ -179,8 +180,9 @@ class HandSplitModelTest {
     /**
      * The degenerate budget, the same in both split modes: at B = 1 the root fills the budget. Neither
      * mode evicts the partition a read loads inside its own load (both once did, and the reader got an
-     * empty proxy), so each holds the root and the partition being read, one over budget, and evicts it
-     * when the next read loads another.
+     * empty proxy), nor the one loaded before it, which a look-ahead iterator may not have handed over yet
+     * ({@link #aWalkAtABudgetOfTwoVisitsNoEvictedObject}). So each holds the root, the partition being read
+     * and the one read before it, two over budget, and evicts the oldest when a third read loads another.
      */
     @ParameterizedTest
     @CsvSource({"tessera", "hand-split"})
@@ -200,8 +202,40 @@ class HandSplitModelTest {
 
         EObject next = cold.branch(root, 6);
         assertFalse(cold.mm().many(next, cold.mm().books).isEmpty(), mode + ": the next read");
-        assertEquals(2, cold.loadedResources(), mode + ": evicts the branch read before");
+        assertEquals(3, cold.loadedResources(), mode + ": keeps the branch read just before");
+
+        EObject third = cold.branch(root, 7);
+        assertFalse(cold.mm().many(third, cold.mm().books).isEmpty(), mode + ": a third read");
+        assertEquals(3, cold.loadedResources(), mode + ": evicts the first branch read");
+        assertTrue(((InternalEObject) read).eIsProxy(), mode + ": the first branch read is the one evicted");
         assertEquals(43, cold.mm().many(root, cold.mm().branches).size(), mode + ": the root keeps every branch");
+    }
+
+    /**
+     * A whole-model walk at B = 2, the root and one branch, in both split modes. EMF's content iterators
+     * resolve one element ahead: returning a branch, the walk's iterator resolves the next, whose load must
+     * not evict the branch about to be returned, or the walk visits its evicted tree, every object a proxy
+     * with its last-loaded values.
+     */
+    @ParameterizedTest
+    @CsvSource({"tessera", "hand-split"})
+    void aWalkAtABudgetOfTwoVisitsNoEvictedObject(String mode) throws IOException {
+        ExtendedLibraryGenerator.Config model = ExtendedLibraryGenerator.Config.defaults(0, 8)
+                .withHubPolicy(HubPolicy.SHARDED, ScenarioSupport.REGION_SIZE).withObjectsPerBranch(100);
+        Configuration config = ScenarioSupport.configuration("test", mode, ScenarioSupport.BRANCH, model, 2,
+                Configuration.PARTITIONS, Map.of()).withParam(ExperimentRunner.DATA_SEED_PARAM, "3");
+        ScenarioSupport.persist(config, dir);
+        EObject root = ScenarioSupport.coldModel(config, dir).open();
+
+        int visited = 0;
+        int proxies = 0;
+        for (var walk = root.eAllContents(); walk.hasNext(); visited++) {
+            if (walk.next().eIsProxy()) {
+                proxies++;
+            }
+        }
+        assertTrue(visited > 8 * 100, mode + ": the walk visits the whole model, " + visited);
+        assertEquals(0, proxies, mode + ": and no object of an evicted branch");
     }
 
     @Test
