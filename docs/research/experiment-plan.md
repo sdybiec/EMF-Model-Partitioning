@@ -721,6 +721,12 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   and merge, which the generator draws among the edits, and at the end, saved and reopened cold. Every
   comparison after a reopen resolves every reference, and the end also checks invariants: no dangling
   reference, every opposite paired.
+- **Tessera's own state is checked too** (added with the third round of findings). Right after a save,
+  nothing is dirty or pending, and an eviction pass can bring residency down to the root. After every
+  save and reopen, the persisted partitions, catalog and reverse-reference index agree with each other
+  (`PersistedState`, which reads them back with plain EMF).
+- **Storage is a dimension of the cell:** local files, or `S3PartitionStore` over an in-memory S3. The
+  sidecars persist through the store as well.
 - **Split and merge.** `SPLIT` promotes a book (or a branch merged earlier) to a partition of its own;
   `MERGE` inlines one back into its parent's. Both are no-ops for the monolith, so the logical model
   must not change.
@@ -837,8 +843,38 @@ not fixes: a scope suspending eviction for whole-model passes such as validation
 live ([#35](https://github.com/sdybiec/EMF-Model-Partitioning/pull/35)).
 
 With fixes 5–9 the CI-size property passed six runs in a row on fresh seeds (1,200 sequences), and it
-runs in every `mvn test` since. The long run is still to do; it gates the confirmatory results
-([guardrail 6](#guardrails)).
+runs in every `mvn test` since.
+
+**Third round, stronger checks and the object store (findings 11–16).** The property gained checks of
+Tessera's own state, and the object store as a dimension. Every new failure reproduced on local files
+as well; none was specific to the store. Each fix has a core-level test (`EvictionPersistenceTest`,
+`NestedPartitionWalkTest`); the three minimal sequences that were kept are regression cases.
+
+11. **Evicting a partition marked its parent modified,** so a model just saved had a dirty partition.
+    Linking the fresh proxy for the evicted root into the parent's list notified on the proxy itself,
+    where the containment has a container reference as its opposite, as the library's branches do.
+    *Fix:* the proxy does not deliver while it is linked.
+12. **A partition first written by eviction was missing from the catalog,** so a later session would
+    take it for a model root. *Fix:* eviction's save records it.
+13. **A merge dropped the merged partition's entry from the reverse-reference index.** Until the parent's
+    next save, a target of the merged objects that moved was not held for re-homing, and its referrer
+    kept a stale href. *Fix:* the entry is folded into the parent's.
+14. **A partition root moved and then evicted before the save lost its partition.** Eviction detached the
+    object the move recorded, and `reconcile` took that for a removal from the model. *Fix:* `reconcile`
+    checks the partition's current root.
+15. **A walk into an already resident partition, after a put-off eviction pass, could have that partition
+    evicted under it** by the pass of a load inside it (finding 9's deferral left the pass without the
+    parent). *Fix:* the manager records which partition holds each partition's root as a proxy, when the
+    holder loads and when the partition is evicted, and tells the pass, which spares that parent and its
+    ancestors.
+16. **Eviction wrote a stale href** held by a reference made since the last save, to an object moved
+    since its target's partition was evicted (finding 6's case, for a move instead of a merge). Reloaded
+    with the moved object in the same file, the list held the object twice. *Fix:* before eviction saves
+    a partition, stale proxies to pending moves are rewritten in it, and, for the objects moved into it,
+    in every loaded partition.
+
+With fixes 11–16 the CI-size property, at 2,000 sequences a run, passed every run on fresh seeds (4,000 sequences in two runs, files and the store mixed). The long
+run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
 

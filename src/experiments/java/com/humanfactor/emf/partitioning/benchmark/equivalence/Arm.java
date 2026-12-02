@@ -24,6 +24,8 @@ import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
@@ -217,14 +219,27 @@ abstract class Arm {
     static final class Tessera extends Arm {
 
         private final int budget;
+        private final EquivalenceRun.Storage storage;
+        /** The object store's contents, kept across reopens as a real store would be; {@code null} on files. */
+        private final InMemoryS3Api s3;
+        private final URI base;
         private final String rootId;
         private DefaultPartitionManager manager;
         private DefaultEvictionManager eviction;
         private final List<Partition> held = new ArrayList<>();
 
         Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget) {
+            this(mm, dir, model, budget, EquivalenceRun.Storage.FILE);
+        }
+
+        Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
+                EquivalenceRun.Storage storage) {
             super("tessera", mm, dir);
             this.budget = budget;
+            this.storage = storage;
+            this.s3 = storage == EquivalenceRun.Storage.S3 ? new InMemoryS3Api(S3_BUCKET) : null;
+            this.base = storage == EquivalenceRun.Storage.S3
+                    ? URI.createURI("s3://" + S3_BUCKET + "/" + S3_PREFIX) : base(dir);
             DefaultPartitionManager builder = newManager();
             XMLResource source = (XMLResource) builder.resourceSet().createResource(base(dir).appendSegment("source.xmi"));
             generate(model, mm, source);
@@ -232,8 +247,14 @@ abstract class Arm {
             open();
         }
 
+        private static final String S3_BUCKET = "tessera";
+        private static final String S3_PREFIX = "models/equivalence";
+
         private DefaultPartitionManager newManager() {
-            DefaultPartitionManager m = new DefaultPartitionManager(base(dir));
+            DefaultPartitionManager m = new DefaultPartitionManager(base);
+            if (s3 != null) {
+                m.installStore(new S3PartitionStore(s3));
+            }
             mm.registerIn(m.resourceSet());
             UuidXmi.useLoadOptions(m.resourceSet());
             m.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
@@ -252,7 +273,7 @@ abstract class Arm {
 
         @Override
         EObject root() {
-            URI uri = new DefaultPartitionUriResolver(base(dir)).partitionResourceUri(rootId);
+            URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(rootId);
             return manager.resourceSet().getResource(uri, true).getContents().get(0);
         }
 
@@ -328,6 +349,50 @@ abstract class Arm {
 
         DefaultEvictionManager eviction() {
             return eviction;
+        }
+
+        EquivalenceRun.Storage storage() {
+            return storage;
+        }
+
+        URI base() {
+            return base;
+        }
+
+        String rootId() {
+            return rootId;
+        }
+
+        /** The partitions the storage holds, by ID: partition files, or partition objects in the store. */
+        java.util.Set<String> storedPartitionIds() {
+            DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
+            java.util.Set<String> ids = new java.util.TreeSet<>();
+            if (s3 != null) {
+                for (String key : s3.list(S3_PREFIX + "/")) {
+                    String id = resolver.fragmentRootIdIfPartition(URI.createURI("s3://" + S3_BUCKET + "/" + key));
+                    if (id != null) {
+                        ids.add(id);
+                    }
+                }
+                return ids;
+            }
+            Path partitions = Path.of(resolver.partitionResourceUri(rootId).trimSegments(1).toFileString());
+            try (var files = Files.list(partitions)) {
+                files.forEach(file -> {
+                    String id = resolver.fragmentRootIdIfPartition(URI.createFileURI(file.toString()));
+                    if (id != null) {
+                        ids.add(id);
+                    }
+                });
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return ids;
+        }
+
+        /** Resident partitions: loaded, of this model. */
+        long resident() {
+            return manager.partitions().stream().filter(Partition::isLoaded).count();
         }
 
         /**

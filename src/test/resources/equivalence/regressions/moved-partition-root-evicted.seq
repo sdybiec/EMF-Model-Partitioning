@@ -1,0 +1,11 @@
+# A book that roots its own partition moved, and its partition was evicted before the save: eviction
+# put a proxy in the new shelf in place of the object the move recorded, which was left with no
+# container, and the save took that for the book leaving the model and deleted its partition.
+cell: seed 1704, 500 objects, SHARDED, B = 4, S3
+ADD_BRANCH n1bc-23x0 Branch-n1bc-23x0
+MOVE_BOOK o1bc-bn n1bc-23x0
+SPLIT o1bc-bn
+SAVE
+MOVE_BOOK o1bc-bn o1bc-ai
+SET_ATTRIBUTE o1bc-7e dueDate 1800000665267
+REMOVE_BOOK n1bc-23x0b

@@ -46,8 +46,9 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *   <li>{@code jqwik.tries.default}: sequences;</li>
  *   <li>{@code equivalence.length}: operations per sequence;</li>
  *   <li>{@code equivalence.objects}: model size;</li>
- *   <li>{@code equivalence.hub}, {@code equivalence.budget}: fix the hub policy (ROOT or SHARDED) and
- *       the budget, which otherwise vary across sequences (B = 4 or 64, the root counting 1).</li>
+ *   <li>{@code equivalence.hub}, {@code equivalence.budget}, {@code equivalence.storage}: fix the hub policy
+ *       (ROOT or SHARDED), the budget and where Tessera stores its partitions (FILE or S3, an in-memory
+ *       object store), which otherwise vary across sequences (B = 4 or 64, the root counting 1).</li>
  * </ul>
  */
 class TesseraEquivalenceProperties {
@@ -91,8 +92,11 @@ class TesseraEquivalenceProperties {
         Arbitrary<HubPolicy> hubs = hub != null ? Arbitraries.just(HubPolicy.valueOf(hub))
                 : Arbitraries.of(HubPolicy.ROOT, HubPolicy.SHARDED);
         Arbitrary<Integer> budgets = budget != null ? Arbitraries.just(Integer.valueOf(budget)) : Arbitraries.of(4, 64);
-        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets)
-                .as((seed, h, b) -> new EquivalenceRun.Cell(seed, objects, h, b))
+        String storage = System.getProperty("equivalence.storage");
+        Arbitrary<EquivalenceRun.Storage> storages = storage != null
+                ? Arbitraries.just(EquivalenceRun.Storage.valueOf(storage)) : Arbitraries.of(EquivalenceRun.Storage.class);
+        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages)
+                .as((seed, h, b, st) -> new EquivalenceRun.Cell(seed, objects, h, b, st))
                 .dontShrink(); // shrinking the model would orphan the IDs the sequence names; shrink the sequence
     }
 

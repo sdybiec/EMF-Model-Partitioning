@@ -31,6 +31,8 @@ import com.humanfactor.emf.partitioning.benchmark.runner.Scenario;
  * runner at a size set per profile, with its totals recorded as measurement rows.
  *
  * <p>One configuration per cell, hub policy (ROOT, SHARDED) × budget (B = 4, 64), each a fork of its own.
+ * Where Tessera stores its partitions, local files or the object store, is not a cell: the property draws
+ * it per sequence, so every fork runs both.
  * A fork sets the property's system properties to its cell and launches the property through the JUnit
  * Platform launcher, with {@code jqwik.tries.default} set to the sequences still to run. jqwik stops a
  * property at its first failing try; the fork records it as a divergence, and launches again for the rest,

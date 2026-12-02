@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import org.eclipse.emf.ecore.EObject;
 
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 
@@ -46,24 +47,40 @@ public final class EquivalenceRun implements AutoCloseable {
      * @param objects the model size
      * @param hub     the hub policy
      * @param budget  Tessera's resident-partition budget, the root counting 1
+     * @param storage where Tessera's partitions and sidecars are kept
      */
-    public record Cell(long seed, long objects, HubPolicy hub, int budget) {
+    public record Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage) {
+
+        /** A cell on local files. */
+        public Cell(long seed, long objects, HubPolicy hub, int budget) {
+            this(seed, objects, hub, budget, Storage.FILE);
+        }
 
         ExtendedLibraryGenerator.Config model() {
             return ExtendedLibraryGenerator.Config.defaults(seed, 1).withHubPolicy(hub, 16).withObjects(objects);
         }
 
+        /** As {@code seed 6, 500 objects, SHARDED, B = 4}, and {@code , S3} when not on local files. */
         @Override
         public String toString() {
-            return "seed " + seed + ", " + objects + " objects, " + hub + ", B = " + budget;
+            return "seed " + seed + ", " + objects + " objects, " + hub + ", B = " + budget
+                    + (storage == Storage.FILE ? "" : ", " + storage);
         }
 
         /** Parse what {@link #toString} wrote. */
         public static Cell parse(String text) {
             String[] parts = text.replace(",", "").split(" ");
             return new Cell(Long.parseLong(parts[1]), Long.parseLong(parts[2]), HubPolicy.valueOf(parts[4]),
-                    Integer.parseInt(parts[7]));
+                    Integer.parseInt(parts[7]), parts.length > 8 ? Storage.valueOf(parts[8]) : Storage.FILE);
         }
+    }
+
+    /** Where Tessera keeps its partitions and sidecars. */
+    public enum Storage {
+        /** Local files, written by EMF's own resource saving. */
+        FILE,
+        /** An object store: {@code S3PartitionStore} over an in-memory S3, with ETag compare-and-set writes. */
+        S3
     }
 
     /**
@@ -140,7 +157,7 @@ public final class EquivalenceRun implements AutoCloseable {
         this.work = work;
         LibraryMetamodel mm = LibraryMetamodel.dynamic();
         monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model());
-        tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget());
+        tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage());
         idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
     }
 
@@ -227,8 +244,56 @@ public final class EquivalenceRun implements AutoCloseable {
         }
         applied++;
         Totals.APPLIED.incrementAndGet();
+        if (op.type() == Op.Type.SAVE) {
+            checkNothingPending("right after " + describe(op));
+        }
         if (Op.CHECKPOINTS.contains(op.type())) {
             compare(op.type() == Op.Type.REOPEN, "after " + describe(op));
+        }
+        if (op.type() == Op.Type.SAVE) {
+            checkEvictable("after " + describe(op) + " and its comparison");
+        }
+        if (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN) {
+            checkPersisted("after " + describe(op));
+        }
+    }
+
+    /** Right after a save, Tessera holds nothing back: no partition is dirty, and no maintenance is pending. */
+    private void checkNothingPending(String where) {
+        List<String> dirty = tessera.manager().partitions().stream().filter(Partition::isDirty)
+                .map(Partition::id).sorted().toList();
+        if (!dirty.isEmpty()) {
+            throw mismatch("partitions still dirty " + where + ": " + dirty, null);
+        }
+        if (tessera.manager().hasPendingMaintenance()) {
+            throw mismatch("maintenance still pending " + where, null);
+        }
+    }
+
+    /**
+     * After a save, and reads since, nothing is held resident but what pins or holds keep (none, between
+     * operations): an eviction pass brings resident load down to the model's root alone.
+     */
+    private void checkEvictable(String where) {
+        tessera.evictNow();
+        List<String> resident = tessera.manager().partitions().stream().filter(Partition::isLoaded)
+                .map(Partition::id).sorted().toList();
+        if (resident.size() > 1) {
+            throw mismatch("an eviction pass " + where + " left " + resident.size() + " partitions resident: "
+                    + resident, null);
+        }
+    }
+
+    /** What Tessera persisted is consistent: partitions, catalog and index ({@link PersistedState}). */
+    private void checkPersisted(String where) {
+        List<String> violations;
+        try {
+            violations = PersistedState.violations(tessera, 5);
+        } catch (RuntimeException e) {
+            throw mismatch("reading Tessera's persisted state " + where + " threw: " + e, e);
+        }
+        if (!violations.isEmpty()) {
+            throw mismatch("Tessera's persisted state is inconsistent " + where + ": " + violations, null);
         }
     }
 
@@ -245,6 +310,7 @@ public final class EquivalenceRun implements AutoCloseable {
             throw mismatch("Tessera threw on the closing save and reopen: " + e, e);
         }
         compare(true, "at the end (saved and reopened cold)");
+        checkPersisted("at the end (saved and reopened cold)");
         Totals.SEQUENCES.incrementAndGet();
         Totals.UNLOADS.addAndGet(tessera.unloads());
     }

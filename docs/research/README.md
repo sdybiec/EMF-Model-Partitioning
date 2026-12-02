@@ -152,6 +152,15 @@ compares canonical dumps:
 Every dump after a reopen resolves every reference, so a stale href shows up as `!id`. The end also
 checks invariants: no dangling reference, every opposite paired.
 
+Beyond the logical model, it checks Tessera's own state:
+- **Right after a save:** no partition is dirty and no maintenance is pending; and once compared, an
+  eviction pass brings residency down to the root alone.
+- **After every save and reopen, and at the end:** what Tessera persisted is consistent, read back
+  with plain EMF (`PersistedState`):
+  - every partition reachable from the root is stored, and every stored partition is reachable;
+  - the catalog lists exactly the stored partitions;
+  - each partition's entry in the reverse-reference index names every target its hrefs point at.
+
 - **Operations.**
   - Attribute edits; add or remove a book, a loan or a borrower.
   - Move a book, within its partition or across partitions; change a book's author, across
@@ -161,8 +170,12 @@ checks invariants: no dangling reference, every opposite paired.
   - Save, evict now, reopen.
 
   Objects are named by persistent ID and looked up afresh along their containment path.
-- **Cells.** A data seed, the hub policy (`ROOT` or `SHARDED`) and the budget, B = 4 (the root plus the
-  three partitions the widest operation needs) or 64, vary across sequences.
+- **Cells.** These vary across sequences:
+  - a data seed;
+  - the hub policy, `ROOT` or `SHARDED`;
+  - the budget, B = 4 (the root plus the three partitions the widest operation needs) or 64;
+  - where Tessera stores its partitions and sidecars: local files, or an object store
+    (`S3PartitionStore` over an in-memory S3, with ETag compare-and-set writes).
 - **On a failure** the property shrinks the sequence by delta debugging over the recorded operations,
   prints it with the cell, and writes it to `target/equivalence-failures/minimal-*.seq`, in the format of
   the regression cases.
@@ -172,8 +185,11 @@ checks invariants: no dangling reference, every opposite paired.
 
 ```bash
 mvn test -Dtest=TesseraEquivalenceProperties -Djqwik.tries.default=1000 -Dequivalence.length=100 \
-    -Dequivalence.objects=2000 -Dequivalence.hub=SHARDED -Dequivalence.budget=4
+    -Dequivalence.objects=2000 -Dequivalence.hub=SHARDED -Dequivalence.budget=4 \
+    -Dequivalence.storage=S3
 ```
+
+Each `equivalence.*` override fixes that dimension of the cell; `equivalence.storage` is `FILE` or `S3`.
 
 jqwik reruns a failing seed first. Delete `target/jqwik-database` to start from fresh seeds.
 
