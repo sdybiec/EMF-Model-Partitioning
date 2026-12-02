@@ -484,6 +484,25 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
 - **Strategy-agnostic manager (§11).** The default `PlainModelAccessStrategy` has no transaction
   tax; the `emf-transaction` Maven profile swaps in `EmfTransactionModelAccessStrategy` (batched
   notifications, bulk commit). Choose per the comparison in §11–§12.
+- **Undo under EMF Transaction (§11.3).** The application's edits are its commands on the editing
+  domain's command stack, and `undo()` undoes them, including across saves, splits and merges:
+  Tessera's own writes are never commands on that stack. Eviction would make an undo replay onto
+  the dead copies an evicted partition leaves, so the stack keeps the partitions its undo history
+  changed resident, up to a limit of distinct partitions (16 by default,
+  `setUndoHistoryPartitionLimit`). Past the limit the oldest commands leave the history:
+  `canUndo()` turns false sooner, and the undo is never silently lost. Held partitions count
+  against the eviction budget, like any hold (§1.5), so keep the limit well under it.
+  - Create the editing domain with `EmfTransactionModelAccessStrategy.over(resourceSet)`, or
+    `newEditingDomain(resourceSet)` if the application builds the strategy itself: a domain with
+    another command stack does not hold the history's partitions, and undo is unsafe once one is
+    evicted.
+  - Install the eviction manager before editing: holds taken earlier go to no eviction manager.
+  - **Turn undo off** with `setUndoEnabled(false)` when the application does not need it. EMF
+    Transaction then records nothing, no partition is held for the history, and editing a list
+    of cross-partition references no longer loads every partition they point to: with undo on,
+    EMF's change recorder reads a changed list resolved, to record its old value. A command run
+    without recording undo flushes the history, since nothing before it can be undone correctly
+    past its changes.
 - **Per-partition locking (§10.1).** Writers on *distinct* partitions never contend
   (`concurrencyController().acquireWrite(partition)`); distinct partitions have independent
   locks.
@@ -668,6 +687,8 @@ an object store) or `PartitionStore` directly.
 | Fair floor | `FairEvictionManager.setMinResidentPerGroup` | 0 | §3 |
 | Weighted quotas | `new WeightedEvictionManager(classifier, weightOf)` | — | §3 |
 | Transaction strategy | `-Pemf-transaction` / access-strategy factory | plain | §4 |
+| Undo history limit | `EmfTransactionModelAccessStrategy.setUndoHistoryPartitionLimit` | 16 partitions | §4 |
+| Undo on/off | `EmfTransactionModelAccessStrategy.setUndoEnabled` | on | §4 |
 | Concurrency policy | `ConcurrencyController.configure` | `PESSIMISTIC` | §4 |
 | Model lifecycle | `attachModel` / `releaseModel` / `deleteModel` | — | §5 |
 | Statistics | `manager.statistics()` / `StatisticsReport` | — | §6 |
