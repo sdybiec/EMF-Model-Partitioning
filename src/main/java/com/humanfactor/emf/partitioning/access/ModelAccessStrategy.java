@@ -60,6 +60,19 @@ public interface ModelAccessStrategy {
     void startObserving(ResourceSet resourceSet);
 
     /**
+     * Whether a write context is open on this thread whose changes the {@link #changeSource()} has not delivered
+     * yet: an EMF Transaction write transaction, whose notifications reach the maintenance core only when it
+     * commits. While one is open, the manager does not save a dirty partition to evict it: what the open
+     * transaction changed in it (a move, a new fragment root) is not yet pending maintenance, and unloading the
+     * partition would turn those objects into proxies before the commit reports them.
+     *
+     * <p>Plain: never (its change source delivers each change as it happens).
+     */
+    default boolean hasUndeliveredChanges() {
+        return false;
+    }
+
+    /**
      * Run the registered enforcement now, at the manager's {@code save()} boundary —
      * directly for plain, inside a write transaction for EMF Transaction.
      */

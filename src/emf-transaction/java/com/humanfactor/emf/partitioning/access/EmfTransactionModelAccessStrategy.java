@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.transaction.RecordingCommand;
 import org.eclipse.emf.transaction.RollbackException;
+import org.eclipse.emf.transaction.impl.InternalTransactionalEditingDomain;
 import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalCommandStack;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
@@ -87,6 +88,16 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         } catch (RollbackException e) {
             throw new IllegalStateException("write transaction rolled back", e);
         }
+    }
+
+    /**
+     * Whether a read-write transaction is active on this domain: its notifications reach the change source only
+     * at commit (a post-commit listener).
+     */
+    @Override
+    public boolean hasUndeliveredChanges() {
+        Transaction active = ((InternalTransactionalEditingDomain) domain).getActiveTransaction();
+        return active != null && !active.isReadOnly() && active.getOwner() == Thread.currentThread();
     }
 
     @Override
