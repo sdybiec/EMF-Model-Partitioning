@@ -7,6 +7,8 @@ tracks the working set, not the model's size.
 
 - [`experiment-plan.md`](experiment-plan.md): what is tested and how. It covers the hypotheses,
   workstreams, guardrails and threats to validity, and serves as the pre-registration.
+- [`design-review.md`](design-review.md): why fixes to partitions, proxies and eviction keep adding code,
+  the state and rules behind them, and the redesigns recommended.
 - `results/raw/<date>-<short-commit>/`: raw output of full runs, written by the runner and never edited
   by hand.
 
