@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+
+/**
+ * Writes to dead copies (docs/research/design-review.md, item 5): an object of a partition unloaded while a
+ * reference to it was kept. The model: branches A to D, a partition each, one shelf each, one book on each shelf;
+ * book A cites book B, {@code citedBy} its opposite.
+ */
+class StaleWriteTest {
+
+    @TempDir
+    Path tmp;
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+    private EReference cites;
+    private URI base;
+    private String rootId;
+    private DefaultPartitionManager session;
+    private DefaultEvictionManager eviction;
+    private EObject root;
+
+    @BeforeEach
+    void openPersistedModel() {
+        cites = mm.addOppositeReferences(mm.book, "cites", mm.book, "citedBy");
+        base = URI.createFileURI(tmp.toString());
+        DefaultPartitionManager builder = manager();
+        Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject[] books = new EObject[4];
+        for (int i = 0; i < 4; i++) {
+            EObject branch = mm.create(mm.branch);
+            mm.add(library, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            books[i] = mm.create(mm.book);
+            mm.setName(books[i], String.valueOf((char) ('A' + i)));
+            mm.add(shelf, mm.books, books[i]);
+        }
+        mm.add(books[0], cites, books[1]);
+        mono.getContents().add(library);
+        rootId = builder.partition(mono).id();
+        builder.save();
+
+        session = manager();
+        eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        root = session.attachModel(rootId).root();
+    }
+
+    @Test
+    void aWriteToAnAttributeOfADeadCopyIsRejected() {
+        EObject b = bookOf(1);
+        evictAllBut(); // B's partition goes; b is a dead copy
+        assertTrue(b.eIsProxy());
+        assertThrows(StaleObjectException.class, () -> mm.setName(b, "lost"));
+    }
+
+    @Test
+    void aWriteToAContainmentOfADeadCopyIsRejected() {
+        EObject shelf = mm.many(mm.many(root, mm.branches).get(1), mm.shelves).get(0);
+        evictAllBut();
+        assertThrows(StaleObjectException.class, () -> mm.add(shelf, mm.books, mm.create(mm.book)));
+    }
+
+    /**
+     * A's citation of B is a two-way reference. Removing it from A, a live object, makes EMF update B's end too,
+     * on B's dead copy if B's partition was evicted: that is EMF keeping the reference consistent, not the
+     * application writing to a dead copy, and it passes.
+     */
+    @Test
+    void emfKeepingATwoWayReferenceConsistentOnADeadCopyPasses() {
+        EObject a = bookOf(0);
+        mm.many(a, cites).size(); // A's citation of B, resolved: B's live object
+        try (DefaultEvictionManager.Hold held = session.hold(a)) {
+            evictAllBut(); // B goes; A, held, keeps B's dead copy in its list
+            mm.many(a, cites).clear(); // and the inverse update reaches B's dead copy
+        }
+        assertEquals(0, mm.many(a, cites).size());
+    }
+
+    @Test
+    void aWriteToAReleasedModelsObjectIsRejected() {
+        EObject c = bookOf(2);
+        session.releaseModel(session.partitionById(rootId));
+        assertThrows(StaleObjectException.class, () -> mm.setName(c, "lost"));
+    }
+
+    @Test
+    void ignoredStaleWritesAreLostAsBefore() {
+        session.setStaleWritePolicy(StaleWritePolicy.IGNORE);
+        EObject b = bookOf(1);
+        evictAllBut();
+        mm.setName(b, "lost"); // no exception
+        assertEquals("B", mm.getName(bookOf(1)), "the live object never saw it");
+    }
+
+    private void evictAllBut() {
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        eviction.setResidentBudget(Long.MAX_VALUE);
+    }
+
+    private EObject bookOf(int branch) {
+        return mm.many(mm.many(mm.many(root, mm.branches).get(branch), mm.shelves).get(0), mm.books).get(0);
+    }
+
+    private DefaultPartitionManager manager() {
+        DefaultPartitionManager m = new DefaultPartitionManager(base);
+        m.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        m.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
+        return m;
+    }
+}
