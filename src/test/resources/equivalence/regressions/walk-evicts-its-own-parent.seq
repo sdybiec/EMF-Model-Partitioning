@@ -1,0 +1,13 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging.
+# Partitions nested by splits, walked under B = 4: loading a split book's partition evicts the branch
+# partition the walk is iterating. EMF proxifies the branch in place and the walk carries on in the dead
+# tree, reading book o6-8q as an empty stub (title=-, author->null) that cannot resolve from a proxied
+# owner. Seen in the in-memory comparison after the save; the files are correct.
+# Fixed: an admission's eviction pass spares the partitions containing the one loaded; for a partition
+# not yet linked to its container, the pass waits for the next admission (DefaultEvictionManager.onAdmission).
+cell: seed 6, 500 objects, ROOT, B = 4
+MERGE o6-4z
+SPLIT o6-7z
+SPLIT o6-8q
+REMOVE_LOAN o6-9u
+SAVE

@@ -1,8 +1,9 @@
-# OPEN: found by the jqwik property, shrunk by delta debugging; not yet fixed, so not replayed.
+# Found by the jqwik equivalence property, shrunk by delta debugging.
 # A book with referrers on disk, moved into a new, unsaved branch, then split into a partition of its
 # own before any save. After the closing save and a cold reopen, its writer's reference to it no longer
 # resolves in Tessera (books->[!o20-5l, ...]). With a save between the move and the split it passes;
 # moving into an existing branch and splitting passes; a new book in a new branch, split, passes.
+# Fixed: a pending removal deletes a partition only if its root left the model (DefaultPartitionManager.reconcile).
 cell: seed 72, 500 objects, ROOT, B = 64
 ADD_BRANCH n20-10x0 Branch-n20-10x0
 MOVE_BOOK o20-5l n20-10x0

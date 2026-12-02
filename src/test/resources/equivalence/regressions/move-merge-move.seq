@@ -1,0 +1,14 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging. The harness looks objects up
+# by walking containment under the budget, so a load could evict the partition being walked.
+# Moves around a merge: after a cold reopen, a writer's reference to a moved book no longer
+# resolved in Tessera (books->[..., !oj3kq-99]).
+# Fixed: an admission's eviction pass spares the partitions containing the one loaded and the
+# previous one (DefaultEvictionManager.onAdmission).
+cell: seed 891098, 500 objects, SHARDED, B = 4
+MOVE_BOOK oj3kq-99 oj3kq-m
+SAVE
+ADD_BRANCH nj3kq-28x0 Branch-nj3kq-28x0
+SAVE
+MERGE oj3kq-81
+MOVE_BOOK oj3kq-99 nj3kq-28x0
+MOVE_BOOK oj3kq-6p oj3kq-ai
