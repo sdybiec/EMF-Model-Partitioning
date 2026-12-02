@@ -176,6 +176,27 @@ class TransactionUndoTest {
     }
 
     /**
+     * A removal undone and redone before the save deletes the partitions nested in what it removed. Branch B is
+     * merged into the root's partition and its book made a partition of its own; B is removed, and the removal
+     * undone and redone. After the redo, EMF's change description holds the removed branch, to put it back on
+     * another undo: the branch has a container, and the save took it for moved within the model and kept the
+     * book's partition, an orphan on disk.
+     */
+    @Test
+    void aRemovalUndoneAndRedoneBeforeTheSaveDeletesThePartitionsInIt() {
+        session.inlinePartition(session.partitionOf(read(() -> book(B)))); // B is in the root's partition now
+        String bookPartition = session.promoteToPartition(book(B)).id();
+        EObject removed = read(() -> mm.many(root, mm.branches).get(B));
+        command("remove", () -> mm.many(root, mm.branches).remove(removed));
+        stack.undo();
+        stack.redo();
+        session.save();
+
+        assertFalse(java.nio.file.Files.exists(partitionFile(bookPartition)), "the save deleted the book's partition");
+        assertEquals(null, session.partitionById(bookPartition), "and forgot it");
+    }
+
+    /**
      * A command adds a branch; it is undone before a save, and redone after. The branch must keep its id: the save
      * made the undone branch, a fragment root added since the last save but no longer in the model, a partition
      * with a new id, and deleted it, and the redo brought the branch back with that id.
