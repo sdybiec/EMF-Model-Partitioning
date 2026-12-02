@@ -11,6 +11,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.ToLongFunction;
 
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.InternalEObject;
+
 import com.humanfactor.emf.partitioning.core.Partition;
 
 /**
@@ -58,6 +62,10 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
     private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
     private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
+    /** The last partition admitted: the next pass spares it, with its ancestors, if its own was put off. */
+    private volatile Partition lastAdmitted;
+    /** Whether the last admission's pass was put off until its partition was linked to its container. */
+    private volatile boolean admissionPassDeferred;
 
     @Override
     public void setResidentBudget(long budget) {
@@ -142,6 +150,9 @@ public class DefaultEvictionManager implements EvictionManager {
             resident.remove(partition);
             pinned.remove(partition);
             heldForOperation.remove(partition);
+            if (lastAdmitted == partition) {
+                lastAdmitted = null;
+            }
         }
     }
 
@@ -167,6 +178,7 @@ public class DefaultEvictionManager implements EvictionManager {
 
     @Override
     public void onMemoryPressure() {
+        admissionPassDeferred = false;
         evictToTarget(Set.of());
     }
 
@@ -176,9 +188,91 @@ public class DefaultEvictionManager implements EvictionManager {
      * evicting it here would unload it inside its own load, which happened whenever pins and other
      * held partitions filled the budget. Resident load can then exceed the budget by that one partition
      * until the next pass (§7.3: eviction is reactive).
+     *
+     * <p>Nor does it evict the partitions that contain {@code admitted}: code navigating from a parent
+     * loads the child, so the parents are in use ({@link #addWithAncestors}). A partition loaded by
+     * resolving a containment proxy is not yet linked to its container when this pass runs: EMF links it
+     * once the load returns. Its parents are then unknown, and the pass is put off to the next admission,
+     * which spares this one with its ancestors, linked by then. One pass is put off at a time, so a walk
+     * that loads a run of such partitions still evicts on every other load, and resident load exceeds
+     * the budget by at most one more partition until then.
      */
     public void onAdmission(Partition admitted) {
-        evictToTarget(Set.of(admitted));
+        Set<Partition> spared = new LinkedHashSet<>();
+        boolean linked = addWithAncestors(admitted, spared);
+        Partition previous = lastAdmitted;
+        lastAdmitted = admitted;
+        if (admissionPassDeferred) {
+            // The previous admission's pass was put off; it is linked now, and its ancestors are the
+            // path the reader took to this load.
+            if (previous != null && previous != admitted && resident.contains(previous)) {
+                addWithAncestors(previous, spared);
+            }
+        } else if (!linked) {
+            admissionPassDeferred = true; // the next admission spares this one and its ancestors
+            return;
+        }
+        admissionPassDeferred = false;
+        evictToTarget(spared);
+    }
+
+    /**
+     * Add {@code partition} and the resident partitions that contain it to {@code spared}.
+     *
+     * <p>A load is how code navigating from a parent reaches a child, so the parents are in use. EMF's
+     * unload proxifies a partition's objects in place, and a traversal still iterating an evicted
+     * parent's lists would carry on in a dead tree, reading proxies that cannot resolve from their
+     * proxied owner.
+     *
+     * <p>Returns whether the partition's place in the model is known: it is linked to its container (or
+     * names it by a proxy), or it is a model root. {@code false} for a partition not yet linked.
+     *
+     * <p>Reads containers without resolving: a container that is a proxy (a partition loaded from disk
+     * names its parent by {@code href} when the containment has a container reference as its opposite) is
+     * matched to a resident partition by its URI.
+     */
+    private boolean addWithAncestors(Partition partition, Set<Partition> spared) {
+        spared.add(partition);
+        if (!partition.isLoaded()) {
+            return true;
+        }
+        EObject object = partition.root();
+        if (object == null || ((InternalEObject) object).eInternalContainer() == null) {
+            // A partition with no container is a model root; or it is not linked yet.
+            return object == null || partition.id().equals(partition.modelId());
+        }
+        synchronized (lock) {
+            for (int depth = 0; object != null && depth < 64; depth++) {
+                InternalEObject container = ((InternalEObject) object).eInternalContainer();
+                if (container == null) {
+                    break;
+                }
+                Partition parent = residentHolding(container);
+                if (parent == null) {
+                    break; // the container's partition is not resident: nothing above it to spare
+                }
+                spared.add(parent);
+                object = container.eIsProxy()
+                        ? parent.resource().getEObject(container.eProxyURI().fragment())
+                        : container;
+            }
+        }
+        return true;
+    }
+
+    /** The resident partition holding {@code object}, or {@code null}; never loads anything. */
+    private Partition residentHolding(InternalEObject object) {
+        URI uri = object.eIsProxy() ? object.eProxyURI().trimFragment()
+                : object.eResource() == null ? null : object.eResource().getURI();
+        if (uri == null) {
+            return null;
+        }
+        for (Partition partition : resident) {
+            if (partition.isLoaded() && uri.equals(partition.resource().getURI())) {
+                return partition;
+            }
+        }
+        return null;
     }
 
     private void evictToTarget(Set<Partition> spared) {
