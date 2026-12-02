@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+
+/**
+ * How {@link DefaultPartitionManager} cuts the model into partitions and changes the cut (spec §5, §6.3, §14): the
+ * save's reconcile, the {@link Repartition} plans a split, a merge and the reconcile build, and {@link #apply}, which
+ * makes a plan's change to every record of where objects are, in one order. Split out of the manager
+ * (docs/research/design-review.md, items 2 and 6); it works on the manager's registry, maintenance and references.
+ */
+final class Repartitioner {
+
+    private final DefaultPartitionManager m;
+
+    Repartitioner(DefaultPartitionManager manager) {
+        this.m = manager;
+    }
+
+    /**
+     * Enforcement phase (spec §6.3): materialize partitions for objects that
+     * became fragment roots since the last save, and delete partitions whose root
+     * was removed from containment.
+     */
+    void reconcile() {
+        Repartition plan = new Repartition();
+        for (EObject newRoot : m.maintenanceCore.drainNewFragmentRoots()) {
+            if (newRoot.eIsProxy()) {
+                continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
+            }
+            if (newRoot.eResource() == null) {
+                // Added and removed again since the last save (an undo, say): not in the model. Making it a
+                // partition would give it a new id, which a redo putting it back would then keep.
+                continue;
+            }
+            if (m.registry.containsRoot(newRoot)) {
+                continue; // already its own partition
+            }
+            DefaultPartition owner = m.registry.byResource(newRoot.eResource());
+            if (owner != null && owner.root() == newRoot) {
+                continue; // already the root of a managed partition
+            }
+            plan.newRoots.add(newRoot);
+        }
+        ModelMembership membership = m.membership(); // before the removals are drained
+        List<EObject> removals = m.maintenanceCore.drainRemovals();
+        for (EObject removed : removals) {
+            // EMF signals a move as a removal and an add. A moved object is still in the model: it may
+            // root a partition now (promoted after the move), which must not be taken for an orphan.
+            if (membership.of(removed).inModel()) {
+                continue;
+            }
+            DefaultPartition orphan = partitionRootedAt(removed);
+            if (orphan != null && stillContained(orphan, removed)) {
+                continue; // a partition root moved, then evicted: the eviction detached the object recorded here
+            }
+            if (orphan != null) {
+                plan.deletions.putIfAbsent(orphan.id(), orphan);
+            }
+            for (DefaultPartition nested : nestedPartitions(removed)) { // its subtree left the model with it
+                plan.deletions.putIfAbsent(nested.id(), nested);
+            }
+        }
+        // A reparent may have changed an object's partition (§9.4). Referrers hold it either resolved
+        // (re-serialized with the new location once marked dirty) or as a proxy to its old location,
+        // loaded or not. Those proxies are rewritten, found through the reverse-reference index, or a
+        // stale href would be persisted and fail to resolve after a reopen. Only a moved object (removed
+        // from one container and added to another, as EMF signals a move) can have such proxies: a new
+        // one has no referrers on disk, and consulting the index for it would build the index's whole
+        // reverse map on a save that only added objects.
+        Set<EObject> removedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        removedSet.addAll(removals);
+        for (EObject reparented : m.maintenanceCore.drainReferenceUpdates()) {
+            if (removedSet.contains(reparented)) {
+                plan.rehome.add(reparented);
+            }
+            plan.reparented.add(reparented);
+        }
+        apply(plan);
+    }
+
+    /**
+     * A change to how the model is cut into partitions (spec §5, §6.3, §14), which {@link #apply} makes to every
+     * record of where objects are, in one order (docs/research/design-review.md, item 2). A split, a merge and the
+     * save's reconcile each build one.
+     */
+    static final class Repartition {
+        /** Objects to become partitions of their own, in their parent's model. */
+        final List<EObject> newRoots = new ArrayList<>();
+        /** Partitions whose roots go back into the partition that holds them; then they are deleted. */
+        final List<DefaultPartition> merges = new ArrayList<>();
+        /** Objects that moved: their referrers' proxies must follow them. New roots and merged roots join them. */
+        final Set<EObject> rehome = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** Objects added to a container since the last save: what references them is marked for saving. */
+        final List<EObject> reparented = new ArrayList<>();
+        /** Partitions to delete: removed from the model, or merged. */
+        final Map<String, DefaultPartition> deletions = new LinkedHashMap<>();
+        /** Whether to hold the partitions made resident until the caller releases its operands. */
+        boolean holdOperands;
+        /** The partitions made, in the order of {@link #newRoots}. */
+        final List<DefaultPartition> created = new ArrayList<>();
+    }
+
+    /**
+     * Make {@code plan}'s change, in this order, whatever asked for it:
+     * <ol>
+     *   <li>make the new partitions: resources, ids, registry;</li>
+     *   <li>merge: roots back into their parents' resources, ids reapplied, index entries merged;</li>
+     *   <li>mark the referrers of reparented objects for saving;</li>
+     *   <li>re-home: rewrite every proxy, loaded or found through the index, to a moved object, and, when
+     *       partitions are deleted, to every object moved since the last save, whose referrers may still name a
+     *       file about to go;</li>
+     *   <li>delete: files, registry, index and catalog entries.</li>
+     * </ol>
+     * Re-homing comes before deleting, so no href is ever left naming a deleted file (finding 18).
+     */
+    void apply(Repartition plan) {
+        for (EObject root : plan.newRoots) {
+            DefaultPartition created = materializePartition(root, captureIds(root), m.modelIdOf(root)); // same model
+            plan.created.add(created);
+            if (plan.holdOperands) {
+                m.holdOperand(created);
+            }
+            EObject container = root.eContainer();
+            if (container != null && container.eResource() != null) {
+                container.eResource().setModified(true); // the parent now references it by href
+            }
+            plan.rehome.add(root);
+        }
+        for (DefaultPartition merged : plan.merges) {
+            EObject root = merged.root();
+            Resource parentResource = root.eContainer().eResource();
+            DefaultPartition parent = m.registry.byResource(parentResource);
+            Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
+            merged.resource().getContents().remove(root); // reverts to the parent's resource
+            reapplyIds(root, capturedIds);
+            parentResource.setModified(true);
+            // The parent now holds the merged objects' references. Its index entry is recorded at its next save;
+            // until then, keep them indexed, or a target of theirs that moves before that save is not found for
+            // re-homing and its referrer keeps a stale proxy.
+            m.referenceIndex.mergeInto(merged.id(), parent.id());
+            plan.rehome.add(root);
+            plan.deletions.putIfAbsent(merged.id(), merged);
+        }
+        for (EObject reparented : plan.reparented) {
+            m.crossReferences.markInboundReferencesDirty(reparented);
+        }
+        List<EObject> rehome = new ArrayList<>(plan.rehome);
+        if (!plan.deletions.isEmpty()) {
+            // An object moved out of a partition being deleted is re-homed at the save, and until then its
+            // referrers' hrefs name that partition's file. Re-home the pending moves now.
+            for (EObject moved : m.maintenanceCore.pendingMoves()) {
+                if (plan.rehome.add(moved)) {
+                    rehome.add(moved);
+                }
+            }
+        }
+        m.crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
+        plan.deletions.values().forEach(m::deletePartition);
+    }
+
+    /**
+     * Create a partition rooted at {@code root} and recurse into its containment
+     * children (spec §5). Object ids are preserved from {@code capturedIds} where
+     * present (so re-homing keeps ids stable, §9.3) and generated otherwise.
+     */
+    DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds, String modelId) {
+        String id = idFor(root, capturedIds);
+        if (m.registry.containsId(id)) {
+            // Two fragment roots sharing an id would map to the same partition file
+            // (§9.2) and silently overwrite each other — fatal for many models in one
+            // store. Fail fast instead (§9.3 requires globally unique ids).
+            throw new IllegalStateException("duplicate fragment-root id '" + id
+                    + "': partition files would collide — fragment-root ids must be globally unique");
+        }
+        // A null modelId means this root starts its own model (§10.5): it becomes the
+        // model id its whole partition subtree shares.
+        String effectiveModel = modelId != null ? modelId : id;
+        // The root is not in a resource yet, so idOf cannot read its id back; park the decided id
+        // where the default provider's id function will find it (§9.1).
+        m.decidedIds.put(root, id);
+        Resource resource;
+        try {
+            resource = m.createPartitionResource(root, id);
+        } finally {
+            m.decidedIds.remove(root);
+        }
+        resource.getContents().add(root); // cross-document containment (§7.2)
+        DefaultPartitionManager.setId(resource, root, id);
+        DefaultPartition partition = m.register(id, effectiveModel, resource, root);
+        fragmentChildren(root, resource, capturedIds, effectiveModel);
+        return partition;
+    }
+
+    /** Snapshot the stable ids of {@code root}'s subtree before it is moved (§9.3). */
+    Map<EObject, String> captureIds(EObject root) {
+        Map<EObject, String> ids = new IdentityHashMap<>();
+        captureId(ids, root);
+        for (var it = root.eAllContents(); it.hasNext(); ) {
+            captureId(ids, it.next());
+        }
+        return ids;
+    }
+
+    private static void captureId(Map<EObject, String> ids, EObject object) {
+        String id = DefaultPartitionManager.idOf(object);
+        if (id != null) {
+            ids.put(object, id);
+        }
+    }
+
+    private static String idFor(EObject object, Map<EObject, String> capturedIds) {
+        String id = capturedIds.get(object);
+        return id != null ? id : DefaultPartitionManager.newId();
+    }
+
+    /**
+     * Recursively walk containment children, moving fragmenting children into new
+     * partitions and keeping the rest in the current partition (spec §5).
+     */
+    private void fragmentChildren(EObject object, Resource currentResource, Map<EObject, String> capturedIds,
+                                  String modelId) {
+        for (EReference containment : object.eClass().getEAllContainments()) {
+            for (EObject child : DefaultPartitionManager.childrenOf(object, containment)) {
+                if (m.strategy.isFragmenting(containment)) {
+                    materializePartition(child, capturedIds, modelId); // same model, new partition
+                    verifyCrossDocumentLink(object, containment, child);
+                } else if (m.registry.containsRoot(child)) {
+                    // Already a partition of its own, promoted before this one was made (§14.1): its objects
+                    // and their ids stay in its resource, so this partition's ID map must not name them.
+                    continue;
+                } else {
+                    DefaultPartitionManager.setId(currentResource, child, idFor(child, capturedIds));
+                    fragmentChildren(child, currentResource, capturedIds, modelId);
+                }
+            }
+        }
+    }
+
+    /**
+     * Fragmenting a child moves it into its own resource while keeping its parent link via EMF
+     * <b>cross-document containment</b> (the parent re-serializes it as an {@code href}, §9.2). That
+     * only works if the containment feature's list resolves proxies; a <em>non-resolving</em>
+     * generated list ({@code EObjectContainmentEList} rather than its {@code .Resolving} variant)
+     * detaches the child instead, silently dropping the parent → child link. Detect that here and
+     * fail fast with an actionable message rather than producing an unnavigable model.
+     *
+     * <p>Dynamic models always support cross-document containment; generated models need
+     * {@code containmentProxies="true"} in the genmodel (see {@code docs/tutorial.md}).
+     */
+    private void verifyCrossDocumentLink(EObject parent, EReference containment, EObject child) {
+        if (child.eContainer() == parent) {
+            return; // link preserved as cross-document containment — good
+        }
+        throw new IllegalStateException(
+                "fragmenting containment '" + parent.eClass().getName() + "." + containment.getName()
+                + "' dropped its parent link: the feature's list does not support cross-document "
+                + "containment, so the partition would be unreachable from its parent. If this is a "
+                + "generated EMF model, regenerate with containmentProxies=\"true\" in the genmodel "
+                + "so the feature uses a resolving list; dynamic models support this already.");
+    }
+
+    /** Re-set preserved ids on {@code root}'s subtree in whatever resource it now lives (§9.3). */
+    private void reapplyIds(EObject root, Map<EObject, String> capturedIds) {
+        reapplyId(root, capturedIds);
+        for (var it = root.eAllContents(); it.hasNext(); ) {
+            reapplyId(it.next(), capturedIds);
+        }
+    }
+
+    private static void reapplyId(EObject object, Map<EObject, String> capturedIds) {
+        String id = capturedIds.get(object);
+        if (id != null && object.eResource() instanceof XMLResource xml) {
+            xml.setID(object, id);
+        }
+    }
+
+    /**
+     * The partition whose root {@code object} is, or null. An unloaded partition's root is a proxy the root index
+     * does not hold (§7.3), so a proxy is looked up by its URI, and accepted only if it is that partition's root.
+     */
+    private DefaultPartition partitionRootedAt(EObject object) {
+        DefaultPartition partition = m.registry.byRoot(object);
+        if (partition == null && object.eIsProxy()) {
+            String id = m.resolver.fragmentRootIdIfPartition(((InternalEObject) object).eProxyURI().trimFragment());
+            DefaultPartition candidate = id != null ? m.registry.byId(id) : null;
+            if (candidate != null && candidate.root() == object) {
+                partition = candidate;
+            }
+        }
+        return partition;
+    }
+
+    /**
+     * Whether {@code partition}, whose root was {@code recorded} when a removal was recorded, is still in the
+     * model under another object. Evicting a partition swaps a fresh proxy into its parent's list in place of
+     * its old root ({@link PartitionResource#doUnload}), which detaches the old root: a partition root moved and
+     * then evicted before the save leaves a removal whose object has no container, while the partition's current
+     * root, the proxy, has one.
+     */
+    private static boolean stillContained(DefaultPartition partition, EObject recorded) {
+        EObject current = partition.root();
+        return current != null && current != recorded && ((InternalEObject) current).eInternalContainer() != null;
+    }
+
+    /**
+     * Every partition rooted inside {@code removed}'s subtree, which left the model with it, for the save to
+     * delete. Walks containment without resolving. A nested partition not loaded in this session is a proxy in
+     * the walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
+     * catalog and index entries, and its own subtree walked. Runs inside {@code save()}, where eviction is
+     * deferred, so nothing the walk has reached is unloaded under it.
+     */
+    private Collection<DefaultPartition> nestedPartitions(EObject removed) {
+        Deque<EObject> subtrees = new ArrayDeque<>();
+        subtrees.push(removed);
+        Map<String, DefaultPartition> nested = new LinkedHashMap<>();
+        while (!subtrees.isEmpty()) {
+            EObject top = subtrees.pop();
+            for (var it = EcoreUtil.getAllContents(Collections.singleton(top), false); it.hasNext(); ) {
+                EObject object = (EObject) it.next();
+                if (object == top) {
+                    continue;
+                }
+                DefaultPartition partition = partitionRootedAt(object);
+                if (partition == null && object.eIsProxy()) {
+                    URI uri = ((InternalEObject) object).eProxyURI().trimFragment();
+                    String id = m.resolver.fragmentRootIdIfPartition(uri);
+                    if (id == null || nested.containsKey(id)) {
+                        continue;
+                    }
+                    // A partition this session knows may hold another root object than this proxy: its parent was
+                    // evicted and reloaded while it stayed loaded, unsaved perhaps, with no file to load yet.
+                    partition = m.registry.byId(id);
+                    if (partition == null) {
+                        if (!m.resourceSet.getURIConverter().exists(uri, null)) {
+                            continue;
+                        }
+                        m.resourceSet.getResource(uri, true);
+                        partition = m.registry.byId(id);
+                    }
+                    if (partition != null && partition.isLoaded()) {
+                        subtrees.push(partition.root()); // a proxy's contents are not in this walk
+                    }
+                }
+                if (partition != null && !partition.id().equals(partition.modelId())) {
+                    nested.putIfAbsent(partition.id(), partition);
+                }
+            }
+        }
+        return nested.values();
+    }
+}

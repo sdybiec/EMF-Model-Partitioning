@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.emf.common.notify.Notification;
+import org.eclipse.emf.common.notify.Notifier;
+import org.eclipse.emf.common.notify.impl.AdapterImpl;
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EAttribute;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
+
+/**
+ * A partition's resource: UUID XMI, registered on load (§10.5), and released on unload (§7.3).
+ *
+ * <p>Split out of {@link DefaultPartitionManager} (docs/research/design-review.md, item 6): what a partition's
+ * resource does on load and unload, the dead-copy guard, and the helpers its unload uses.
+ */
+final class PartitionResource extends XMIResourceImpl {
+
+    /** The partition this resource backs, once registered; read without the structural lock. */
+    volatile DefaultPartition partition;
+
+    private final DefaultPartitionManager manager;
+
+    PartitionResource(URI uri, DefaultPartitionManager manager) {
+        super(uri);
+        this.manager = manager;
+    }
+
+    @Override
+    protected boolean useUUIDs() {
+        return true;
+    }
+
+    /**
+     * An object this partition no longer holds may have moved to another partition since the last
+     * save (a reparent, §9.4). Referrers keep proxies to its old location until the save rewrites
+     * them, and EMF matches a proxy to its object only by resolving it: an opposite update (clearing
+     * a moved book's author, say) would miss it and leave a dangling entry. IDs are unique across
+     * the model, so look the ID up in the other loaded partitions before giving up.
+     */
+    @Override
+    public EObject getEObject(String uriFragment) {
+        EObject found = super.getEObject(uriFragment);
+        return found != null ? found : manager.relocated(this, uriFragment);
+    }
+
+    @Override
+    public void load(Map<?, ?> options) throws IOException {
+        // Deserializing the graph (and any eviction the register-on-load triggers)
+        // fires ADD/SET/REMOVE notifications that are framework churn, not user edits.
+        // Keep them out of the maintenance delta stream (§6.1) — otherwise every lazy
+        // load floods maintenance, and under eviction reconciliation never converges.
+        var changeSource = manager.changeSourceOrNull();
+        if (changeSource != null) {
+            changeSource.suspend();
+        }
+        try {
+            super.load(options);
+            manager.onPartitionLoaded(this); // register-on-load (§10.5)
+        } finally {
+            if (changeSource != null) {
+                changeSource.resume();
+            }
+        }
+    }
+
+    /**
+     * EMF's unload turns this partition's objects into proxies <em>in place</em>, contents and all, so the
+     * two things that still point at its root - the parent's containment list, and this partition's record -
+     * would keep the whole unloaded tree in memory, however many partitions were evicted. Point both at a
+     * fresh, empty proxy with the same URI instead (§7.3). The old tree itself is left as EMF leaves it, so
+     * code still walking it (a traversal that triggered the eviction) carries on, and it becomes garbage
+     * when that code lets go. Runs on whichever thread unloads, so it takes no manager lock.
+     *
+     * <p>The parent is found before EMF's unload, which can clear a root's container, and found as the
+     * <em>live</em> object whose list holds the root: where the containment has a container reference as its
+     * opposite, a partition loaded from disk names its parent by {@code href}, so its root's container is a
+     * proxy for the parent rather than the parent itself.
+     */
+    /**
+     * Unloading this partition (an eviction, a refresh, or an application's own call) begins here, before
+     * anything is unloaded. One made in this session and never saved cannot be unloaded: it has no stored copy,
+     * so it would be lost, and its parent's reference to it saved dangling.
+     */
+    @Override
+    protected Notification setLoaded(boolean loaded) {
+        DefaultPartition owner = partition;
+        if (!loaded && isLoaded() && owner != null) {
+            switch (owner.state()) {
+                case NEW -> throw new IllegalStateException("partition " + owner.id()
+                        + " has never been saved: unloading it would lose it; save first");
+                case LOADED -> owner.moveTo(PartitionState.EVICTED);
+                default -> { } // deleted or released: the manager is already letting go of it
+            }
+        }
+        return super.setLoaded(loaded);
+    }
+
+    @Override
+    protected void doUnload() {
+        List<EObject> dead = new ArrayList<>(); // this partition's own objects, to guard once they are dead copies
+        if (manager.staleWritePolicy() == StaleWritePolicy.REJECT) {
+            getAllProperContents(getContents()).forEachRemaining(dead::add);
+        }
+        List<EObject> roots = new ArrayList<>(getContents());
+        List<InternalEObject> parents = new ArrayList<>(roots.size());
+        List<EReference> features = new ArrayList<>(roots.size());
+        for (EObject root : roots) {
+            parents.add(liveContainer(root));
+            features.add(root.eContainmentFeature()); // reads the container's class; never resolves
+        }
+        super.doUnload();
+        for (int i = 0; i < roots.size(); i++) {
+            EObject root = roots.get(i);
+            EObject stub = EcoreUtil.create(root.eClass());
+            ((InternalEObject) stub).eSetProxyURI(((InternalEObject) root).eProxyURI());
+            replaceInContainer(parents.get(i), features.get(i), root, stub);
+            DefaultPartition owner = partition;
+            if (owner != null) {
+                owner.unloaded(stub);
+                if (parents.get(i) != null && parents.get(i).eResource() instanceof PartitionResource holder
+                        && holder.partition != null) {
+                    manager.recordContainingPartition(owner.id(), holder.partition.id()); // for its reload's pass
+                }
+            }
+        }
+        for (EObject object : dead) {
+            object.eAdapters().add(StaleWriteGuard.INSTANCE); // EMF's unload cleared their adapters
+        }
+    }
+
+    /**
+     * Rejects a write to a dead copy ({@link StaleWritePolicy#REJECT}): a change to an attribute or a containment of
+     * an object unloaded with its partition. Two changes EMF makes to a dead copy itself pass: to a non-containment
+     * reference, when a live object changes the other end of a two-way reference that holds it; and removing a live
+     * child from its containment, when {@code eContainer()} resolves the dead copy a child of another partition still
+     * names as its container, and moves the child to the live one.
+     */
+    private static final class StaleWriteGuard extends AdapterImpl {
+
+        /** Stateless: one for every dead copy of every manager. */
+        static final StaleWriteGuard INSTANCE = new StaleWriteGuard();
+
+        @Override
+        public void notifyChanged(Notification notification) {
+            if (notification.isTouch() || notification.getEventType() == Notification.RESOLVE
+                    || notification.getEventType() == Notification.REMOVING_ADAPTER) {
+                return;
+            }
+            Object feature = notification.getFeature();
+            boolean ownState = feature instanceof EAttribute
+                    || feature instanceof EReference reference && reference.isContainment();
+            if (!ownState || !(notification.getNotifier() instanceof InternalEObject dead)) {
+                return;
+            }
+            if (notification.getEventType() == Notification.REMOVE
+                    && notification.getOldValue() instanceof InternalEObject child
+                    && child.eInternalContainer() != null && child.eInternalContainer() != dead
+                    && !child.eInternalContainer().eIsProxy()) {
+                return; // EMF moving a live child to its live container, resolving the dead copy it named (eContainer)
+            }
+            throw new StaleObjectException(dead.eClass().getName() + "." + ((EStructuralFeature) feature).getName()
+                    + " was changed on a dead copy of " + dead.eProxyURI() + ": its partition was unloaded while this"
+                    + " reference was kept, so the change would be lost. Re-navigate to the live object, or hold its"
+                    + " partition while you keep the object (DefaultPartitionManager.hold).");
+        }
+
+        @Override
+        public boolean isAdapterForType(Object type) {
+            return type == StaleWriteGuard.class;
+        }
+
+        @Override
+        public void setTarget(Notifier newTarget) {
+            // one guard for every dead copy: no single target
+        }
+    }
+
+    /**
+     * The object whose containment list or reference holds {@code root}: its container, or, when that is a proxy
+     * (a partition loaded from disk whose containment has a container reference as its opposite), the live object
+     * the proxy stands for, if its partition is loaded. Never loads anything; {@code null} if there is no live
+     * parent, which then holds no tree to release.
+     */
+    private static InternalEObject liveContainer(EObject root) {
+        InternalEObject container = ((InternalEObject) root).eInternalContainer();
+        if (container == null || !container.eIsProxy()) {
+            return container;
+        }
+        Resource rootResource = root.eResource();
+        ResourceSet set = rootResource == null ? null : rootResource.getResourceSet();
+        URI uri = container.eProxyURI();
+        if (set == null || uri == null) {
+            return null;
+        }
+        Resource parentResource = set.getResource(uri.trimFragment(), false);
+        if (parentResource == null || !parentResource.isLoaded()) {
+            return null;
+        }
+        EObject live = parentResource.getEObject(uri.fragment());
+        return live == null || live.eIsProxy() ? null : (InternalEObject) live;
+    }
+
+    /**
+     * Puts {@code replacement} where {@code object} sits in {@code container}'s {@code containment}. A set, not a
+     * remove and add, so an iterator over that list stays valid; and with the container's delivery off, so neither
+     * maintenance (§6.1) nor modification tracking sees it: the container's serialized form, an {@code href} to the
+     * same URI, does not change.
+     */
+    private static void replaceInContainer(InternalEObject container, EReference containment, EObject object,
+                                           EObject replacement) {
+        if (container == null || containment == null) {
+            return;
+        }
+        boolean deliver = container.eDeliver();
+        boolean replacementDelivers = replacement.eDeliver();
+        container.eSetDeliver(false);
+        // Linking the replacement attaches it to the container's resource, modification-tracking adapter and
+        // all, and its own notification of its new container would then mark that resource modified.
+        replacement.eSetDeliver(false);
+        try {
+            if (containment.isMany()) {
+                @SuppressWarnings("unchecked")
+                InternalEList<EObject> children = (InternalEList<EObject>) container.eGet(containment, false);
+                int index = children.basicIndexOf(object);
+                if (index >= 0) {
+                    children.setUnique(index, replacement);
+                }
+            } else if (container.eGet(containment, false) == object) {
+                container.eSet(containment, replacement);
+            }
+        } finally {
+            container.eSetDeliver(deliver);
+            replacement.eSetDeliver(replacementDelivers);
+        }
+    }
+}
