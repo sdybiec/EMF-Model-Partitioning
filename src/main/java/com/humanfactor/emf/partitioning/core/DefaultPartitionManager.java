@@ -678,6 +678,10 @@ public final class DefaultPartitionManager implements PartitionManager {
                 if (strategy.isFragmenting(containment)) {
                     materializePartition(child, capturedIds, modelId); // same model, new partition
                     verifyCrossDocumentLink(object, containment, child);
+                } else if (registry.containsRoot(child)) {
+                    // Already a partition of its own, promoted before this one was made (§14.1): its objects
+                    // and their ids stay in its resource, so this partition's ID map must not name them.
+                    continue;
                 } else {
                     setId(currentResource, child, idFor(child, capturedIds));
                     fragmentChildren(child, currentResource, capturedIds, modelId);
