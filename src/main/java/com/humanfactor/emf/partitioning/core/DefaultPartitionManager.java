@@ -1352,30 +1352,17 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /**
      * Load the partition {@code proxy}, a containment proxy in a removed subtree, stands for, and put its live root
-     * in the proxy's place, so the subtree holds it whole. Quietly: no maintenance delta, as the save is under way.
+     * in the proxy's place, so the subtree holds it whole. Quietly: nothing records it as an edit.
      * Returns the live root, or {@code null} if it cannot be loaded.
      */
-    @SuppressWarnings("unchecked")
     private EObject linkInPlace(EObject proxy) {
         InternalEObject container = ((InternalEObject) proxy).eInternalContainer();
         EReference feature = proxy.eContainmentFeature(); // reads the container's class; never resolves
         EObject live = resourceSet.getEObject(((InternalEObject) proxy).eProxyURI(), true);
-        if (live == null || live.eIsProxy() || container == null || feature == null) {
-            return live;
-        }
-        access.changeSource().suspend();
-        try {
-            if (feature.isMany()) {
-                InternalEList<EObject> children = (InternalEList<EObject>) container.eGet(feature, false);
-                int index = children.basicIndexOf(proxy);
-                if (index >= 0) {
-                    children.setUnique(index, live);
-                }
-            } else if (container.eGet(feature, false) == proxy) {
-                container.eSet(feature, live);
-            }
-        } finally {
-            access.changeSource().resume();
+        if (live != null && !live.eIsProxy()) {
+            // With delivery off, as eviction swaps a proxy in: neither maintenance nor a transaction's recorder,
+            // which would take it for an edit at the commit, nor modification tracking sees the swap back.
+            replaceInContainer(container, feature, proxy, live);
         }
         return live;
     }
