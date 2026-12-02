@@ -60,6 +60,22 @@ public interface ModelAccessStrategy {
     void startObserving(ResourceSet resourceSet);
 
     /**
+     * Called once by the partition manager that adopts this strategy, with the means to keep partitions
+     * resident: for a strategy that keeps model state beyond a transaction, as an undo history does.
+     * Plain: nothing to keep.
+     */
+    default void attach(PartitionHolds holds) {
+    }
+
+    /**
+     * Called by the partition manager after it changed which partition objects are in: a save (which makes new
+     * fragment roots partitions and deletes removed ones), a split, a merge. A strategy holding partitions for
+     * objects ({@link #attach}) holds theirs again. Plain: nothing to do.
+     */
+    default void onRepartitioned() {
+    }
+
+    /**
      * Whether a write context is open on this thread whose changes the {@link #changeSource()} has not delivered
      * yet: an EMF Transaction write transaction, whose notifications reach the maintenance core only when it
      * commits. While one is open, the manager does not save a dirty partition to evict it: what the open

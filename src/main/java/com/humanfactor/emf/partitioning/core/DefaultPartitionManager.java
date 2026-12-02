@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -41,6 +42,7 @@ import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
 import com.humanfactor.emf.partitioning.access.ModelAccessStrategy;
+import com.humanfactor.emf.partitioning.access.PartitionHolds;
 import com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy;
 import com.humanfactor.emf.partitioning.concurrency.ConcurrencyController;
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
@@ -222,6 +224,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         this.crossReferences = new CrossReferenceScanner(resourceSet, registry, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
+        this.access.attach(new StrategyHolds());
         this.access.onCommitBoundary(this::reconcile);
     }
 
@@ -258,6 +261,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                 // SAVE_THEN_EVICT honours the store's ETag CAS (§13.5); a conflict keeps the
                 // partition resident rather than clobbering a concurrent write.
                 dem.setDirtySaver(this::saveDirtyForEviction);
+                // An unload inside an open write transaction of a recording access strategy would be recorded with
+                // the application's command, and undone with it: put the pass off until the transaction closes.
+                dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
             }
             if (evictionManager != null) {
                 for (DefaultPartition partition : registry.all()) {
@@ -610,6 +616,11 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
             }
+            if (newRoot.eResource() == null) {
+                // Added and removed again since the last save (an undo, say): not in the model. Making it a
+                // partition would give it a new id, which a redo putting it back would then keep.
+                continue;
+            }
             if (registry.containsRoot(newRoot)) {
                 continue; // already its own partition
             }
@@ -815,6 +826,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
+                access.onRepartitioned(); // what holds partitions for objects may need to follow them
             }
         });
     }
@@ -916,6 +928,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             } finally {
                 access.changeSource().resume();
                 releaseHeldOperands();
+                access.onRepartitioned(); // what holds partitions for objects may need to follow them
             }
         });
     }
@@ -1013,6 +1026,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     access.fireCommitBoundary(); // enforcement phase (§6.3)
                 }
                 access.write(this::saveAll);
+                access.onRepartitioned(); // before the pass below: reconcile may have made or deleted partitions
             } finally {
                 evictionDeferred = false;
             }
@@ -1291,6 +1305,50 @@ public final class DefaultPartitionManager implements PartitionManager {
         nested.values().forEach(this::deletePartition);
     }
 
+    /**
+     * The access strategy's way to keep partitions resident ({@link PartitionHolds}): through the eviction manager
+     * installed when a hold is taken, as {@link #hold} does.
+     */
+    private final class StrategyHolds implements PartitionHolds {
+
+        @Override
+        public Set<String> partitionIdsOf(Collection<?> notifiers) {
+            return locked(() -> {
+                Set<String> ids = new LinkedHashSet<>();
+                for (Object notifier : notifiers) {
+                    Resource resource = notifier instanceof Resource r ? r
+                            : notifier instanceof EObject object && !object.eIsProxy() ? object.eResource() : null;
+                    DefaultPartition partition = registry.byResource(resource);
+                    if (partition != null) {
+                        ids.add(partition.id());
+                    }
+                }
+                return ids;
+            });
+        }
+
+        @Override
+        public Runnable hold(Set<String> partitionIds) {
+            List<Partition> partitions = locked(() -> partitionIds.stream().map(registry::byId)
+                    .filter(Objects::nonNull).map(Partition.class::cast).toList());
+            EvictionManager installed = locked(() -> eviction);
+            if (partitions.isEmpty() || installed == null) {
+                return () -> { };
+            }
+            if (installed instanceof DefaultEvictionManager dem) {
+                return dem.hold(partitions.toArray(Partition[]::new))::close;
+            }
+            partitions.forEach(installed::pin);
+            boolean[] released = {false};
+            return () -> {
+                if (!released[0]) {
+                    released[0] = true;
+                    partitions.forEach(installed::unpin);
+                }
+            };
+        }
+    }
+
     /** Lets the partition's resource tell it, on unload, which proxy now stands for its root. */
     private static void linkResource(DefaultPartition partition) {
         if (partition.resource() instanceof ManagedResource managed) {
@@ -1300,6 +1358,13 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private void deletePartition(DefaultPartition partition) {
         try {
+            // Detach a removed partition's content rather than let delete() unload it: unloading would turn the
+            // objects into proxies in place, and an undo of the removal (EMF Transaction) puts these very objects
+            // back. Detached, they stay whole, and the save after the undo makes them a partition again.
+            Resource resource = partition.resource();
+            if (resource.isLoaded() && !resource.getContents().isEmpty()) {
+                resource.getContents().clear();
+            }
             partition.resource().delete(Collections.emptyMap());
         } catch (IOException e) {
             throw new UncheckedIOException("failed to delete orphaned partition", e);
