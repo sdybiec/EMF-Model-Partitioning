@@ -873,7 +873,7 @@ as well; none was specific to the store. Each fix has a core-level test (`Evicti
     a partition, stale proxies to pending moves are rewritten in it, and, for the objects moved into it,
     in every loaded partition.
 
-With fixes 11–16 the CI-size property, at 2,000 sequences a run, passed every run on fresh seeds (4,000 sequences in two runs, files and the store mixed). The long
+With fixes 11–16 the CI-size property, at 2,000 sequences a run, passed every run on fresh seeds (6,000 sequences in three runs, files and the store mixed). The long
 run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
