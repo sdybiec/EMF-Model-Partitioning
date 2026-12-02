@@ -339,6 +339,13 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 **Progress:**
 - **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
 - **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
+- **Item 5 is done:** branch `claude/stale-writes`. A write to an attribute or a containment of a dead copy
+  throws `StaleObjectException` instead of being lost; `StaleWritePolicy.IGNORE` restores the silent loss. Two
+  changes EMF itself makes to dead copies pass:
+  - updating a two-way reference's far end;
+  - moving a live child off the dead container it still names, when `eContainer()` resolves it.
+
+  The property found the second; it is now a regression case.
 - **Item 4 is done:** `PartitionState`, on branch `claude/partition-lifecycle`. Each partition's state is held as
   one value (new, loaded, evicted, deleted, released) and changed only through checked transitions. The
   invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
