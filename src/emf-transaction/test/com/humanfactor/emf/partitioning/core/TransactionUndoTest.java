@@ -255,6 +255,39 @@ class TransactionUndoTest {
         assertFalse(coldDomain.getCommandStack().canUndo(), "and nothing can be undone");
     }
 
+    /**
+     * A command removes book A, whose reference to book B is a proxy: B's partition is not loaded. The removed book is
+     * kept whole for the undo, its reference as it was. A merge then moves B into the root's partition and deletes
+     * B's file, rewriting the proxies in loaded partitions, but not in the removed book. The undo put A back with a
+     * reference to the deleted file, and the save wrote it. (A reopen still found B, by looking its ID up in the
+     * loaded partitions, but only while the root's partition is loaded.)
+     */
+    @Test
+    void anUndoAfterAMergePutsBackAReferenceToWhereItsTargetIsNow() {
+        command("refer", () -> mm.add(book(A), mm.relatedBooks, book(B)));
+        session.save();
+
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        TransactionalEditingDomain coldDomain = ((EmfTransactionModelAccessStrategy) cold.accessStrategy()).editingDomain();
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject shelfA = cold.accessStrategy().read(() -> mm.many(mm.many(coldRoot, mm.branches).get(A), mm.shelves).get(0));
+        execute(coldDomain, "remove A", () -> mm.many(shelfA, mm.books).remove(0)); // its reference: a proxy to B's file
+        EObject b = cold.accessStrategy().read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(B), mm.shelves)
+                .get(0), mm.books).get(0));
+        cold.inlinePartition(cold.partitionOf(b)); // B moves into the root's partition; B's file goes
+        coldDomain.getCommandStack().undo();
+        cold.save();
+
+        String fileOfB = partitionFile(branchIds[B]).getFileName().toString();
+        String written = readString(partitionFile(branchIds[A]));
+        assertFalse(written.contains(fileOfB), () -> "A's partition names B's deleted file: " + written);
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        EObject reopened = mm.many(mm.many(mm.many(again, mm.branches).get(A), mm.shelves).get(0), mm.books).get(0);
+        EObject referred = mm.many(reopened, mm.relatedBooks).get(0);
+        assertFalse(referred.eIsProxy(), () -> "A refers to B again: " + ((org.eclipse.emf.ecore.InternalEObject) referred).eProxyURI());
+        assertEquals("B", mm.getName(referred));
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void execute(TransactionalEditingDomain on, String label, Runnable edit) {
@@ -267,6 +300,14 @@ class TransactionUndoTest {
             }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
         } catch (InterruptedException | org.eclipse.emf.transaction.RollbackException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static String readString(Path file) {
+        try {
+            return java.nio.file.Files.readString(file);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 

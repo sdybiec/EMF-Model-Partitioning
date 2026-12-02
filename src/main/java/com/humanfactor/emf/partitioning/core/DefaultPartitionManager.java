@@ -1299,6 +1299,26 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final class StrategyHolds implements PartitionHolds {
 
         @Override
+        public URI relocated(URI proxyUri) {
+            String objectId = proxyUri.fragment();
+            String named = resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
+            if (objectId == null || named == null) {
+                return proxyUri;
+            }
+            return locked(() -> {
+                for (DefaultPartition partition : registry.all()) {
+                    if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
+                        EObject target = xml.getIDToEObjectMap().get(objectId);
+                        if (target != null && target.eResource() == xml) {
+                            return partition.id().equals(named) ? proxyUri : resolver.proxyUri(partition.id(), objectId);
+                        }
+                    }
+                }
+                return proxyUri;
+            });
+        }
+
+        @Override
         public Set<String> partitionIdsOf(Collection<?> notifiers) {
             return locked(() -> {
                 Set<String> ids = new LinkedHashSet<>();
