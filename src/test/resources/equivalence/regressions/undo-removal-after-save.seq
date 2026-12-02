@@ -1,0 +1,7 @@
+# A branch was removed, the save deleted its partition by unloading it, and the removal was undone:
+# the branch came back as dead proxies. The save now detaches a removed partition's content instead.
+# Needs -Pemf-transaction.
+cell: seed 201, 500 objects, SHARDED, B = 64, EMF_TRANSACTION
+REMOVE_BRANCH o5l-5k
+SAVE
+UNDO

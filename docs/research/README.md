@@ -169,6 +169,8 @@ Beyond the logical model, it checks Tessera's own state:
   - Reorder a list; add or remove a branch.
   - Split a book (or a branch merged earlier) into a partition of its own; merge one back.
   - Save, evict now, reopen.
+  - Undo and redo, on an EMF Transaction cell: both arms make their edits as commands on an editing
+    domain, Tessera's with its undo history held up to B partitions, and undo or redo their last.
 
   Objects are named by persistent ID and looked up afresh along their containment path.
 - **Cells.** These vary across sequences:

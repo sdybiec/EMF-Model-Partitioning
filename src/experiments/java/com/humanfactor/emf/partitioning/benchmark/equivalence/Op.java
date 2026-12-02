@@ -36,15 +36,23 @@ record Op(Type type, List<String> args) {
 
     enum Type {
         SET_ATTRIBUTE, ADD_BOOK, REMOVE_BOOK, ADD_LOAN, REMOVE_LOAN, ADD_BORROWER, MOVE_BOOK, SET_AUTHOR,
-        SET_LOAN_ITEM, REORDER, ADD_BRANCH, REMOVE_BRANCH, SAVE, EVICT_NOW, REOPEN, SPLIT, MERGE
+        SET_LOAN_ITEM, REORDER, ADD_BRANCH, REMOVE_BRANCH, SAVE, EVICT_NOW, REOPEN, SPLIT, MERGE,
+        /** Undo the last edit, as an application does: only on an EMF Transaction cell. */
+        UNDO,
+        /** Redo the last undone edit: only on an EMF Transaction cell. */
+        REDO
     }
 
-    /** The operations after which the arms are compared: every save, reopen, eviction and repartitioning. */
-    static final Set<Type> CHECKPOINTS = EnumSet.of(Type.SAVE, Type.REOPEN, Type.EVICT_NOW, Type.SPLIT, Type.MERGE);
+    /** The operations only an EMF Transaction cell has. */
+    static final Set<Type> UNDO_REDO = EnumSet.of(Type.UNDO, Type.REDO);
+
+    /** The operations after which the arms are compared: every save, reopen, eviction, repartitioning, undo and redo. */
+    static final Set<Type> CHECKPOINTS = EnumSet.of(Type.SAVE, Type.REOPEN, Type.EVICT_NOW, Type.SPLIT, Type.MERGE,
+            Type.UNDO, Type.REDO);
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE));
+            Type.MERGE, Type.UNDO, Type.REDO));
 
     /** Relative weights of the operation types. */
     static final Map<Type, Integer> WEIGHTS = Map.ofEntries(
@@ -53,7 +61,7 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.MOVE_BOOK, 8), Map.entry(Type.SET_AUTHOR, 8), Map.entry(Type.SET_LOAN_ITEM, 6),
             Map.entry(Type.REORDER, 6), Map.entry(Type.ADD_BRANCH, 2), Map.entry(Type.REMOVE_BRANCH, 1),
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
-            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3));
+            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3));
 
     private static final String REGION = "Writer region";
 
@@ -78,7 +86,16 @@ record Op(Type type, List<String> args) {
      * as moves across partitions.
      */
     static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId) {
-        Type type = draw(random, EnumSet.allOf(Type.class));
+        return generate(monolith, random, local, newId, false);
+    }
+
+    /** As {@link #generate(Arm.Monolith, Random, Set, String)}, drawing {@code UNDO} and {@code REDO} too if {@code undo}. */
+    static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId, boolean undo) {
+        Set<Type> allowed = EnumSet.allOf(Type.class);
+        if (!undo) {
+            allowed.removeAll(UNDO_REDO);
+        }
+        Type type = draw(random, allowed);
         LibraryMetamodel mm = monolith.mm;
         EObject root = monolith.root();
         List<EObject> branches = new ArrayList<>();
@@ -88,7 +105,7 @@ record Op(Type type, List<String> args) {
             }
         }
         if (branches.isEmpty() && type != Type.ADD_BRANCH && type != Type.SAVE && type != Type.EVICT_NOW
-                && type != Type.REOPEN) {
+                && type != Type.REOPEN && !UNDO_REDO.contains(type)) {
             return null;
         }
         EObject branch = branches.isEmpty() ? null : branches.get(random.nextInt(branches.size()));
@@ -125,7 +142,7 @@ record Op(Type type, List<String> args) {
             }
             case ADD_BRANCH -> op(type, newId, "Branch-" + newId);
             case REMOVE_BRANCH -> branches.size() < 3 ? null : op(type, id(branch));
-            case SAVE, EVICT_NOW, REOPEN -> op(type);
+            case SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> op(type);
             case SPLIT -> random.nextInt(3) == 0 ? op(type, id(branch)) // re-split a branch merged earlier
                     : orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book)));
             case MERGE -> random.nextInt(3) == 0
@@ -235,7 +252,7 @@ record Op(Type type, List<String> args) {
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
             case REORDER -> List.of(args.get(0));
-            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN -> List.of();
+            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> List.of();
         };
     }
 
@@ -407,6 +424,8 @@ record Op(Type type, List<String> args) {
                     mm.add(branch, mm.books, book);
                     Arm.assignId(book, args.get(0) + "b");
                 }
+                case UNDO -> arm.undo();
+                case REDO -> arm.redo();
                 case SAVE -> arm.save();
                 case EVICT_NOW -> arm.evictNow();
                 case REOPEN -> arm.reopen();

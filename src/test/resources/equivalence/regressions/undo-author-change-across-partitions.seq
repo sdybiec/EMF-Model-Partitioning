@@ -1,0 +1,7 @@
+# A writer's books held a book as a proxy; changing the book's author removed it, and EMF's recorder
+# recorded the proxy as the removed value. The undo restored the proxy beside the live book the author
+# end re-added: the writer listed the book twice. The recorder now records the live object.
+# Needs -Pemf-transaction.
+cell: seed 32588, 500 objects, ROOT, B = 64, EMF_TRANSACTION
+SET_AUTHOR op58-14 op58-52
+UNDO

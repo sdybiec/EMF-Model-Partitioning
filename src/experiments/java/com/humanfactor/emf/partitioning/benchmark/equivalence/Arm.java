@@ -124,6 +124,23 @@ abstract class Arm {
         edit.run();
     }
 
+    /** Whether the arm's last edit can be undone: never, but on an EMF Transaction cell. */
+    boolean canUndo() {
+        return false;
+    }
+
+    boolean canRedo() {
+        return false;
+    }
+
+    void undo() {
+        throw new UnsupportedOperationException(name + " has no undo");
+    }
+
+    void redo() {
+        throw new UnsupportedOperationException(name + " has no redo");
+    }
+
     /** Read the model: in a read transaction where the arm has one. */
     <T> T read(java.util.function.Supplier<T> read) {
         return read.get();
@@ -174,9 +191,17 @@ abstract class Arm {
 
         private final URI uri;
         private XMLResource resource;
+        /** Edits as commands on an editing domain, for undo: on an EMF Transaction cell; else {@code null}. */
+        private final UndoDriver undo;
+        private Object domain;
 
         Monolith(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model) {
+            this(mm, dir, model, null);
+        }
+
+        Monolith(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, UndoDriver undo) {
             super("monolith", mm, dir);
+            this.undo = undo;
             uri = base(dir).appendSegment("monolith.xmi");
             XMLResource generated = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(uri);
             generate(model, mm, generated);
@@ -188,6 +213,36 @@ abstract class Arm {
             ResourceSet resourceSet = UuidXmi.resourceSet(mm.pkg);
             count(resourceSet);
             resource = (XMLResource) resourceSet.getResource(uri, true);
+            domain = undo == null ? null : undo.domainOver(resourceSet);
+        }
+
+        @Override
+        void edit(Runnable edit) {
+            if (undo == null) {
+                edit.run();
+            } else {
+                undo.execute(domain, edit);
+            }
+        }
+
+        @Override
+        boolean canUndo() {
+            return undo != null && undo.canUndo(domain);
+        }
+
+        @Override
+        boolean canRedo() {
+            return undo != null && undo.canRedo(domain);
+        }
+
+        @Override
+        void undo() {
+            undo.undo(domain);
+        }
+
+        @Override
+        void redo() {
+            undo.redo(domain);
         }
 
         /** The object with {@code id}, or {@code null}: the monolith's ID map is the oracle for paths. */
@@ -232,6 +287,8 @@ abstract class Arm {
         private final EquivalenceRun.Storage storage;
         private final EquivalenceRun.Access access;
         private final EquivalenceRun.Eviction evictionKind;
+        /** The application's edits as commands, for undo: on an EMF Transaction cell; else {@code null}. */
+        private final UndoDriver undo;
         /** The object store's contents, kept across reopens as a real store would be; {@code null} on files. */
         private final InMemoryS3Api s3;
         private final URI base;
@@ -256,6 +313,7 @@ abstract class Arm {
             this.storage = storage;
             this.access = access;
             this.evictionKind = evictionKind;
+            this.undo = access == EquivalenceRun.Access.EMF_TRANSACTION ? UndoDriver.load() : null;
             this.s3 = storage == EquivalenceRun.Storage.S3 ? new InMemoryS3Api(S3_BUCKET) : null;
             this.base = storage == EquivalenceRun.Storage.S3
                     ? URI.createURI("s3://" + S3_BUCKET + "/" + S3_PREFIX) : base(dir);
@@ -314,7 +372,31 @@ abstract class Arm {
 
         @Override
         void edit(Runnable edit) {
-            manager.accessStrategy().write(edit);
+            if (undo == null) {
+                manager.accessStrategy().write(edit);
+            } else {
+                undo.execute(undo.domainOf(manager.accessStrategy()), edit); // a command, as an application's
+            }
+        }
+
+        @Override
+        boolean canUndo() {
+            return undo != null && undo.canUndo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        boolean canRedo() {
+            return undo != null && undo.canRedo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        void undo() {
+            undo.undo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        void redo() {
+            undo.redo(undo.domainOf(manager.accessStrategy()));
         }
 
         @Override
@@ -345,6 +427,9 @@ abstract class Arm {
             eviction = newEviction(evictionKind);
             eviction.setResidentBudget(budget);
             manager.installEviction(eviction);
+            if (undo != null) {
+                undo.setUndoHistoryPartitionLimit(manager.accessStrategy(), budget); // B = 4 exercises its trimming
+            }
             count(manager.resourceSet());
             held.clear();
             manager.attachModel(rootId);

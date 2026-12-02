@@ -1,0 +1,8 @@
+# A branch was added, undone, saved and redone: the save made the undone branch a partition with a
+# new id, and the redo brought it back with that id. The reconcile now skips a new root no longer in
+# the model. Needs -Pemf-transaction.
+cell: seed 61956, 500 objects, SHARDED, B = 64, EMF_TRANSACTION, WEIGHTED
+ADD_BRANCH n1bt0-38x0 Branch-n1bt0-38x0
+UNDO
+SAVE
+REDO

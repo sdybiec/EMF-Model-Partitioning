@@ -727,6 +727,8 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   (`PersistedState`, which reads them back with plain EMF).
 - **Storage is a dimension of the cell:** local files, or `S3PartitionStore` over an in-memory S3. The
   sidecars persist through the store as well.
+- **Undo and redo** are operations on EMF Transaction cells (`UndoDriver`, whose implementation is in
+  the profile's test sources): both arms edit as commands and undo or redo their last.
 - **So are the access strategy and the eviction manager** (step 2 of the coverage plan). EMF Transaction
   wraps the arm's edits in write transactions and its dumps in read transactions; it is compiled only
   with `-Pemf-transaction`, so the property draws it only there, and CI runs the property with it fixed.
@@ -907,8 +909,38 @@ sequence is a regression case; the two found under EMF Transaction replay only w
 The round also corrected the harness: the persisted-state check counted a same-file `href="#id"`,
 which XMI writes for an entry in a list that also references other files, as a reference to another
 partition. With fixes 17–19 the property passed three runs of 2,000 sequences with the profile on,
-one with EMF Transaction fixed. The long run is still to do; it gates the confirmatory results
-([guardrail 6](#guardrails)).
+one with EMF Transaction fixed.
+
+**Fifth round, undo under EMF Transaction (findings 20–26).** Undo had to work under Tessera when an
+application wants it, and be possible to turn off when it does not. A probe found the first two
+findings; the property, with undo and redo as operations on EMF Transaction cells, found the rest.
+The monolith arm makes its edits as commands on an editing domain of its own, and Tessera's undo
+history holds at most B partitions, so B = 4 exercises its trimming. Each fix has a core-level test
+(`TransactionUndoTest`, `UndoHistoryHoldsTest`), and each minimal sequence the property found is a
+regression case.
+
+20. **Tessera's writes were commands on the application's undo stack.** After a save or a split,
+    the application's `undo()` undid Tessera's write instead of its own edit. *Fix:* Tessera writes
+    in transactions of its own, not commands, recording no undo.
+21. **An undo after an eviction was silently lost:** it replayed onto the dead copies EMF's
+    `unload()` leaves. *Fix:* the domain's command stack holds the partitions its undo history
+    changed, up to a limit (16 by default), and drops its oldest commands past it, so `canUndo()`
+    turns false rather than an undo doing nothing. `setUndoEnabled(false)` turns undo off.
+22. **An eviction pass inside a command was recorded with it,** and its undo put an unloaded tree
+    back. *Fix:* no pass runs while a write transaction is open, the active one or an outer one.
+23. **Undoing an edit of a cross-partition opposite listed the object twice:** EMF recorded the proxy
+    the inverse update removed, and the undo restored it beside the live object. *Fix:* the recorder
+    records the loaded object a proxy stands for, and no `RESOLVE`.
+24. **Undoing a removal after the save brought back dead proxies:** the save had unloaded the removed
+    partition. *Fix:* it detaches the content before deleting the file.
+25. **The history's holds did not follow repartitioning:** a save made a new fragment root a
+    partition, which was evicted under the undo of a move out of it. *Fix:* the manager tells the
+    strategy after a save, a split and a merge, and the holds move with their objects.
+26. **A redo brought back an added branch under a new id:** the save between undo and redo had made
+    the undone branch, no longer in the model, a partition with a fresh id. *Fix:* the reconcile skips
+    a new root in no resource.
+
+The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
 

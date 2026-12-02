@@ -235,7 +235,8 @@ public final class EquivalenceRun implements AutoCloseable {
         this.cell = cell;
         this.work = work;
         LibraryMetamodel mm = LibraryMetamodel.dynamic();
-        monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model());
+        monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model(),
+                cell.access() == Access.EMF_TRANSACTION ? UndoDriver.load() : null);
         tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage(),
                 cell.access(), cell.eviction());
         idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
@@ -285,7 +286,8 @@ public final class EquivalenceRun implements AutoCloseable {
     public Op generate(Random random) {
         Set<String> local = tessera.librariesInRootPartition();
         for (int attempt = 0; attempt < 50; attempt++) {
-            Op op = Op.generate(monolith, random, local, idPrefix + ops.size() + "x" + attempt);
+            Op op = Op.generate(monolith, random, local, idPrefix + ops.size() + "x" + attempt,
+                    cell.access() == Access.EMF_TRANSACTION);
             if (op != null) {
                 return op;
             }
@@ -310,7 +312,11 @@ public final class EquivalenceRun implements AutoCloseable {
         Map<String, List<String>> paths = paths(op, clears);
         countKind(op, paths);
         try {
-            op.apply(monolith, paths, clears);
+            if (Op.EDITS.contains(op.type())) {
+                monolith.edit(() -> op.apply(monolith, paths, clears)); // a command, on an EMF Transaction cell
+            } else {
+                op.apply(monolith, paths, clears);
+            }
         } catch (RuntimeException e) {
             throw new IllegalStateException("harness error: the monolith failed " + describe(op), e);
         }
@@ -358,13 +364,14 @@ public final class EquivalenceRun implements AutoCloseable {
      * After a save, and reads since, nothing is held resident but what pins or holds keep (none, between
      * operations) and what the eviction manager guarantees: an eviction pass brings resident load down to the
      * model's root, which is protected, and, for the fair and weighted managers, at most one more partition per
-     * group (a floor, or a quota's most recent partition).
+     * group (a floor, or a quota's most recent partition). Partitions held for the undo history stay too.
      */
     private void checkEvictable(String where) {
         tessera.evictNow();
         List<Partition> loaded = tessera.manager().partitions().stream().filter(Partition::isLoaded).toList();
         List<String> resident = loaded.stream().map(Partition::id).sorted().toList();
-        List<Partition> belowRoot = loaded.stream().filter(p -> !p.id().equals(tessera.rootId())).toList();
+        List<Partition> belowRoot = loaded.stream()
+                .filter(p -> !p.id().equals(tessera.rootId()) && !tessera.eviction().isHeld(p)).toList(); // held: undo
         boolean within = cell.eviction() == Eviction.DEFAULT ? belowRoot.isEmpty()
                 : belowRoot.stream().map(Arm.Tessera::groupOf).distinct().count() == belowRoot.size();
         if (!within) {
@@ -464,6 +471,18 @@ public final class EquivalenceRun implements AutoCloseable {
 
     /** Whether every object the operation names exists in the monolith, and none it creates does. */
     private boolean applicable(Op op) {
+        if (Op.UNDO_REDO.contains(op.type())) {
+            // Tessera's history may have dropped its oldest commands past its partition limit, so the monolith's can
+            // be longer; but whatever Tessera can undo or redo, the monolith must be able to as well.
+            boolean undo = op.type() == Op.Type.UNDO;
+            if (!(undo ? tessera.canUndo() : tessera.canRedo())) {
+                return false;
+            }
+            if (!(undo ? monolith.canUndo() : monolith.canRedo())) {
+                throw mismatch("Tessera offers " + op.type() + " where the monolith has nothing to " + op.type(), null);
+            }
+            return true;
+        }
         for (String id : op.operands()) {
             if (monolith.byId(id) == null) {
                 return false;
