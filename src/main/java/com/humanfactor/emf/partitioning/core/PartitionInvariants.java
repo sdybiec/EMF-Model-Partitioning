@@ -292,7 +292,9 @@ public final class PartitionInvariants {
             }
         }
         // A moved object that was evicted is no longer re-homed at the save (only loaded moves are), so no loaded
-        // partition may still name its old partition. (One that roots its own partition kept its partition.)
+        // partition may still name its old partition. (One that roots its own partition kept its partition; and
+        // one loaded again since is a live object, which the save's check of references covers.)
+        Map<String, DefaultPartition> holderOf = holders();
         for (EObject moved : state.maintenance().pendingMovesIncludingEvicted()) {
             if (!moved.eIsProxy()) {
                 continue;
@@ -300,7 +302,7 @@ public final class PartitionInvariants {
             URI uri = ((InternalEObject) moved).eProxyURI();
             String id = uri == null ? null : uri.fragment();
             String now = uri == null ? null : state.resolver().fragmentRootIdIfPartition(uri.trimFragment());
-            if (id == null || now == null || now.equals(id)) {
+            if (id == null || now == null || now.equals(id) || holderOf.containsKey(id)) {
                 continue;
             }
             for (DefaultPartition partition : state.registry().snapshot()) {
@@ -354,8 +356,6 @@ public final class PartitionInvariants {
         if (state.maintenance().hasPendingReconciliation()) {
             add("S1 maintenance is pending");
         }
-        Map<String, DefaultPartition> holderOf = new HashMap<>();
-        List<DefaultPartition> loaded = new ArrayList<>();
         for (DefaultPartition partition : state.registry().snapshot()) {
             if (partition.isDirty()) {
                 add("S1 partition " + partition.id() + " is dirty");
@@ -364,8 +364,20 @@ public final class PartitionInvariants {
             if (cataloged == null) {
                 add("S3 partition " + partition.id() + " is not in the catalog");
             }
+        }
+        Map<String, DefaultPartition> holderOf = holders();
+        for (DefaultPartition partition : state.registry().snapshot()) {
+            if (partition.isLoaded()) {
+                referencesCurrent(partition, holderOf);
+            }
+        }
+    }
+
+    /** Object id to the loaded partition that holds the object: by the resource it is in, not by ID maps. */
+    private Map<String, DefaultPartition> holders() {
+        Map<String, DefaultPartition> holderOf = new HashMap<>();
+        for (DefaultPartition partition : state.registry().snapshot()) {
             if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
-                loaded.add(partition);
                 xml.getIDToEObjectMap().forEach((objectId, object) -> {
                     if (object.eResource() == xml) {
                         holderOf.put(objectId, partition);
@@ -373,9 +385,7 @@ public final class PartitionInvariants {
                 });
             }
         }
-        for (DefaultPartition partition : loaded) {
-            referencesCurrent(partition, holderOf);
-        }
+        return holderOf;
     }
 
     private void referencesCurrent(DefaultPartition partition, Map<String, DefaultPartition> holderOf) {
