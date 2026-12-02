@@ -20,6 +20,7 @@ public final class PlainModelAccessStrategy implements ModelAccessStrategy {
 
     private final NotificationDeltaSource changeSource = new NotificationDeltaSource();
     private Runnable enforcement = () -> { };
+    private PartitionHolds holds;
 
     @Override
     public AccessMode mode() {
@@ -31,9 +32,29 @@ public final class PlainModelAccessStrategy implements ModelAccessStrategy {
         return action.get();
     }
 
+    /** Runs {@code action} as an operation: the partitions it changes stay loaded until it returns (§7.3). */
     @Override
     public void write(Runnable action) {
-        action.run();
+        PartitionHolds partitionHolds = holds;
+        if (partitionHolds == null) {
+            action.run();
+            return;
+        }
+        AutoCloseable operation = partitionHolds.operation();
+        try {
+            action.run();
+        } finally {
+            try {
+                operation.close();
+            } catch (Exception e) {
+                throw new IllegalStateException("ending an operation failed", e);
+            }
+        }
+    }
+
+    @Override
+    public void attach(PartitionHolds partitionHolds) {
+        this.holds = partitionHolds;
     }
 
     @Override

@@ -60,6 +60,8 @@ public class DefaultEvictionManager implements EvictionManager {
     private final Object lock = new Object();
     /** Open {@link Suspension}s; no eviction pass runs while there is one. Guarded by {@code lock}. */
     private int suspensions;
+    /** Open {@link Operation}s; while there is one, no pass evicts a dirty partition. Guarded by {@code lock}. */
+    private int operations;
     /** Open {@link Hold}s per partition; a held partition is never evicted. Guarded by {@code lock}. */
     private final Map<Partition, Integer> holds = new HashMap<>();
 
@@ -334,6 +336,70 @@ public class DefaultEvictionManager implements EvictionManager {
         }
     }
 
+    /**
+     * Run an operation: until the returned scope is closed, eviction passes evict only partitions with no unsaved
+     * changes, and the outermost close runs a pass, which may save and evict the changed ones (§7.3;
+     * docs/research/design-review.md, item 3).
+     *
+     * <p>An operation's changes stay loaded until it ends: none is saved half way, with changes the operation, the
+     * save's maintenance or an undo still needs, and none is lost to a pass that could not save it. Partitions it
+     * only reads can still be evicted under it, so a walk stays bounded. Resident load can then exceed the budget by
+     * the partitions the operation has changed, which is the most an operation that changes them must hold anyway.
+     * The partition manager runs its own operations (save, split, merge) as operations; {@code
+     * PlainModelAccessStrategy.write} runs the application's as operations. Outside any, a pass may save and evict a
+     * dirty partition, as {@link #setDirtyPolicy the dirty policy} says.
+     *
+     * <p>Scopes nest, and apply to this manager, so to every thread using it, as {@link #suspend()} does.
+     *
+     * @return the open scope; close it, best with try-with-resources
+     */
+    public Operation operation() {
+        synchronized (lock) {
+            operations++;
+        }
+        return new Operation(this::endOperation);
+    }
+
+    private void endOperation() {
+        boolean ended;
+        synchronized (lock) {
+            operations--;
+            ended = operations == 0;
+        }
+        if (ended) {
+            onMemoryPressure(); // between operations: changed partitions may go now
+        }
+    }
+
+    /** Whether an {@link Operation} is open. */
+    public boolean isInOperation() {
+        synchronized (lock) {
+            return operations > 0;
+        }
+    }
+
+    /**
+     * An operation ({@link DefaultEvictionManager#operation()}): closing it ends the operation, and the outermost
+     * close runs an eviction pass. Closing it twice does nothing.
+     */
+    public static final class Operation implements AutoCloseable {
+        private final Runnable end;
+        private boolean closed;
+
+        /** A scope that runs {@code end} once, on its first close. */
+        public Operation(Runnable end) {
+            this.end = end;
+        }
+
+        @Override
+        public synchronized void close() {
+            if (!closed) {
+                closed = true;
+                end.run();
+            }
+        }
+    }
+
     @Override
     public void onMemoryPressure() {
         admissionPassDeferred = false;
@@ -544,8 +610,8 @@ public class DefaultEvictionManager implements EvictionManager {
                     || heldForOperation.contains(partition) || holds.containsKey(partition)) {
                 continue;
             }
-            if (dirtyPolicy == DirtyPolicy.REFUSE_DIRTY && partition.isDirty()) {
-                continue;
+            if ((dirtyPolicy == DirtyPolicy.REFUSE_DIRTY || operations > 0) && partition.isDirty()) {
+                continue; // inside an operation, its changes stay until it ends: see operation()
             }
             if (protectRoots && isInUseModelRoot(partition)) {
                 continue; // hold a model's root while the model is being navigated (§7.3)
