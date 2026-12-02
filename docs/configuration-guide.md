@@ -193,6 +193,15 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   the moved object's referrers, and both need the object loaded. Other edits, including adding new
   objects, do not hold a partition. Many moves without a save grow the resident set past budget by the
   partitions they touched, so `save()` at transaction boundaries.
+- **An operation's changes stay until it ends.** Inside `manager.operation()`, eviction keeps the
+  partitions you change loaded, and evicts only those you have not changed. Closing the scope runs a
+  pass, which may then save and evict them. So a change is never saved half way through an operation,
+  while a walk inside one stays bounded. Resident load can exceed the budget by the partitions the
+  operation changed, which an operation that changes them has to hold anyway.
+  `accessStrategy().write(...)` under plain access runs its action as an operation, and so do
+  `save()`, splits and merges. Under EMF Transaction, nothing is evicted while a write transaction is
+  open. Edits made outside any operation are saved and evicted as the dirty policy says, as before.
+  Prefer brackets for edits that touch many partitions.
 - **What a reader is in the middle of is spared** — the eviction pass that follows a load never
   evicts:
   - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the

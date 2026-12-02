@@ -40,4 +40,13 @@ public interface PartitionHolds {
     default URI relocated(URI proxyUri) {
         return proxyUri;
     }
+
+    /**
+     * Begin an operation of the application's, such as a write: until the returned scope is closed, eviction keeps
+     * the partitions it changes loaded, and evicts only unchanged ones (DefaultEvictionManager.operation). With no
+     * eviction manager that has operations, the scope does nothing.
+     */
+    default AutoCloseable operation() {
+        return () -> { };
+    }
 }
