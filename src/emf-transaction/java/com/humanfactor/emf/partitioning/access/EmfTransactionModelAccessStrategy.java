@@ -7,9 +7,11 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.edit.provider.ComposedAdapterFactory;
 import org.eclipse.emf.transaction.RollbackException;
 import org.eclipse.emf.transaction.impl.InternalTransaction;
 import org.eclipse.emf.transaction.impl.InternalTransactionalEditingDomain;
+import org.eclipse.emf.transaction.impl.TransactionalEditingDomainImpl;
 import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
 
@@ -26,7 +28,9 @@ import com.humanfactor.emf.partitioning.maintenance.DeltaSource;
  * stack, and undoing them is its business. The manager's writes (a save's maintenance and the
  * save, a split, a merge) are not commands: they record no undo, and are never on the
  * application's undo stack, so its {@code undo()} undoes its own last command, never the
- * manager's work, which the next save reconciles like any edit.
+ * manager's work, which the next save reconciles like any edit. The domain's command stack, a
+ * {@link HistoryCommandStack}, keeps the partitions its undo history changed resident, up to
+ * {@linkplain #setUndoHistoryPartitionLimit a limit}, so that an undo is not lost to eviction.
  *
  * <p><b>Opt-in:</b> compiled only under the {@code emf-transaction} Maven profile, since
  * EMF Transaction is an Eclipse p2 bundle. The default build uses the plain strategy.
@@ -46,10 +50,57 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         domain.addResourceSetListener(changeSource);
     }
 
-    /** Create a strategy over a new transactional editing domain wrapping {@code resourceSet}. */
+    /** Create a strategy over a new transactional editing domain wrapping {@code resourceSet} ({@link #newEditingDomain}). */
     public static EmfTransactionModelAccessStrategy over(ResourceSet resourceSet) {
-        return new EmfTransactionModelAccessStrategy(
-                TransactionalEditingDomain.Factory.INSTANCE.createEditingDomain(resourceSet));
+        return new EmfTransactionModelAccessStrategy(newEditingDomain(resourceSet));
+    }
+
+    /**
+     * A transactional editing domain over {@code resourceSet}, as EMF Transaction's factory creates one (and
+     * registered with it), whose command stack is a {@link HistoryCommandStack}: it keeps the partitions its undo
+     * history changed resident, up to a limit, so that an undo is not lost to eviction. An application that
+     * creates its own domain for a partitioned resource set should create it here; on a domain with another
+     * command stack, undo is unsafe once a partition the history changed is evicted.
+     */
+    public static TransactionalEditingDomain newEditingDomain(ResourceSet resourceSet) {
+        TransactionalEditingDomainImpl domain = new TransactionalEditingDomainImpl(
+                new ComposedAdapterFactory(ComposedAdapterFactory.Descriptor.Registry.INSTANCE),
+                new HistoryCommandStack(), resourceSet);
+        if (TransactionalEditingDomain.Factory.INSTANCE instanceof TransactionalEditingDomainImpl.FactoryImpl factory) {
+            factory.mapResourceSet(domain); // as the factory does, so TransactionUtil finds the domain
+        }
+        return domain;
+    }
+
+    /**
+     * Keep at most {@code limit} partitions resident for the undo history ({@link HistoryCommandStack}), dropping its
+     * oldest commands when it would hold more ({@link HistoryCommandStack#DEFAULT_PARTITION_LIMIT} by default).
+     *
+     * @throws IllegalStateException if the editing domain's command stack is not a {@link HistoryCommandStack}
+     */
+    public void setUndoHistoryPartitionLimit(int limit) {
+        history().setPartitionLimit(limit);
+    }
+
+    /** The undo history's partition limit ({@link #setUndoHistoryPartitionLimit}). */
+    public int undoHistoryPartitionLimit() {
+        return history().partitionLimit();
+    }
+
+    private HistoryCommandStack history() {
+        if (domain.getCommandStack() instanceof HistoryCommandStack history) {
+            return history;
+        }
+        throw new IllegalStateException("the editing domain's command stack is not a HistoryCommandStack;"
+                + " create the domain with EmfTransactionModelAccessStrategy.newEditingDomain");
+    }
+
+    /** Hold the undo history's partitions resident through the manager, where the command stack can. */
+    @Override
+    public void attach(PartitionHolds holds) {
+        if (domain.getCommandStack() instanceof HistoryCommandStack history) {
+            history.bind(holds);
+        }
     }
 
     public TransactionalEditingDomain editingDomain() {

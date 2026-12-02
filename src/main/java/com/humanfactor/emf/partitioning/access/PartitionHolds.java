@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.access;
+
+import java.util.Collection;
+import java.util.Set;
+
+/**
+ * What the partition manager lets its access strategy do to keep partitions resident
+ * ({@link ModelAccessStrategy#attach}): for a strategy that keeps state about the model beyond a
+ * transaction, as an undo history does, whose recorded changes must be replayed onto live objects,
+ * not onto the dead copies an evicted partition leaves (spec §7.3, §11.3).
+ *
+ * <p>Holds go to the eviction manager installed when they are taken; with none installed nothing is
+ * evicted, and a hold does nothing.
+ */
+public interface PartitionHolds {
+
+    /**
+     * The ids of the partitions that hold {@code notifiers}: model objects, or resources. Proxies, and
+     * anything outside this manager's partitions, are skipped.
+     */
+    Set<String> partitionIdsOf(Collection<?> notifiers);
+
+    /**
+     * Keep the partitions with {@code partitionIds} resident until the returned release is run; ids of
+     * partitions this manager does not know are skipped. Holds are counted: a release releases only its
+     * own, and running it twice does nothing.
+     */
+    Runnable hold(Set<String> partitionIds);
+}
