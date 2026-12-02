@@ -119,6 +119,16 @@ abstract class Arm {
     }
 
     /** An object's persistent ID: its {@code xmi:id}, or a proxy's URI fragment, without resolving it. */
+    /** Apply an application's edit: in a write transaction where the arm has one. */
+    void edit(Runnable edit) {
+        edit.run();
+    }
+
+    /** Read the model: in a read transaction where the arm has one. */
+    <T> T read(java.util.function.Supplier<T> read) {
+        return read.get();
+    }
+
     static String idOf(EObject object) {
         if (object == null) {
             return null;
@@ -220,6 +230,8 @@ abstract class Arm {
 
         private final int budget;
         private final EquivalenceRun.Storage storage;
+        private final EquivalenceRun.Access access;
+        private final EquivalenceRun.Eviction evictionKind;
         /** The object store's contents, kept across reopens as a real store would be; {@code null} on files. */
         private final InMemoryS3Api s3;
         private final URI base;
@@ -234,24 +246,91 @@ abstract class Arm {
 
         Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
                 EquivalenceRun.Storage storage) {
+            this(mm, dir, model, budget, storage, EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.DEFAULT);
+        }
+
+        Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
+                EquivalenceRun.Storage storage, EquivalenceRun.Access access, EquivalenceRun.Eviction evictionKind) {
             super("tessera", mm, dir);
             this.budget = budget;
             this.storage = storage;
+            this.access = access;
+            this.evictionKind = evictionKind;
             this.s3 = storage == EquivalenceRun.Storage.S3 ? new InMemoryS3Api(S3_BUCKET) : null;
             this.base = storage == EquivalenceRun.Storage.S3
                     ? URI.createURI("s3://" + S3_BUCKET + "/" + S3_PREFIX) : base(dir);
             DefaultPartitionManager builder = newManager();
             XMLResource source = (XMLResource) builder.resourceSet().createResource(base(dir).appendSegment("source.xmi"));
-            generate(model, mm, source);
+            builder.accessStrategy().write(() -> generate(model, mm, source)); // an application's edit
             rootId = builder.partition(source).id();
             open();
+        }
+
+        /**
+         * The access strategy's factory. EMF Transaction's is looked up by name: it is compiled only with
+         * {@code -Pemf-transaction}, and the default build compiles this class without it.
+         */
+        private static java.util.function.Function<org.eclipse.emf.ecore.resource.ResourceSet,
+                com.humanfactor.emf.partitioning.access.ModelAccessStrategy> accessStrategy(EquivalenceRun.Access access) {
+            if (access == EquivalenceRun.Access.PLAIN) {
+                return resourceSet -> new com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy();
+            }
+            try {
+                java.lang.reflect.Method over = Class.forName(EquivalenceRun.Access.TRANSACTION_STRATEGY)
+                        .getMethod("over", org.eclipse.emf.ecore.resource.ResourceSet.class);
+                return resourceSet -> {
+                    try {
+                        return (com.humanfactor.emf.partitioning.access.ModelAccessStrategy) over.invoke(null, resourceSet);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("EMF Transaction access needs -Pemf-transaction", e);
+            }
+        }
+
+        /** How many groups the fair and weighted eviction managers divide partitions into. */
+        static final int GROUPS = 3;
+
+        /** Group a partition by a hash of its ID: stable across runs and JVMs. */
+        static Object groupOf(Partition partition) {
+            return Math.floorMod(partition.id().hashCode(), GROUPS);
+        }
+
+        private static DefaultEvictionManager newEviction(EquivalenceRun.Eviction kind) {
+            return switch (kind) {
+                case DEFAULT -> new DefaultEvictionManager();
+                case FAIR -> {
+                    com.humanfactor.emf.partitioning.eviction.FairEvictionManager fair =
+                            new com.humanfactor.emf.partitioning.eviction.FairEvictionManager(Tessera::groupOf);
+                    fair.setMinResidentPerGroup(1);
+                    yield fair;
+                }
+                case WEIGHTED -> new com.humanfactor.emf.partitioning.eviction.WeightedEvictionManager(
+                        Tessera::groupOf, group -> 1 + (Integer) group);
+            };
+        }
+
+        @Override
+        void edit(Runnable edit) {
+            manager.accessStrategy().write(edit);
+        }
+
+        @Override
+        <T> T read(java.util.function.Supplier<T> read) {
+            return manager.accessStrategy().read(read);
+        }
+
+        EquivalenceRun.Access access() {
+            return access;
         }
 
         private static final String S3_BUCKET = "tessera";
         private static final String S3_PREFIX = "models/equivalence";
 
         private DefaultPartitionManager newManager() {
-            DefaultPartitionManager m = new DefaultPartitionManager(base);
+            DefaultPartitionManager m = new DefaultPartitionManager(base, accessStrategy(access));
             if (s3 != null) {
                 m.installStore(new S3PartitionStore(s3));
             }
@@ -263,7 +342,7 @@ abstract class Arm {
 
         private void open() {
             manager = newManager();
-            eviction = new DefaultEvictionManager();
+            eviction = newEviction(evictionKind);
             eviction.setResidentBudget(budget);
             manager.installEviction(eviction);
             count(manager.resourceSet());

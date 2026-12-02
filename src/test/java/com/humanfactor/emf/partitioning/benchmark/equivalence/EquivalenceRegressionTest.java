@@ -24,7 +24,8 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <p>A case is a file in {@code src/test/resources/equivalence/regressions}: {@code #} comments saying
  * what it found, a {@code cell:} line, and one operation per line, as the property writes a failure to
- * {@code target/equivalence-failures/minimal.seq}.
+ * {@code target/equivalence-failures/minimal.seq}. A case found under EMF Transaction is skipped unless
+ * {@code -Pemf-transaction} puts that strategy on the class path.
  */
 class EquivalenceRegressionTest {
 
@@ -55,6 +56,8 @@ class EquivalenceRegressionTest {
                 ops.add(Op.parse(line));
             }
         }
+        org.junit.jupiter.api.Assumptions.assumeTrue(cell.access().available(),
+                () -> cell.access() + " needs -Pemf-transaction");
         try (EquivalenceRun run = EquivalenceRun.start(cell, work)) {
             ops.forEach(run::apply);
             run.finish();

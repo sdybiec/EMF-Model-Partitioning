@@ -154,7 +154,8 @@ checks invariants: no dangling reference, every opposite paired.
 
 Beyond the logical model, it checks Tessera's own state:
 - **Right after a save:** no partition is dirty and no maintenance is pending; and once compared, an
-  eviction pass brings residency down to the root alone.
+  eviction pass brings residency down to the root, plus, for the fair and weighted managers, at most one
+  partition per group.
 - **After every save and reopen, and at the end:** what Tessera persisted is consistent, read back
   with plain EMF (`PersistedState`):
   - every partition reachable from the root is stored, and every stored partition is reachable;
@@ -175,7 +176,14 @@ Beyond the logical model, it checks Tessera's own state:
   - the hub policy, `ROOT` or `SHARDED`;
   - the budget, B = 4 (the root plus the three partitions the widest operation needs) or 64;
   - where Tessera stores its partitions and sidecars: local files, or an object store
-    (`S3PartitionStore` over an in-memory S3, with ETag compare-and-set writes).
+    (`S3PartitionStore` over an in-memory S3, with ETag compare-and-set writes);
+  - the access strategy: plain EMF, or EMF Transaction, where the arm edits inside write
+    transactions and reads its dumps inside read transactions, as an application on a transactional
+    editing domain does. EMF Transaction is drawn only when `-Pemf-transaction` puts its strategy on
+    the class path;
+  - the eviction manager: the default (LRU), the fair one or the weighted one. The fair and weighted
+    managers divide partitions into three groups by a hash of their ID, so their floors and quotas
+    protect partitions the default manager would evict.
 - **On a failure** the property shrinks the sequence by delta debugging over the recorded operations,
   prints it with the cell, and writes it to `target/equivalence-failures/minimal-*.seq`, in the format of
   the regression cases.
@@ -189,7 +197,13 @@ mvn test -Dtest=TesseraEquivalenceProperties -Djqwik.tries.default=1000 -Dequiva
     -Dequivalence.storage=S3
 ```
 
-Each `equivalence.*` override fixes that dimension of the cell; `equivalence.storage` is `FILE` or `S3`.
+Each `equivalence.*` override fixes that dimension of the cell: `equivalence.storage` is `FILE` or `S3`,
+`equivalence.access` is `PLAIN` or `EMF_TRANSACTION`, and `equivalence.eviction` is `DEFAULT`, `FAIR` or
+`WEIGHTED`. To include EMF Transaction:
+
+```bash
+mvn test -Pemf-transaction -Dtest=TesseraEquivalenceProperties -Dequivalence.access=EMF_TRANSACTION
+```
 
 jqwik reruns a failing seed first. Delete `target/jqwik-database` to start from fresh seeds.
 

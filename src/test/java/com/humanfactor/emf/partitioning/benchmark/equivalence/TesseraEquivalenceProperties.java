@@ -46,9 +46,12 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *   <li>{@code jqwik.tries.default}: sequences;</li>
  *   <li>{@code equivalence.length}: operations per sequence;</li>
  *   <li>{@code equivalence.objects}: model size;</li>
- *   <li>{@code equivalence.hub}, {@code equivalence.budget}, {@code equivalence.storage}: fix the hub policy
- *       (ROOT or SHARDED), the budget and where Tessera stores its partitions (FILE or S3, an in-memory
- *       object store), which otherwise vary across sequences (B = 4 or 64, the root counting 1).</li>
+ *   <li>{@code equivalence.hub}, {@code equivalence.budget}, {@code equivalence.storage},
+ *       {@code equivalence.access}, {@code equivalence.eviction}: fix the hub policy (ROOT or SHARDED), the
+ *       budget, where Tessera stores its partitions (FILE or S3, an in-memory object store), its access
+ *       strategy (PLAIN or EMF_TRANSACTION) and its eviction manager (DEFAULT, FAIR or WEIGHTED), which
+ *       otherwise vary across sequences (B = 4 or 64, the root counting 1). EMF_TRANSACTION is drawn only when
+ *       {@code -Pemf-transaction} puts its strategy on the class path.</li>
  * </ul>
  */
 class TesseraEquivalenceProperties {
@@ -95,8 +98,16 @@ class TesseraEquivalenceProperties {
         String storage = System.getProperty("equivalence.storage");
         Arbitrary<EquivalenceRun.Storage> storages = storage != null
                 ? Arbitraries.just(EquivalenceRun.Storage.valueOf(storage)) : Arbitraries.of(EquivalenceRun.Storage.class);
-        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages)
-                .as((seed, h, b, st) -> new EquivalenceRun.Cell(seed, objects, h, b, st))
+        String access = System.getProperty("equivalence.access");
+        Arbitrary<EquivalenceRun.Access> accesses = access != null
+                ? Arbitraries.just(EquivalenceRun.Access.valueOf(access))
+                : Arbitraries.of(java.util.Arrays.stream(EquivalenceRun.Access.values())
+                        .filter(EquivalenceRun.Access::available).toList()); // EMF Transaction with -Pemf-transaction
+        String eviction = System.getProperty("equivalence.eviction");
+        Arbitrary<EquivalenceRun.Eviction> evictions = eviction != null
+                ? Arbitraries.just(EquivalenceRun.Eviction.valueOf(eviction)) : Arbitraries.of(EquivalenceRun.Eviction.class);
+        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages, accesses, evictions)
+                .as((seed, h, b, st, ac, ev) -> new EquivalenceRun.Cell(seed, objects, h, b, st, ac, ev))
                 .dontShrink(); // shrinking the model would orphan the IDs the sequence names; shrink the sequence
     }
 

@@ -85,10 +85,10 @@ final class PersistedState {
                     Object value = object.eGet(reference, false);
                     if (reference.isMany()) {
                         for (var values = ((InternalEList<?>) value).basicIterator(); values.hasNext(); ) {
-                            addTarget(values.next(), targets);
+                            addTarget(values.next(), uri, targets);
                         }
                     } else {
-                        addTarget(value, targets);
+                        addTarget(value, uri, targets);
                     }
                 }
             }
@@ -114,9 +114,14 @@ final class PersistedState {
         return found;
     }
 
-    /** A cross-partition target as the index records it: a proxy's fragment. */
-    private static void addTarget(Object value, Set<String> targets) {
-        if (value instanceof InternalEObject target && target.eIsProxy() && target.eProxyURI().fragment() != null) {
+    /**
+     * A cross-partition target as the index records it: a proxy's fragment. Not a reference within the file:
+     * where a many-valued reference holds references into other files too, XMI writes every entry as an
+     * {@code href}, and one in the same file as {@code href="#id"}, which loads as a proxy to the file itself.
+     */
+    private static void addTarget(Object value, URI file, Set<String> targets) {
+        if (value instanceof InternalEObject target && target.eIsProxy() && target.eProxyURI().fragment() != null
+                && !target.eProxyURI().trimFragment().equals(file)) {
             targets.add(target.eProxyURI().fragment());
         }
     }

@@ -43,35 +43,70 @@ public final class EquivalenceRun implements AutoCloseable {
     /**
      * What a sequence runs on.
      *
-     * @param seed    the data seed (the generated model)
-     * @param objects the model size
-     * @param hub     the hub policy
-     * @param budget  Tessera's resident-partition budget, the root counting 1
-     * @param storage where Tessera's partitions and sidecars are kept
+     * @param seed     the data seed (the generated model)
+     * @param objects  the model size
+     * @param hub      the hub policy
+     * @param budget   Tessera's resident-partition budget, the root counting 1
+     * @param storage  where Tessera's partitions and sidecars are kept
+     * @param access   Tessera's access strategy
+     * @param eviction Tessera's eviction manager
      */
-    public record Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage) {
+    public record Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
+                       Eviction eviction) {
 
-        /** A cell on local files. */
+        /** A cell on local files, plain access and the default eviction manager. */
         public Cell(long seed, long objects, HubPolicy hub, int budget) {
             this(seed, objects, hub, budget, Storage.FILE);
+        }
+
+        /** A cell with plain access and the default eviction manager. */
+        public Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage) {
+            this(seed, objects, hub, budget, storage, Access.PLAIN, Eviction.DEFAULT);
         }
 
         ExtendedLibraryGenerator.Config model() {
             return ExtendedLibraryGenerator.Config.defaults(seed, 1).withHubPolicy(hub, 16).withObjects(objects);
         }
 
-        /** As {@code seed 6, 500 objects, SHARDED, B = 4}, and {@code , S3} when not on local files. */
+        /**
+         * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy and eviction
+         * manager when they are not the defaults: {@code , S3, EMF_TRANSACTION, FAIR}.
+         */
         @Override
         public String toString() {
             return "seed " + seed + ", " + objects + " objects, " + hub + ", B = " + budget
-                    + (storage == Storage.FILE ? "" : ", " + storage);
+                    + (storage == Storage.FILE ? "" : ", " + storage)
+                    + (access == Access.PLAIN ? "" : ", " + access)
+                    + (eviction == Eviction.DEFAULT ? "" : ", " + eviction);
         }
 
-        /** Parse what {@link #toString} wrote. */
+        /** Parse what {@link #toString} wrote; the optional parts in any order. */
         public static Cell parse(String text) {
             String[] parts = text.replace(",", "").split(" ");
+            Storage storage = Storage.FILE;
+            Access access = Access.PLAIN;
+            Eviction eviction = Eviction.DEFAULT;
+            for (int i = 8; i < parts.length; i++) {
+                String part = parts[i];
+                if (isConstant(Storage.class, part)) {
+                    storage = Storage.valueOf(part);
+                } else if (isConstant(Access.class, part)) {
+                    access = Access.valueOf(part);
+                } else {
+                    eviction = Eviction.valueOf(part);
+                }
+            }
             return new Cell(Long.parseLong(parts[1]), Long.parseLong(parts[2]), HubPolicy.valueOf(parts[4]),
-                    Integer.parseInt(parts[7]), parts.length > 8 ? Storage.valueOf(parts[8]) : Storage.FILE);
+                    Integer.parseInt(parts[7]), storage, access, eviction);
+        }
+
+        private static <E extends Enum<E>> boolean isConstant(Class<E> type, String name) {
+            for (E constant : type.getEnumConstants()) {
+                if (constant.name().equals(name)) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -81,6 +116,50 @@ public final class EquivalenceRun implements AutoCloseable {
         FILE,
         /** An object store: {@code S3PartitionStore} over an in-memory S3, with ETag compare-and-set writes. */
         S3
+    }
+
+    /**
+     * Tessera's access strategy (spec §11). Under EMF Transaction the arm edits inside write transactions and
+     * reads its dumps inside read transactions, as an application on a transactional editing domain does.
+     */
+    public enum Access {
+        /** {@code PlainModelAccessStrategy}. */
+        PLAIN,
+        /**
+         * {@code EmfTransactionModelAccessStrategy}, compiled only with {@code -Pemf-transaction}: available when
+         * that profile is on ({@link #available()}).
+         */
+        EMF_TRANSACTION;
+
+        static final String TRANSACTION_STRATEGY =
+                "com.humanfactor.emf.partitioning.access.EmfTransactionModelAccessStrategy";
+
+        /** Whether this strategy is on the class path. */
+        public boolean available() {
+            if (this == PLAIN) {
+                return true;
+            }
+            try {
+                Class.forName(TRANSACTION_STRATEGY, false, EquivalenceRun.class.getClassLoader());
+                return true;
+            } catch (ClassNotFoundException e) {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Tessera's eviction manager. With one model, grouping by model would make the fair and weighted managers
+     * the default one, so they group partitions three ways by a hash of their ID: each group's floor or quota
+     * then protects partitions the default manager would evict.
+     */
+    public enum Eviction {
+        /** {@code DefaultEvictionManager}: LRU, sparing what a load or walk is using. */
+        DEFAULT,
+        /** {@code FairEvictionManager}: each group keeps its most recently used partition. */
+        FAIR,
+        /** {@code WeightedEvictionManager}: each group keeps a share of the budget weighted 1, 2 and 3. */
+        WEIGHTED
     }
 
     /**
@@ -157,7 +236,8 @@ public final class EquivalenceRun implements AutoCloseable {
         this.work = work;
         LibraryMetamodel mm = LibraryMetamodel.dynamic();
         monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model());
-        tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage());
+        tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage(),
+                cell.access(), cell.eviction());
         idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
     }
 
@@ -237,7 +317,11 @@ public final class EquivalenceRun implements AutoCloseable {
         BiPredicate<Arm, Op> fault = faultForTesting;
         if (fault == null || !fault.test(tessera, op)) {
             try {
-                op.apply(tessera, paths, clears);
+                if (Op.EDITS.contains(op.type())) {
+                    tessera.edit(() -> op.apply(tessera, paths, clears)); // in a write transaction, if any
+                } else {
+                    op.apply(tessera, paths, clears); // the manager brackets its own work
+                }
             } catch (RuntimeException e) {
                 throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
             }
@@ -272,13 +356,18 @@ public final class EquivalenceRun implements AutoCloseable {
 
     /**
      * After a save, and reads since, nothing is held resident but what pins or holds keep (none, between
-     * operations): an eviction pass brings resident load down to the model's root alone.
+     * operations) and what the eviction manager guarantees: an eviction pass brings resident load down to the
+     * model's root, which is protected, and, for the fair and weighted managers, at most one more partition per
+     * group (a floor, or a quota's most recent partition).
      */
     private void checkEvictable(String where) {
         tessera.evictNow();
-        List<String> resident = tessera.manager().partitions().stream().filter(Partition::isLoaded)
-                .map(Partition::id).sorted().toList();
-        if (resident.size() > 1) {
+        List<Partition> loaded = tessera.manager().partitions().stream().filter(Partition::isLoaded).toList();
+        List<String> resident = loaded.stream().map(Partition::id).sorted().toList();
+        List<Partition> belowRoot = loaded.stream().filter(p -> !p.id().equals(tessera.rootId())).toList();
+        boolean within = cell.eviction() == Eviction.DEFAULT ? belowRoot.isEmpty()
+                : belowRoot.stream().map(Arm.Tessera::groupOf).distinct().count() == belowRoot.size();
+        if (!within) {
             throw mismatch("an eviction pass " + where + " left " + resident.size() + " partitions resident: "
                     + resident, null);
         }
@@ -326,7 +415,8 @@ public final class EquivalenceRun implements AutoCloseable {
         List<String> expected = Dump.of(monolith.root(), resolve);
         List<String> actual;
         try {
-            actual = resolve ? tessera.unbounded(() -> Dump.of(tessera.root(), true)) : Dump.of(tessera.root(), false);
+            actual = resolve ? tessera.unbounded(() -> tessera.read(() -> Dump.of(tessera.root(), true)))
+                    : tessera.read(() -> Dump.of(tessera.root(), false));
         } catch (RuntimeException e) {
             throw mismatch("Tessera threw while dumping " + where + ": " + e, e);
         }
@@ -335,7 +425,7 @@ public final class EquivalenceRun implements AutoCloseable {
             throw mismatch("the logical models differ " + where + " (monolith -, Tessera +):\n" + difference, null);
         }
         if (resolve) {
-            List<String> violations = tessera.unbounded(() -> Invariants.violations(tessera.root(), 5));
+            List<String> violations = tessera.unbounded(() -> tessera.read(() -> Invariants.violations(tessera.root(), 5)));
             if (!violations.isEmpty()) {
                 throw mismatch("Tessera breaks an invariant " + where + ": " + violations, null);
             }

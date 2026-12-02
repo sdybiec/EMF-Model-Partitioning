@@ -1,0 +1,13 @@
+# A book moved out of a branch, which was then merged into the root's partition and its file deleted;
+# the writer's href to the book still named that file until the save. EMF Transaction's change recorder
+# resolved it, which left an empty resource for the deleted file in the resource set, and when the
+# branch was split out again that resource hid it: its content read as empty. The merge now re-homes
+# pending moves first. Needs -Pemf-transaction.
+cell: seed 26429, 500 objects, SHARDED, B = 64, EMF_TRANSACTION, WEIGHTED
+MOVE_BOOK oke5-be oke5-33
+MERGE oke5-ai
+REMOVE_BRANCH oke5-m
+SPLIT oke5-ai
+SAVE
+SET_AUTHOR oke5-5y oke5-am
+EVICT_NOW

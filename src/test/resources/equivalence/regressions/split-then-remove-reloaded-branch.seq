@@ -1,0 +1,7 @@
+# A book split into a new partition stayed loaded and unsaved under the fair manager's floor while its
+# branch was evicted and reloaded; removing the branch then left the book's partition on disk, since
+# the reloaded branch held a proxy for it with no file to load. The removal now takes a proxy naming a
+# partition the session knows for that partition.
+cell: seed 568, 500 objects, ROOT, B = 4, FAIR
+SPLIT ofs-ao
+REMOVE_BRANCH ofs-9x

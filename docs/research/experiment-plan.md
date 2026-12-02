@@ -727,6 +727,11 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   (`PersistedState`, which reads them back with plain EMF).
 - **Storage is a dimension of the cell:** local files, or `S3PartitionStore` over an in-memory S3. The
   sidecars persist through the store as well.
+- **So are the access strategy and the eviction manager** (step 2 of the coverage plan). EMF Transaction
+  wraps the arm's edits in write transactions and its dumps in read transactions; it is compiled only
+  with `-Pemf-transaction`, so the property draws it only there, and CI runs the property with it fixed.
+  The fair and weighted eviction managers group partitions three ways by a hash of their ID; after a save,
+  an eviction pass may leave one partition per group beside the root.
 - **Split and merge.** `SPLIT` promotes a book (or a branch merged earlier) to a partition of its own;
   `MERGE` inlines one back into its parent's. Both are no-ops for the monolith, so the logical model
   must not change.

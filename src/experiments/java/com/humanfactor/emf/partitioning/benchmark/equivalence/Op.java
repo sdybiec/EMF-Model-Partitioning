@@ -42,6 +42,10 @@ record Op(Type type, List<String> args) {
     /** The operations after which the arms are compared: every save, reopen, eviction and repartitioning. */
     static final Set<Type> CHECKPOINTS = EnumSet.of(Type.SAVE, Type.REOPEN, Type.EVICT_NOW, Type.SPLIT, Type.MERGE);
 
+    /** The operations that edit the model, as an application does, rather than call the partition manager. */
+    static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
+            Type.MERGE));
+
     /** Relative weights of the operation types. */
     static final Map<Type, Integer> WEIGHTS = Map.ofEntries(
             Map.entry(Type.SET_ATTRIBUTE, 24), Map.entry(Type.ADD_BOOK, 6), Map.entry(Type.REMOVE_BOOK, 4),

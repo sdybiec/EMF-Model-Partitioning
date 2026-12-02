@@ -1,0 +1,8 @@
+# Under EMF Transaction a transaction's changes reach the maintenance core at its commit. An eviction
+# pass inside the transaction that moved a book saved and unloaded the partition the book moved into;
+# the move, reported at the commit, named a proxy, and the writer's href stayed stale. Eviction now keeps
+# a dirty partition while a write transaction is open. Needs -Pemf-transaction.
+cell: seed 729424, 500 objects, SHARDED, B = 4, EMF_TRANSACTION, FAIR
+MOVE_BOOK ofmts-3c ofmts-81
+EVICT_NOW
+MOVE_BOOK ofmts-b7 ofmts-5k
