@@ -1,0 +1,14 @@
+# Found by the equivalence property with the partition invariants on: not a Tessera bug, but a case the
+# invariants first misjudged (R8). A book is moved, its partition evicted, and the book moved again, loaded
+# anew: the dead copy the eviction left is still listed as a pending move, while the live book is elsewhere.
+cell: seed 42, 500 objects, SHARDED, B = 4, WEIGHTED
+ADD_BOOK o16-ai n16-4x0 Book-n16-4x0
+EVICT_NOW
+SPLIT o16-16
+SAVE
+SPLIT o16-90
+MOVE_BOOK o16-68 o16-ai
+EVICT_NOW
+MOVE_BOOK o16-68 o16-m
+SPLIT o16-6j
+SET_ATTRIBUTE o16-5u title Title-965542
