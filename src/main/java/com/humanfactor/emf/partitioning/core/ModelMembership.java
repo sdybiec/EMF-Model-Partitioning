@@ -26,9 +26,10 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
  *       ({@link Standing#UNLINKED}): navigation links it again;</li>
  *   <li>at an object removed from its container since the last save ({@link Standing#REMOVED}), recognised by
  *       identity, or, for a partition's root evicted and loaded again since, by its id, if it was removed and not
- *       added back (a move);</li>
- *   <li>anywhere else ({@link Standing#DETACHED}): held by something that is not the model, as EMF Transaction's
- *       change description holds what a redo removed, or by nothing.</li>
+ *       added back (a move); and anywhere that is not the model with such a removal on the way, as EMF
+ *       Transaction's change description holds what a redo removed;</li>
+ *   <li>anywhere else ({@link Standing#DETACHED}): held by something that is not the model, or by nothing, with
+ *       no removal recorded.</li>
  * </ul>
  * A moved object is removed from one container and added to another, so it is among the removals too; that says
  * nothing about where it is now, so a removal counts only where the containers end, not on the way.
@@ -78,6 +79,7 @@ final class ModelMembership {
     /** Where {@code object} stands. Resolves nothing. */
     Standing of(EObject object) {
         EObject top = object;
+        boolean removalOnTheWay = removals.contains(top);
         for (int depth = 0; depth < 10_000; depth++) {
             InternalEObject container = ((InternalEObject) top).eInternalContainer();
             if (container == null) {
@@ -87,15 +89,20 @@ final class ModelMembership {
                 return Standing.UNDER_PERSISTED_PARENT;
             }
             top = container;
+            removalOnTheWay |= removals.contains(top);
         }
         DefaultPartition owner = registry.byRoot(top);
         if (removals.contains(top) || owner != null && removedIds.contains(owner.id())) {
             return Standing.REMOVED;
         }
-        if (owner == null) {
-            return Standing.DETACHED;
+        if (owner != null && owner.id().equals(owner.modelId())) {
+            return Standing.IN_MODEL;
         }
-        return owner.id().equals(owner.modelId()) ? Standing.IN_MODEL : Standing.UNLINKED;
+        if (owner != null) {
+            return Standing.UNLINKED;
+        }
+        // Not the model: a removal on the way, held by EMF Transaction's change description after a redo, say.
+        return removalOnTheWay ? Standing.REMOVED : Standing.DETACHED;
     }
 
     /** Where {@code partition}'s root stands; a partition not loaded is persisted, so in its model. */

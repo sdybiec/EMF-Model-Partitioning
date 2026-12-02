@@ -101,6 +101,15 @@ class ModelMembershipTest {
     }
 
     @Test
+    void aRemovedBranchHeldOutsideTheModelIsRemoved() {
+        EObject c = branch(2);
+        EObject book = bookOf(2);
+        mm.many(root, mm.branches).remove(c);
+        mm.add(mm.create(mm.library), mm.branches, c); // held as EMF Transaction's change description holds a redo's
+        assertEquals(Standing.REMOVED, standing(book));
+    }
+
+    @Test
     void aMovedBookIsInTheModel() {
         EObject book = bookOf(2);
         mm.add(shelfOf(0), mm.books, book); // a removal and an add
