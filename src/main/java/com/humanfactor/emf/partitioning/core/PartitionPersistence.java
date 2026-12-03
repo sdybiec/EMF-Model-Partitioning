@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -17,26 +18,35 @@ import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 
 /**
  * How {@link DefaultPartitionManager} writes partitions and deletes them (spec §6.3, §7.3, §13.5): the save, a store's
- * conditional writes, the eviction saver, and deletion with the index and catalog entries. Split out of the manager
+ * conditional writes, and deletion with the index and catalog entries. Split out of the manager
  * (docs/research/design-review.md, item 6); it works on the manager's registry, sidecars and store.
  */
 final class PartitionPersistence {
 
     private final DefaultPartitionManager m;
     /**
-     * Stored copies of deleted partitions whose delete failed, by URI, with the partition's ID: the partition is
-     * gone from the model, and the next save deletes its stored copy, before it writes anything.
+     * Stored copies of deleted partitions not yet deleted, by URI. A merge or a reconcile deletes a partition from the
+     * model at once, and its stored copy at the next save, once the save has written the partitions that took in its
+     * content and the sidecars: until then the stored model is the last saved one, whole, for other sessions and for a
+     * reopen after a crash (docs/research/experiment-plan.md, finding 39). A delete that fails stays for the next save.
      */
-    private final Map<URI, String> pendingDeletes = new LinkedHashMap<>();
+    private final Map<URI, Pending> pendingDeletes = new LinkedHashMap<>();
+    /** Keeps this session from loading a copy in {@link #pendingDeletes}: installed with the first one. */
+    private PendingDeleteGuard guard;
+
+    private record Pending(String id, String modelId) {
+    }
 
     PartitionPersistence(DefaultPartitionManager manager) {
         this.m = manager;
     }
 
-    /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2). */
+    /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2), then delete what was deleted. */
     void saveAll() {
         try {
-            retryDeletes();
+            // A partition made again since its delete (a split of the same object) is written next, and a store
+            // writes a new partition only where it has no copy (§13.5): the stale copy must go first.
+            deletePending(pending -> m.registry.containsId(pending.id()));
             // Snapshot the entries: persisting a partition can lazily load another (registering it),
             // which would structurally modify the registry mid-iteration.
             for (DefaultPartition partition : m.registry.snapshot()) {
@@ -69,6 +79,8 @@ final class PartitionPersistence {
             }
             m.referenceIndex.save();
             m.catalog.save();
+            // Last: nothing stored names these copies any more.
+            deletePending(pending -> true);
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
         }
@@ -92,17 +104,44 @@ final class PartitionPersistence {
         partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
     }
 
+    /**
+     * Delete {@code partition} from the model: its registry, index and catalog entries now, and its stored copy at the
+     * next save, after the writes (see {@link #pendingDeletes}). Until then this session sees no stored copy.
+     */
     void deletePartition(DefaultPartition partition) {
-        partition.moveTo(PartitionState.DELETED); // first: the delete below unloads it, which is not an eviction
-        // Detach a removed partition's content rather than let delete() unload it: unloading would turn the
+        Resource resource = forget(partition);
+        pendingDeletes.put(normalized(resource.getURI()), new Pending(partition.id(), partition.modelId()));
+        guard().ensureFirst();
+        dropResource(resource);
+    }
+
+    /**
+     * Delete {@code partition} and its stored copy now: {@link DefaultPartitionManager#deleteModel}, which takes the
+     * whole model out of the store. A delete that fails is left for the next save, and reported.
+     */
+    void deletePartitionNow(DefaultPartition partition) {
+        Resource resource = forget(partition);
+        try {
+            resource.delete(Collections.emptyMap());
+        } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
+            pendingDeletes.put(normalized(resource.getURI()), new Pending(partition.id(), partition.modelId()));
+            guard().ensureFirst();
+            dropResource(resource);
+            throw new UncheckedIOException("failed to delete partition " + partition.id()
+                    + "'s stored copy; the next save deletes it", e instanceof IOException io ? io : new IOException(e));
+        }
+    }
+
+    /** The model lets go of {@code partition}: its state, content, registry, index and catalog entries. */
+    private Resource forget(DefaultPartition partition) {
+        partition.moveTo(PartitionState.DELETED); // first: the unload that follows is not an eviction
+        // Detach a removed partition's content rather than let the unload proxy it: unloading would turn the
         // objects into proxies in place, and an undo of the removal (EMF Transaction) puts these very objects
         // back. Detached, they stay whole, and the save after the undo makes them a partition again.
         Resource resource = partition.resource();
         if (resource.isLoaded() && !resource.getContents().isEmpty()) {
             resource.getContents().clear();
         }
-        // The model lets go of it before its stored copy is deleted, so a delete that fails leaves no half-deleted
-        // partition behind: only a stored copy, which the next save deletes.
         m.registry.remove(partition);
         m.referenceIndex.removePartition(partition.id());
         m.catalog.remove(partition.id());
@@ -112,29 +151,76 @@ final class PartitionPersistence {
             m.eviction.forget(partition); // stop counting it against the budget
         }
         m.statDeleted.increment();
-        try {
-            resource.delete(Collections.emptyMap());
-        } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
-            pendingDeletes.put(resource.getURI(), partition.id());
-            resource.unload(); // as delete() would have, once the stored copy was gone
-            if (resource.getResourceSet() != null) {
-                resource.getResourceSet().getResources().remove(resource);
-            }
-            throw new UncheckedIOException("failed to delete partition " + partition.id()
-                    + "'s stored copy; the next save deletes it", e instanceof IOException io ? io : new IOException(e));
+        return resource;
+    }
+
+    /** As {@code Resource.delete} leaves it, without deleting the stored copy. */
+    private static void dropResource(Resource resource) {
+        resource.unload();
+        if (resource.getResourceSet() != null) {
+            resource.getResourceSet().getResources().remove(resource);
         }
     }
 
     /**
-     * Delete the stored copies earlier deletes failed to, before the save writes anything. Even a partition made
-     * again since (a split of the same object): its new copy is written next, and a store writes a new partition
-     * only where it has no copy (§13.5), so the stale one must go first. One that fails again stays for the next save.
+     * Delete the stored copies in {@link #pendingDeletes} that {@code which} selects, each one even past one that
+     * fails, which stays for the next save. The first failure is rethrown.
      */
-    private void retryDeletes() throws IOException {
-        for (Iterator<Map.Entry<URI, String>> it = pendingDeletes.entrySet().iterator(); it.hasNext(); ) {
-            m.resourceSet.getURIConverter().delete(it.next().getKey(), Collections.emptyMap());
-            it.remove();
+    private void deletePending(Predicate<Pending> which) throws IOException {
+        IOException failed = null;
+        for (Iterator<Map.Entry<URI, Pending>> it = pendingDeletes.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<URI, Pending> entry = it.next();
+            if (!which.test(entry.getValue())) {
+                continue;
+            }
+            try {
+                m.resourceSet.getURIConverter().delete(entry.getKey(), Collections.emptyMap()); // through the guard
+                it.remove();
+            } catch (IOException | RuntimeException e) {
+                IOException io = e instanceof IOException x ? x
+                        : new IOException("failed to delete " + entry.getKey(), e);
+                if (failed == null) {
+                    failed = io;
+                } else {
+                    failed.addSuppressed(io);
+                }
+            }
         }
+        if (failed != null) {
+            throw failed;
+        }
+    }
+
+    /**
+     * {@link DefaultPartitionManager#deleteModel}: delete now the stored copies of the model's partitions that a merge
+     * or a reconcile left for the save.
+     */
+    void deletePendingOf(String modelId) {
+        try {
+            deletePending(pending -> pending.modelId().equals(modelId));
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to delete a deleted partition's stored copy of model " + modelId
+                    + "; the next save deletes it", e);
+        }
+    }
+
+    /**
+     * {@link DefaultPartitionManager#releaseModel}: the model's unsaved changes are dropped, the merges among them
+     * too, so its stored copies stay.
+     */
+    void keepPendingOf(String modelId) {
+        pendingDeletes.values().removeIf(pending -> pending.modelId().equals(modelId));
+    }
+
+    private URI normalized(URI uri) {
+        return m.resourceSet.getURIConverter().normalize(uri);
+    }
+
+    private PendingDeleteGuard guard() {
+        if (guard == null) {
+            guard = new PendingDeleteGuard(m.resourceSet.getURIConverter(), pendingDeletes.keySet());
+        }
+        return guard;
     }
 
     void deleteUnregisteredPartition(String id) {
