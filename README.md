@@ -75,10 +75,34 @@ needs only the dependency, with no repository entry and no token:
 </dependency>
 ```
 
-**Upgrading to 2.0**: eviction no longer saves changed partitions in the
-middle of edits made outside an operation; they stay loaded until a save or the end of the next
-operation, and `DirtySaver` is replaced by `DefaultEvictionManager.setSaver`. See
-[ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md).
+**Upgrading to 2.0**: what an application may notice or need to change.
+
+- **Eviction no longer saves changed partitions in the middle of edits made outside an operation.**
+  They stay loaded, above budget if need be, until a save or the end of the next operation
+  (`write`, `operation()`). Bracket edits that touch many partitions, or save at your own
+  transaction boundaries. See
+  [ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md).
+- **Under EMF Transaction, each command, undo and redo is an operation,** when the command stack is
+  Tessera's `HistoryCommandStack`. With another command stack, wrap commands in
+  `manager.operation()`, or changed partitions stay loaded until a save.
+- **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
+  `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
+  `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.
+- **A merge deletes the merged partition's file at the save, not at once.** `inlinePartition` takes
+  the partition out of the model immediately; the next `save()` writes its content where it is now
+  and deletes the old file last. Until then the stored model is the last saved one, whole, for
+  other sessions and after a crash. A delete that fails no longer fails `inlinePartition`: the save
+  that tried it throws `UncheckedIOException` after writing everything else, and the next save
+  deletes the file.
+- **`save()` can throw `ConflictException` for a partition this session merged.** On a store, if
+  another session changed the merged partition's stored copy after this session read it, the save
+  reports the conflict and writes nothing, as it does when another session changed a partition
+  this session is writing. A partition this session deleted cannot be refreshed: release the model
+  (`releaseModel`), attach it again (`attachModel`) and redo the change.
+- **`refresh()` and `releaseModel()` undo an unsaved merge.** Both drop unsaved changes, and a merge
+  since the last save is one of them: `refresh()` of the partition the merge went into brings the
+  merged partition back, loaded from its stored copy, and `releaseModel()` keeps that copy and its
+  catalog and index entries. Before, the merged content could be lost.
 
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
