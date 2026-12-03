@@ -212,11 +212,7 @@ final class CrossReferenceScanner {
         // its elements as it is iterated, and resolving loads partitions; under an eviction budget a
         // load evicts another partition, mutating the contents being walked
         // (ConcurrentModificationException).
-        List<EObject> contents = new ArrayList<>();
-        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            contents.add((EObject) it.next());
-        }
-        for (EObject source : contents) {
+        for (EObject source : ownContents(resource)) {
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer()) {
                     continue;
@@ -247,11 +243,7 @@ final class CrossReferenceScanner {
      * and {@link #interPartitionTargets} (inter-partition target discovery on save).
      */
     private static void forEachCrossReferenceValue(Resource resource, Consumer<Object> action) {
-        List<EObject> contents = new ArrayList<>();
-        for (var it = EcoreUtil.getAllContents(resource, false); it.hasNext(); ) {
-            contents.add((EObject) it.next());
-        }
-        for (EObject source : contents) {
+        for (EObject source : ownContents(resource)) {
             for (EReference ref : source.eClass().getEAllReferences()) {
                 if (ref.isContainment() || ref.isContainer() || !ref.isChangeable()) {
                     continue;
@@ -266,6 +258,26 @@ final class CrossReferenceScanner {
                 }
             }
         }
+    }
+
+    /**
+     * The objects {@code resource} holds itself, without resolving anything: the walk stops at a contained object
+     * in another resource, a child partition. A non-resolving walk still descends into a child partition that is
+     * loaded, and its references were taken for this partition's: what the reverse-reference index recorded for a
+     * partition, and so which partitions a move rewrote, depended on which of its children happened to be loaded.
+     * Snapshotted, so that resolving while the caller visits them cannot change the walk.
+     */
+    private static List<EObject> ownContents(Resource resource) {
+        List<EObject> contents = new ArrayList<>();
+        for (var it = EcoreUtil.<EObject>getAllContents(resource, false); it.hasNext(); ) {
+            EObject object = it.next();
+            if (object.eResource() != resource) {
+                it.prune(); // a child partition, loaded: its own resource's walk covers it
+                continue;
+            }
+            contents.add(object);
+        }
+        return contents;
     }
 
     private static void rewriteIfProxy(Object value, String targetId, URI newUri) {
