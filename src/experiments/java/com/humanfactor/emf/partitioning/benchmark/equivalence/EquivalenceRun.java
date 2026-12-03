@@ -246,10 +246,12 @@ public final class EquivalenceRun implements AutoCloseable {
     /** Whether a conflict ended the sequence ({@link #applyOther}): what follows is not applied. */
     private boolean ended;
     /**
-     * Whether an injected failure has interrupted a write since the last save that succeeded: the store then holds
-     * a partial commit (Tessera's save is not atomic across partitions), and another session would read it.
+     * Why the store holds no consistent commit until the next save succeeds, or {@code null} if it does: another
+     * session would read it. An injected failure interrupted a write, and Tessera's save is not atomic across
+     * partitions; or a merge has deleted the merged partition's stored copy, while the partition that now holds
+     * its content is written only at the save.
      */
-    private boolean partialCommit;
+    private String storeInconsistent;
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -364,7 +366,7 @@ public final class EquivalenceRun implements AutoCloseable {
                     throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
                 }
                 failed = true;
-                partialCommit = true;
+                storeInconsistent = "an injected failure interrupted a write";
                 Totals.FAULTS.incrementAndGet();
                 if (op.type() == Op.Type.REOPEN) {
                     // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
@@ -385,7 +387,9 @@ public final class EquivalenceRun implements AutoCloseable {
         boolean saved = !failed && (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN);
         boolean savedNow = !failed && op.type() == Op.Type.SAVE;
         if (saved) {
-            partialCommit = false; // a save that succeeded completes what an interrupted one left
+            storeInconsistent = null; // a save that succeeded completes what was left
+        } else if (op.type() == Op.Type.MERGE && !failed) {
+            storeInconsistent = "a merge deleted the merged partition's stored copy before its content's is saved";
         }
         checkInvariants(saved, "right after " + after);
         if (savedNow) {
@@ -413,8 +417,9 @@ public final class EquivalenceRun implements AutoCloseable {
      * as an application told of the commit would, this session refreshes each partition the commit wrote that it
      * holds loaded, and the arms are compared.
      *
-     * <p>Not while an injected failure has left a partial commit in the store, until a save succeeds: another
-     * session would read it whatever Tessera did, as long as a save is not atomic across partitions.
+     * <p>Not while the store holds no consistent commit, until a save succeeds: after an injected failure, as a save
+     * is not atomic across partitions, or after a merge, which deletes the merged partition's stored copy at once
+     * (docs/research/experiment-plan.md, finding 38). Another session would read it whatever it did.
      *
      * <p>Unless this session has unsaved changes in a partition the commit wrote. Then its next save must throw
      * a {@code ConflictException} and leave the other session's commit in the store, and that ends the sequence:
@@ -422,8 +427,8 @@ public final class EquivalenceRun implements AutoCloseable {
      * and nothing can be compared after it.
      */
     private void applyOther(Op op) {
-        if (partialCommit) {
-            return; // the store holds a partial commit, which any other reader would see: not applied
+        if (storeInconsistent != null) {
+            return; // the store holds no consistent commit, whatever another reader did: not applied
         }
         Op edit = op.inner();
         List<Op.Clear> clears = List.of(); // the other session makes content-only edits (Op.CONTENT_ONLY)
