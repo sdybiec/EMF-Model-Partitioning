@@ -1,0 +1,11 @@
+# A branch is merged into the root, a save fails, a book is split into a partition of its own (the save that ends
+# the split fails, having written some partitions, among them a referrer naming the book's new partition), and the
+# book's branch is refreshed. The refresh undid the split, but rewrote only the loaded referrers: the evicted one
+# kept naming a file never written, and a cold reopen found the author's list naming the book there. A refresh that
+# undoes a split now rewrites the referrers the reverse-reference index names (finding 43, found by the REFRESH
+# operation at depth 3 on the object store).
+cell: seed 1, 66 objects, SHARDED, B = 4, S3
+MERGE o1-v
+FAULT 4
+SPLIT o1-o
+REFRESH o1-m

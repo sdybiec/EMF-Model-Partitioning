@@ -192,6 +192,7 @@ public final class EquivalenceRun implements AutoCloseable {
         public static final AtomicLong UNLOADS = new AtomicLong();
         public static final AtomicLong SPLITS = new AtomicLong();
         public static final AtomicLong MERGES = new AtomicLong();
+        public static final AtomicLong REFRESHES = new AtomicLong();
         public static final AtomicLong MOVES_WITHIN = new AtomicLong();
         public static final AtomicLong MOVES_ACROSS = new AtomicLong();
         /** Injected storage failures that fired ({@code FAULT}): above 0 shows failures were exercised. */
@@ -215,6 +216,7 @@ public final class EquivalenceRun implements AutoCloseable {
             all.put("unloads", UNLOADS.get());
             all.put("splits", SPLITS.get());
             all.put("merges", MERGES.get());
+            all.put("refreshes", REFRESHES.get());
             all.put("moves_within_partition", MOVES_WITHIN.get());
             all.put("moves_across_partitions", MOVES_ACROSS.get());
             all.put("faults_injected", FAULTS.get());
@@ -233,6 +235,7 @@ public final class EquivalenceRun implements AutoCloseable {
             UNLOADS.set(snapshot.get("unloads"));
             SPLITS.set(snapshot.get("splits"));
             MERGES.set(snapshot.get("merges"));
+            REFRESHES.set(snapshot.get("refreshes"));
             MOVES_WITHIN.set(snapshot.get("moves_within_partition"));
             MOVES_ACROSS.set(snapshot.get("moves_across_partitions"));
             FAULTS.set(snapshot.get("faults_injected"));
@@ -242,7 +245,7 @@ public final class EquivalenceRun implements AutoCloseable {
 
         public static void reset() {
             for (AtomicLong total : List.of(SEQUENCES, OPERATIONS, APPLIED, CHECKPOINTS, MISMATCHES, UNLOADS, SPLITS,
-                    MERGES, MOVES_WITHIN, MOVES_ACROSS, FAULTS, OTHER_COMMITS, CONFLICTS)) {
+                    MERGES, REFRESHES, MOVES_WITHIN, MOVES_ACROSS, FAULTS, OTHER_COMMITS, CONFLICTS)) {
                 total.set(0);
             }
         }
@@ -281,6 +284,11 @@ public final class EquivalenceRun implements AutoCloseable {
     private List<List<String>> committable;
     /** Whether another session has committed since this one last saved: the store then holds its edit too. */
     private boolean otherCommitted;
+    /**
+     * Whether an edit, an undo or a redo has been applied since this session's last save that succeeded: a
+     * {@code REFRESH} would drop it from the partition it reloads, which the monolith cannot follow.
+     */
+    private boolean editedSinceSave;
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -434,9 +442,13 @@ public final class EquivalenceRun implements AutoCloseable {
         if (op.type() == Op.Type.MERGE && tessera.manager().partitionById(op.args().get(0)) == null) {
             deletedSinceSave.add(op.args().get(0)); // and the merged one, which it may have loaded only to merge
         }
+        if (Op.EDITS.contains(op.type()) || Op.UNDO_REDO.contains(op.type())) {
+            editedSinceSave = true;
+        }
         if (saved) {
             storeInconsistent = null; // a save that succeeded completes what was left
             deletedSinceSave.clear(); // ... and deletes them in the store
+            editedSinceSave = false;
         }
         checkInvariants(saved, "right after " + after);
         if (savedNow) {
@@ -804,6 +816,7 @@ public final class EquivalenceRun implements AutoCloseable {
         switch (op.type()) {
             case SPLIT -> Totals.SPLITS.incrementAndGet();
             case MERGE -> Totals.MERGES.incrementAndGet();
+            case REFRESH -> Totals.REFRESHES.incrementAndGet();
             case MOVE_BOOK -> {
                 List<String> path = paths.get(op.args().get(0));
                 String from = path.size() >= 2 ? path.get(path.size() - 2) : Arm.idOf(monolith.root());
@@ -839,6 +852,15 @@ public final class EquivalenceRun implements AutoCloseable {
             if (monolith.byId(id) != null) {
                 return false;
             }
+        }
+        if (op.type() == Op.Type.REFRESH && (editedSinceSave || otherCommitted)) {
+            return false; // it would drop an edit, or bring in another session's, in one partition only
+        }
+        if (op.type() == Op.Type.REFRESH && storeInconsistent != null && cell.storage() == Storage.FILE) {
+            // A failed write to a file is torn (FaultInjector), and nothing reloads a torn file: the save that
+            // succeeds next rewrites it. On the object store a failed write writes nothing, and a refresh then
+            // meets the save that stored some partitions and not others (finding 45).
+            return false;
         }
         if (op.type() == Op.Type.MOVE_BOOK) {
             EObject book = monolith.byId(op.args().get(0));

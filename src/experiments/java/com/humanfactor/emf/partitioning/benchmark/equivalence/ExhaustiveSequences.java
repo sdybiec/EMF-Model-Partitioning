@@ -249,6 +249,9 @@ public final class ExhaustiveSequences {
             boolean partition = id != null && run.tessera().rootsPartition(id);
             add(ops, partition ? Op.Type.MERGE : Op.Type.SPLIT, id);
         }
+        for (String id : new String[] {focus.book(), focus.branch(), focus.other()}) {
+            add(ops, Op.Type.REFRESH, id); // of the partition that holds it: only while nothing is unsaved but a recut
+        }
         if (run.cell().access() == EquivalenceRun.Access.EMF_TRANSACTION) {
             add(ops, Op.Type.UNDO);
             add(ops, Op.Type.REDO);

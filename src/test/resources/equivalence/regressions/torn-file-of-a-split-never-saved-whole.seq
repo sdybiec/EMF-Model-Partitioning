@@ -1,0 +1,8 @@
+# A book is split into a partition of its own, and the save tears the new partition's file; the book is then merged
+# back. The merge of a partition never saved queued no delete (the fix of finding 46), and the torn file stayed, an
+# orphan. It is now deleted at the next save (found by depth 3 with the REFRESH operation, which came with that fix).
+cell: seed 1, 66 objects, SHARDED, B = 64
+SPLIT o1-o
+FAULT 2
+SAVE
+MERGE o1-o

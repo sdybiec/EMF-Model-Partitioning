@@ -1,0 +1,6 @@
+# A book is split into a partition of its own, its branch is merged into the root, and the root is refreshed: as
+# refresh-undoes-split-out-of-a-restored-merge.seq, in the other order (finding 44).
+cell: seed 1, 66 objects, SHARDED, B = 4
+SPLIT o1-o
+MERGE o1-m
+REFRESH o1-m
