@@ -622,9 +622,13 @@ public final class EquivalenceRun implements AutoCloseable {
      * and cannot refresh it; {@code null} if it cannot be. A content-only edit adds no reference, so the one change
      * it may make is to a reverse-reference index shard, dropping targets a partition no longer references when it
      * saves that partition. This session's copy then still lists them: more than needed, which the index allows
-     * (a referrer it names that no longer refers is skipped), never less.
+     * (a referrer it names that no longer refers is skipped), never less. The location index may change too, and is
+     * a cache whose stored copy nothing relies on being complete.
      */
     private static String onlyNarrowsTheIndex(String key, byte[] before, byte[] after) {
+        if (key.contains("location-index")) {
+            return null; // a cache: nothing relies on its stored copy being complete (LocationIndex)
+        }
         if (!key.contains("xref-index")) {
             return "it is not a reverse-reference index shard";
         }

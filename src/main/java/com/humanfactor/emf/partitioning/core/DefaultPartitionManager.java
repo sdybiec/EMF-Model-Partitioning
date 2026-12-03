@@ -1252,6 +1252,44 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * Where the object {@code proxyUri} names is now, as a proxy URI (design review, section 9, lever 2): the URI
+     * itself if the partition it names holds the object, loaded or as stored; else the loaded partition that holds an
+     * object with its ID; else, for a partition this session merged, the one that took in its content; else the
+     * partition the location index says stores it. A URI that names no partition is returned as it is.
+     *
+     * <p>The first answer is the common one, and cheap: the named partition's ID map if it is loaded, or its one
+     * entry in the location index if it is not. Only an out-of-date URI reaches the others.
+     */
+    URI currentLocation(URI proxyUri) {
+        String objectId = proxyUri.fragment();
+        String named = objectId == null ? null : resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
+        if (named == null) {
+            return proxyUri;
+        }
+        return locked(() -> {
+            DefaultPartition partition = registry.byId(named);
+            if (partition != null && partition.isLoaded()) {
+                if (partition.resource() instanceof XMLResource xml) {
+                    EObject target = xml.getIDToEObjectMap().get(objectId);
+                    if (target != null && target.eResource() == xml) {
+                        return proxyUri;
+                    }
+                }
+            } else if (locationIndex.objectsOf(named).contains(objectId)) {
+                // Stored there and not loaded: nothing can have moved it out since it was stored, since a move
+                // changes the partition it leaves, which stays loaded until a save writes it (ADR 0011).
+                return proxyUri;
+            }
+            URI now = repartitioner.whereNow(proxyUri); // loaded partitions, then what this session merged
+            if (!now.equals(proxyUri)) {
+                return now;
+            }
+            String stored = locationIndex.partitionOf(objectId);
+            return stored != null && !stored.equals(named) ? resolver.proxyUri(stored, objectId) : proxyUri;
+        });
+    }
+
+    /**
      * The object with ID {@code id}, which a proxy named in {@code from} and {@code from} does not hold: in a loaded
      * partition other than {@code from}; else in the partition the location index says stores it, loaded for it
      * (design review, section 9, lever 2). {@code null} if neither has it. Never loads while {@code from} is itself
@@ -1322,6 +1360,9 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
             DefaultPartition loaded = registry.byResource(resource);
             if (loaded != null) {
+                // What the stored copy just read holds is where those objects are stored: the index learns it here as
+                // well as at the save, so this session's copy matches what it has read and written (lever 2).
+                locationIndex.setPartitionObjects(loaded.id(), LocationIndex.objectIdsOf(resource));
                 recordNestedPartitions(resource, loaded);
                 admit(loaded, containingPartitionOf(loaded)); // bound resident memory on every load (§7.3)
             }

@@ -20,6 +20,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
 /**
@@ -43,6 +44,24 @@ final class PartitionResource extends XMIResourceImpl {
     @Override
     protected boolean useUUIDs() {
         return true;
+    }
+
+    /**
+     * Save with each {@code href} written where its target is now (design review, section 9, lever 2): a reference
+     * to an object not loaded is a proxy, and the URI it carries in memory may name where the object was. The save
+     * writes the location the manager derives instead ({@link DefaultPartitionManager#currentLocation}), relative
+     * to this partition as EMF writes it.
+     */
+    @Override
+    public void doSave(java.io.OutputStream outputStream, Map<?, ?> options) throws java.io.IOException {
+        Map<Object, Object> derived = new java.util.HashMap<>(options == null ? Map.of() : options);
+        derived.putIfAbsent(XMLResource.OPTION_URI_HANDLER, new org.eclipse.emf.ecore.xmi.impl.URIHandlerImpl() {
+            @Override
+            public URI deresolve(URI uri) {
+                return super.deresolve(manager.currentLocation(uri));
+            }
+        });
+        super.doSave(outputStream, derived);
     }
 
     /**

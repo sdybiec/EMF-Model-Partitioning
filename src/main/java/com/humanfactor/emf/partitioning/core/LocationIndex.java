@@ -17,9 +17,16 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
 
 /**
  * Where each object is stored: for each partition, the IDs of the objects its stored copy holds itself
- * (docs/research/design-review.md, section 9, lever 2). <b>Derived, not maintained</b>: only the save writes it,
- * from what each partition it writes holds, as it writes the partition's {@code href}s. A delete takes a
+ * (docs/research/design-review.md, section 9, lever 2). <b>Derived, not maintained</b>: the save writes a
+ * partition's entry from what it writes, and a load from what it reads; nothing else does. A delete takes a
  * partition's entry out, and an undone delete puts it back, as for the catalog and the reverse-reference index.
+ *
+ * <p><b>A cache, not a record.</b> Like every sidecar, a shard is written whole, and a session does not read again
+ * a shard another session has written since: two sessions saving partitions in one shard can each drop the other's
+ * new entries from the stored copy. So nothing relies on the stored copy being complete. A session's own copy holds
+ * what it has read and written, which covers every object it has moved; the stored {@code href}s are kept current by
+ * the save; and an entry another session lost costs only that a lookup finds nothing, and the proxy is followed
+ * where it points, as before the index existed.
  *
  * <p>It answers where an object is when the proxy that names it is out of date and its partition is not loaded: a
  * loaded partition answers for itself, through its ID map, and is asked first.
@@ -41,6 +48,8 @@ final class LocationIndex {
 
     /** Object ID to the partition whose stored copy holds it. Null until something asks. */
     private Map<String, String> partitionByObject;
+    /** The entries read so far, split: the save asks the same partition's entry once for each href to it. */
+    private final Map<String, Set<String>> read = new HashMap<>();
 
     LocationIndex(URIConverter converter, URI directory) {
         this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
@@ -57,6 +66,7 @@ final class LocationIndex {
         } else {
             sidecar.put(partitionId, String.join(",", objectIds));
         }
+        read.remove(partitionId);
         if (partitionByObject == null) {
             return; // no reverse map built, so nothing to keep in step
         }
@@ -74,8 +84,10 @@ final class LocationIndex {
 
     /** The objects recorded for {@code partitionId}; empty if none. */
     Set<String> objectsOf(String partitionId) {
-        String csv = sidecar.get(partitionId);
-        return csv == null || csv.isEmpty() ? Set.of() : new LinkedHashSet<>(Arrays.asList(csv.split(",")));
+        return java.util.Collections.unmodifiableSet(read.computeIfAbsent(partitionId, id -> {
+            String csv = sidecar.get(id);
+            return csv == null || csv.isEmpty() ? Set.of() : new LinkedHashSet<>(Arrays.asList(csv.split(",")));
+        }));
     }
 
     /**
