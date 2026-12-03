@@ -571,16 +571,39 @@ public final class DefaultPartitionManager implements PartitionManager {
      * }
      * }</pre>
      * {@code PlainModelAccessStrategy.write} runs its action as one, and this manager runs its own (save, split,
-     * merge) as ones. Under EMF Transaction, no eviction runs at all while a write transaction is open. With no
-     * {@link DefaultEvictionManager} installed, the scope does nothing.
+     * merge) as ones. Under EMF Transaction, no eviction runs at all while a write transaction is open.
+     *
+     * <p><b>An operation is a thread's exclusive use of the manager</b> (docs/adr/0013-one-thread-at-a-time.md):
+     * unless the access strategy serializes access itself (EMF Transaction's editing domain does), opening one waits
+     * for another thread's operation to close, and the manager's own calls on other threads wait for it too. Open and
+     * close it on the same thread. Operations nest on one thread. Objects obtained inside an operation are valid
+     * inside it; after it closes, another thread's operation may evict their partition: re-navigate, or hold them.
      */
     public DefaultEvictionManager.Operation operation() {
-        EvictionManager installed = locked(() -> eviction);
-        if (!(installed instanceof DefaultEvictionManager dem)) {
-            return new DefaultEvictionManager.Operation(() -> { });
+        boolean exclusive = !access.serializesAccess();
+        if (exclusive) {
+            structuralLock.lock(); // held until the scope closes: one thread's operation at a time
         }
-        DefaultEvictionManager.Operation inner = dem.operation();
-        return new DefaultEvictionManager.Operation(() -> locked(inner::close)); // its pass under the structural lock
+        DefaultEvictionManager.Operation inner;
+        try {
+            inner = locked(() -> eviction) instanceof DefaultEvictionManager dem ? dem.operation() : null;
+        } catch (RuntimeException | Error e) {
+            if (exclusive) {
+                structuralLock.unlock();
+            }
+            throw e;
+        }
+        return new DefaultEvictionManager.Operation(() -> {
+            try {
+                if (inner != null) {
+                    locked(inner::close); // its pass under the structural lock
+                }
+            } finally {
+                if (exclusive) {
+                    structuralLock.unlock();
+                }
+            }
+        });
     }
 
     /**

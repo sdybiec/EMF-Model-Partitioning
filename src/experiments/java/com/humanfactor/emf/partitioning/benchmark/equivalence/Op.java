@@ -138,7 +138,7 @@ record Op(Type type, List<String> args) {
     }
 
     /** A random operation of a type in {@code allowed}, or {@code null} (see {@link #generate(Arm.Monolith, Random, Set, String)}). */
-    private static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId,
+    static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId,
                                Set<Type> allowed) {
         Type type = draw(random, allowed);
         LibraryMetamodel mm = monolith.mm;

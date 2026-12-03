@@ -83,8 +83,10 @@ From then on, work through `manager.resourceSet()`: navigate with ordinary gette
 - **The model now lives in the manager's `ResourceSet`.** `ResourceSet`-level adapters/listeners you
   had don't move (per-`EObject` `eAdapters` do); re-attach any you need. Don't override the manager's
   `.xmi`/default resource factories.
-- **Threading.** A manager's `ResourceSet` is single-threaded-access (like a DB connection); scale
-  with multiple managers/hosts over a shared store (§4).
+- **Threading.** One thread at a time per manager: share one between threads by running each unit
+  of work in `manager.operation()`, which is exclusive under plain access
+  ([ADR 0013](adr/0013-one-thread-at-a-time.md)). Scale writes with multiple managers or hosts over a
+  shared store (§4).
 - **Many models, one manager.** Register every `EPackage`, add each root, `partition()` each (§5).
 
 ---
@@ -530,10 +532,15 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
   re-navigate from a live root, re-apply, and `save()` again. This is a single-partition operation;
   it does not re-attach the whole model. (A reload also refreshes the token, so an evicted-then-
   reloaded partition won't spuriously conflict after another host wrote it.)
-- **Manager thread-safety (§10.5).** Structural operations, saves, and proxy-resolving loads are
-  serialized by an internal lock, so many request threads can share one manager. Concurrent
-  *content edits to distinct partitions* are safe; serialize edits to the *same* partition with
-  the per-partition write lock.
+- **Manager thread-safety (§10.5).** Many request threads can share one manager if each runs its
+  unit of work in `manager.operation()`. Under plain access an operation is exclusive: opening one
+  waits for another thread's to close, and the manager's own calls (save, split, merge, refresh,
+  loads) wait for it too. Open and close it on the same thread; operations nest. Objects obtained
+  in an operation are valid in it: in the next, re-navigate from a root, or keep them with
+  `manager.hold(...)`. Edits outside operations, from several threads at once, are not supported,
+  to distinct partitions or not: one thread's load can evict another's partition, and its save can
+  serialize a partition another thread is changing. Under EMF Transaction, the editing domain
+  serializes access, and operations add no lock.
 - **Scale out, not just up.** The domain `EList`s reached through the model (e.g.
   `branch.getBooks()`) are ordinary EMF collections — not safe for concurrent structural mutation
   of the *same* object. Treat a manager like a database connection: single-threaded-access for a

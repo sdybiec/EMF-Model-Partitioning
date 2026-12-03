@@ -90,6 +90,7 @@ nav:
           - adr/0010-case-safe-partition-file-names.md
           - adr/0011-changed-partitions-leave-memory-between-operations.md
           - adr/0012-split-and-merge-save.md
+          - adr/0013-one-thread-at-a-time.md
       - API reference (Javadoc): api/index.html
   - Project:
       - Contributing: contributing.md
@@ -103,6 +104,7 @@ not_in_nav: |
   research/deviations.md
   research/compatibility-matrix.md
   research/design-review.md
+  research/proposal-thread-contract.md
   research/proposal-split-merge-save.md
   research/results/**
 
