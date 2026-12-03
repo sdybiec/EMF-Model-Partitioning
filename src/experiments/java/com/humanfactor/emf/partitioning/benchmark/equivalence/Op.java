@@ -41,7 +41,8 @@ record Op(Type type, List<String> args) {
          * Reload from storage the partition that holds an object ({@code refresh}), as an application does to drop
          * a partition's unsaved changes: its argument is the object. Applied only while nothing has been edited
          * since the last save, so that it drops no edit and, like a split or a merge, must not change the logical
-         * model; a split or a merge since that save is what it meets. A no-op on the monolith.
+         * model; a split or a merge since that save is what it meets, or a save that failed, on the object store (a
+         * failed write to a file is torn, and nothing reloads it). A no-op on the monolith.
          */
         REFRESH,
         /** Undo the last edit, as an application does: only on an EMF Transaction cell. */

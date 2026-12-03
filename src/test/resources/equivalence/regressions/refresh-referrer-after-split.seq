@@ -1,0 +1,7 @@
+# A book is split into a partition of its own, and the branch that held it is refreshed before the save. The
+# reloaded copy names the book where it was, in the branch's file, and the save stored that: a cold reopen then
+# found the book's author naming it, and the author's list of books without it. The refresh now points the reloaded
+# copy's references at where their targets are (finding 43, found by the REFRESH operation at depth 3).
+cell: seed 1, 66 objects, SHARDED, B = 4
+SPLIT o1-o
+REFRESH o1-m

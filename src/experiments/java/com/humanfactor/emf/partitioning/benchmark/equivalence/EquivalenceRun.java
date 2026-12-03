@@ -856,6 +856,12 @@ public final class EquivalenceRun implements AutoCloseable {
         if (op.type() == Op.Type.REFRESH && (editedSinceSave || otherCommitted)) {
             return false; // it would drop an edit, or bring in another session's, in one partition only
         }
+        if (op.type() == Op.Type.REFRESH && storeInconsistent != null && cell.storage() == Storage.FILE) {
+            // A failed write to a file is torn (FaultInjector), and nothing reloads a torn file: the save that
+            // succeeds next rewrites it. On the object store a failed write writes nothing, and a refresh then
+            // meets the save that stored some partitions and not others (finding 45).
+            return false;
+        }
         if (op.type() == Op.Type.MOVE_BOOK) {
             EObject book = monolith.byId(op.args().get(0));
             EObject target = monolith.byId(op.args().get(1));

@@ -1,0 +1,7 @@
+# A book is split into a partition of its own and merged back, never saved; the branch is refreshed. The merge
+# queued the delete of a stored copy the book's partition never had, and the refresh, undoing the merge, failed to
+# load it. A merge of a partition never saved now queues no delete (finding 46, found by the REFRESH operation).
+cell: seed 1, 66 objects, SHARDED, B = 4
+SPLIT o1-o
+MERGE o1-o
+REFRESH o1-m

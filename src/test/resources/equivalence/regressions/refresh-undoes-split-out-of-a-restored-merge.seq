@@ -1,0 +1,8 @@
+# A branch is merged into the root, its book is split out of the root's partition, and the root is refreshed. The
+# refresh undoes the merge, loading the branch's stored copy, which holds the book: the split's partition stayed
+# beside it and was stored too. A refresh now undoes the splits out of every partition it loads (finding 44, found
+# by the REFRESH operation at depth 3).
+cell: seed 1, 66 objects, SHARDED, B = 4
+MERGE o1-m
+SPLIT o1-o
+REFRESH o1-m
