@@ -99,6 +99,10 @@ needs only the dependency, with no repository entry and no token:
   reports the conflict and writes nothing, as it does when another session changed a partition
   this session is writing. A partition this session deleted cannot be refreshed: release the model
   (`releaseModel`), attach it again (`attachModel`) and redo the change.
+- **`refresh()` and `releaseModel()` undo an unsaved merge.** Both drop unsaved changes, and a merge
+  since the last save is one of them: `refresh()` of the partition the merge went into brings the
+  merged partition back, loaded from its stored copy, and `releaseModel()` keeps that copy and its
+  catalog and index entries. Before, the merged content could be lost.
 
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
