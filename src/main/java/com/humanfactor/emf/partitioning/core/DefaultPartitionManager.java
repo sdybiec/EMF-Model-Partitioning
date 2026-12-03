@@ -645,7 +645,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      * it would be saved beside the copy that holds its content.
      */
     private boolean undoSplitsOutOf(List<DefaultPartition> reloaded) {
-        boolean undone = false;
+        List<EObject> back = new ArrayList<>();
         for (DefaultPartition holder : reloaded) {
             if (!(holder.resource() instanceof XMLResource xml)) {
                 continue;
@@ -654,11 +654,17 @@ public final class DefaultPartitionManager implements PartitionManager {
                 EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
                 if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
                     persistence.undoSplit(each, holder.id());
-                    undone = true;
+                    back.add(inline);
                 }
             }
         }
-        return undone;
+        if (!back.isEmpty()) {
+            // Their objects are back where the reloaded copies hold them. A referrer the index names may have stored a
+            // reference to the split's partition (a save that failed after writing it) and been evicted since: it is
+            // loaded and rewritten, as for a merge. Loaded referrers are rewritten by the caller's pass.
+            crossReferences.updateReferrers(back);
+        }
+        return !back.isEmpty();
     }
 
     private List<Resource> loadedPartitionResources() {

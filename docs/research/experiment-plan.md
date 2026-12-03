@@ -1103,9 +1103,12 @@ The `REFRESH` operation is not applied after a failed write to a file until a sa
 file is torn, and nothing reloads a torn file. `refresh` of a partition whose stored copy is torn throws, and
 leaves the partition unloaded: what it held in memory, its unsaved changes, is gone, as the application asked.
 
-One case of 43 is left: after a save that failed part-way, a refresh of a referrer whose target's new partition
-has since been evicted cannot find where the target is, and keeps the stored reference. It needs a failed save,
-an eviction and a refresh, in that order, and saving again before the refresh avoids it.
+A case of 43 needs a failed save: one that wrote a referrer, naming a split's new partition, and failed before
+writing the partition the split came out of. With the referrer evicted, a refresh of that partition undid the
+split and rewrote only the loaded referrers, and the evicted one kept naming a file never written. The `REFRESH`
+operation found it on the object store (*merge a branch, a failed save, split a book, refresh its branch*). *Fix:*
+a refresh that undoes a split rewrites the referrers the reverse-reference index names, loading them, as a merge
+does.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
