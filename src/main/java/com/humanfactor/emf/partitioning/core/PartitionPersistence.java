@@ -6,10 +6,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import org.eclipse.emf.common.util.URI;
@@ -36,10 +39,31 @@ final class PartitionPersistence {
     private PendingDeleteGuard guard;
 
     /**
-     * A stored copy to delete, with the store token this session last saw it at ({@link #checked}): another session
-     * that has written it since has changed the partition this session deleted.
+     * A stored copy to delete, with the store token this session last saw it at ({@code checked}): another session
+     * that has written it since has changed the partition this session deleted. Until a save has written everything
+     * else ({@code committed}), the delete is an unsaved change, which a refresh or a release can undo: it keeps what
+     * the delete took out of the sidecars, the partition's catalog entry (its model) and its index entry (its
+     * targets), and for a merge, the partition that took in its content.
      */
-    private record Pending(String id, String modelId, String token, boolean checked) {
+    private static final class Pending {
+        final String id;
+        final String modelId;
+        final String token;
+        final boolean checked;
+        final String mergedInto;
+        final Set<String> targets;
+        boolean committed;
+
+        Pending(String id, String modelId, String token, boolean checked, String mergedInto, Set<String> targets,
+                boolean committed) {
+            this.id = id;
+            this.modelId = modelId;
+            this.token = token;
+            this.checked = checked;
+            this.mergedInto = mergedInto;
+            this.targets = targets;
+            this.committed = committed;
+        }
     }
 
     PartitionPersistence(DefaultPartitionManager manager) {
@@ -52,7 +76,7 @@ final class PartitionPersistence {
             checkPendingUnchanged(); // before anything is written or deleted
             // A partition made again since its delete (a split of the same object) is written next, and a store
             // writes a new partition only where it has no copy (§13.5): the stale copy must go first.
-            deletePending(pending -> m.registry.containsId(pending.id()));
+            deletePending(pending -> m.registry.containsId(pending.id));
             // Snapshot the entries: persisting a partition can lazily load another (registering it),
             // which would structurally modify the registry mid-iteration.
             for (DefaultPartition partition : m.registry.snapshot()) {
@@ -85,6 +109,7 @@ final class PartitionPersistence {
             }
             m.referenceIndex.save();
             m.catalog.save();
+            pendingDeletes.values().forEach(pending -> pending.committed = true); // nothing stored names them now
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
         } catch (IOException e) {
@@ -113,14 +138,16 @@ final class PartitionPersistence {
     /**
      * Delete {@code partition} from the model: its registry, index and catalog entries now, and its stored copy at the
      * next save, after the writes (see {@link #pendingDeletes}). Until then this session sees no stored copy.
+     * {@code mergedInto} is the partition that took in its content, for a merge, or {@code null}.
      */
-    void deletePartition(DefaultPartition partition) {
+    void deletePartition(DefaultPartition partition, String mergedInto) {
         String token = partition.storeToken();
+        Set<String> targets = m.referenceIndex.targetsOf(partition.id());
         Resource resource = forget(partition);
         // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
-        // copy is still the one the first delete saw, so its token stands.
+        // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand.
         pendingDeletes.putIfAbsent(normalized(resource.getURI()),
-                new Pending(partition.id(), partition.modelId(), token, true));
+                new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
         guard().ensureFirst();
         dropResource(resource);
     }
@@ -134,8 +161,8 @@ final class PartitionPersistence {
         try {
             resource.delete(Collections.emptyMap());
         } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
-            pendingDeletes.put(normalized(resource.getURI()),
-                    new Pending(partition.id(), partition.modelId(), null, false)); // the model is deleted anyway
+            pendingDeletes.put(normalized(resource.getURI()), // the model is deleted, and its sidecars saved, anyway
+                    new Pending(partition.id(), partition.modelId(), null, false, null, Set.of(), true));
             guard().ensureFirst();
             dropResource(resource);
             throw new UncheckedIOException("failed to delete partition " + partition.id()
@@ -185,10 +212,10 @@ final class PartitionPersistence {
         }
         for (Map.Entry<URI, Pending> entry : pendingDeletes.entrySet()) {
             Pending pending = entry.getValue();
-            String now = pending.checked() ? m.store.versionToken(entry.getKey()) : null;
-            if (pending.checked() && !Objects.equals(now, pending.token())) {
-                throw new ConflictException("partition " + pending.id() + ", which this session deleted, changed in the"
-                        + " store since it read it: expected " + pending.token() + " but was " + now
+            String now = pending.checked ? m.store.versionToken(entry.getKey()) : null;
+            if (pending.checked && !Objects.equals(now, pending.token)) {
+                throw new ConflictException("partition " + pending.id + ", which this session deleted, changed in the"
+                        + " store since it read it: expected " + pending.token + " but was " + now
                         + "; release the model and attach it again");
             }
         }
@@ -229,7 +256,7 @@ final class PartitionPersistence {
      */
     void deletePendingOf(String modelId) {
         try {
-            deletePending(pending -> pending.modelId().equals(modelId));
+            deletePending(pending -> pending.modelId.equals(modelId));
         } catch (IOException e) {
             throw new UncheckedIOException("failed to delete a deleted partition's stored copy of model " + modelId
                     + "; the next save deletes it", e);
@@ -237,11 +264,50 @@ final class PartitionPersistence {
     }
 
     /**
-     * {@link DefaultPartitionManager#releaseModel}: the model's unsaved changes are dropped, the merges among them
-     * too, so its stored copies stay.
+     * {@link DefaultPartitionManager#releaseModel}: the model's unsaved changes are dropped, the deletes among them
+     * (its merges) too. Their stored copies stay, and what they took out of the sidecars is put back, or the next save
+     * would write the sidecars without the partitions the stored model still has. A delete a save has committed
+     * stays queued: nothing stored names its copy.
      */
-    void keepPendingOf(String modelId) {
-        pendingDeletes.values().removeIf(pending -> pending.modelId().equals(modelId));
+    void undoPendingOf(String modelId) {
+        undo(pending -> pending.modelId.equals(modelId));
+    }
+
+    /**
+     * {@link DefaultPartitionManager#refresh}: {@code into}'s unsaved changes are dropped, the content merges moved into
+     * it among them, and its stored copy names the merged partitions' files again. Undo those merges, and the merges
+     * into the partitions they bring back; returns the IDs of the partitions brought back, whose stored copies the
+     * caller loads.
+     */
+    Set<String> undoMergesInto(String into) {
+        Set<String> parents = new HashSet<>(Set.of(into));
+        Set<String> undone = new LinkedHashSet<>();
+        Set<String> more;
+        do {
+            more = undo(pending -> pending.mergedInto != null && parents.contains(pending.mergedInto));
+            undone.addAll(more);
+            parents.addAll(more);
+        } while (!more.isEmpty());
+        return undone;
+    }
+
+    /**
+     * Undo the uncommitted deletes {@code which} selects: their stored copies stay, and their catalog and index
+     * entries come back. One whose partition was made again since is left: the new partition holds its ID.
+     */
+    private Set<String> undo(Predicate<Pending> which) {
+        Set<String> undone = new LinkedHashSet<>();
+        for (Iterator<Pending> it = pendingDeletes.values().iterator(); it.hasNext(); ) {
+            Pending pending = it.next();
+            if (pending.committed || !pending.checked || !which.test(pending) || m.registry.containsId(pending.id)) {
+                continue;
+            }
+            it.remove(); // the guard no longer hides its stored copy
+            m.catalog.put(pending.id, pending.modelId);
+            m.referenceIndex.setPartitionTargets(pending.id, pending.targets);
+            undone.add(pending.id);
+        }
+        return undone;
     }
 
     private URI normalized(URI uri) {

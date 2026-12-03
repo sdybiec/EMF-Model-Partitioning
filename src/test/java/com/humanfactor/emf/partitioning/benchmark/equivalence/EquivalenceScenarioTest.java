@@ -66,11 +66,20 @@ class EquivalenceScenarioTest {
     /**
      * Tessera "forgets" every attribute edit. Every sequence that edits an attribute diverges; each is a
      * divergence, not a failed fork, and its minimal sequence, one edit, is written as a regression case.
+     * On local files, where no other session commits: a conflict with one ends a sequence before anything is
+     * compared, and with three sequences all of them could end so, leaving the fault unseen.
      */
     @Test
     void aDivergenceIsRecordedAndItsMinimalSequenceWritten() throws IOException {
         EquivalenceRun.faultForTesting = (arm, op) -> op.type() == Op.Type.SET_ATTRIBUTE;
-        Map<String, Double> recorded = measure(cell(3));
+        Map<String, Double> recorded;
+        System.setProperty("equivalence.storage", EquivalenceRun.Storage.FILE.name());
+        try {
+            recorded = measure(cell(3));
+        } finally {
+            System.clearProperty("equivalence.storage");
+        }
+        assertEquals(0, recorded.get("other_session_commits"), "no other session on local files");
         double divergences = recorded.get("divergences");
         assertTrue(divergences >= 1, "a planted fault diverges: " + recorded);
         assertEquals(3, recorded.get("sequences") + divergences, "and the run goes on to its sequence count");

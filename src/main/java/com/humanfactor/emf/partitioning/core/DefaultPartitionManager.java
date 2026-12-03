@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashSet;
@@ -307,8 +308,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      * Delete {@code partition}: its registry, index and catalog entries now, and its stored copy at the next save,
      * after the writes (see {@link PartitionPersistence}).
      */
-    void deletePartition(DefaultPartition partition) {
-        persistence.deletePartition(partition);
+    void deletePartition(DefaultPartition partition, String mergedInto) {
+        persistence.deletePartition(partition, mergedInto);
     }
 
     /** Judges what is in the model against the removals and moves pending until the next save. */
@@ -589,6 +590,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      * <p>After reload the objects the caller held are stale proxies; re-navigate from a live root to
      * reach the fresh instances. With no store installed this is a plain reload from disk.
      *
+     * <p>A merge into this partition since the last save is one of the edits discarded: the partition it
+     * merged comes back, loaded from its stored copy, which the save would otherwise have deleted.
+     *
      * @return the partition's fresh root object, or {@code null} if it has no contents
      */
     public EObject refresh(Partition partition) {
@@ -598,12 +602,54 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         return locked(() -> {
             Resource resource = ((DefaultPartition) partition).resource();
+            // Merges into it are unsaved changes too: the stored copy names the merged partitions' files again.
+            Set<String> unmerged = persistence.undoMergesInto(partition.id());
             if (resource.isLoaded()) {
                 resource.unload(); // drop stale content + unsaved edits
             }
             ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
+            if (!unmerged.isEmpty()) {
+                restoreUnmerged(unmerged);
+            }
             return resource.getContents().isEmpty() ? null : resource.getContents().get(0);
         });
+    }
+
+    /**
+     * After a refresh undid merges ({@link PartitionPersistence#undoMergesInto}): load the partitions they bring back,
+     * which registers them, and point what refers to their objects back at their files. The merges had rewritten those
+     * references, and the nested partitions' container references, to the partition the refresh reloaded.
+     */
+    private void restoreUnmerged(Set<String> ids) {
+        List<EObject> roots = new ArrayList<>();
+        for (String id : ids) {
+            Resource restored = resourceSet.getResource(resolver.partitionResourceUri(id), true);
+            if (restored != null && !restored.getContents().isEmpty()) {
+                roots.add(restored.getContents().get(0));
+            }
+        }
+        crossReferences.updateReferrers(roots);
+        // A partition nested in one brought back names its parent by a container proxy, which the merge resolved and
+        // the refresh's unload turned into a proxy to the reloaded partition. Name where the object is now.
+        Map<String, URI> moved = new HashMap<>();
+        for (EObject root : roots) {
+            DefaultPartition restored = registry.byResource(root.eResource());
+            for (var it = EcoreUtil.getAllContents(Collections.singleton(root), false); it.hasNext(); ) {
+                EObject object = (EObject) it.next();
+                String id = idOf(object);
+                if (restored != null && id != null && object.eResource() == restored.resource()) {
+                    moved.put(id, resolver.proxyUri(restored.id(), id));
+                }
+            }
+        }
+        for (DefaultPartition each : registry.snapshot()) {
+            InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
+            URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
+            if (now != null && !now.equals(container.eProxyURI())) {
+                container.eSetProxyURI(now);
+                each.resource().setModified(true); // re-saved with its parent's href
+            }
+        }
     }
 
     /**
@@ -880,11 +926,13 @@ public final class DefaultPartitionManager implements PartitionManager {
      * bookkeeping (registry maps, per-partition access counters, resource-set
      * entries), so a server can shed an idle model without leaking. On-disk files and
      * the reverse-reference index are kept, so the model still exists on the store.
+     * Unsaved changes are dropped, merges among them: a merged partition keeps its stored
+     * copy and its catalog and index entries.
      */
     public void releaseModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
-            persistence.keepPendingOf(modelId); // its unsaved merges are dropped: their stored copies stay
+            persistence.undoPendingOf(modelId); // its unsaved merges are dropped: their copies and sidecar entries stay
             for (DefaultPartition partition : membersOf(modelId)) {
                 partition.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
                 Resource resource = partition.resource();
