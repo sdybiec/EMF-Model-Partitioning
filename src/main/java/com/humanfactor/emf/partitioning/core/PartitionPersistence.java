@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
 
 import org.eclipse.emf.common.util.URI;
@@ -34,7 +35,11 @@ final class PartitionPersistence {
     /** Keeps this session from loading a copy in {@link #pendingDeletes}: installed with the first one. */
     private PendingDeleteGuard guard;
 
-    private record Pending(String id, String modelId) {
+    /**
+     * A stored copy to delete, with the store token this session last saw it at ({@link #checked}): another session
+     * that has written it since has changed the partition this session deleted.
+     */
+    private record Pending(String id, String modelId, String token, boolean checked) {
     }
 
     PartitionPersistence(DefaultPartitionManager manager) {
@@ -44,6 +49,7 @@ final class PartitionPersistence {
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2), then delete what was deleted. */
     void saveAll() {
         try {
+            checkPendingUnchanged(); // before anything is written or deleted
             // A partition made again since its delete (a split of the same object) is written next, and a store
             // writes a new partition only where it has no copy (§13.5): the stale copy must go first.
             deletePending(pending -> m.registry.containsId(pending.id()));
@@ -109,8 +115,12 @@ final class PartitionPersistence {
      * next save, after the writes (see {@link #pendingDeletes}). Until then this session sees no stored copy.
      */
     void deletePartition(DefaultPartition partition) {
+        String token = partition.storeToken();
         Resource resource = forget(partition);
-        pendingDeletes.put(normalized(resource.getURI()), new Pending(partition.id(), partition.modelId()));
+        // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
+        // copy is still the one the first delete saw, so its token stands.
+        pendingDeletes.putIfAbsent(normalized(resource.getURI()),
+                new Pending(partition.id(), partition.modelId(), token, true));
         guard().ensureFirst();
         dropResource(resource);
     }
@@ -124,7 +134,8 @@ final class PartitionPersistence {
         try {
             resource.delete(Collections.emptyMap());
         } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
-            pendingDeletes.put(normalized(resource.getURI()), new Pending(partition.id(), partition.modelId()));
+            pendingDeletes.put(normalized(resource.getURI()),
+                    new Pending(partition.id(), partition.modelId(), null, false)); // the model is deleted anyway
             guard().ensureFirst();
             dropResource(resource);
             throw new UncheckedIOException("failed to delete partition " + partition.id()
@@ -159,6 +170,27 @@ final class PartitionPersistence {
         resource.unload();
         if (resource.getResourceSet() != null) {
             resource.getResourceSet().getResources().remove(resource);
+        }
+    }
+
+    /**
+     * With a store, a stored copy this session deleted must be the one it last saw (§13.5), as a write must: another
+     * session that has written the partition since made a change this session's delete would lose. The save then
+     * writes and deletes nothing, and the queue stays as it is. The application recovers by releasing the model and
+     * attaching it again, then redoing its change on what the other session committed.
+     */
+    private void checkPendingUnchanged() {
+        if (m.store == null) {
+            return;
+        }
+        for (Map.Entry<URI, Pending> entry : pendingDeletes.entrySet()) {
+            Pending pending = entry.getValue();
+            String now = pending.checked() ? m.store.versionToken(entry.getKey()) : null;
+            if (pending.checked() && !Objects.equals(now, pending.token())) {
+                throw new ConflictException("partition " + pending.id() + ", which this session deleted, changed in the"
+                        + " store since it read it: expected " + pending.token() + " but was " + now
+                        + "; release the model and attach it again");
+            }
         }
     }
 

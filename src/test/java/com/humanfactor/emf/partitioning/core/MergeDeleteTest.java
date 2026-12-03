@@ -2,6 +2,7 @@
 
 package com.humanfactor.emf.partitioning.core;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,6 +20,9 @@ import org.eclipse.emf.ecore.resource.URIConverter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
@@ -121,8 +125,67 @@ class MergeDeleteTest {
         assertEquals(0, partitionFiles(base), "no partition file is left, the merged one's included");
     }
 
+    /**
+     * Another session commits to the partition this session merged, which it can, as its stored copy is still there.
+     * The save would delete that commit with the copy: it must conflict instead, as a write over it would, and write
+     * and delete nothing.
+     */
+    @Test
+    void aSaveConflictsWhenAnotherSessionChangedThePartitionItMerged() {
+        URI base = URI.createURI("s3://tessera/models/lib");
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        String rootId = persist(overStore(base, bucket), base);
+        DefaultPartitionManager session = overStore(base, bucket);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        String aKey = a.resource().getURI().path().substring(1);
+        String rootKey = session.partitionById(rootId).resource().getURI().path().substring(1);
+        session.inlinePartition(a);
+
+        DefaultPartitionManager other = overStore(base, bucket);
+        EObject otherRoot = other.attachModel(rootId).root();
+        mm.setName(book(otherRoot, 0), "edited elsewhere");
+        other.save();
+        byte[] committed = bucket.get(aKey);
+        byte[] rootBefore = bucket.get(rootKey);
+
+        assertThrows(ConflictException.class, session::save);
+        assertArrayEquals(committed, bucket.get(aKey), "the other session's commit is still there");
+        assertArrayEquals(rootBefore, bucket.get(rootKey), "and nothing was written");
+        EObject reopened = overStore(base, bucket).attachModel(rootId).root();
+        assertEquals("edited elsewhere", mm.getName(book(reopened, 0)));
+    }
+
+    /**
+     * A merge, a split of the same object, which makes the same partition again, and its removal, all before the
+     * save: the stored copy is still the one the merge saw, so the save deletes it without a conflict.
+     */
+    @Test
+    void aPartitionMergedMadeAgainAndRemovedBeforeTheSaveIsDeletedWithoutAConflict() {
+        URI base = URI.createURI("s3://tessera/models/lib");
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        String rootId = persist(overStore(base, bucket), base);
+        DefaultPartitionManager session = overStore(base, bucket);
+        EObject root = session.attachModel(rootId).root();
+        EObject branch = mm.many(root, mm.branches).get(0);
+        Partition a = session.partitionOf(branch);
+        String aKey = a.resource().getURI().path().substring(1);
+
+        session.inlinePartition(a);
+        assertEquals(a.id(), session.promoteToPartition(branch).id(), "the same partition, made again");
+        mm.many(root, mm.branches).remove(branch);
+        session.save();
+
+        assertFalse(bucket.head(aKey).isPresent(), "the save deleted its stored copy");
+        EObject reopened = overStore(base, bucket).attachModel(rootId).root();
+        assertEquals(1, mm.many(reopened, mm.branches).size(), "and the model reads back without the branch");
+    }
+
     private String persist(URI base) {
-        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        return persist(LibraryManagers.branchFragmenting(base, mm), base);
+    }
+
+    private String persist(DefaultPartitionManager builder, URI base) {
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
         for (int i = 0; i < 2; i++) {
@@ -138,6 +201,12 @@ class MergeDeleteTest {
         String rootId = builder.partition(mono).id();
         builder.save();
         return rootId;
+    }
+
+    private DefaultPartitionManager overStore(URI base, InMemoryS3Api bucket) {
+        DefaultPartitionManager manager = LibraryManagers.branchFragmenting(base, mm);
+        manager.installStore(new S3PartitionStore(bucket));
+        return manager;
     }
 
     private EObject book(EObject root, int branch) {
