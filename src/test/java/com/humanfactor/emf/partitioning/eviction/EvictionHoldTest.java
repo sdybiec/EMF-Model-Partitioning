@@ -21,6 +21,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.core.StaleObjectException;
+import com.humanfactor.emf.partitioning.core.StaleWritePolicy;
 import com.humanfactor.emf.partitioning.examples.extlib.Book;
 import com.humanfactor.emf.partitioning.examples.extlib.ExtlibPackage;
 import com.humanfactor.emf.partitioning.examples.extlib.Library;
@@ -102,6 +104,20 @@ class EvictionHoldTest {
         Book again = firstBook();
         assertNotSame(book, again, "navigation returns a new object");
         assertFalse(again.eAdapters().contains(adapter), "without the adapter");
+        StaleObjectException rejected = assertThrows(StaleObjectException.class, () -> book.setTitle("Lost"),
+                "a write through the stale reference would be lost: it is rejected");
+        assertTrue(rejected.getMessage().contains("Book.title"), rejected.getMessage());
+        assertNotEquals("Lost", firstBook().getTitle(), "and the live object is untouched");
+    }
+
+    /** With stale writes ignored, as EMF does, the same write is lost without a word. */
+    @Test
+    void withStaleWritesIgnoredTheWriteIsLostSilently() {
+        session.setStaleWritePolicy(StaleWritePolicy.IGNORE);
+        Book book = firstBook();
+        readEveryBranch();
+        eviction.onMemoryPressure();
+        assertTrue(book.eIsProxy());
         book.setTitle("Lost");
         assertNotEquals("Lost", firstBook().getTitle(), "a write through the stale reference is lost");
     }
