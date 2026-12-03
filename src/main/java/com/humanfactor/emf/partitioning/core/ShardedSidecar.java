@@ -145,8 +145,8 @@ final class ShardedSidecar {
             URI file = directory.appendSegment(name);
             Map<String, String> shard = shards.getOrDefault(name, Map.of());
             if (shard.isEmpty()) {
-                deleteQuietly(file); // an emptied shard leaves no file behind
-                written++;           // a delete is a write to the store as much as a store is
+                delete(file); // an emptied shard leaves no file behind
+                written++;    // a delete is a write to the store as much as a store is
                 continue;
             }
             Properties props = new Properties();
@@ -239,6 +239,21 @@ final class ShardedSidecar {
         return entries;
     }
 
+    /**
+     * Delete an emptied shard's file. A delete that fails throws, and the shard stays dirty for the next save: the
+     * file still holds the entries the shard has lost, and read back they would come back with it.
+     */
+    private void delete(URI file) {
+        if (!converter.exists(file, Map.of())) {
+            return;
+        }
+        try {
+            converter.delete(file, Map.of());
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to delete emptied sidecar shard " + file.lastSegment(), e);
+        }
+    }
+
     private void deleteQuietly(URI file) {
         if (!persistent() || file == null || !converter.exists(file, Map.of())) {
             return;
@@ -246,8 +261,8 @@ final class ShardedSidecar {
         try {
             converter.delete(file, Map.of());
         } catch (IOException e) {
-            // A sidecar shard that will not delete is not worth failing a commit for: the shards that
-            // matter are written, and a stale empty file is read back as empty.
+            // Only the legacy single file is deleted quietly, once its shards are written. One that will not
+            // delete is migrated again on the next open, entries and all (not yet handled).
         }
     }
 

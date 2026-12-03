@@ -180,6 +180,76 @@ class FailedSaveTest {
         assertEquals("A", mm.getName(book(again, 0)), "and the model reads back whole");
     }
 
+    /**
+     * A save deletes every partition a removal took out of the model. When the first delete fails, the others are
+     * still deleted: stopping left them registered, detached from their model with no removal pending.
+     */
+    @Test
+    void aSaveWhoseFirstDeleteFailsStillDeletesTheOtherRemovedPartitions() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        boolean[] fail = {false};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, true));
+        EObject root = session.attachModel(rootId).root();
+        EObject branch = mm.many(root, mm.branches).get(0);
+        Partition book = session.promoteToPartition(book(root, 0)); // a partition nested in branch A's
+        Partition a = session.partitionOf(branch);
+        mm.many(root, mm.branches).remove(branch);
+
+        fail[0] = true;
+        assertThrows(UncheckedIOException.class, session::save);
+        assertEquals(null, session.partitionById(a.id()), "branch A's partition is gone from the model");
+        assertEquals(null, session.partitionById(book.id()), "and so is the book's, deleted after the failure");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+
+        session.save();
+        assertTrue(!java.nio.file.Files.exists(Path.of(a.resource().getURI().toFileString())),
+                "the next save deleted branch A's file");
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals(1, mm.many(again, mm.branches).size(), "and the model reads back without branch A");
+    }
+
+    /**
+     * Deleting a partition empties its sidecar shards, whose files the save deletes. A delete that failed was
+     * swallowed, and the file kept the partition's entries: the catalog read back still listed it.
+     */
+    @Test
+    void anEmptiedSidecarShardWhoseDeleteFailsIsDeletedByTheNextSave() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        boolean[] fail = {false};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, false));
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        session.inlinePartition(a); // deletes A's partition file, and empties A's catalog shard
+
+        fail[0] = true;
+        assertThrows(UncheckedIOException.class, session::save, "the failed shard delete is reported");
+        session.save();
+
+        PartitionCatalog catalog = new PartitionCatalog(
+                new org.eclipse.emf.ecore.resource.impl.ExtensibleURIConverterImpl(), base);
+        assertEquals(null, catalog.modelIdOf(a.id()), "the catalog read back no longer lists the merged partition");
+    }
+
+    /** A file handler whose next delete fails while {@code fail} is set: of a partition file, or of a sidecar file. */
+    private static FileURIHandlerImpl failingDeletes(boolean[] fail, boolean partitions) {
+        return new FileURIHandlerImpl() {
+            @Override
+            public void delete(URI uri, Map<?, ?> options) throws IOException {
+                if (fail[0] && uri.toString().contains("/partitions/") == partitions) {
+                    fail[0] = false;
+                    throw new IOException("permission denied");
+                }
+                super.delete(uri, options);
+            }
+        };
+    }
+
     private String persist(DefaultPartitionManager builder, URI base) {
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
