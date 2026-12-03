@@ -120,7 +120,8 @@ final class ReverseReferenceIndex {
         sidecar.save();
     }
 
-    private Set<String> targetsOf(String partitionId) {
+    /** The targets recorded for {@code partitionId}; empty if none. */
+    Set<String> targetsOf(String partitionId) {
         String csv = sidecar.get(partitionId);
         return csv == null ? Set.of() : split(csv);
     }
