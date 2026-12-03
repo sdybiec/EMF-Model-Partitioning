@@ -114,7 +114,7 @@ final class PartitionPersistence {
         m.statDeleted.increment();
         try {
             resource.delete(Collections.emptyMap());
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
             pendingDeletes.put(resource.getURI(), partition.id());
             resource.unload(); // as delete() would have, once the stored copy was gone
             if (resource.getResourceSet() != null) {
