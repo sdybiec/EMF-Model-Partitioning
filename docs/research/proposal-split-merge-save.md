@@ -56,11 +56,13 @@ one would still be reachable under this proposal while saves succeed:
 | 29, 42 | an undo after a merge or a split | reachable: the undo comes after the call either way |
 | 30 | `FORCE` eviction of a partition never saved | reachable only for a model not saved yet |
 | 33, 34, 36 | a delete that failed | reachable: a failed save |
+| new | `refresh` of a referrer, or of a nested partition, between a split or a merge and the save ([question 4](#9-open-questions)) | unreachable |
+| new | `refresh` after a save that stored a merge and then failed ([question 4](#9-open-questions)) | reachable: a failed save |
 
-Seven of the twelve rows are sequences that could no longer be written, and two more shrink to a race
-inside the call. None of them is an open bug:
-all are fixed, and depth 3 of the [exhaustive sequences](README.md) is clean in all 16 cells. The
-proposal is about the next ones.
+Eight of the fourteen rows are sequences that could no longer be written, and two more shrink to a race
+inside the call. The numbered ones are fixed, and depth 3 of the [exhaustive sequences](README.md) is
+clean in all 16 cells. The two marked new are open: they were found by reading the save for this
+proposal, and the equivalence property does not reach them, because it refreshes only after a conflict.
 
 ## 3. The proposal
 
@@ -253,19 +255,26 @@ replaced; architecture flow 5; ADR 0012.
    not ask for on a model it may still be building.
 3. **A split of an object that is already a partition** returns that partition today. Should it still
    save what is unsaved? I suggest not: nothing is repartitioned, so nothing is saved.
-4. **Two interactions I suspect and have not reproduced.** Both are failed-save states, exist today,
-   and would remain under this proposal. They are listed so that they are checked, not as findings.
-    - After a merge, a save that writes the parent and then fails before the sidecars: the queued delete
-      is still marked uncommitted, so `refresh` of the parent would bring the merged partition back
-      beside a parent whose stored copy already holds its content.
-    - After a merge, a save that conflicts on a partition nested in the merged one: `refresh` of that
-      nested partition reloads a copy whose container reference names the merged file, which this
-      session hides.
+4. **Two faults found while writing this, both reproduced on main** (`RefreshAfterRepartitionTest`, on the
+   branch `claude/refresh-after-repartition`; four failing tests, no fix yet).
+    - **A `refresh` between a split or a merge and the save.** The split or merge points references at
+      the moved objects' new partition when it is called. A refresh after that reloads a stored copy
+      whose references name the old one, and the save stores them as they are: naming a partition that
+      no longer holds the object, or a file the save deletes. A session that has not loaded the
+      partition holding the object cannot resolve such a reference. It needs no failed save and no
+      second session. It is a fault of the window: under this proposal the sequence cannot be written
+      while saves succeed.
+    - **A `refresh` after a save that stored a merge and then failed.** The save wrote the parent, with
+      the merged content, and failed at a sidecar. The queued delete is still marked uncommitted, so a
+      refresh of the parent brings the merged partition back beside a parent whose stored copy already
+      holds its content, and it stays, with its file and its catalog entry. This is a failed-save state:
+      it remains under this proposal and needs its own fix.
 
 ## 10. Order of work
 
 1. Decide 4.1 (save, or refuse) and 4.6.
-2. Check the two suspected interactions of question 4, on main, whatever is decided here.
+2. Fix the two faults of question 4 on main, whatever is decided here, and give the equivalence
+   property a refresh operation, so that it reaches them.
 3. The core change and the batch calls, as one reviewed change, with the tests moved.
 4. The harness, then depth 3 again in all 16 cells.
 5. The documentation and ADR 0012.
