@@ -42,6 +42,9 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  *       that holds its content: two copies of the same objects, both saved.</li>
  *   <li>A refresh after a save that stored a merge and then failed brought the merged partition back, beside the
  *       partition whose stored copy already held its content.</li>
+ *   <li>Two more found by the equivalence property's refresh operation: a refresh that undid the merge of a
+ *       partition never saved tried to load its stored copy, which did not exist; and a refresh that undid a merge
+ *       left a split made since out of the merged content, beside the stored copy it loaded.</li>
  * </ul>
  *
  * <p>Findings 43 to 45 of docs/research/experiment-plan.md. Found by reading the save, not by the equivalence
@@ -227,6 +230,57 @@ class RefreshAfterRepartitionTest {
         EObject reopened = overStore(base, bucket).attachModel(rootId).root();
         assertEquals("edited after the refresh", mm.getName(book(reopened, 0)));
         assertSame(book(reopened, 0), mm.many(book(reopened, 1), mm.relatedBooks).get(0));
+    }
+
+    /**
+     * A's book becomes a partition and is merged back, never saved; then A is refreshed. The merge queued a delete
+     * of a stored copy the book's partition never had, and the refresh, undoing the merge, loaded it.
+     */
+    @Test
+    void refreshingAfterASplitAndAMergeBeforeAnySaveLoadsNoFileThatWasNeverWritten() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        Partition made = session.promoteToPartition(book(root, 0));
+        session.inlinePartition(made);
+
+        session.refresh(a);
+        assertNull(session.partitionById(made.id()));
+        assertEquals("A", mm.getName(book(root, 0)));
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        session.save();
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+    }
+
+    /**
+     * A is merged into the root, and then its book, now in the root's partition, becomes a partition of its own;
+     * the root is refreshed. Undoing the merge loads A's stored copy, which holds the book itself: the split, made
+     * since, is undone with it, or the book is stored twice.
+     */
+    @Test
+    void refreshingUndoesASplitOutOfAPartitionItsUndoneMergeBringsBack() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        String aId = a.id();
+        session.inlinePartition(a);
+        Partition made = session.promoteToPartition(book(root, 0));
+
+        EObject fresh = session.refresh(session.partitionById(rootId)); // the root's objects are new ones now
+        assertNull(session.partitionById(made.id()), "the split is undone with the merge");
+        assertEquals(aId, session.partitionOf(book(fresh, 0)).id(), "the book is A's again");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        session.save();
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm);
+        EObject reopened = cold.attachModel(rootId).root();
+        assertSame(book(reopened, 0), mm.many(book(reopened, 1), mm.relatedBooks).get(0), "one book, not two");
+        assertEquals(3, cold.modelPartitions(cold.partitionById(rootId)).size(), "the root's, A's and B's");
     }
 
     private String persist(URI base) {

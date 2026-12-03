@@ -149,13 +149,18 @@ final class PartitionPersistence {
      */
     void deletePartition(DefaultPartition partition, String mergedInto) {
         String token = partition.storeToken();
+        boolean stored = partition.isStored();
         Set<String> targets = m.referenceIndex.targetsOf(partition.id());
         Resource resource = forget(partition);
+        URI uri = normalized(resource.getURI());
         // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
-        // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand.
-        pendingDeletes.putIfAbsent(normalized(resource.getURI()),
-                new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
-        guard().ensureFirst();
+        // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand. One
+        // never saved, and not made again over a deleted one, has no stored copy: nothing to delete, or to undo.
+        if (stored || pendingDeletes.containsKey(uri)) {
+            pendingDeletes.putIfAbsent(uri,
+                    new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
+            guard().ensureFirst();
+        }
         dropResource(resource);
     }
 
