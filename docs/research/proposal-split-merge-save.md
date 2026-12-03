@@ -56,13 +56,15 @@ one would still be reachable under this proposal while saves succeed:
 | 29, 42 | an undo after a merge or a split | reachable: the undo comes after the call either way |
 | 30 | `FORCE` eviction of a partition never saved | reachable only for a model not saved yet |
 | 33, 34, 36 | a delete that failed | reachable: a failed save |
-| new | `refresh` of a referrer, or of a nested partition, between a split or a merge and the save ([question 4](#9-open-questions)) | unreachable |
-| new | `refresh` after a save that stored a merge and then failed ([question 4](#9-open-questions)) | reachable: a failed save |
+| 43, 44 | `refresh` of a partition, a referrer or the partition a split came out of, between a split or a merge and the save ([question 4](#9-open-questions)) | unreachable |
+| 45 | `refresh` after a save that stored a merge and then failed ([question 4](#9-open-questions)) | reachable: a failed save |
+| 46 | `refresh` after the merge of a partition never saved | unreachable |
 
-Eight of the fourteen rows are sequences that could no longer be written, and two more shrink to a race
-inside the call. The numbered ones are fixed, and depth 3 of the [exhaustive sequences](README.md) is
-clean in all 16 cells. The two marked new are open: they were found by reading the save for this
-proposal, and the equivalence property does not reach them, because it refreshes only after a conflict.
+Nine of the fifteen rows are sequences that could no longer be written, and two more shrink to a race
+inside the call. Those up to finding 42 are fixed on main, where depth 3 of the
+[exhaustive sequences](README.md) is clean in all 16 cells. Findings 43 to 46 came after: 43 to 45 by reading the save for this proposal, and 46
+by the refresh operation the equivalence property gained to reach them. They are fixed on the branch
+`claude/refresh-after-repartition`, not yet on main.
 
 ## 3. The proposal
 
@@ -255,8 +257,8 @@ replaced; architecture flow 5; ADR 0012.
    not ask for on a model it may still be building.
 3. **A split of an object that is already a partition** returns that partition today. Should it still
    save what is unsaved? I suggest not: nothing is repartitioned, so nothing is saved.
-4. **Two faults found while writing this, both reproduced on main** (`RefreshAfterRepartitionTest`, on the
-   branch `claude/refresh-after-repartition`; four failing tests, no fix yet).
+4. **Faults found while writing this: findings 43 to 46** of the experiment plan, fixed on the branch
+   `claude/refresh-after-repartition` (`RefreshAfterRepartitionTest`), not yet on main. The two found first:
     - **A `refresh` between a split or a merge and the save.** The split or merge points references at
       the moved objects' new partition when it is called. A refresh after that reloads a stored copy
       whose references name the old one, and the save stores them as they are: naming a partition that
@@ -268,13 +270,13 @@ replaced; architecture flow 5; ADR 0012.
       the merged content, and failed at a sidecar. The queued delete is still marked uncommitted, so a
       refresh of the parent brings the merged partition back beside a parent whose stored copy already
       holds its content, and it stays, with its file and its catalog entry. This is a failed-save state:
-      it remains under this proposal and needs its own fix.
+      it remains under this proposal, and its fix stays needed.
 
 ## 10. Order of work
 
 1. Decide 4.1 (save, or refuse) and 4.6.
-2. Fix the two faults of question 4 on main, whatever is decided here, and give the equivalence
-   property a refresh operation, so that it reaches them.
+2. Merge the fixes of question 4 (findings 43 to 46) and the equivalence property's refresh operation,
+   whatever is decided here.
 3. The core change and the batch calls, as one reviewed change, with the tests moved.
 4. The harness, then depth 3 again in all 16 cells.
 5. The documentation and ADR 0012.
