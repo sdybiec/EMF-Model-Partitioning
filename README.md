@@ -75,6 +75,11 @@ needs only the dependency, with no repository entry and no token:
 </dependency>
 ```
 
+**Upgrading to 2.0** (unreleased on `main`): eviction no longer saves changed partitions in the
+middle of edits made outside an operation; they stay loaded until a save or the end of the next
+operation, and `DirtySaver` is replaced by `DefaultEvictionManager.setSaver`. See
+[ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md).
+
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
 [release workflow](.github/workflows/release.yml) publishes a tag to GitHub Packages

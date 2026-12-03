@@ -35,6 +35,7 @@ one (and update the old record's Status).
 | [0008](0008-optimistic-cas-no-last-write-wins.md) | Optimistic CAS with an explicit conflict; no silent last-write-wins | §10.2 |
 | [0009](0009-sharded-sidecars.md) | Sidecars sharded 256 ways, written only where they changed | §6.3, §9.4, §10.5, §13.6 |
 | [0010](0010-case-safe-partition-file-names.md) | Case-safe partition file names, legacy names found where they are | §9.1 |
+| [0011](0011-changed-partitions-leave-memory-between-operations.md) | Changed partitions leave memory only between operations, through `save()` (2.0) | §7.3 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

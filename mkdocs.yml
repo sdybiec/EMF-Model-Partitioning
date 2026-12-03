@@ -88,6 +88,7 @@ nav:
           - adr/0008-optimistic-cas-no-last-write-wins.md
           - adr/0009-sharded-sidecars.md
           - adr/0010-case-safe-partition-file-names.md
+          - adr/0011-changed-partitions-leave-memory-between-operations.md
       - API reference (Javadoc): api/index.html
   - Project:
       - Contributing: contributing.md

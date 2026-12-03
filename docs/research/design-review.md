@@ -365,9 +365,12 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
   invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
   transitions down found finding 30.
 - **Item 3 is done:** operation scopes, [#48](https://github.com/sdybiec/EMF-Model-Partitioning/pull/48).
-  - Unbracketed edits keep the old behaviour.
-  - The guards that exist only for them (deferral during the save, the eviction saver's refusals) can go once
-    unbracketed eviction of changed partitions is retired in a major version.
+  - Unbracketed edits keep the old behaviour in 1.x.
+  - **Retired for 2.0** ([ADR 0011](../adr/0011-changed-partitions-leave-memory-between-operations.md)): only
+    the pass that ends an operation evicts a changed partition, through the manager's `save()`, and EMF
+    Transaction's commands are operations. The eviction saver and its refusals are gone. Deferral during the
+    save and the gate stay: a clean-only pass inside either can still unload what the save is rewriting, or
+    record an unload with a command.
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes

@@ -233,8 +233,10 @@ retries.
 ## Flow 4: an eviction pass
 
 `enforceMemoryBudget()` (reachable from any load, resolve, save, or promote) delegates to the
-installed `EvictionManager`. The LRU loop sheds cold partitions until resident load is within budget,
-saving dirty ones first so nothing is lost.
+installed `EvictionManager`. The LRU loop sheds cold, unchanged partitions until resident load is
+within budget. Changed partitions leave memory only in the pass that ends an operation (since 2.0):
+under `SAVE_THEN_EVICT`, if unchanged partitions were not enough, that pass runs the manager's
+`save()` and then evicts, so eviction never writes a partition any other way and nothing is lost.
 
 [![Flow 4 — eviction pass sequence diagram](diagrams/5-flow4-eviction.png)](diagrams/5-flow4-eviction.png)
 
@@ -250,24 +252,23 @@ sequenceDiagram
     participant Store
     participant ResourceSet
 
-    Manager->>Eviction: onMemoryPressure()
+    Manager->>Eviction: onMemoryPressure(), or the end of an operation
     loop while residentLoad > budget
-        Eviction->>Eviction: firstEvictable() — skip pinned / held / isProtected / dirty-refused
+        Eviction->>Eviction: firstEvictable() — skip pinned / held / isProtected / changed
         alt no candidate
             Note over Eviction: break — nothing evictable
         else victim found
-            alt dirty & SAVE_THEN_EVICT
-                Eviction->>Manager: dirtySaver.trySave(victim)
-                Manager->>Store: conditional write (ETag CAS)
-                alt CAS conflict
-                    Store-->>Manager: ConflictException
-                    Note over Eviction: keep resident — do not discard
-                else persisted
-                    Eviction->>ResourceSet: victim.resource().unload() — objects → proxies
-                end
-            else clean
-                Eviction->>ResourceSet: victim.resource().unload()
-            end
+            Eviction->>ResourceSet: victim.resource().unload() — objects → proxies
+        end
+    end
+    opt end of an operation, still over budget, SAVE_THEN_EVICT
+        Eviction->>Manager: saver — save()
+        Manager->>Store: maintenance, then each changed partition (ETag CAS)
+        alt CAS conflict
+            Store-->>Manager: ConflictException
+            Note over Eviction: keep them resident — do not discard
+        else saved
+            Eviction->>ResourceSet: unload the now unchanged partitions, LRU first, to budget
         end
     end
 ```
