@@ -296,12 +296,28 @@ mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultD
 failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
 `;`.
 
-At depth 3, on a 4-vCPU cloud VM (2026-12-03, commit `2e50ecc`), nothing diverged:
+At depth 3, every cell of the runner's experiment has been run once (seed 1, a 4-vCPU cloud VM,
+2026-12-03). With plain access nothing diverged. Under EMF Transaction the four B = 4 cells found two
+Tessera bugs in undo ([findings 41 and 42](experiment-plan.md#findings)); with both fixed, nothing
+diverges there either. The counts are sequences, then replays with a failed write.
 
-| Cell | Sequences | Replays with a failed write | Time |
-|---|--:|--:|--:|
-| `seed 1, 66 objects, SHARDED, B = 4` (files) | 9,470 | 13,587 | 8 min 14 s |
-| `seed 1, 66 objects, ROOT, B = 4, S3` | 12,417 | 8,319 | 4 min 20 s |
+| Storage | Hub policy | B | Plain access | EMF Transaction |
+|---|---|--:|--:|--:|
+| Files | `ROOT` | 4 | 9,470 + 6,949 | 10,126 + 10,044 |
+| Files | `ROOT` | 64 | 9,470 + 6,104 | 10,255 + 6,201 |
+| Files | `SHARDED` | 4 | 9,470 + 13,587 | 10,116 + 17,565 |
+| Files | `SHARDED` | 64 | 9,470 + 6,358 | 10,255 + 6,458 |
+| Object store | `ROOT` | 4 | 12,417 + 8,319 | 10,126 + 10,044 |
+| Object store | `ROOT` | 64 | 12,417 + 7,380 | 10,255 + 6,201 |
+| Object store | `SHARDED` | 4 | 12,417 + 15,177 | 10,116 + 17,565 |
+| Object store | `SHARDED` | 64 | 12,417 + 7,231 | 10,255 + 6,458 |
+
+- **Plain access** and **EMF Transaction at B = 64** ran on the commit that added the experiment
+  (`d626359`).
+- **EMF Transaction at B = 4** is the rerun with the two fixes. Before them, 8 sequences diverged in each
+  `ROOT` cell (finding 41) and 2 in each `SHARDED` cell (finding 42), and no others.
+- A cell took 4 to 13 minutes. Most ran several at a time on the 4 cores, so the times are not
+  comparable.
 
 **The long run** goes through the runner, which records its totals with the run:
 
