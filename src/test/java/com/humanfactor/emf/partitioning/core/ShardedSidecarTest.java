@@ -263,4 +263,89 @@ class ShardedSidecarTest {
                 (dir, name) -> name.startsWith("catalog-") && name.endsWith(".properties"));
         return names == null ? 0 : names.length;
     }
+
+    /** Two keys that fall in one shard, so two sessions each writing one of them write the same file. */
+    private static String[] keysInOneShard() {
+        String first = "p-0";
+        for (int i = 1; ; i++) {
+            String other = "p-" + i;
+            if (ShardedSidecar.shardOf(other) == ShardedSidecar.shardOf(first)) {
+                return new String[] {first, other};
+            }
+        }
+    }
+
+    /**
+     * A shard is written whole. Two sessions that each read it, and each put a key of their own, used to save it as
+     * each held it: the second save dropped the first session's key. Merged on write, both stay.
+     */
+    @Test
+    void twoSessionsWritingOneShardKeepEachOthersEntries() {
+        String[] keys = keysInOneShard();
+        ShardedSidecar one = sidecar();
+        ShardedSidecar two = sidecar();
+        assertNull(one.get(keys[0])); // both read the shard, empty, before either writes
+        assertNull(two.get(keys[1]));
+
+        one.put(keys[0], "model-a");
+        one.save();
+        two.put(keys[1], "model-b");
+        two.save(); // written over the shard as the store holds it now, session one's key included
+
+        ShardedSidecar reader = sidecar();
+        assertEquals("model-a", reader.get(keys[0]), "session one's entry survives session two's save");
+        assertEquals("model-b", reader.get(keys[1]));
+        assertEquals("model-a", two.get(keys[0]), "and session two sees it after its save");
+    }
+
+    @Test
+    void aRemoveTakesOutOnlyTheKeyThisSessionRemoved() {
+        String[] keys = keysInOneShard();
+        ShardedSidecar setup = sidecar();
+        setup.put(keys[0], "model-a");
+        setup.save();
+        ShardedSidecar one = sidecar();
+        assertEquals("model-a", one.get(keys[0])); // session one reads the shard
+        ShardedSidecar two = sidecar();
+        two.put(keys[1], "model-b");
+        two.save();
+
+        one.remove(keys[0]);
+        one.save();
+
+        ShardedSidecar reader = sidecar();
+        assertNull(reader.get(keys[0]), "session one's remove is written");
+        assertEquals("model-b", reader.get(keys[1]), "session two's entry, which one never read, stays");
+    }
+
+    @Test
+    void forOneKeyTheSessionThatSavesLastWins() {
+        String[] keys = keysInOneShard();
+        ShardedSidecar one = sidecar();
+        ShardedSidecar two = sidecar();
+        one.put(keys[0], "model-a");
+        two.put(keys[0], "model-b");
+        one.save();
+        two.save();
+        assertEquals("model-b", sidecar().get(keys[0]));
+    }
+
+    @Test
+    void aShardAnotherSessionEmptiedIsNotWrittenBackByOneThatDidNotTouchIt() {
+        String[] keys = keysInOneShard();
+        ShardedSidecar setup = sidecar();
+        setup.put(keys[0], "model-a");
+        setup.save();
+        ShardedSidecar one = sidecar();
+        assertEquals("model-a", one.get(keys[0]));
+        ShardedSidecar two = sidecar();
+        two.remove(keys[0]);
+        two.save(); // the shard is empty now, and its file gone
+
+        one.put(keys[1], "model-b"); // session one still holds keys[0] in its copy, and did not change it
+        one.save();
+        ShardedSidecar reader = sidecar();
+        assertNull(reader.get(keys[0]), "session two's remove stands: session one wrote only its own key");
+        assertEquals("model-b", reader.get(keys[1]));
+    }
 }

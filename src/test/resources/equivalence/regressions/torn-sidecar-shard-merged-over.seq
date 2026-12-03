@@ -1,0 +1,5 @@
+# A torn write of a catalog shard, merged over on the next save: the entries the tear lost stayed lost (sidecar merge on write)
+cell: seed 1, 66 objects, SHARDED, B = 4
+ADD_BRANCH x1-0b Branch-x1-0
+FAULT 3
+SAVE
