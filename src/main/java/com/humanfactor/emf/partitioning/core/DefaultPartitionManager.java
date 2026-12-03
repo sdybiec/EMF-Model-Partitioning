@@ -871,11 +871,18 @@ public final class DefaultPartitionManager implements PartitionManager {
         locked(() -> {
             evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
             try {
-                if (maintenanceStarted) {
-                    access.fireCommitBoundary(); // enforcement phase (§6.3)
+                try {
+                    if (maintenanceStarted) {
+                        access.fireCommitBoundary(); // enforcement phase (§6.3)
+                    }
+                    access.write(persistence::saveAll);
+                } finally {
+                    // Before the pass below, and whether or not the writes succeeded: reconcile may have made or
+                    // deleted partitions, and what holds partitions for objects (the undo history) must follow
+                    // them. A save that failed after making a partition left it unheld: once written it was
+                    // evicted, and the undo of the command that added its root changed a dead copy.
+                    access.onRepartitioned();
                 }
-                access.write(persistence::saveAll);
-                access.onRepartitioned(); // before the pass below: reconcile may have made or deleted partitions
             } finally {
                 evictionDeferred = false;
             }

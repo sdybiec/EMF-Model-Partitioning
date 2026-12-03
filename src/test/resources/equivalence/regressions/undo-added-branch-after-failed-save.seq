@@ -1,0 +1,10 @@
+# The command that adds a branch ends with a save, to evict, and the save makes the branch a partition. When that
+# save then failed at a later write, the undo history was never told to hold the new partition: once written it was
+# evicted, the undo changed a dead copy, EMF rolled the undo back and flushed the history, and the partition was
+# left detached from its model. The history now follows a save's repartitioning whether or not its writes succeed
+# (finding 41, found by the exhaustive sequences' failure points at depth 3).
+cell: seed 1, 66 objects, ROOT, B = 4, S3, EMF_TRANSACTION
+SPLIT o1-3
+FAULT 5
+ADD_BRANCH x1-1b Branch-x1-1
+UNDO

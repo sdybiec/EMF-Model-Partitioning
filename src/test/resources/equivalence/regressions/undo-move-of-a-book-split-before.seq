@@ -1,0 +1,5 @@
+# the other order of undo-move-of-a-split-book: split, then move.
+cell: seed 1, 66 objects, SHARDED, B = 4, S3, EMF_TRANSACTION
+SPLIT o1-o
+MOVE_BOOK o1-o o1-v
+UNDO
