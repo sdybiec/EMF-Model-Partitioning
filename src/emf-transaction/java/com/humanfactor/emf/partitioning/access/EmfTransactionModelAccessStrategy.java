@@ -304,6 +304,12 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
      * inside an application's command is a read-only child of the command's transaction): its notifications reach
      * the change source only at commit (a post-commit listener).
      */
+    /** The editing domain runs one transaction at a time, read-only ones too: Tessera adds no lock of its own. */
+    @Override
+    public boolean serializesAccess() {
+        return true;
+    }
+
     @Override
     public boolean hasUndeliveredChanges() {
         for (Transaction open = ((InternalTransactionalEditingDomain) domain).getActiveTransaction(); open != null;

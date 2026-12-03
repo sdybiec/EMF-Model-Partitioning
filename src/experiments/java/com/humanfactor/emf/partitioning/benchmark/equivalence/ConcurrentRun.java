@@ -110,8 +110,16 @@ final class ConcurrentRun {
     private ConcurrentRun() {
     }
 
-    /** Run {@code config} in {@code dir}. */
+    /** Run {@code config} in {@code dir}, the threads as the JVM schedules them. */
     static Result run(Config config, Path dir) {
+        return run(config, dir, null);
+    }
+
+    /**
+     * Run {@code config} in {@code dir}; with a {@code scheduler}, one thread at a time as it decides (option 3 of
+     * docs/research/proposal-thread-contract.md), else as the JVM schedules them.
+     */
+    static Result run(Config config, Path dir, Scheduler scheduler) {
         LibraryMetamodel mm = LibraryMetamodel.dynamic();
         URI base = Arm.base(dir.resolve("tessera"));
         List<Arm.Monolith> monoliths = new ArrayList<>();
@@ -131,6 +139,13 @@ final class ConcurrentRun {
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(config.budget());
         manager.installEviction(eviction);
+        if (scheduler != null) {
+            scheduler.install(manager);
+            for (int t = 0; t < config.threads(); t++) {
+                scheduler.own(rootIds.get(t).substring(0, rootIds.get(t).indexOf('-') + 1), t);
+                scheduler.own("c" + t + "x", t); // what its operations create
+            }
+        }
         for (String rootId : rootIds) {
             manager.attachModel(rootId);
         }
@@ -142,17 +157,28 @@ final class ConcurrentRun {
         for (int t = 0; t < config.threads(); t++) {
             List<Op> ops = Collections.synchronizedList(new ArrayList<>());
             sequences.add(ops);
-            Shared arm = new Shared(mm, dir.resolve("shared-" + t), manager, eviction, base, rootIds.get(t), config.mode());
+            Shared arm = new Shared(mm, dir.resolve("shared-" + t), manager, eviction, base, rootIds.get(t), config.mode(),
+                    scheduler);
             Arm.Monolith monolith = monoliths.get(t);
             Random random = new Random(config.seed() * 1_000_003L + t);
             int thread = t;
             threads.add(new Thread(() -> {
                 try {
                     start.await();
+                    if (scheduler != null) {
+                        scheduler.begin(thread);
+                    }
                     drive(config, thread, monolith, arm, random, ops);
                 } catch (Throwable e) {
+                    if (scheduler != null) {
+                        scheduler.note("threw " + e.getClass().getSimpleName());
+                    }
                     failures.add("thread " + thread + " threw on operation " + ops.size() + " ("
                             + (ops.isEmpty() ? "-" : ops.get(ops.size() - 1)) + "): " + describe(e));
+                } finally {
+                    if (scheduler != null) {
+                        scheduler.finish(thread);
+                    }
                 }
             }, "concurrent-" + t));
         }
@@ -165,7 +191,16 @@ final class ConcurrentRun {
                 return new Result(config, "interrupted", sequences);
             }
             if (thread.isAlive()) {
+                if (scheduler != null) {
+                    scheduler.stop();
+                }
                 return new Result(config, thread.getName() + " did not finish in 120 s (a deadlock?)", sequences);
+            }
+        }
+        if (scheduler != null) {
+            scheduler.stop();
+            if (scheduler.deadlock() != null) {
+                failures.add(0, "the scheduler found a deadlock: " + scheduler.deadlock());
             }
         }
         if (!failures.isEmpty()) {
@@ -213,7 +248,7 @@ final class ConcurrentRun {
                     || op.type() == Op.Type.REMOVE_BRANCH ? Op.clearsFor(monolith, op.args().get(0)) : List.of();
             Map<String, List<String>> paths = paths(monolith, op, clears);
             op.apply(monolith, paths, clears);
-            arm.run(() -> op.apply(arm, paths, clears));
+            arm.run(op.type().name(), () -> op.apply(arm, paths, clears));
             if (Op.EDITS.contains(op.type())) {
                 editedSinceSave = true;
             } else if (op.type() == Op.Type.SAVE) {
@@ -329,20 +364,30 @@ final class ConcurrentRun {
         private final URI base;
         private final String rootId;
         private final Mode mode;
+        private final Scheduler scheduler;
         private final List<Partition> held = new ArrayList<>();
+        private int step;
 
         Shared(LibraryMetamodel mm, Path dir, DefaultPartitionManager manager, DefaultEvictionManager eviction, URI base,
-               String rootId, Mode mode) {
+               String rootId, Mode mode, Scheduler scheduler) {
             super("tessera", mm, dir);
             this.manager = manager;
             this.eviction = eviction;
             this.base = base;
             this.rootId = rootId;
             this.mode = mode;
+            this.scheduler = scheduler;
+        }
+
+        private void yieldAt(String label) {
+            if (scheduler != null) {
+                scheduler.yield(label);
+            }
         }
 
         /** Run one operation: on its own, or inside an operation scope ({@link Mode#IN_OPERATIONS}). */
-        void run(Runnable step) {
+        void run(String label, Runnable step) {
+            yieldAt("op " + this.step++ + " " + label);
             if (mode == Mode.SERIALIZED) {
                 ONE_AT_A_TIME.lock();
                 try (DefaultEvictionManager.Operation op = manager.operation()) {
@@ -353,6 +398,9 @@ final class ConcurrentRun {
             } else if (mode == Mode.IN_OPERATIONS) {
                 try (DefaultEvictionManager.Operation op = manager.operation()) {
                     step.run();
+                    if (scheduler != null) {
+                        scheduler.note("closing operation"); // what follows, to its next operation, is its pass
+                    }
                 }
             } else {
                 step.run();
@@ -361,11 +409,13 @@ final class ConcurrentRun {
 
         @Override
         EObject root() {
+            yieldAt("root");
             return ConcurrentRun.root(manager, base, rootId);
         }
 
         @Override
         void hold(EObject object) {
+            yieldAt("lookup");
             if (object == null || object.eIsProxy()) {
                 return;
             }

@@ -21,11 +21,11 @@ import org.junit.jupiter.api.io.TempDir;
 import com.humanfactor.emf.partitioning.core.Partition;
 
 /**
- * Hardening — <b>concurrent content edits + maintenance recording</b> (spec §10.1,
- * §6). With the plain-EMF change source, an edit's notification records maintenance
- * deltas on the editing thread. Editing distinct partitions in parallel therefore
- * records deltas concurrently; {@code DefaultMaintenanceCore} must accumulate them
- * without loss or corruption so every new fragment root is reconciled at save.
+ * Hardening — <b>edits from many threads + maintenance recording</b> (spec §10.4, §6). With the plain-EMF change
+ * source, an edit's notification records maintenance deltas on the editing thread. Several threads edit their own
+ * models, each edit in an operation, as the thread contract asks (docs/adr/0013-one-thread-at-a-time.md): the
+ * operations interleave one at a time, and every new fragment root any thread made is reconciled at the save.
+ * Before 2.0, the threads edited with no operation, which the contract no longer allows.
  */
 class ConcurrentEditTest {
 
@@ -48,8 +48,7 @@ class ConcurrentEditTest {
         libraries.forEach(lib -> models.mgr.partition(lib.eResource()));
         int before = models.mgr.partitions().size();
 
-        // Each thread adds many branches to its OWN model's library — distinct
-        // partitions, concurrent maintenance recording.
+        // Each thread adds many branches to its OWN model's library, one operation at a time.
         CyclicBarrier start = new CyclicBarrier(MODELS);
         CountDownLatch done = new CountDownLatch(MODELS);
         List<Throwable> failures = new CopyOnWriteArrayList<>();
@@ -60,9 +59,11 @@ class ConcurrentEditTest {
                 try {
                     start.await();
                     for (int k = 0; k < ADDS_PER_MODEL; k++) {
-                        EObject branch = models.mm.create(models.mm.branch);
-                        models.mm.setName(branch, name + "-extra" + k);
-                        models.mm.add(library, models.mm.branches, branch);
+                        try (var op = models.mgr.operation()) {
+                            EObject branch = models.mm.create(models.mm.branch);
+                            models.mm.setName(branch, name + "-extra" + k);
+                            models.mm.add(library, models.mm.branches, branch);
+                        }
                     }
                 } catch (Throwable t) {
                     failures.add(t);

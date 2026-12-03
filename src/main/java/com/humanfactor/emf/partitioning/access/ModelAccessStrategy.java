@@ -95,6 +95,17 @@ public interface ModelAccessStrategy {
     void fireCommitBoundary();
 
     /**
+     * Whether this strategy serializes access to the model across threads itself, as EMF Transaction's editing domain
+     * does. If it does not, the partition manager makes its operations exclusive: one thread's operation at a time
+     * (docs/adr/0013-one-thread-at-a-time.md).
+     *
+     * <p>Plain: no.
+     */
+    default boolean serializesAccess() {
+        return false;
+    }
+
+    /**
      * The partition manager reloaded these partitions from storage ({@code refresh}), or let them go
      * ({@code releaseModel}): their objects are new ones, or gone, and what still refers to the old ones (an undo
      * history) can no longer change them. Called under the manager's structural lock.
