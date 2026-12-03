@@ -333,6 +333,13 @@ of those findings that the fixes had missed, and a torn file the fix of finding 
 ([findings](experiment-plan.md#findings)). On the code with those fixed too, nothing diverged: 208,866
 sequences and 168,687 replays with a failed write, about 92 CPU-minutes.
 
+**With a split and a merge saving** ([ADR 0012](../adr/0012-split-and-merge-save.md)), depth 3 was run
+again in all 16 cells (seed 1, the same VM, 2026-12-03). Nothing diverged: 210,922 sequences and
+648,927 replays with a failed write, about 208 CPU-minutes. The replays are about four times as many,
+because each split and merge now writes, and every one of its writes is a failure point. A split or a
+merge that changed the cut counts as a save in the harness's bookkeeping: after one, the saved rules
+(S1 to S4) must hold, and the stored model must be the whole current one.
+
 **The long run** goes through the runner, which records its totals with the run:
 
 ```bash
