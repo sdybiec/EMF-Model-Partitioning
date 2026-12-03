@@ -174,12 +174,12 @@ The harness already checked the persisted state after each save and reopen (`Per
 27. **A new partition's ID map named another partition's objects** (R9). When the save made a new branch a
     partition, it recorded the ids of a book promoted inside it, and of the book's contents, in the branch's ID
     map. Nothing read them there yet. *Fix:* `fragmentChildren` skips a child that already roots a partition
-    (branch `claude/id-map-fix`).
+    ([#43](https://github.com/sdybiec/EMF-Model-Partitioning/pull/43)).
 28. **A removal undone and redone before the save left a nested partition on disk** (found by the property's
     persisted-state check; R5 reports it too). After an EMF Transaction redo, the change description holds the
     removed objects, so the removed branch had a container. The save took that to mean the branch had moved,
     not been removed. *Fix:* a removal counts as a move only if the object's containers lead into the model
-    (branch `claude/redo-removal-fix`).
+    ([#44](https://github.com/sdybiec/EMF-Model-Partitioning/pull/44)).
 29. **An undo after a merge put back a reference to the merged partition's deleted file** (S2, at the closing
     save). Removing a loan kept the loan whole for the undo, its reference to a book as it was: a proxy naming
     the book's partition. A merge then moved the book into its parent's partition and deleted that file,
@@ -187,20 +187,20 @@ The harness already checked the persisted state after each save and reopen (`Per
     save wrote the stale reference. (A reopen still found the book, by looking its id up in the loaded
     partitions, but only while the book's new partition was loaded.) *Fix:* after a repartition, the undo
     history points the proxies in its recorded changes, and in the detached objects they would put back, at
-    where their targets are now (branch `claude/undo-history-proxies`).
+    where their targets are now ([#45](https://github.com/sdybiec/EMF-Model-Partitioning/pull/45)).
 
 30. **Under `FORCE`, eviction lost a partition made since the last save** (found by writing the lifecycle's
     transitions down, item 4). It unloaded the partition without saving, as `FORCE` says. But the partition had no
     stored copy, so it was gone, and the save wrote its parent's reference to it dangling. *Fix:*
     `Partition.isStored()`, and `FORCE` never discards a partition without a stored copy. Unloading or refreshing
-    one throws (branch `claude/partition-lifecycle`).
+    one throws ([#49](https://github.com/sdybiec/EMF-Model-Partitioning/pull/49)).
 
 31. **An undo after the save lost a partition nested in the removed one, never loaded** (found by the property while
     item 6 was tested). Book B was its own partition inside branch B. In a later session the branch was read, but the
     book stayed a proxy in it. Removing the branch and saving deleted the book's file without loading it, and undoing
     the removal put the branch back with a proxy to that file. Finding 24's fix had kept a removed partition's content,
     but only a loaded one's. *Fix:* the save loads each such partition into its place in the removed subtree, with
-    delivery off, before deleting it (branch `claude/removed-nested-partitions`).
+    delivery off, before deleting it ([#51](https://github.com/sdybiec/EMF-Model-Partitioning/pull/51)).
 
 **Three rules had to be corrected** against real sessions. Each correction is a design rule the code relies on
 but never stated:
@@ -344,27 +344,27 @@ What this shows:
 In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
 
 **Progress:**
-- **Item 1 is done:** `ModelMembership`, on branch `claude/model-membership`.
-- **Item 2 is done:** `Repartition` and `apply`, on branch `claude/repartition-plan`.
-- **Item 6 is done:** branch `claude/split-manager`. `DefaultPartitionManager` went from 1,892 lines to 1,207, with
+- **Item 1 is done:** `ModelMembership`, [#46](https://github.com/sdybiec/EMF-Model-Partitioning/pull/46).
+- **Item 2 is done:** `Repartition` and `apply`, [#47](https://github.com/sdybiec/EMF-Model-Partitioning/pull/47).
+- **Item 6 is done:** [#52](https://github.com/sdybiec/EMF-Model-Partitioning/pull/52). `DefaultPartitionManager` went from 1,892 lines to 1,196, with
   three package-private classes beside it:
   - `PartitionResource`: a partition's resource on load and unload, and the dead-copy guard;
   - `Repartitioner`: reconcile, the plan and `apply`;
   - `PartitionPersistence`: the save, store writes, the eviction saver and deletion.
 
   No behaviour changed; the property found finding 31 while it was tested.
-- **Item 5 is done:** branch `claude/stale-writes`. A write to an attribute or a containment of a dead copy
+- **Item 5 is done:** [#50](https://github.com/sdybiec/EMF-Model-Partitioning/pull/50). A write to an attribute or a containment of a dead copy
   throws `StaleObjectException` instead of being lost; `StaleWritePolicy.IGNORE` restores the silent loss. Two
   changes EMF itself makes to dead copies pass:
   - updating a two-way reference's far end;
   - moving a live child off the dead container it still names, when `eContainer()` resolves it.
 
   The property found the second; it is now a regression case.
-- **Item 4 is done:** `PartitionState`, on branch `claude/partition-lifecycle`. Each partition's state is held as
+- **Item 4 is done:** `PartitionState`, [#49](https://github.com/sdybiec/EMF-Model-Partitioning/pull/49). Each partition's state is held as
   one value (new, loaded, evicted, deleted, released) and changed only through checked transitions. The
   invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
   transitions down found finding 30.
-- **Item 3 is done:** operation scopes, on branch `claude/eviction-operations`.
+- **Item 3 is done:** operation scopes, [#48](https://github.com/sdybiec/EMF-Model-Partitioning/pull/48).
   - Unbracketed edits keep the old behaviour.
   - The guards that exist only for them (deferral during the save, the eviction saver's refusals) can go once
     unbracketed eviction of changed partitions is retired in a major version.
