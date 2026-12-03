@@ -147,6 +147,14 @@ final class Repartitioner {
         }
         for (DefaultPartition merged : plan.merges) {
             EObject root = merged.root();
+            for (DefaultPartition child : childPartitions(merged)) {
+                // A partition nested in the merged one names its parent by href, in its stored copy and, once loaded
+                // from it, in its root's container proxy: an href to the merged partition's file, which is about to
+                // go. Resolve it while that file is this partition's, and mark the child for saving, so the save
+                // writes where its parent is now (finding 40).
+                child.root().eContainer();
+                child.resource().setModified(true);
+            }
             Resource parentResource = root.eContainer().eResource();
             DefaultPartition parent = m.registry.byResource(parentResource);
             Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
@@ -322,6 +330,42 @@ final class Repartitioner {
     private static boolean stillContained(DefaultPartition partition, EObject recorded) {
         EObject current = partition.root();
         return current != null && current != recorded && ((InternalEObject) current).eInternalContainer() != null;
+    }
+
+    /**
+     * The partitions nested directly in {@code merged}: rooted in its content, not in another nested partition's.
+     * Walks containment without resolving; a child not loaded is a proxy in the walk, and is loaded in its place,
+     * so its root's container is the live object.
+     */
+    private List<DefaultPartition> childPartitions(DefaultPartition merged) {
+        List<DefaultPartition> children = new ArrayList<>();
+        List<EObject> proxies = new ArrayList<>(); // loaded once the walk is done: loading one changes its list
+        for (var it = EcoreUtil.getAllContents(Collections.singleton(merged.root()), false); it.hasNext(); ) {
+            EObject object = (EObject) it.next();
+            if (object.eIsProxy()) {
+                if (m.resolver.fragmentRootIdIfPartition(((InternalEObject) object).eProxyURI().trimFragment()) != null) {
+                    proxies.add(object);
+                }
+            } else if (object.eResource() != merged.resource()) {
+                DefaultPartition child = m.registry.byResource(object.eResource());
+                if (child != null && child.root() == object) {
+                    children.add(child);
+                }
+                it.prune(); // its content is its own partition's
+            }
+        }
+        for (EObject proxy : proxies) {
+            DefaultPartition child = partitionRootedAt(proxy);
+            EObject live = linkInPlace(proxy);
+            if (child == null && live != null && !live.eIsProxy()) {
+                child = m.registry.byResource(live.eResource());
+            }
+            if (child != null && child.isLoaded()) {
+                m.holdOperand(child); // it must stay loaded until the save writes it
+                children.add(child);
+            }
+        }
+        return children;
     }
 
     /**
