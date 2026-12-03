@@ -5,6 +5,8 @@
 **Status:** accepted and implemented ([ADR 0013](../adr/0013-one-thread-at-a-time.md)): under plain access
 `operation()` is exclusive, and with it 50 of 50 concurrent runs pass in operations. The concurrent equivalence property of section 5 is built,
 and its first results (section 6) show that today's promise does not hold, and that one operation at a time does.
+Deterministic scheduling (section 7) makes each failure replayable and names its fault: F3 under eviction
+pressure, and without it a change source that a load on one thread silences for all.
 
 **The decision asked for:** what may an application do with one partition manager from several threads at once?
 
@@ -162,9 +164,8 @@ its edits touch only partitions already resident.
 root, as the contract's second rule asks.
 
 **Not yet done:**
-- **Attributing each failure to F1–F4.** That needs a failing schedule made replayable: deterministic scheduling,
-  option 3.
-- **Implementing the contract in Tessera.** An exclusive `operation()`, in place of the harness's lock.
+- **Attributing each failure to F1–F4.** Done in section 7.
+- **Implementing the contract in Tessera.** Done: [ADR 0013](../adr/0013-one-thread-at-a-time.md).
 - **Running the property under EMF Transaction.**
 
 `ConcurrentEquivalenceTest` runs ten serialized runs in every build. `explore` runs any mode on demand:
@@ -172,4 +173,82 @@ root, as the contract's second rule asks.
 ```bash
 mvn test -Dtest='ConcurrentEquivalenceTest#explore' -Dconcurrent.runs=10 -Dconcurrent.mode=AS_PROMISED \
     [-Dconcurrent.threads=3 -Dconcurrent.budget=4 -Dconcurrent.ops=30 -Dconcurrent.seed=1 -Dconcurrent.editsOnly=true]
+```
+
+## 7. Deterministic scheduling (2026-12-03)
+
+**What it does.** `Scheduler`, in the equivalence harness, runs the property's threads one at a time and switches
+only at yield points:
+- the start of each operation, and each step of a lookup;
+- before taking, and after releasing, the structural lock, which the scheduler replaces with its own: a thread
+  that finds it taken hands over instead of blocking, and runs again once it is released;
+- each partition file's open, each 512 bytes read or written, its close, and each delete.
+
+A switch is named by the thread that yields and its own count of yields, which another thread's path does not
+shift. So a failing run replays exactly, and its schedule can be reduced: each switch is dropped in turn and kept
+out if the run still fails the same way, until none can go. The reduced schedule is replayed once more with a
+trace of every yield, every partition load and unload, and every file written.
+
+**Attribution.** From that trace, each time the failing thread (or, for a failure found after the run, any
+thread) was suspended, the test lists what the other threads did to its model meanwhile:
+
+| Tag | Meaning |
+|---|---|
+| F1 | Another thread's operation ended, and its pass wrote, deleted or unloaded a partition of this thread's model |
+| F2 | Another thread's save wrote or deleted a partition file of this thread's model |
+| F3 | Another thread unloaded a partition of this thread's model |
+| F4 | This thread was part way through loading a partition, and another thread loaded or unloaded partitions |
+| S | This thread started an operation while another was inside a load (see below) |
+| L | Another thread loaded a partition of this thread's model |
+
+A tag says what happened in a window the reduced schedule needs, not that it alone caused the failure.
+
+**Results.** Three threads, 66 objects each, 30 operations per thread, a switch at each yield with chance 0.02
+(0.1 in the last row), on `claude/deterministic-scheduling`:
+
+| Mode | Runs | Failed | Switches after reducing | Tags |
+|---|--:|--:|---|---|
+| As promised, B = 4 | 30 | 30 | 1–11, median 4; six need one | F3 in all 30, F2 in 26, F4 in 6, L in 4 |
+| As promised, no eviction pressure, edits only | 20 | 4 | 1–3 | S alone, in all 4 |
+| As promised, no eviction pressure | 20 | 3 | 1–8 | F2, F4 and S in each |
+| In operations, `operation()` not exclusive (before ADR 0013; experiment only) | 10 | 10 | 1–14 | F3 in all 10; F2, F4, S, L |
+| In operations, exclusive (ADR 0013) | 50 | **0** | | |
+
+Every failure replayed the same way three times out of three, and no run needed a switch the scheduler did not
+choose. (The first row ran before the S tag existed.)
+
+**What it shows:**
+- **F3 is the fault under eviction pressure.** Six of the thirty need a single switch: a thread is part way
+  through a lookup, another thread loads a partition of its own, and the pass that load starts unloads the first
+  thread's partitions. In one case the next write was a reorder on the unloaded copy's emptied list, which fails
+  with `IndexOutOfBoundsException`: EMF checks the index before the dead-copy guard sees the write, so item 5 of
+  the design review does not report it as a `StaleObjectException`.
+- **F2 accompanies F3** in most failures: a save on one thread writes every changed partition, other threads'
+  included. In the case examined (seed 1) the partition was written whole, so F2 there was a save of another
+  thread's unsaved edit, not a corrupt file.
+- **The edits-only failures are S, a form of F4 that section 6 suspected and did not name.** `PartitionResource`
+  suspends the manager's change source for the length of a load, so the loader's churn is not taken for edits.
+  But the manager has one change source (`NotificationDeltaSource`, a plain counter), not one per thread: while
+  any thread is inside a load, no thread's edits are recorded. Seed 16 needs a single switch. Thread 0, holding
+  the lock to register a partition it loaded, hands over; threads 1 and 2 each load their own root and wait for
+  the lock, inside their loads. Thread 0 then runs all its operations, and thread 1 all of its, while another
+  thread is still inside a load: thread 1's removal of a partition's root is never recorded, and the invariants
+  find the partition detached from its model (R5).
+- **F1 does not show.** In operations, every edit is inside one, and the pass that ends an operation runs only
+  when none is open. F1 needs a thread editing outside an operation while another's ends, a mix the property does
+  not generate.
+- **The contract holds under every schedule tried.** With `operation()` exclusive, 50 runs at a switch chance of
+  0.1 pass: a thread can be suspended inside an operation, but no other thread can enter one until it ends.
+
+**What this means for the contract.** Each fault found needs two threads in the manager at once: one loading,
+unloading or saving, the other navigating or editing. One operation at a time excludes all of them. Fixing them
+for the fine-grained promise would need a change source per thread, and eviction that knows every thread's
+position, on top of what section 4 lists. That strengthens the case for the contract as accepted.
+
+**Running it:**
+
+```bash
+mvn test -Dtest='ConcurrentEquivalenceTest#scheduled' -Dconcurrent.runs=10 -Dconcurrent.mode=AS_PROMISED \
+    [-Dconcurrent.chance=0.02 -Dconcurrent.budget=4 -Dconcurrent.editsOnly=true -Dconcurrent.noReduce=true \
+     -Dconcurrent.fullTrace=true]
 ```
