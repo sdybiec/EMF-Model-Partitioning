@@ -5,6 +5,7 @@ package com.humanfactor.emf.partitioning.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
@@ -22,17 +23,29 @@ import org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
- * {@code refresh} between a split or a merge and the save that stores it. A split and a merge point every reference
- * to the objects they move at the objects' new partition, when they are called. A refresh after that reloads a stored
- * copy, whose references name the old one, and nothing points them at the new one again: the save stores them as
- * they are, naming a partition that no longer holds the object, or a file the save deletes.
+ * {@code refresh} after a split or a merge that the stored copy it reloads does not have.
+ *
+ * <ul>
+ *   <li>A split and a merge point every reference to the objects they move at the objects' new partition, when
+ *       they are called. A refresh after that reloaded a stored copy, whose references name the old one, and nothing
+ *       pointed them at the new one again: the save stored them as they were, naming a partition that no longer
+ *       held the object, or a file the save deleted. A session that had not loaded the partition holding the object
+ *       could not resolve such a reference.</li>
+ *   <li>A refresh of the partition a split came out of left the split's partition in place, beside the reloaded copy
+ *       that holds its content: two copies of the same objects, both saved.</li>
+ *   <li>A refresh after a save that stored a merge and then failed brought the merged partition back, beside the
+ *       partition whose stored copy already held its content.</li>
+ * </ul>
  *
  * <p>Found by reading the save for docs/research/proposal-split-merge-save.md, not by the equivalence property, which
- * refreshes only after a conflict. <b>These tests fail on main: they are reproductions, with no fix yet.</b>
+ * refreshed only after a conflict.
  *
  * <p>The model: a library with branches A and B, a partition each, one book each; A's book is related to B's, and
  * B's to A's.
@@ -151,8 +164,82 @@ class RefreshAfterRepartitionTest {
         assertFalse(Files.exists(aFile), "and the next save deletes its file");
     }
 
+    /**
+     * A's book becomes a partition; A, which the split took it out of, is refreshed; then the save. The split is one
+     * of A's unsaved changes: left in place, the book's partition was saved beside A's stored copy, which holds the
+     * book too, and B's reference and A's containment then led to two different books.
+     */
+    @Test
+    void refreshingThePartitionASplitCameOutOfUndoesTheSplit() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        mm.many(book(root, 1), mm.relatedBooks).get(0); // B's reference to A's book, resolved
+        String madeId = session.promoteToPartition(book(root, 0)).id();
+
+        session.refresh(a);
+        assertNull(session.partitionById(madeId), "the split is undone with A's other unsaved changes");
+        assertSame(book(root, 0), mm.many(book(root, 1), mm.relatedBooks).get(0), "B refers to the book A holds");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        session.save();
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm);
+        EObject reopened = cold.attachModel(rootId).root();
+        assertSame(book(reopened, 0), mm.many(book(reopened, 1), mm.relatedBooks).get(0), "one book, not two");
+        assertEquals(3, cold.modelPartitions(cold.partitionById(rootId)).size(), "the root's, A's and B's");
+    }
+
+    /**
+     * Another session merges A's book, a partition of its own, back into A. This session, which has changed A,
+     * conflicts and refreshes A: the copy it reloads holds the book, so the book's partition is no longer one.
+     */
+    @Test
+    void aRefreshThatFindsAnotherSessionsMergeDropsTheMergedPartition() {
+        URI base = URI.createURI("s3://tessera/models/lib");
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        String rootId = persist(overStore(base, bucket), base);
+        DefaultPartitionManager builder = overStore(base, bucket);
+        String bookPartitionId = builder.promoteToPartition(book(builder.attachModel(rootId).root(), 0)).id();
+        builder.save();
+
+        DefaultPartitionManager session = overStore(base, bucket);
+        EObject root = session.attachModel(rootId).root();
+        book(root, 0); // loads A's partition and the book's
+        Partition a = session.partitionOf(mm.many(root, mm.branches).get(0));
+        mm.setName(mm.many(root, mm.branches).get(0), "edited here");
+
+        DefaultPartitionManager other = overStore(base, bucket);
+        book(other.attachModel(rootId).root(), 0);
+        other.inlinePartition(other.partitionById(bookPartitionId));
+        other.save();
+
+        assertThrows(ConflictException.class, session::save);
+        session.refresh(a);
+        assertNull(session.partitionById(bookPartitionId), "A's stored copy holds the book: it is no partition now");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        mm.setName(book(root, 0), "edited after the refresh");
+        session.save();
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+
+        EObject reopened = overStore(base, bucket).attachModel(rootId).root();
+        assertEquals("edited after the refresh", mm.getName(book(reopened, 0)));
+        assertSame(book(reopened, 0), mm.many(book(reopened, 1), mm.relatedBooks).get(0));
+    }
+
     private String persist(URI base) {
-        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        return persist(LibraryManagers.branchFragmenting(base, mm), base);
+    }
+
+    private DefaultPartitionManager overStore(URI base, InMemoryS3Api bucket) {
+        DefaultPartitionManager manager = LibraryManagers.branchFragmenting(base, mm);
+        manager.installStore(new S3PartitionStore(bucket));
+        return manager;
+    }
+
+    private String persist(DefaultPartitionManager builder, URI base) {
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
         EObject[] books = new EObject[2];

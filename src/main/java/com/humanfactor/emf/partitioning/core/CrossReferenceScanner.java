@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -138,6 +139,33 @@ final class CrossReferenceScanner {
         if (rewritten[0]) {
             resource.setModified(true); // re-saved with the corrected href
         }
+    }
+
+    /**
+     * Point every proxy {@code resource} holds, a cross-reference's or a root's container, where {@code now} says
+     * its target is, and mark the resource for saving if any changed. For a partition just reloaded
+     * ({@link DefaultPartitionManager#refresh}): its stored copy names its targets where they were at the last
+     * save.
+     */
+    boolean repoint(Resource resource, UnaryOperator<URI> now) {
+        boolean[] rewritten = {false};
+        Consumer<Object> repoint = value -> {
+            if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
+                URI to = now.apply(e.eProxyURI());
+                if (to != null && !to.equals(e.eProxyURI())) {
+                    e.eSetProxyURI(to);
+                    rewritten[0] = true;
+                }
+            }
+        };
+        forEachCrossReferenceValue(resource, repoint);
+        for (EObject root : resource.getContents()) {
+            repoint.accept(((InternalEObject) root).eInternalContainer()); // named by href where it is a reference
+        }
+        if (rewritten[0]) {
+            resource.setModified(true); // re-saved with the corrected href
+        }
+        return rewritten[0];
     }
 
     /**

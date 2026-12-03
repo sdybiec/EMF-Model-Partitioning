@@ -591,7 +591,12 @@ public final class DefaultPartitionManager implements PartitionManager {
      * reach the fresh instances. With no store installed this is a plain reload from disk.
      *
      * <p>A merge into this partition since the last save is one of the edits discarded: the partition it
-     * merged comes back, loaded from its stored copy, which the save would otherwise have deleted.
+     * merged comes back, loaded from its stored copy, which the save would otherwise have deleted. So is a
+     * split out of it: the partition it made leaves the model, and its objects are this partition's again.
+     *
+     * <p>A split or a merge elsewhere in the model since the last save is not undone, and the reloaded copy's
+     * references to the objects it moved are pointed at where they are now. The partition is then changed, and
+     * the next save writes it.
      *
      * @return the partition's fresh root object, or {@code null} if it has no contents
      */
@@ -601,7 +606,8 @@ public final class DefaultPartitionManager implements PartitionManager {
                     + " has never been saved: there is no stored copy to refresh it from");
         }
         return locked(() -> {
-            Resource resource = ((DefaultPartition) partition).resource();
+            DefaultPartition refreshed = (DefaultPartition) partition;
+            Resource resource = refreshed.resource();
             // Merges into it are unsaved changes too: the stored copy names the merged partitions' files again.
             Set<String> unmerged = persistence.undoMergesInto(partition.id());
             if (resource.isLoaded()) {
@@ -611,8 +617,70 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (!unmerged.isEmpty()) {
                 restoreUnmerged(unmerged);
             }
+            boolean unsplit = undoSplitsOutOf(refreshed);
+            // The stored copy names each target where it was at the last save. A split or a merge since then moved
+            // some, and pointed every reference at them when it was made: these must follow again, or the save
+            // stores them naming a partition that no longer holds the target, or a file it deletes. A split undone
+            // above moved its objects back, for every loaded partition that refers to them.
+            Map<URI, URI> now = new HashMap<>();
+            for (Resource each : unsplit ? loadedPartitionResources() : List.of(resource)) {
+                crossReferences.repoint(each, uri -> now.computeIfAbsent(uri, this::whereNow));
+            }
             return resource.getContents().isEmpty() ? null : resource.getContents().get(0);
         });
+    }
+
+    /**
+     * After a refresh reloaded {@code refreshed}: a partition whose root the stored copy holds itself was split
+     * out of it since that copy was written, an unsaved change of {@code refreshed} like any other, and is dropped
+     * with them. Left registered, it would be saved beside the copy that holds its content.
+     */
+    private boolean undoSplitsOutOf(DefaultPartition refreshed) {
+        if (!(refreshed.resource() instanceof XMLResource xml)) {
+            return false;
+        }
+        boolean undone = false;
+        for (DefaultPartition each : registry.snapshot()) {
+            EObject inline = each == refreshed ? null : xml.getIDToEObjectMap().get(each.id());
+            if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
+                persistence.undoSplit(each, refreshed.id());
+                undone = true;
+            }
+        }
+        return undone;
+    }
+
+    private List<Resource> loadedPartitionResources() {
+        List<Resource> loaded = new ArrayList<>();
+        for (DefaultPartition each : registry.snapshot()) {
+            if (each.isLoaded()) {
+                loaded.add(each.resource());
+            }
+        }
+        return loaded;
+    }
+
+    /**
+     * Where the object a proxy names is now, as a proxy URI: in the loaded partition that holds an object with its
+     * ID, if that is not the partition the URI names; else, if the URI names a partition this session merged, in
+     * the partition that took in its content; else where the URI says.
+     */
+    private URI whereNow(URI proxyUri) {
+        String objectId = proxyUri.fragment();
+        String named = resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
+        if (objectId == null || named == null) {
+            return proxyUri;
+        }
+        for (DefaultPartition partition : registry.all()) {
+            if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
+                EObject target = xml.getIDToEObjectMap().get(objectId);
+                if (target != null && target.eResource() == xml) {
+                    return partition.id().equals(named) ? proxyUri : resolver.proxyUri(partition.id(), objectId);
+                }
+            }
+        }
+        String taker = persistence.takerOf(named);
+        return taker != null ? resolver.proxyUri(taker, objectId) : proxyUri;
     }
 
     /**
@@ -1103,22 +1171,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
         @Override
         public URI relocated(URI proxyUri) {
-            String objectId = proxyUri.fragment();
-            String named = resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
-            if (objectId == null || named == null) {
-                return proxyUri;
-            }
-            return locked(() -> {
-                for (DefaultPartition partition : registry.all()) {
-                    if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
-                        EObject target = xml.getIDToEObjectMap().get(objectId);
-                        if (target != null && target.eResource() == xml) {
-                            return partition.id().equals(named) ? proxyUri : resolver.proxyUri(partition.id(), objectId);
-                        }
-                    }
-                }
-                return proxyUri;
-            });
+            return locked(() -> whereNow(proxyUri));
         }
 
         @Override
