@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
+import com.humanfactor.emf.partitioning.store.S3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+
+/**
+ * A save whose write fails leaves the partition dirty (spec §6.3, §13.5). EMF marks a resource saved once it has
+ * serialized it, before its output stream is closed or its bytes reach the store, so a write that failed after
+ * that looked saved: the next save skipped the partition, eviction could unload it, and its changes were lost, or
+ * a half-written file read back. The equivalence property's injected storage failures found it.
+ *
+ * <p>The model: branches A and B, a partition each, one book each.
+ */
+class FailedSaveTest {
+
+    @TempDir
+    Path tmp;
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+
+    @Test
+    void aFileWriteThatFailsAtItsCloseLeavesThePartitionDirtyAndTheNextSaveWritesIt() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        boolean[] fail = {true};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+                OutputStream file = super.createOutputStream(uri, options);
+                if (!fail[0] || !uri.toString().contains("/partitions/")) {
+                    return file;
+                }
+                fail[0] = false;
+                return new ByteArrayOutputStream() {
+                    @Override
+                    public void close() throws IOException {
+                        byte[] all = toByteArray();
+                        try (file) {
+                            file.write(all, 0, all.length / 2); // torn
+                        }
+                        throw new IOException("disk full");
+                    }
+                };
+            }
+        });
+        EObject root = session.attachModel(rootId).root();
+        mm.setName(book(root, 0), "edited");
+        Partition a = session.partitionOf(book(root, 0));
+
+        assertThrows(UncheckedIOException.class, session::save);
+        assertTrue(a.isDirty(), "the partition whose write failed is still dirty");
+
+        session.save();
+        assertEquals("edited", mm.getName(book(LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root(), 0)),
+                "the next save wrote it whole");
+    }
+
+    @Test
+    void aStorePutThatFailsLeavesThePartitionDirtySoEvictionKeepsItAndTheNextSaveWritesIt() {
+        boolean[] fail = {false};
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        S3Api s3 = new S3Api() { // the bucket, but a PUT can fail
+            @Override
+            public String bucket() {
+                return bucket.bucket();
+            }
+
+            @Override
+            public Optional<String> head(String key) {
+                return bucket.head(key);
+            }
+
+            @Override
+            public byte[] get(String key) {
+                return bucket.get(key);
+            }
+
+            @Override
+            public String put(String key, byte[] content, Precondition precondition) {
+                if (fail[0] && key.contains("/partitions/")) {
+                    fail[0] = false;
+                    throw new UncheckedIOException(new IOException("connection reset"));
+                }
+                return bucket.put(key, content, precondition);
+            }
+
+            @Override
+            public void delete(String key) {
+                bucket.delete(key);
+            }
+
+            @Override
+            public List<String> list(String prefix) {
+                return bucket.list(prefix);
+            }
+        };
+        URI base = URI.createURI("s3://tessera/models/lib");
+        String rootId = persist(overStore(base, s3), base);
+
+        DefaultPartitionManager session = overStore(base, s3);
+        com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager eviction =
+                new com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager();
+        session.installEviction(eviction);
+        EObject root = session.attachModel(rootId).root();
+        mm.setName(book(root, 0), "edited");
+        Partition a = session.partitionOf(book(root, 0));
+
+        fail[0] = true;
+        assertThrows(UncheckedIOException.class, session::save);
+        assertTrue(a.isDirty(), "the partition whose PUT failed is still dirty");
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertTrue(a.isLoaded(), "so eviction keeps it, with its change");
+
+        session.save();
+        assertEquals("edited", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
+                "the next save wrote it");
+    }
+
+    private String persist(DefaultPartitionManager builder, URI base) {
+        Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        for (int i = 0; i < 2; i++) {
+            EObject branch = mm.create(mm.branch);
+            mm.add(library, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            EObject book = mm.create(mm.book);
+            mm.setName(book, String.valueOf((char) ('A' + i)));
+            mm.add(shelf, mm.books, book);
+        }
+        mono.getContents().add(library);
+        String rootId = builder.partition(mono).id();
+        builder.save();
+        return rootId;
+    }
+
+    private DefaultPartitionManager overStore(URI base, S3Api s3) {
+        DefaultPartitionManager m = LibraryManagers.branchFragmenting(base, mm);
+        m.installStore(new S3PartitionStore(s3));
+        return m;
+    }
+
+    private EObject book(EObject root, int branch) {
+        List<EObject> branches = mm.many(root, mm.branches);
+        return mm.many(mm.many(branches.get(branch), mm.shelves).get(0), mm.books).get(0);
+    }
+}

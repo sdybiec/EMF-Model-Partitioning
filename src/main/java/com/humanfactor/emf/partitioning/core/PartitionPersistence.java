@@ -39,11 +39,19 @@ final class PartitionPersistence {
                 if (!resource.isModified()) {
                     continue; // not dirty — nothing to persist (§6.3)
                 }
-                if (m.store != null) {
-                    saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
-                } else {
-                    resource.save(Collections.emptyMap()); // tracking resets isModified to false
-                    partition.setVersion(m.concurrency.verifyAndBump(partition, partition.version()));
+                try {
+                    if (m.store != null) {
+                        saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
+                    } else {
+                        resource.save(Collections.emptyMap()); // tracking resets isModified to false
+                        partition.setVersion(m.concurrency.verifyAndBump(partition, partition.version()));
+                    }
+                } catch (IOException | RuntimeException failed) {
+                    // EMF marks a resource saved once it has serialized it, before its output stream is closed or
+                    // its bytes reach the store: a write that fails after that would leave it looking saved, so the
+                    // next save would skip it and eviction could unload it, losing its changes. Keep it dirty.
+                    resource.setModified(true);
+                    throw failed;
                 }
                 partition.moveTo(PartitionState.LOADED); // stored now, if it was new
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
@@ -69,10 +77,7 @@ final class PartitionPersistence {
         resource.save(bytes, Collections.emptyMap()); // XMI serialize + reset isModified
         URI uri = resource.getURI();
         try (var out = m.store.openConditionalOutput(uri, partition.storeToken())) {
-            out.write(bytes.toByteArray());
-        } catch (ConflictException conflict) {
-            resource.setModified(true); // not persisted — allow a retry after reload
-            throw conflict;
+            out.write(bytes.toByteArray()); // a conflict, or any failure, leaves it dirty: see saveAll
         }
         partition.setStoreToken(m.store.versionToken(uri));   // the new ETag is the next expected token
         partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
