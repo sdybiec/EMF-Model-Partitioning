@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +82,53 @@ class FailedSaveTest {
         session.save();
         assertEquals("edited", mm.getName(book(LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root(), 0)),
                 "the next save wrote it whole");
+    }
+
+    /**
+     * A book is split into a partition of its own, and the save tears the new partition's file; the book is merged
+     * back. The partition was never saved whole, but its torn file is there, and the next save must delete it: a
+     * merge of a partition never saved queues no delete of a copy that was never written (finding 46), and the torn
+     * file was left behind. Found by the exhaustive sequences with the refresh operation, which the finding-46 fix
+     * came with.
+     */
+    @Test
+    void aTornFileOfAPartitionNeverSavedWholeIsDeletedWhenThePartitionIs() throws IOException {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        String[] tear = {null};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+                OutputStream file = super.createOutputStream(uri, options);
+                if (tear[0] == null || !uri.lastSegment().equals(tear[0])) {
+                    return file;
+                }
+                tear[0] = null;
+                return new ByteArrayOutputStream() {
+                    @Override
+                    public void close() throws IOException {
+                        byte[] all = toByteArray();
+                        try (file) {
+                            file.write(all, 0, all.length / 2); // torn
+                        }
+                        throw new IOException("disk full");
+                    }
+                };
+            }
+        });
+        EObject root = session.attachModel(rootId).root();
+        Partition made = session.promoteToPartition(book(root, 0));
+        Path madeFile = Path.of(made.resource().getURI().toFileString());
+        tear[0] = made.resource().getURI().lastSegment();
+        assertThrows(UncheckedIOException.class, session::save);
+        assertTrue(Files.exists(madeFile), "the failed save left a torn file");
+
+        session.inlinePartition(made);
+        session.save();
+        assertFalse(Files.exists(madeFile), "the save deleted the torn file with the partition");
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+        assertEquals("A", mm.getName(book(LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root(), 0)));
     }
 
     @Test

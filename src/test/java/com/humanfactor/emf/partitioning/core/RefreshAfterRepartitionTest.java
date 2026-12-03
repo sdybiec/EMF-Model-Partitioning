@@ -283,6 +283,49 @@ class RefreshAfterRepartitionTest {
         assertEquals(3, cold.modelPartitions(cold.partitionById(rootId)).size(), "the root's, A's and B's");
     }
 
+    /**
+     * B's book becomes a partition. The save writes A, whose book refers to it, naming the book's new partition, and
+     * then fails writing B: neither B's copy nor the book's partition is stored as the split left them. A is evicted,
+     * and B is refreshed, which undoes the split. A is not loaded, so only the reverse-reference index finds it: it
+     * must be rewritten all the same, or its stored reference names a file never written.
+     */
+    @Test
+    void anEvictedReferrerAFailedSaveStoredIsRewrittenWhenARefreshUndoesTheSplit() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        String[] fail = {null};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+                if (uri.lastSegment().equals(fail[0])) {
+                    fail[0] = null;
+                    throw new IOException("disk full"); // nothing written
+                }
+                return super.createOutputStream(uri, options);
+            }
+        });
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        Partition b = session.partitionOf(book(root, 1));
+        mm.many(book(root, 0), mm.relatedBooks).get(0); // A's reference to B's book, resolved
+        Partition made = session.promoteToPartition(book(root, 1));
+        fail[0] = b.resource().getURI().lastSegment(); // A is registered before B: written first
+        assertThrows(UncheckedIOException.class, session::save);
+        assertFalse(a.isDirty(), "A was written, naming the book's partition");
+        a.resource().unload(); // evicted
+
+        session.refresh(b);
+        assertNull(session.partitionById(made.id()), "B's stored copy holds the book: the split is undone");
+        session.save();
+        assertEquals(List.of(), PartitionInvariants.saved(session, 5));
+
+        EObject reopened = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        EObject related = mm.many(book(reopened, 0), mm.relatedBooks).get(0); // before B's partition is loaded
+        assertFalse(related.eIsProxy(), "A's reference to B's book resolves");
+        assertEquals("B", mm.getName(related));
+    }
+
     private String persist(URI base) {
         return persist(LibraryManagers.branchFragmenting(base, mm), base);
     }

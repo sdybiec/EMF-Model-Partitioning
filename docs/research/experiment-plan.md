@@ -1095,15 +1095,20 @@ code after them, a case of 44 and finding 46. Each is reproduced in `RefreshAfte
 46. **A refresh that undid the merge of a partition never saved failed to load it.** *Split a book, merge it
     back, refresh the branch*: the merge queued the delete of a stored copy the book's partition never had, and
     the refresh, undoing the merge, loaded that copy, which threw. Found by the `REFRESH` operation. *Fix:* the
-    merge of a partition never saved queues no delete.
+    merge of a partition never saved queues no delete, unless a save that failed writing the partition left a
+    torn file: that one is deleted at the next save, and no refresh or release brings it back. (The first fix
+    queued nothing at all, and left the torn file an orphan; depth 3 in all 16 cells found it at once.)
 
 The `REFRESH` operation is not applied after a failed write to a file until a save succeeds: a failed write to a
 file is torn, and nothing reloads a torn file. `refresh` of a partition whose stored copy is torn throws, and
 leaves the partition unloaded: what it held in memory, its unsaved changes, is gone, as the application asked.
 
-One case of 43 is left: after a save that failed part-way, a refresh of a referrer whose target's new partition
-has since been evicted cannot find where the target is, and keeps the stored reference. It needs a failed save,
-an eviction and a refresh, in that order, and saving again before the refresh avoids it.
+A case of 43 needs a failed save: one that wrote a referrer, naming a split's new partition, and failed before
+writing the partition the split came out of. With the referrer evicted, a refresh of that partition undid the
+split and rewrote only the loaded referrers, and the evicted one kept naming a file never written. The `REFRESH`
+operation found it on the object store (*merge a branch, a failed save, split a book, refresh its branch*). *Fix:*
+a refresh that undoes a split rewrites the referrers the reverse-reference index names, loading them, as a merge
+does.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
