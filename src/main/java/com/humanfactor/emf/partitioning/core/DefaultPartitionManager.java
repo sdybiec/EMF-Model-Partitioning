@@ -1311,7 +1311,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         for (Resource resource : List.copyOf(resourceSet.getResources())) {
             if (resource != from && resource.isLoaded() && resource instanceof XMLResource xml) {
                 EObject object = xml.getIDToEObjectMap().get(id);
-                if (object != null) {
+                if (object != null && object.eResource() == xml) { // an ID map can still name an object detached since
                     return object;
                 }
             }
@@ -1330,7 +1330,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         try {
             Resource holder = resourceSet.getResource(uri, true); // registers it, if it is not yet
-            return holder instanceof XMLResource xml && holder.isLoaded() ? xml.getIDToEObjectMap().get(id) : null;
+            EObject object = holder instanceof XMLResource xml && holder.isLoaded() ? xml.getIDToEObjectMap().get(id) : null;
+            return object != null && object.eResource() == holder ? object : null;
         } catch (RuntimeException notStored) { // deleted since, or the store cannot read it now
             return null;
         }
