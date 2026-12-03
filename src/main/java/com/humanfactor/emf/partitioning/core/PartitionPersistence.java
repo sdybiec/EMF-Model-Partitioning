@@ -333,47 +333,59 @@ final class PartitionPersistence {
      * {@link DefaultPartitionManager#releaseModel}: the model's unsaved changes are dropped, the deletes among them
      * (its merges) too. Their stored copies stay, and what they took out of the sidecars is put back, or the next save
      * would write the sidecars without the partitions the stored model still has. A delete a save has committed
-     * stays queued: nothing stored names its copy.
+     * stays queued: nothing stored names its copy. Returns the IDs of the deletes to undo, for a plan.
      */
-    void undoPendingOf(String modelId) {
-        undo(pending -> pending.modelId.equals(modelId));
+    Set<String> undoableOf(String modelId) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (Pending pending : pendingDeletes.values()) {
+            if (undoable(pending) && pending.modelId.equals(modelId)) {
+                ids.add(pending.id);
+            }
+        }
+        return ids;
     }
 
     /**
      * {@link DefaultPartitionManager#refresh}: {@code into}'s unsaved changes are dropped, the content merges moved into
-     * it among them, and its stored copy names the merged partitions' files again. Undo those merges, and the merges
-     * into the partitions they bring back; returns the IDs of the partitions brought back, whose stored copies the
-     * caller loads.
+     * it among them, and its stored copy names the merged partitions' files again. Returns the IDs of the merges to
+     * undo, for a plan: those into {@code into}, and those into the partitions they bring back.
      */
-    Set<String> undoMergesInto(String into) {
+    Set<String> undoableMergesInto(String into) {
         Set<String> parents = new HashSet<>(Set.of(into));
         Set<String> undone = new LinkedHashSet<>();
-        Set<String> more;
-        do {
-            more = undo(pending -> pending.mergedInto != null && parents.contains(pending.mergedInto));
-            undone.addAll(more);
-            parents.addAll(more);
-        } while (!more.isEmpty());
+        for (boolean more = true; more; ) {
+            more = false;
+            for (Pending pending : pendingDeletes.values()) {
+                if (undoable(pending) && pending.mergedInto != null && parents.contains(pending.mergedInto)
+                        && undone.add(pending.id)) {
+                    parents.add(pending.id);
+                    more = true;
+                }
+            }
+        }
         return undone;
     }
 
     /**
-     * Undo the uncommitted deletes {@code which} selects: their stored copies stay, and their catalog and index
-     * entries come back. One whose partition was made again since is left: the new partition holds its ID.
+     * Undo the queued deletes of the partitions {@code ids} names, as a plan's first step ({@link Repartitioner#apply}):
+     * their stored copies stay, and their catalog and index entries come back. One whose partition was made again
+     * since, or that a save has committed, is left.
      */
-    private Set<String> undo(Predicate<Pending> which) {
-        Set<String> undone = new LinkedHashSet<>();
+    void undoDeletes(Set<String> ids) {
         for (Iterator<Pending> it = pendingDeletes.values().iterator(); it.hasNext(); ) {
             Pending pending = it.next();
-            if (pending.committed || !pending.checked || !which.test(pending) || m.registry.containsId(pending.id)) {
+            if (!undoable(pending) || !ids.contains(pending.id)) {
                 continue;
             }
             it.remove(); // the guard no longer hides its stored copy
             m.catalog.put(pending.id, pending.modelId);
             m.referenceIndex.setPartitionTargets(pending.id, pending.targets);
-            undone.add(pending.id);
         }
-        return undone;
+    }
+
+    /** Whether a queued delete is an unsaved change that can be undone: uncommitted, of this session's making, and its partition not made again. */
+    private boolean undoable(Pending pending) {
+        return !pending.committed && pending.checked && !m.registry.containsId(pending.id);
     }
 
     private URI normalized(URI uri) {

@@ -9,7 +9,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashSet;
@@ -125,7 +124,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     final PartitionCatalog catalog;
     final CrossReferenceScanner crossReferences;
     private final Repartitioner repartitioner = new Repartitioner(this);
-    private final PartitionPersistence persistence = new PartitionPersistence(this);
+    final PartitionPersistence persistence = new PartitionPersistence(this);
 
     /**
      * Serializes structural operations (partitioning, split/merge, save, proxy
@@ -630,138 +629,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         return locked(() -> {
             DefaultPartition refreshed = (DefaultPartition) partition;
+            repartitioner.apply(repartitioner.refreshPlan(refreshed)); // its merges and splits since the save undone
             Resource resource = refreshed.resource();
-            // Merges into it are unsaved changes too: the stored copy names the merged partitions' files again.
-            Set<String> unmerged = persistence.undoMergesInto(partition.id());
-            if (resource.isLoaded()) {
-                resource.unload(); // drop stale content + unsaved edits
-            }
-            ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
-            if (!unmerged.isEmpty()) {
-                restoreUnmerged(unmerged);
-            }
-            List<DefaultPartition> reloaded = new ArrayList<>();
-            reloaded.add(refreshed);
-            for (String id : unmerged) {
-                DefaultPartition restored = registry.byId(id);
-                if (restored != null && restored.isLoaded()) {
-                    reloaded.add(restored); // loaded from its stored copy, which holds what was split out of it since
-                }
-            }
-            Set<String> reloadedIds = new LinkedHashSet<>();
-            reloaded.forEach(each -> reloadedIds.add(each.id()));
-            boolean unsplit = undoSplitsOutOf(reloaded, reloadedIds);
-            // The stored copy names each target where it was at the last save. A split or a merge since then moved
-            // some, and pointed every reference at them when it was made: these must follow again, or the save
-            // stores them naming a partition that no longer holds the target, or a file it deletes. A split undone
-            // above moved its objects back, for every loaded partition that refers to them.
-            Map<URI, URI> now = new HashMap<>();
-            for (Resource each : unsplit ? loadedPartitionResources() : List.of(resource)) {
-                crossReferences.repoint(each, uri -> now.computeIfAbsent(uri, this::whereNow));
-            }
-            access.onReloaded(reloadedIds); // what still refers to their old objects (an undo history) lets go
             return resource.getContents().isEmpty() ? null : resource.getContents().get(0);
         });
-    }
-
-    /**
-     * After a refresh loaded the partitions in {@code reloaded} from their stored copies (the refreshed one, and those
-     * whose merge into it the refresh undid): a partition whose root one of those copies holds itself was split out
-     * of it since that copy was written, an unsaved change like any other, and is dropped with them. Left registered,
-     * it would be saved beside the copy that holds its content.
-     */
-    private boolean undoSplitsOutOf(List<DefaultPartition> reloaded, Set<String> undoneIds) {
-        List<EObject> back = new ArrayList<>();
-        for (DefaultPartition holder : reloaded) {
-            if (!(holder.resource() instanceof XMLResource xml)) {
-                continue;
-            }
-            for (DefaultPartition each : registry.snapshot()) {
-                EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
-                if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
-                    persistence.undoSplit(each, holder.id());
-                    undoneIds.add(each.id());
-                    back.add(inline);
-                }
-            }
-        }
-        if (!back.isEmpty()) {
-            // Their objects are back where the reloaded copies hold them. A referrer the index names may have stored a
-            // reference to the split's partition (a save that failed after writing it) and been evicted since: it is
-            // loaded and rewritten, as for a merge. Loaded referrers are rewritten by the caller's pass.
-            crossReferences.updateReferrers(back);
-        }
-        return !back.isEmpty();
-    }
-
-    private List<Resource> loadedPartitionResources() {
-        List<Resource> loaded = new ArrayList<>();
-        for (DefaultPartition each : registry.snapshot()) {
-            if (each.isLoaded()) {
-                loaded.add(each.resource());
-            }
-        }
-        return loaded;
-    }
-
-    /**
-     * Where the object a proxy names is now, as a proxy URI: in the loaded partition that holds an object with its
-     * ID, if that is not the partition the URI names; else, if the URI names a partition this session merged, in
-     * the partition that took in its content; else where the URI says.
-     */
-    private URI whereNow(URI proxyUri) {
-        String objectId = proxyUri.fragment();
-        String named = resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
-        if (objectId == null || named == null) {
-            return proxyUri;
-        }
-        for (DefaultPartition partition : registry.all()) {
-            if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
-                EObject target = xml.getIDToEObjectMap().get(objectId);
-                if (target != null && target.eResource() == xml) {
-                    return partition.id().equals(named) ? proxyUri : resolver.proxyUri(partition.id(), objectId);
-                }
-            }
-        }
-        String taker = persistence.takerOf(named);
-        return taker != null ? resolver.proxyUri(taker, objectId) : proxyUri;
-    }
-
-    /**
-     * After a refresh undid merges ({@link PartitionPersistence#undoMergesInto}): load the partitions they bring back,
-     * which registers them, and point what refers to their objects back at their files. The merges had rewritten those
-     * references, and the nested partitions' container references, to the partition the refresh reloaded.
-     */
-    private void restoreUnmerged(Set<String> ids) {
-        List<EObject> roots = new ArrayList<>();
-        for (String id : ids) {
-            Resource restored = resourceSet.getResource(resolver.partitionResourceUri(id), true);
-            if (restored != null && !restored.getContents().isEmpty()) {
-                roots.add(restored.getContents().get(0));
-            }
-        }
-        crossReferences.updateReferrers(roots);
-        // A partition nested in one brought back names its parent by a container proxy, which the merge resolved and
-        // the refresh's unload turned into a proxy to the reloaded partition. Name where the object is now.
-        Map<String, URI> moved = new HashMap<>();
-        for (EObject root : roots) {
-            DefaultPartition restored = registry.byResource(root.eResource());
-            for (var it = EcoreUtil.getAllContents(Collections.singleton(root), false); it.hasNext(); ) {
-                EObject object = (EObject) it.next();
-                String id = idOf(object);
-                if (restored != null && id != null && object.eResource() == restored.resource()) {
-                    moved.put(id, resolver.proxyUri(restored.id(), id));
-                }
-            }
-        }
-        for (DefaultPartition each : registry.snapshot()) {
-            InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
-            URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
-            if (now != null && !now.equals(container.eProxyURI())) {
-                container.eSetProxyURI(now);
-                each.resource().setModified(true); // re-saved with its parent's href
-            }
-        }
     }
 
     /**
@@ -1038,7 +909,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         return object.eResource() instanceof XMLResource xml ? xml.getID(object) : null;
     }
 
-    private void ensureLoaded(Resource resource) {
+    void ensureLoaded(Resource resource) {
         if (!resource.isLoaded()) {
             try {
                 resource.load(Collections.emptyMap());
@@ -1165,21 +1036,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public void releaseModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
-        locked(() -> {
-            persistence.undoPendingOf(modelId); // its unsaved merges are dropped: their copies and sidecar entries stay
-            Set<String> released = new LinkedHashSet<>();
-            for (DefaultPartition partition : membersOf(modelId)) {
-                released.add(partition.id());
-                partition.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
-                Resource resource = partition.resource();
-                if (resource.isLoaded()) {
-                    resource.unload();
-                }
-                resourceSet.getResources().remove(resource); // keep the file, drop the handle
-                unregister(partition);
-            }
-            access.onReloaded(released); // what still refers to its objects (an undo history) lets go
-        });
+        // Its unsaved merges are dropped too: their stored copies and sidecar entries stay.
+        locked(() -> repartitioner.apply(repartitioner.releasePlan(modelId)));
     }
 
     /**
@@ -1228,13 +1086,13 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(statAccess::size);
     }
 
-    private List<DefaultPartition> membersOf(String modelId) {
+    List<DefaultPartition> membersOf(String modelId) {
         return registry.all().stream()
                 .filter(p -> p.modelId().equals(modelId))
                 .toList();
     }
 
-    private void unregister(DefaultPartition partition) {
+    void unregister(DefaultPartition partition) {
         registry.remove(partition);
         statAccess.remove(partition.id());
         concurrency.forget(partition); // release starts a fresh optimistic epoch on re-attach (§10.5)
@@ -1333,7 +1191,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
         @Override
         public URI relocated(URI proxyUri) {
-            return locked(() -> whereNow(proxyUri));
+            return locked(() -> repartitioner.whereNow(proxyUri));
         }
 
         @Override

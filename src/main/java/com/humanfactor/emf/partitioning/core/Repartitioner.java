@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,9 +25,10 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
 
 /**
  * How {@link DefaultPartitionManager} cuts the model into partitions and changes the cut (spec §5, §6.3, §14): the
- * save's reconcile, the {@link Repartition} plans a split, a merge and the reconcile build, and {@link #apply}, which
- * makes a plan's change to every record of where objects are, in one order. Split out of the manager
- * (docs/research/design-review.md, items 2 and 6); it works on the manager's registry, maintenance and references.
+ * save's reconcile, the {@link Repartition} plans a split, a merge, the reconcile, a refresh and a release build, and
+ * {@link #apply}, which makes a plan's change to every record of where objects are, in one order. Split out of the
+ * manager (docs/research/design-review.md, items 2 and 6); refresh and release joined it later (section 9, lever 1).
+ * It works on the manager's registry, persistence, maintenance and references.
  */
 final class Repartitioner {
 
@@ -98,11 +101,20 @@ final class Repartitioner {
     }
 
     /**
-     * A change to how the model is cut into partitions (spec §5, §6.3, §14), which {@link #apply} makes to every
-     * record of where objects are, in one order (docs/research/design-review.md, item 2). A split, a merge and the
-     * save's reconcile each build one.
+     * A change to how the model is cut into partitions (spec §5, §6.3, §14), or to which of its partitions are in
+     * memory and as what, which {@link #apply} makes to every record of where objects are, in one order
+     * (docs/research/design-review.md, item 2, and section 9, lever 1). A split, a merge, the save's reconcile, a
+     * refresh and a release each build one.
      */
     static final class Repartition {
+        /** Partitions whose queued deletes are undone (an unsaved merge or removal): their sidecar entries return. */
+        final Set<String> undoDeletes = new LinkedHashSet<>();
+        /** Partitions let go of (a release): unloaded, out of the resource set and the registry. */
+        final List<DefaultPartition> releases = new ArrayList<>();
+        /** Partitions whose stored copies replace what is in memory (a refresh): unloaded and loaded again. */
+        final List<DefaultPartition> reloads = new ArrayList<>();
+        /** Partitions merged since the save whose merge is undone: loaded again from their stored copies. */
+        final Set<String> restores = new LinkedHashSet<>();
         /** Objects to become partitions of their own, in their parent's model. */
         final List<EObject> newRoots = new ArrayList<>();
         /** Partitions whose roots go back into the partition that holds them; then they are deleted. */
@@ -119,22 +131,91 @@ final class Repartitioner {
         boolean holdOperands;
         /** The partitions made, in the order of {@link #newRoots}. */
         final List<DefaultPartition> created = new ArrayList<>();
+        /**
+         * The partitions whose objects in memory were replaced or let go of: reloaded, restored, released, or split
+         * out since the save and undone. What still refers to their old objects (an undo history) is told.
+         */
+        final Set<String> reloaded = new LinkedHashSet<>();
+    }
+
+    /**
+     * A refresh of {@code partition} (spec §13.5): its stored copy replaces what is in memory, and with it go its
+     * unsaved changes, the merges into it among them, which bring the merged partitions back. What the stored copy
+     * holds that a split took out since is found when it is loaded ({@link #apply}, step 4).
+     */
+    Repartition refreshPlan(DefaultPartition partition) {
+        Repartition plan = new Repartition();
+        plan.undoDeletes.addAll(m.persistence.undoableMergesInto(partition.id()));
+        plan.restores.addAll(plan.undoDeletes);
+        plan.reloads.add(partition);
+        return plan;
+    }
+
+    /**
+     * A release of the model {@code modelId} (spec §10.5): every partition of it leaves memory, its files kept, and
+     * its unsaved deletes (merges, removals) are undone, as the stored model still has those partitions.
+     */
+    Repartition releasePlan(String modelId) {
+        Repartition plan = new Repartition();
+        plan.undoDeletes.addAll(m.persistence.undoableOf(modelId));
+        plan.releases.addAll(m.membersOf(modelId));
+        return plan;
     }
 
     /**
      * Make {@code plan}'s change, in this order, whatever asked for it:
      * <ol>
+     *   <li>undo queued deletes: their stored copies stay, their catalog and index entries return;</li>
+     *   <li>release: unload, out of the resource set and the registry;</li>
+     *   <li>reload: unload, and load from the stored copy, which registers it again;</li>
+     *   <li>restore the partitions whose merge is undone: load them, and point what refers to their objects, and
+     *       their nested partitions' container references, back at them;</li>
+     *   <li>undo the splits a reloaded copy shows were made since it was stored: the split's partition leaves the
+     *       model, and what refers to its objects follows them back;</li>
      *   <li>make the new partitions: resources, ids, registry;</li>
      *   <li>merge: roots back into their parents' resources, ids reapplied, index entries merged;</li>
      *   <li>mark the referrers of reparented objects for saving;</li>
      *   <li>re-home: rewrite every proxy, loaded or found through the index, to a moved object, and, when
      *       partitions are deleted, to every object moved since the last save, whose referrers may still name a
      *       file about to go;</li>
-     *   <li>delete: files, registry, index and catalog entries.</li>
+     *   <li>re-point the reloaded copies: each proxy names its target where it is now;</li>
+     *   <li>delete: files, registry, index and catalog entries;</li>
+     *   <li>tell the access strategy which partitions' objects were replaced or let go of (finding 47).</li>
      * </ol>
      * Re-homing comes before deleting, so no href is ever left naming a deleted file (finding 18).
      */
     void apply(Repartition plan) {
+        m.persistence.undoDeletes(plan.undoDeletes);
+        for (DefaultPartition released : plan.releases) {
+            plan.reloaded.add(released.id());
+            released.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
+            Resource resource = released.resource();
+            if (resource.isLoaded()) {
+                resource.unload();
+            }
+            m.resourceSet.getResources().remove(resource); // keep the file, drop the handle
+            m.unregister(released);
+        }
+        List<DefaultPartition> reloaded = new ArrayList<>();
+        for (DefaultPartition refreshed : plan.reloads) {
+            Resource resource = refreshed.resource();
+            if (resource.isLoaded()) {
+                resource.unload(); // drop stale content and unsaved edits
+            }
+            m.ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
+            reloaded.add(refreshed);
+        }
+        if (!plan.restores.isEmpty()) {
+            restoreUnmerged(plan.restores);
+            for (String id : plan.restores) {
+                DefaultPartition restored = m.registry.byId(id);
+                if (restored != null && restored.isLoaded()) {
+                    reloaded.add(restored); // loaded from its stored copy, which holds what was split out of it since
+                }
+            }
+        }
+        reloaded.forEach(each -> plan.reloaded.add(each.id()));
+        boolean unsplit = !reloaded.isEmpty() && undoSplitsOutOf(reloaded, plan.reloaded);
         for (EObject root : plan.newRoots) {
             DefaultPartition created = materializePartition(root, captureIds(root), m.modelIdOf(root)); // same model
             plan.created.add(created);
@@ -184,10 +265,132 @@ final class Repartitioner {
                 }
             }
         }
-        m.crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
+        if (!rehome.isEmpty()) {
+            m.crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
+        }
+        if (!plan.reloads.isEmpty()) {
+            // A stored copy names each target where it was at the last save. A split or a merge since then moved
+            // some, and pointed every reference at them when it was made: these must follow again, or the save
+            // stores them naming a partition that no longer holds the target, or a file it deletes. A split undone
+            // above moved its objects back, for every loaded partition that refers to them.
+            Map<URI, URI> now = new HashMap<>();
+            List<Resource> repoint = new ArrayList<>();
+            if (unsplit) {
+                repoint.addAll(loadedPartitionResources());
+            } else {
+                plan.reloads.forEach(each -> repoint.add(each.resource()));
+            }
+            for (Resource each : repoint) {
+                m.crossReferences.repoint(each, uri -> now.computeIfAbsent(uri, this::whereNow));
+            }
+        }
         // Their stored copies stay until the save has written what took in their content (PartitionPersistence).
         for (DefaultPartition deleted : plan.deletions.values()) {
             m.deletePartition(deleted, plan.mergedInto.get(deleted.id()));
+        }
+        if (!plan.reloaded.isEmpty()) {
+            m.access.onReloaded(plan.reloaded); // what still refers to their old objects (an undo history) lets go
+        }
+    }
+
+    /**
+     * After a reload of the partitions in {@code reloaded} from their stored copies (the refreshed one, and those whose
+     * merge into it the refresh undid): a partition whose root one of those copies holds itself was split out of it
+     * since that copy was written, an unsaved change like any other, and is dropped with them. Left registered, it
+     * would be saved beside the copy that holds its content. Adds the IDs of those dropped to {@code undoneIds}, and
+     * returns whether there were any.
+     */
+    private boolean undoSplitsOutOf(List<DefaultPartition> reloaded, Set<String> undoneIds) {
+        List<EObject> back = new ArrayList<>();
+        for (DefaultPartition holder : reloaded) {
+            if (!(holder.resource() instanceof XMLResource xml)) {
+                continue;
+            }
+            for (DefaultPartition each : m.registry.snapshot()) {
+                EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
+                if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
+                    m.persistence.undoSplit(each, holder.id());
+                    undoneIds.add(each.id());
+                    back.add(inline);
+                }
+            }
+        }
+        if (!back.isEmpty()) {
+            // Their objects are back where the reloaded copies hold them. A referrer the index names may have stored a
+            // reference to the split's partition (a save that failed after writing it) and been evicted since: it is
+            // loaded and rewritten, as for a merge. Loaded referrers are rewritten by the re-pointing step.
+            m.crossReferences.updateReferrers(back);
+        }
+        return !back.isEmpty();
+    }
+
+    private List<Resource> loadedPartitionResources() {
+        List<Resource> loaded = new ArrayList<>();
+        for (DefaultPartition each : m.registry.snapshot()) {
+            if (each.isLoaded()) {
+                loaded.add(each.resource());
+            }
+        }
+        return loaded;
+    }
+
+    /**
+     * Where the object a proxy names is now, as a proxy URI: in the loaded partition that holds an object with its
+     * ID, if that is not the partition the URI names; else, if the URI names a partition this session merged, in
+     * the partition that took in its content; else where the URI says.
+     */
+    URI whereNow(URI proxyUri) {
+        String objectId = proxyUri.fragment();
+        String named = m.resolver.fragmentRootIdIfPartition(proxyUri.trimFragment());
+        if (objectId == null || named == null) {
+            return proxyUri;
+        }
+        for (DefaultPartition partition : m.registry.all()) {
+            if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
+                EObject target = xml.getIDToEObjectMap().get(objectId);
+                if (target != null && target.eResource() == xml) {
+                    return partition.id().equals(named) ? proxyUri : m.resolver.proxyUri(partition.id(), objectId);
+                }
+            }
+        }
+        String taker = m.persistence.takerOf(named);
+        return taker != null ? m.resolver.proxyUri(taker, objectId) : proxyUri;
+    }
+
+    /**
+     * After the merges {@code ids} were undone: load the partitions they bring back, which registers them, and point
+     * what refers to their objects back at their files. The merges had rewritten those references, and the nested
+     * partitions' container references, to the partition the refresh reloaded.
+     */
+    private void restoreUnmerged(Set<String> ids) {
+        List<EObject> roots = new ArrayList<>();
+        for (String id : ids) {
+            Resource restored = m.resourceSet.getResource(m.resolver.partitionResourceUri(id), true);
+            if (restored != null && !restored.getContents().isEmpty()) {
+                roots.add(restored.getContents().get(0));
+            }
+        }
+        m.crossReferences.updateReferrers(roots);
+        // A partition nested in one brought back names its parent by a container proxy, which the merge resolved and
+        // the refresh's unload turned into a proxy to the reloaded partition. Name where the object is now.
+        Map<String, URI> moved = new HashMap<>();
+        for (EObject root : roots) {
+            DefaultPartition restored = m.registry.byResource(root.eResource());
+            for (var it = EcoreUtil.getAllContents(Collections.singleton(root), false); it.hasNext(); ) {
+                EObject object = (EObject) it.next();
+                String id = DefaultPartitionManager.idOf(object);
+                if (restored != null && id != null && object.eResource() == restored.resource()) {
+                    moved.put(id, m.resolver.proxyUri(restored.id(), id));
+                }
+            }
+        }
+        for (DefaultPartition each : m.registry.snapshot()) {
+            InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
+            URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
+            if (now != null && !now.equals(container.eProxyURI())) {
+                container.eSetProxyURI(now);
+                each.resource().setModified(true); // re-saved with its parent's href
+            }
         }
     }
 
