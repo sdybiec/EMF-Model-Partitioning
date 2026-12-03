@@ -156,6 +156,31 @@ class MergeDeleteTest {
         assertEquals("edited elsewhere", mm.getName(book(reopened, 0)));
     }
 
+    /**
+     * A merge, a split of the same object, which makes the same partition again, and its removal, all before the
+     * save: the stored copy is still the one the merge saw, so the save deletes it without a conflict.
+     */
+    @Test
+    void aPartitionMergedMadeAgainAndRemovedBeforeTheSaveIsDeletedWithoutAConflict() {
+        URI base = URI.createURI("s3://tessera/models/lib");
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        String rootId = persist(overStore(base, bucket), base);
+        DefaultPartitionManager session = overStore(base, bucket);
+        EObject root = session.attachModel(rootId).root();
+        EObject branch = mm.many(root, mm.branches).get(0);
+        Partition a = session.partitionOf(branch);
+        String aKey = a.resource().getURI().path().substring(1);
+
+        session.inlinePartition(a);
+        assertEquals(a.id(), session.promoteToPartition(branch).id(), "the same partition, made again");
+        mm.many(root, mm.branches).remove(branch);
+        session.save();
+
+        assertFalse(bucket.head(aKey).isPresent(), "the save deleted its stored copy");
+        EObject reopened = overStore(base, bucket).attachModel(rootId).root();
+        assertEquals(1, mm.many(reopened, mm.branches).size(), "and the model reads back without the branch");
+    }
+
     private String persist(URI base) {
         return persist(LibraryManagers.branchFragmenting(base, mm), base);
     }
