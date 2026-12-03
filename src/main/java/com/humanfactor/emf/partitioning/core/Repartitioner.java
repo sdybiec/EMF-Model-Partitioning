@@ -113,6 +113,8 @@ final class Repartitioner {
         final List<EObject> reparented = new ArrayList<>();
         /** Partitions to delete: removed from the model, or merged. */
         final Map<String, DefaultPartition> deletions = new LinkedHashMap<>();
+        /** For each merged partition's ID, the ID of the partition that took in its content. */
+        final Map<String, String> mergedInto = new LinkedHashMap<>();
         /** Whether to hold the partitions made resident until the caller releases its operands. */
         boolean holdOperands;
         /** The partitions made, in the order of {@link #newRoots}. */
@@ -165,6 +167,7 @@ final class Repartitioner {
             // until then, keep them indexed, or a target of theirs that moves before that save is not found for
             // re-homing and its referrer keeps a stale proxy.
             m.referenceIndex.mergeInto(merged.id(), parent.id());
+            plan.mergedInto.put(merged.id(), parent.id());
             plan.rehome.add(root);
             plan.deletions.putIfAbsent(merged.id(), merged);
         }
@@ -184,7 +187,7 @@ final class Repartitioner {
         m.crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
         // Their stored copies stay until the save has written what took in their content (PartitionPersistence).
         for (DefaultPartition deleted : plan.deletions.values()) {
-            m.deletePartition(deleted);
+            m.deletePartition(deleted, plan.mergedInto.get(deleted.id()));
         }
     }
 
