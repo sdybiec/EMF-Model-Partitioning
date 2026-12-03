@@ -296,6 +296,13 @@ mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultD
 failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
 `;`.
 
+At depth 3, on a 4-vCPU cloud VM (2026-12-03, commit `2e50ecc`), nothing diverged:
+
+| Cell | Sequences | Replays with a failed write | Time |
+|---|--:|--:|--:|
+| `seed 1, 66 objects, SHARDED, B = 4` (files) | 9,470 | 13,587 | 8 min 14 s |
+| `seed 1, 66 objects, ROOT, B = 4, S3` | 12,417 | 8,319 | 4 min 20 s |
+
 **The long run** goes through the runner, which records its totals with the run:
 
 ```bash
