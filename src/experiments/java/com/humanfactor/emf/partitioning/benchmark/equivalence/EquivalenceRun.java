@@ -180,6 +180,10 @@ public final class EquivalenceRun implements AutoCloseable {
         public static final AtomicLong MOVES_ACROSS = new AtomicLong();
         /** Injected storage failures that fired ({@code FAULT}): above 0 shows failures were exercised. */
         public static final AtomicLong FAULTS = new AtomicLong();
+        /** Commits another session made ({@code OTHER}). */
+        public static final AtomicLong OTHER_COMMITS = new AtomicLong();
+        /** Saves of this session that another session's commit made conflict, each the end of its sequence. */
+        public static final AtomicLong CONFLICTS = new AtomicLong();
 
         private Totals() {
         }
@@ -198,6 +202,8 @@ public final class EquivalenceRun implements AutoCloseable {
             all.put("moves_within_partition", MOVES_WITHIN.get());
             all.put("moves_across_partitions", MOVES_ACROSS.get());
             all.put("faults_injected", FAULTS.get());
+            all.put("other_session_commits", OTHER_COMMITS.get());
+            all.put("conflicts", CONFLICTS.get());
             return all;
         }
 
@@ -214,11 +220,13 @@ public final class EquivalenceRun implements AutoCloseable {
             MOVES_WITHIN.set(snapshot.get("moves_within_partition"));
             MOVES_ACROSS.set(snapshot.get("moves_across_partitions"));
             FAULTS.set(snapshot.get("faults_injected"));
+            OTHER_COMMITS.set(snapshot.get("other_session_commits"));
+            CONFLICTS.set(snapshot.get("conflicts"));
         }
 
         public static void reset() {
             for (AtomicLong total : List.of(SEQUENCES, OPERATIONS, APPLIED, CHECKPOINTS, MISMATCHES, UNLOADS, SPLITS,
-                    MERGES, MOVES_WITHIN, MOVES_ACROSS, FAULTS)) {
+                    MERGES, MOVES_WITHIN, MOVES_ACROSS, FAULTS, OTHER_COMMITS, CONFLICTS)) {
                 total.set(0);
             }
         }
@@ -235,6 +243,8 @@ public final class EquivalenceRun implements AutoCloseable {
     private final List<Op> ops = new ArrayList<>();
     private int applied;
     private int checkpoints;
+    /** Whether a conflict ended the sequence ({@link #applyOther}): what follows is not applied. */
+    private boolean ended;
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -292,7 +302,7 @@ public final class EquivalenceRun implements AutoCloseable {
         Set<String> local = tessera.librariesInRootPartition();
         for (int attempt = 0; attempt < 50; attempt++) {
             Op op = Op.generate(monolith, random, local, idPrefix + ops.size() + "x" + attempt,
-                    cell.access() == Access.EMF_TRANSACTION);
+                    cell.access() == Access.EMF_TRANSACTION, otherSessions());
             if (op != null) {
                 return op;
             }
@@ -315,7 +325,11 @@ public final class EquivalenceRun implements AutoCloseable {
     public void apply(Op op) {
         ops.add(op);
         Totals.OPERATIONS.incrementAndGet();
-        if (!applicable(op)) {
+        if (ended || !applicable(op)) {
+            return;
+        }
+        if (op.type() == Op.Type.OTHER) {
+            applyOther(op);
             return;
         }
         List<Op.Clear> clears = op.type() == Op.Type.REMOVE_BOOK || op.type() == Op.Type.REMOVE_LOAN
@@ -378,6 +392,151 @@ public final class EquivalenceRun implements AutoCloseable {
         if (saved) {
             checkPersisted("after " + after);
         }
+    }
+
+    /** Whether another session commits in this cell's sequences: on the object store, with plain access. */
+    private boolean otherSessions() {
+        return cell.storage() == Storage.S3 && cell.access() == Access.PLAIN;
+    }
+
+    /**
+     * Another session on the same store makes {@code op}'s edit and commits it; the monolith makes it too. Then,
+     * as an application told of the commit would, this session refreshes each partition the commit wrote that it
+     * holds loaded, and the arms are compared.
+     *
+     * <p>Unless this session has unsaved changes in a partition the commit wrote. Then its next save must throw
+     * a {@code ConflictException} and leave the other session's commit in the store, and that ends the sequence:
+     * Tessera's save is not atomic across partitions, so the one that conflicted may have written others first,
+     * and nothing can be compared after it.
+     */
+    private void applyOther(Op op) {
+        Op edit = op.inner();
+        List<Op.Clear> clears = List.of(); // the other session makes content-only edits (Op.CONTENT_ONLY)
+        Arm.Tessera.OtherCommit commit;
+        try {
+            // The other session sees what is committed, not this session's unsaved changes, so it finds the objects
+            // in its own model; one that is not there yet (made by an unsaved change) leaves it nothing to edit.
+            commit = tessera.otherSession(host -> {
+                Map<String, List<String>> there = host.pathsOf(edit.operands());
+                if (there == null) {
+                    return false;
+                }
+                host.edit(() -> edit.apply(host, there, clears));
+                return true;
+            });
+        } catch (RuntimeException e) {
+            throw mismatch("the other session threw on " + describe(op) + ": " + e, e);
+        }
+        if (commit == null) {
+            return; // not applied, to either arm
+        }
+        Map<String, List<String>> paths = paths(edit, clears);
+        try {
+            monolith.edit(() -> edit.apply(monolith, paths, clears));
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("harness error: the monolith failed " + describe(op), e);
+        }
+        applied++;
+        Totals.APPLIED.incrementAndGet();
+        Totals.OTHER_COMMITS.incrementAndGet();
+        for (Map.Entry<String, byte[][]> changed : commit.others().entrySet()) {
+            String problem = onlyNarrowsTheIndex(changed.getKey(), changed.getValue()[0], changed.getValue()[1]);
+            if (problem != null) {
+                throw mismatch("the other session's content-only edit " + describe(op) + " changed "
+                        + changed.getKey() + ", which this session cannot refresh: " + problem, null);
+            }
+        }
+        List<String> conflicting = commit.partitions().keySet().stream().filter(id -> {
+            Partition partition = tessera.manager().partitionById(id);
+            return partition != null && partition.isDirty();
+        }).toList();
+        if (!conflicting.isEmpty()) {
+            tessera.disarmFault(); // the save below must fail with the conflict, not an injected failure
+            RuntimeException thrown = null;
+            try {
+                tessera.save();
+            } catch (RuntimeException e) {
+                thrown = e;
+            }
+            if (!causedByConflict(thrown)) {
+                throw mismatch("this session saved over the other session's commit of " + conflicting + " "
+                        + describe(op) + (thrown == null ? " without a conflict" : ": " + thrown), thrown);
+            }
+            for (String id : conflicting) {
+                if (!java.util.Arrays.equals(commit.partitions().get(id), tessera.stored(id))) {
+                    throw mismatch("this session's conflicting save overwrote the other session's commit of " + id
+                            + " " + describe(op), thrown);
+                }
+            }
+            Totals.CONFLICTS.incrementAndGet();
+            ended = true;
+            return;
+        }
+        try {
+            for (String id : commit.partitions().keySet()) {
+                Partition partition = tessera.manager().partitionById(id);
+                if (partition != null && partition.isLoaded()) {
+                    tessera.manager().refresh(partition);
+                }
+            }
+        } catch (RuntimeException e) {
+            throw mismatch("Tessera threw refreshing after " + describe(op) + ": " + e, e);
+        }
+        checkInvariants(false, "after " + describe(op) + " and the refreshes");
+        compare(false, "after " + describe(op) + " and the refreshes");
+        checkInvariants(false, "after " + describe(op) + " and its comparison");
+    }
+
+    /**
+     * Why another session's change to sidecar {@code key} could be lost to this session, which keeps its own copy
+     * and cannot refresh it; {@code null} if it cannot be. A content-only edit adds no reference, so the one change
+     * it may make is to a reverse-reference index shard, dropping targets a partition no longer references when it
+     * saves that partition. This session's copy then still lists them: more than needed, which the index allows
+     * (a referrer it names that no longer refers is skipped), never less.
+     */
+    private static String onlyNarrowsTheIndex(String key, byte[] before, byte[] after) {
+        if (!key.contains("xref-index")) {
+            return "it is not a reverse-reference index shard";
+        }
+        Map<String, Set<String>> was = targets(before);
+        Map<String, Set<String>> is = targets(after);
+        for (Map.Entry<String, Set<String>> entry : is.entrySet()) {
+            Set<String> had = was.getOrDefault(entry.getKey(), Set.of());
+            if (!had.containsAll(entry.getValue())) {
+                Set<String> added = new java.util.TreeSet<>(entry.getValue());
+                added.removeAll(had);
+                return "partition " + entry.getKey() + " gained targets " + added;
+            }
+        }
+        return null;
+    }
+
+    /** A reverse-reference index shard: each partition's targets. */
+    private static Map<String, Set<String>> targets(byte[] shard) {
+        Map<String, Set<String>> targets = new java.util.HashMap<>();
+        if (shard == null) {
+            return targets;
+        }
+        java.util.Properties properties = new java.util.Properties();
+        try {
+            properties.load(new java.io.ByteArrayInputStream(shard));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (String partition : properties.stringPropertyNames()) {
+            String value = properties.getProperty(partition);
+            targets.put(partition, value.isEmpty() ? Set.of() : Set.of(value.split(",")));
+        }
+        return targets;
+    }
+
+    private static boolean causedByConflict(Throwable thrown) {
+        for (Throwable t = thrown; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof com.humanfactor.emf.partitioning.concurrency.ConflictException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -444,6 +603,11 @@ public final class EquivalenceRun implements AutoCloseable {
 
     /** End the sequence: save and reopen both arms cold, then compare, resolving every reference. */
     public void finish() {
+        if (ended) { // a conflict ended the sequence: applyOther checked what can be
+            Totals.SEQUENCES.incrementAndGet();
+            Totals.UNLOADS.addAndGet(tessera.unloads());
+            return;
+        }
         tessera.disarmFault(); // the closing save must succeed: it is what the end compares
         try {
             monolith.reopen();
