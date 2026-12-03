@@ -106,6 +106,13 @@ abstract class Arm {
     }
 
     /**
+     * Refresh: reload from storage the partition that holds {@code object}. The run calls it only when that drops
+     * no edit, so it is a no-op for the monolith, and for a partition never saved, which has nothing to reload.
+     */
+    void refresh(EObject object) {
+    }
+
+    /**
      * Fail the {@code nth} storage write or delete from now ({@link FaultInjector}). Only Tessera's storage fails:
      * the monolith is the reference, so for it this is a no-op.
      */
@@ -547,6 +554,14 @@ abstract class Arm {
             Partition partition = manager.partitionOf(object);
             if (partition != null && partition.root() == object && object.eContainer() != null) {
                 manager.inlinePartition(partition);
+            }
+        }
+
+        @Override
+        void refresh(EObject object) {
+            Partition partition = manager.partitionOf(object);
+            if (partition != null && partition.isStored()) {
+                manager.refresh(partition);
             }
         }
 

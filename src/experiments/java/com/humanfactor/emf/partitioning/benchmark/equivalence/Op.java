@@ -37,6 +37,13 @@ record Op(Type type, List<String> args) {
     enum Type {
         SET_ATTRIBUTE, ADD_BOOK, REMOVE_BOOK, ADD_LOAN, REMOVE_LOAN, ADD_BORROWER, MOVE_BOOK, SET_AUTHOR,
         SET_LOAN_ITEM, REORDER, ADD_BRANCH, REMOVE_BRANCH, SAVE, EVICT_NOW, REOPEN, SPLIT, MERGE,
+        /**
+         * Reload from storage the partition that holds an object ({@code refresh}), as an application does to drop
+         * a partition's unsaved changes: its argument is the object. Applied only while nothing has been edited
+         * since the last save, so that it drops no edit and, like a split or a merge, must not change the logical
+         * model; a split or a merge since that save is what it meets. A no-op on the monolith.
+         */
+        REFRESH,
         /** Undo the last edit, as an application does: only on an EMF Transaction cell. */
         UNDO,
         /** Redo the last undone edit: only on an EMF Transaction cell. */
@@ -59,11 +66,11 @@ record Op(Type type, List<String> args) {
 
     /** The operations after which the arms are compared: every save, reopen, eviction, repartitioning, undo and redo. */
     static final Set<Type> CHECKPOINTS = EnumSet.of(Type.SAVE, Type.REOPEN, Type.EVICT_NOW, Type.SPLIT, Type.MERGE,
-            Type.UNDO, Type.REDO);
+            Type.REFRESH, Type.UNDO, Type.REDO);
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE, Type.UNDO, Type.REDO, Type.FAULT, Type.OTHER));
+            Type.MERGE, Type.REFRESH, Type.UNDO, Type.REDO, Type.FAULT, Type.OTHER));
 
     /**
      * The edits another session makes ({@code OTHER}): ones that change a partition's content alone, so neither
@@ -81,7 +88,8 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.MOVE_BOOK, 8), Map.entry(Type.SET_AUTHOR, 8), Map.entry(Type.SET_LOAN_ITEM, 6),
             Map.entry(Type.REORDER, 6), Map.entry(Type.ADD_BRANCH, 2), Map.entry(Type.REMOVE_BRANCH, 1),
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
-            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
+            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.REFRESH, 3),
+            Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
             Map.entry(Type.FAULT, 3), Map.entry(Type.OTHER, 4));
 
     static final String REGION = "Writer region";
@@ -195,6 +203,9 @@ record Op(Type type, List<String> args) {
             case MERGE -> random.nextInt(3) == 0
                     ? orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book))) // a split book
                     : op(type, id(branch));
+            case REFRESH -> random.nextInt(3) == 0
+                    ? orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book))) // a split book's
+                    : op(type, id(branch));
         };
     }
 
@@ -302,7 +313,7 @@ record Op(Type type, List<String> args) {
     /** The IDs this operation names, all of which must exist for it to apply. */
     List<String> operands() {
         return switch (type) {
-            case SET_ATTRIBUTE, REMOVE_BOOK, REMOVE_LOAN, REMOVE_BRANCH, SPLIT, MERGE -> List.of(args.get(0));
+            case SET_ATTRIBUTE, REMOVE_BOOK, REMOVE_LOAN, REMOVE_BRANCH, SPLIT, MERGE, REFRESH -> List.of(args.get(0));
             case ADD_BOOK, ADD_BORROWER -> List.of(args.get(0));
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
@@ -488,6 +499,7 @@ record Op(Type type, List<String> args) {
                 case REOPEN -> arm.reopen();
                 case SPLIT -> arm.split(at.get(args.get(0)));
                 case MERGE -> arm.merge(at.get(args.get(0)));
+                case REFRESH -> arm.refresh(at.get(args.get(0)));
                 case FAULT -> arm.armFault(Integer.parseInt(args.get(0)));
                 case OTHER -> throw new IllegalStateException("the run applies OTHER, to each session");
             }
