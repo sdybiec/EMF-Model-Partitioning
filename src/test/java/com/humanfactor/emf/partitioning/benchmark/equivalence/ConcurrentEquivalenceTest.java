@@ -168,6 +168,8 @@ class ConcurrentEquivalenceTest {
      * {@code failing} (or, when the failure came after the run, {@code failing} -1, any thread) was suspended and
      * another thread touched its model. Each line is tagged with the faults of the proposal's section 3 it fits:
      * <ul>
+     *   <li>F1: another thread's operation ended, and the pass that followed wrote, deleted or unloaded a partition
+     *       of this thread's model (inside operations only);</li>
      *   <li>F2: another thread's save wrote or deleted a partition file of this thread's model;</li>
      *   <li>F3: another thread unloaded a partition of this thread's model;</li>
      *   <li>F4: this thread was suspended part way through loading a partition (its file opened, the resource not yet
@@ -177,7 +179,6 @@ class ConcurrentEquivalenceTest {
      *       releasing the lock after registering it. A load suspends the manager's one change source, so this
      *       thread's edits went unrecorded.</li>
      * </ul>
-     * F1 needs an operation scope, so it cannot show in a run outside operations.
      */
     static List<String> attribute(List<String> trace, Scheduler scheduler, int failing) {
         List<String> causes = new ArrayList<>();
@@ -188,6 +189,7 @@ class ConcurrentEquivalenceTest {
         java.util.Set<Integer> inLoad = new java.util.TreeSet<>(); // from opening an .xmi to the unlock after registering
         java.util.Set<Integer> registering = new java.util.HashSet<>();
         java.util.Set<String> silenced = new java.util.LinkedHashSet<>();
+        java.util.Set<Integer> closing = new java.util.HashSet<>(); // between an operation's end and the next one
         for (String entry : trace) {
             int space = entry.indexOf(' ');
             String who = entry.substring(0, space);
@@ -198,6 +200,13 @@ class ConcurrentEquivalenceTest {
                 continue;
             }
             int t = Integer.parseInt(thread);
+            if (note && what.equals("closing operation")) {
+                closing.add(t);
+                continue;
+            }
+            if (!note && what.startsWith("op ")) {
+                closing.remove(t);
+            }
             if (note && what.startsWith("threw")) {
                 threw.add(t);
                 continue;
@@ -243,7 +252,9 @@ class ConcurrentEquivalenceTest {
                     continue;
                 }
                 java.util.Set<String> into = seen.computeIfAbsent(v, k -> new java.util.LinkedHashSet<>());
-                if (owner == v && (verb.equals("open write") || verb.equals("delete"))) {
+                if (owner == v && closing.contains(t) && !verb.equals("loaded")) {
+                    into.add("F1 " + verb.replace("open ", "") + " " + file + " by " + t + "'s pass");
+                } else if (owner == v && (verb.equals("open write") || verb.equals("delete"))) {
                     into.add("F2 " + verb.replace("open ", "") + " " + file + " by " + t);
                 } else if (owner == v && verb.equals("unloaded")) {
                     into.add("F3 unloaded " + file + " by " + t);

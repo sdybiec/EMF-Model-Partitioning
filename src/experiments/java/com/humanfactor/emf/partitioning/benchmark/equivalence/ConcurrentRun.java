@@ -398,6 +398,9 @@ final class ConcurrentRun {
             } else if (mode == Mode.IN_OPERATIONS) {
                 try (DefaultEvictionManager.Operation op = manager.operation()) {
                     step.run();
+                    if (scheduler != null) {
+                        scheduler.note("closing operation"); // what follows, to its next operation, is its pass
+                    }
                 }
             } else {
                 step.run();
