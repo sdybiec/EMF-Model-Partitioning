@@ -222,6 +222,14 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         }
     }
 
+    /** The undo history drops the commands it could no longer undo or redo on the reloaded partitions. */
+    @Override
+    public void onReloaded(java.util.Set<String> partitionIds) {
+        if (domain.getCommandStack() instanceof HistoryCommandStack history) {
+            history.forget(partitionIds);
+        }
+    }
+
     /** Hold the undo history's partitions resident through the manager, where the command stack can. */
     @Override
     public void attach(PartitionHolds holds) {
