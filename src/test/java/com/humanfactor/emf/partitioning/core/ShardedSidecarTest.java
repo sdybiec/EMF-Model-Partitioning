@@ -95,6 +95,24 @@ class ShardedSidecarTest {
     }
 
     /**
+     * Putting a value a key already has changes nothing, so it writes nothing. Every save puts each saved
+     * partition's catalog entry and targets, mostly unchanged, and each such put used to mark its shard dirty: the
+     * save rewrote it, and with two hosts on one store, overwrote what the other had written to it since.
+     */
+    @Test
+    void puttingTheValueAKeyAlreadyHasWritesNothing() {
+        ShardedSidecar writing = sidecar();
+        writing.put("p-1", "model-a");
+        writing.save();
+
+        ShardedSidecar again = sidecar();
+        again.put("p-1", "model-a");
+        assertEquals(0, again.save(), "an unchanged value wrote no shard");
+        again.put("p-1", "model-b");
+        assertEquals(1, again.save(), "a changed one wrote its shard");
+    }
+
+    /**
      * The one that is a bug rather than a cost: saving when nothing changed used to rewrite
      * everything, because {@code save} called {@code ensureLoaded} and then stored the lot.
      */
