@@ -1112,6 +1112,18 @@ operation found it on the object store (*merge a branch, a failed save, split a 
 a refresh that undoes a split rewrites the referrers the reverse-reference index names, loading them, as a merge
 does.
 
+**Eleventh round, depth 4 with the refresh operation (finding 47).** Depth 4 in the eight B = 4 cells, on the code
+with findings 43 to 46 fixed and a split or a merge saving (ADR 0012). Every EMF Transaction file shard stopped at
+its cap of 10 divergences, all one shape; the plain cells ran on.
+
+47. **An undo after a refresh changed a dead copy.** *An edit, a save, a refresh of the edited partition, an undo.*
+    The refresh reloads the partition, so its objects are new ones. The undo history's recorded change was to the
+    old objects, and the undo changed those, leaving the live model as it was. Depth 3 cannot hold edit, save,
+    refresh and undo in one sequence. The undo history holds its partitions against eviction, but a refresh reloads
+    a partition however it is held. *Fix:* the manager tells the access strategy which partitions a refresh
+    reloaded, or a release let go. The undo history then drops every command that touched one of them, and every
+    older command, as undo goes newest first. It also drops the redo commands if any touched one.
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails

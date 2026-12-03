@@ -179,6 +179,59 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
     }
 
+    /**
+     * The partition manager reloaded {@code partitionIds} ({@code refresh}) or let them go ({@code releaseModel}):
+     * the objects a command recorded changes to in them are dead copies, and undoing or redoing it would change
+     * those, and leave the live model as it is. Drop every command that touched one of them, and, as undo goes newest
+     * first, every older one too; drop the commands to redo if any touched one.
+     */
+    void forget(Set<String> partitionIds) {
+        int newest = -1;
+        for (int i = 0; i <= top && i < commandList.size(); i++) {
+            Entry entry = entries.get(commandList.get(i));
+            if (entry != null && !java.util.Collections.disjoint(entry.partitionIds(), partitionIds)) {
+                newest = i;
+            }
+        }
+        boolean dropRedo = false;
+        for (int i = top + 1; i < commandList.size(); i++) {
+            Entry entry = entries.get(commandList.get(i));
+            if (entry != null && !java.util.Collections.disjoint(entry.partitionIds(), partitionIds)) {
+                dropRedo = true;
+            }
+        }
+        if (newest < 0 && !dropRedo) {
+            return;
+        }
+        if (dropRedo) {
+            while (commandList.size() > top + 1) {
+                drop(commandList.remove(commandList.size() - 1));
+            }
+            if (saveIndex > top) {
+                saveIndex = -2; // the saved state was ahead, among the commands dropped
+            }
+        }
+        for (int i = 0; i <= newest; i++) {
+            Command oldest = commandList.remove(0);
+            top--;
+            saveIndex = saveIndex > 0 ? saveIndex - 1 : -2;
+            drop(oldest);
+        }
+        notifyListeners();
+    }
+
+    /** Let go of a command the history no longer has. */
+    private void drop(Command command) {
+        if (mostRecentCommand == command) {
+            mostRecentCommand = null;
+        }
+        Entry entry = entries.remove(command);
+        if (entry != null) {
+            entry.release().run();
+        }
+        command.dispose();
+    }
+
     /** Undo as an operation, as {@link #execute(Command, Map)} runs a command. */
     @Override
     public void undo() {
