@@ -178,6 +178,8 @@ public final class EquivalenceRun implements AutoCloseable {
         public static final AtomicLong MERGES = new AtomicLong();
         public static final AtomicLong MOVES_WITHIN = new AtomicLong();
         public static final AtomicLong MOVES_ACROSS = new AtomicLong();
+        /** Injected storage failures that fired ({@code FAULT}): above 0 shows failures were exercised. */
+        public static final AtomicLong FAULTS = new AtomicLong();
 
         private Totals() {
         }
@@ -195,6 +197,7 @@ public final class EquivalenceRun implements AutoCloseable {
             all.put("merges", MERGES.get());
             all.put("moves_within_partition", MOVES_WITHIN.get());
             all.put("moves_across_partitions", MOVES_ACROSS.get());
+            all.put("faults_injected", FAULTS.get());
             return all;
         }
 
@@ -210,11 +213,12 @@ public final class EquivalenceRun implements AutoCloseable {
             MERGES.set(snapshot.get("merges"));
             MOVES_WITHIN.set(snapshot.get("moves_within_partition"));
             MOVES_ACROSS.set(snapshot.get("moves_across_partitions"));
+            FAULTS.set(snapshot.get("faults_injected"));
         }
 
         public static void reset() {
             for (AtomicLong total : List.of(SEQUENCES, OPERATIONS, APPLIED, CHECKPOINTS, MISMATCHES, UNLOADS, SPLITS,
-                    MERGES, MOVES_WITHIN, MOVES_ACROSS)) {
+                    MERGES, MOVES_WITHIN, MOVES_ACROSS, FAULTS)) {
                 total.set(0);
             }
         }
@@ -300,6 +304,12 @@ public final class EquivalenceRun implements AutoCloseable {
      * Apply {@code op} to both arms, then compare them if it is a checkpoint. An operation that names an
      * object the model no longer has (possible in a shrunk or replayed sequence) is skipped.
      *
+     * <p>A storage failure a {@code FAULT} armed may interrupt Tessera's operation ({@link FaultInjector}). That is
+     * no mismatch: Tessera reports it, and the application carries on. What it must not do is lose anything. So
+     * after an injected failure the logical models are compared at once, and Tessera's invariants at rest are
+     * checked. The checks that assume a save completed (nothing pending, everything evictable, storage consistent)
+     * wait for the next save that succeeds, and then hold in full.
+     *
      * @throws AssertionError if the arms differ, or Tessera throws
      */
     public void apply(Op op) {
@@ -322,6 +332,7 @@ public final class EquivalenceRun implements AutoCloseable {
             throw new IllegalStateException("harness error: the monolith failed " + describe(op), e);
         }
         BiPredicate<Arm, Op> fault = faultForTesting;
+        boolean failed = false; // an injected storage failure interrupted Tessera's operation
         if (fault == null || !fault.test(tessera, op)) {
             try {
                 if (Op.EDITS.contains(op.type())) {
@@ -330,25 +341,31 @@ public final class EquivalenceRun implements AutoCloseable {
                     op.apply(tessera, paths, clears); // the manager brackets its own work
                 }
             } catch (RuntimeException e) {
-                throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
+                if (!FaultInjector.causedBy(e)) {
+                    throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
+                }
+                failed = true;
+                Totals.FAULTS.incrementAndGet();
             }
         }
         applied++;
         Totals.APPLIED.incrementAndGet();
-        boolean saved = op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN;
-        checkInvariants(saved, "right after " + describe(op));
-        if (op.type() == Op.Type.SAVE) {
-            checkNothingPending("right after " + describe(op));
+        String after = describe(op) + (failed ? ", which an injected storage failure interrupted" : "");
+        boolean saved = !failed && (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN);
+        boolean savedNow = !failed && op.type() == Op.Type.SAVE;
+        checkInvariants(saved, "right after " + after);
+        if (savedNow) {
+            checkNothingPending("right after " + after);
         }
-        if (Op.CHECKPOINTS.contains(op.type())) {
-            compare(op.type() == Op.Type.REOPEN, "after " + describe(op));
-            checkInvariants(saved, "after " + describe(op) + " and its comparison");
+        if (Op.CHECKPOINTS.contains(op.type()) || failed) {
+            compare(op.type() == Op.Type.REOPEN, "after " + after);
+            checkInvariants(saved, "after " + after + " and its comparison");
         }
-        if (op.type() == Op.Type.SAVE) {
-            checkEvictable("after " + describe(op) + " and its comparison");
+        if (savedNow) {
+            checkEvictable("after " + after + " and its comparison");
         }
-        if (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN) {
-            checkPersisted("after " + describe(op));
+        if (saved) {
+            checkPersisted("after " + after);
         }
     }
 
@@ -416,6 +433,7 @@ public final class EquivalenceRun implements AutoCloseable {
 
     /** End the sequence: save and reopen both arms cold, then compare, resolving every reference. */
     public void finish() {
+        tessera.disarmFault(); // the closing save must succeed: it is what the end compares
         try {
             monolith.reopen();
         } catch (RuntimeException e) {

@@ -78,6 +78,13 @@ abstract class Arm {
     }
 
     /**
+     * Fail the {@code nth} storage write or delete from now ({@link FaultInjector}). Only Tessera's storage fails:
+     * the monolith is the reference, so for it this is a no-op.
+     */
+    void armFault(int nth) {
+    }
+
+    /**
      * Whether {@code a} and {@code b} live in the same partition: for the monolith, always. Read without
      * loading anything; used to tell moves within a partition from moves across partitions.
      */
@@ -291,6 +298,8 @@ abstract class Arm {
         private final UndoDriver undo;
         /** The object store's contents, kept across reopens as a real store would be; {@code null} on files. */
         private final InMemoryS3Api s3;
+        /** Fails a write or delete when a {@code FAULT} operation arms it: in front of the files, or of {@link #s3}. */
+        private final FaultInjector faults = new FaultInjector();
         private final URI base;
         private final String rootId;
         private DefaultPartitionManager manager;
@@ -414,7 +423,9 @@ abstract class Arm {
         private DefaultPartitionManager newManager() {
             DefaultPartitionManager m = new DefaultPartitionManager(base, accessStrategy(access));
             if (s3 != null) {
-                m.installStore(new S3PartitionStore(s3));
+                m.installStore(new S3PartitionStore(faults.s3(s3)));
+            } else {
+                m.resourceSet().getURIConverter().getURIHandlers().add(0, faults.fileHandler());
             }
             mm.registerIn(m.resourceSet());
             UuidXmi.useLoadOptions(m.resourceSet());
@@ -505,6 +516,16 @@ abstract class Arm {
         @Override
         boolean samePartition(EObject a, EObject b) {
             return !a.eIsProxy() && !b.eIsProxy() && a.eResource() == b.eResource();
+        }
+
+        @Override
+        void armFault(int nth) {
+            faults.arm(nth);
+        }
+
+        /** Disarm a fault that has not fired. */
+        void disarmFault() {
+            faults.disarm();
         }
 
         DefaultPartitionManager manager() {
