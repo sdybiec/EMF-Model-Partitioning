@@ -578,5 +578,8 @@ writes none.
 
 **Tests.** No behaviour changes, and none was intended:
 - the full suites pass, plain access (503 tests) and EMF Transaction (536 tests);
-- so do the regression sequences, including those of findings 43–47.
+- so do the regression sequences, including those of findings 43–47;
+- the exhaustive sequences to depth 3, with every storage write failed in turn to depth 3, in the default cells
+  (sharded files, root on S3, sharded files under EMF Transaction): 39,915 sequences and 127,509 runs with a failed
+  write, none diverged.
 
