@@ -40,7 +40,13 @@ record Op(Type type, List<String> args) {
         /** Undo the last edit, as an application does: only on an EMF Transaction cell. */
         UNDO,
         /** Redo the last undone edit: only on an EMF Transaction cell. */
-        REDO
+        REDO,
+        /**
+         * Fail Tessera's n-th storage write or delete from now, whichever operation makes it ({@link FaultInjector}):
+         * its argument is n. Nothing in the logical model may be lost, and the next save that succeeds must leave
+         * storage consistent again.
+         */
+        FAULT
     }
 
     /** The operations only an EMF Transaction cell has. */
@@ -52,7 +58,10 @@ record Op(Type type, List<String> args) {
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE, Type.UNDO, Type.REDO));
+            Type.MERGE, Type.UNDO, Type.REDO, Type.FAULT));
+
+    /** The most writes ahead a {@code FAULT} arms: a save writes a few partitions and sidecar shards. */
+    static final int FAULT_REACH = 6;
 
     /** Relative weights of the operation types. */
     static final Map<Type, Integer> WEIGHTS = Map.ofEntries(
@@ -61,7 +70,8 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.MOVE_BOOK, 8), Map.entry(Type.SET_AUTHOR, 8), Map.entry(Type.SET_LOAN_ITEM, 6),
             Map.entry(Type.REORDER, 6), Map.entry(Type.ADD_BRANCH, 2), Map.entry(Type.REMOVE_BRANCH, 1),
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
-            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3));
+            Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
+            Map.entry(Type.FAULT, 3));
 
     private static final String REGION = "Writer region";
 
@@ -105,7 +115,7 @@ record Op(Type type, List<String> args) {
             }
         }
         if (branches.isEmpty() && type != Type.ADD_BRANCH && type != Type.SAVE && type != Type.EVICT_NOW
-                && type != Type.REOPEN && !UNDO_REDO.contains(type)) {
+                && type != Type.REOPEN && type != Type.FAULT && !UNDO_REDO.contains(type)) {
             return null;
         }
         EObject branch = branches.isEmpty() ? null : branches.get(random.nextInt(branches.size()));
@@ -143,6 +153,7 @@ record Op(Type type, List<String> args) {
             case ADD_BRANCH -> op(type, newId, "Branch-" + newId);
             case REMOVE_BRANCH -> branches.size() < 3 ? null : op(type, id(branch));
             case SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> op(type);
+            case FAULT -> op(type, Integer.toString(1 + random.nextInt(FAULT_REACH)));
             case SPLIT -> random.nextInt(3) == 0 ? op(type, id(branch)) // re-split a branch merged earlier
                     : orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book)));
             case MERGE -> random.nextInt(3) == 0
@@ -252,7 +263,7 @@ record Op(Type type, List<String> args) {
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
             case REORDER -> List.of(args.get(0));
-            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> List.of();
+            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT -> List.of();
         };
     }
 
@@ -431,6 +442,7 @@ record Op(Type type, List<String> args) {
                 case REOPEN -> arm.reopen();
                 case SPLIT -> arm.split(at.get(args.get(0)));
                 case MERGE -> arm.merge(at.get(args.get(0)));
+                case FAULT -> arm.armFault(Integer.parseInt(args.get(0)));
             }
         } finally {
             arm.releaseHeld();

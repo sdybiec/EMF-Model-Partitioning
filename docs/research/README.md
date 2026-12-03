@@ -225,8 +225,8 @@ mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
   runs 3 sequences of 15 per cell.
 - **Totals**, as measurement rows of experiment `equivalence`: `sequences`, `divergences`, `operations`,
   `operations_applied`, `checkpoints`, `mismatches`, `unloads`, `splits`, `merges`,
-  `moves_within_partition`, `moves_across_partitions` and `wall_time`. Shrinking's replays are not
-  counted.
+  `moves_within_partition`, `moves_across_partitions`, `faults_injected` (storage failures that fired)
+  and `wall_time`. Shrinking's replays are not counted.
 - **A divergence** is a finding, not a failed fork. The fork records it, writes the minimal sequence
   to `EQUIVALENCE_FAILURES` (default `target/equivalence-failures`), and goes on to its sequence
   count, up to 10 divergences. **The run passes when `divergences` is 0 in every cell.**

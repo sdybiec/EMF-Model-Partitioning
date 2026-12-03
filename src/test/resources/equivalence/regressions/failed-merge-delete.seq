@@ -1,0 +1,5 @@
+# A merge's delete of the merged partition's file failed: the partition stayed registered, DELETED and
+# loaded with no roots. The model now lets go of it first, and the next save deletes the file.
+cell: seed 113, 500 objects, ROOT, B = 4, WEIGHTED
+FAULT 1
+MERGE o35-9x

@@ -136,7 +136,7 @@ public final class SafePointProbe {
                                         counted = current;
                                     }
                                     count.reset();
-                                    boolean edit = !Op.CHECKPOINTS.contains(op.type()) && op.type() != Op.Type.SAVE;
+                                    boolean edit = Op.EDITS.contains(op.type());
                                     DefaultEvictionManager eviction = run.tessera().eviction();
                                     if (edit && mode == Mode.BETWEEN_OPERATIONS) {
                                         try (DefaultEvictionManager.Suspension between = eviction.suspend()) {

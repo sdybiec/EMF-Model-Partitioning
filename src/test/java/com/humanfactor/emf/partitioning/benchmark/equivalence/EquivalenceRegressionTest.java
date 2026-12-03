@@ -2,8 +2,8 @@
 
 package com.humanfactor.emf.partitioning.benchmark.equivalence;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -61,7 +61,11 @@ class EquivalenceRegressionTest {
         try (EquivalenceRun run = EquivalenceRun.start(cell, work)) {
             ops.forEach(run::apply);
             run.finish();
-            assertEquals(ops.size(), run.applied(), "every operation applies");
+            // Every operation applies, but an undo or redo with nothing to undo or redo, which is skipped on both
+            // arms by design (failed-reopen-is-retried.seq ends with one).
+            long undoRedo = ops.stream().filter(op -> Op.UNDO_REDO.contains(op.type())).count();
+            assertTrue(run.applied() >= ops.size() - undoRedo, "every operation applies: " + run.applied() + " of "
+                    + ops.size());
         }
     }
 }
