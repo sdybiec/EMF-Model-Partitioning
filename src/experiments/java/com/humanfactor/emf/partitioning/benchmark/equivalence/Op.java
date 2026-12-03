@@ -46,7 +46,12 @@ record Op(Type type, List<String> args) {
          * its argument is n. Nothing in the logical model may be lost, and the next save that succeeds must leave
          * storage consistent again.
          */
-        FAULT
+        FAULT,
+        /**
+         * Another session on the same object store makes an edit and commits it ({@code Arm.Tessera#otherSession}):
+         * its arguments are the edit, as an operation. Only on object-store cells with plain access.
+         */
+        OTHER
     }
 
     /** The operations only an EMF Transaction cell has. */
@@ -58,7 +63,13 @@ record Op(Type type, List<String> args) {
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE, Type.UNDO, Type.REDO, Type.FAULT));
+            Type.MERGE, Type.UNDO, Type.REDO, Type.FAULT, Type.OTHER));
+
+    /**
+     * The edits another session makes ({@code OTHER}): ones that change a partition's content alone, so neither
+     * session changes the catalog or the reverse-reference index, which Tessera has no way to refresh.
+     */
+    static final Set<Type> CONTENT_ONLY = EnumSet.of(Type.SET_ATTRIBUTE, Type.REORDER, Type.ADD_BORROWER);
 
     /** The most writes ahead a {@code FAULT} arms: a save writes a few partitions and sidecar shards. */
     static final int FAULT_REACH = 6;
@@ -71,7 +82,7 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.REORDER, 6), Map.entry(Type.ADD_BRANCH, 2), Map.entry(Type.REMOVE_BRANCH, 1),
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
             Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
-            Map.entry(Type.FAULT, 3));
+            Map.entry(Type.FAULT, 3), Map.entry(Type.OTHER, 4));
 
     private static final String REGION = "Writer region";
 
@@ -101,10 +112,25 @@ record Op(Type type, List<String> args) {
 
     /** As {@link #generate(Arm.Monolith, Random, Set, String)}, drawing {@code UNDO} and {@code REDO} too if {@code undo}. */
     static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId, boolean undo) {
+        return generate(monolith, random, local, newId, undo, false);
+    }
+
+    /** As {@link #generate(Arm.Monolith, Random, Set, String, boolean)}, and {@code OTHER} too if {@code other}. */
+    static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId, boolean undo,
+                       boolean other) {
         Set<Type> allowed = EnumSet.allOf(Type.class);
         if (!undo) {
             allowed.removeAll(UNDO_REDO);
         }
+        if (!other) {
+            allowed.remove(Type.OTHER);
+        }
+        return generate(monolith, random, local, newId, allowed);
+    }
+
+    /** A random operation of a type in {@code allowed}, or {@code null} (see {@link #generate(Arm.Monolith, Random, Set, String)}). */
+    private static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId,
+                               Set<Type> allowed) {
         Type type = draw(random, allowed);
         LibraryMetamodel mm = monolith.mm;
         EObject root = monolith.root();
@@ -115,7 +141,7 @@ record Op(Type type, List<String> args) {
             }
         }
         if (branches.isEmpty() && type != Type.ADD_BRANCH && type != Type.SAVE && type != Type.EVICT_NOW
-                && type != Type.REOPEN && type != Type.FAULT && !UNDO_REDO.contains(type)) {
+                && type != Type.REOPEN && type != Type.FAULT && type != Type.OTHER && !UNDO_REDO.contains(type)) {
             return null;
         }
         EObject branch = branches.isEmpty() ? null : branches.get(random.nextInt(branches.size()));
@@ -154,6 +180,16 @@ record Op(Type type, List<String> args) {
             case REMOVE_BRANCH -> branches.size() < 3 ? null : op(type, id(branch));
             case SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> op(type);
             case FAULT -> op(type, Integer.toString(1 + random.nextInt(FAULT_REACH)));
+            case OTHER -> {
+                Op edit = generate(monolith, random, local, newId, EnumSet.copyOf(CONTENT_ONLY));
+                if (edit == null) {
+                    yield null;
+                }
+                List<String> args = new ArrayList<>();
+                args.add(edit.type.name());
+                args.addAll(edit.args);
+                yield new Op(type, args);
+            }
             case SPLIT -> random.nextInt(3) == 0 ? op(type, id(branch)) // re-split a branch merged earlier
                     : orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book)));
             case MERGE -> random.nextInt(3) == 0
@@ -255,6 +291,14 @@ record Op(Type type, List<String> args) {
 
     // --- application ---------------------------------------------------------------------------------------
 
+    /** The edit another session makes: what an {@code OTHER} carries. */
+    Op inner() {
+        if (type != Type.OTHER) {
+            throw new IllegalStateException(type + " carries no edit");
+        }
+        return new Op(Type.valueOf(args.get(0)), args.subList(1, args.size()));
+    }
+
     /** The IDs this operation names, all of which must exist for it to apply. */
     List<String> operands() {
         return switch (type) {
@@ -264,6 +308,7 @@ record Op(Type type, List<String> args) {
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
             case REORDER -> List.of(args.get(0));
             case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT -> List.of();
+            case OTHER -> inner().operands();
         };
     }
 
@@ -272,6 +317,7 @@ record Op(Type type, List<String> args) {
         return switch (type) {
             case ADD_BOOK, ADD_BORROWER, ADD_LOAN -> List.of(args.get(1));
             case ADD_BRANCH -> List.of(args.get(0), args.get(0) + "w", args.get(0) + "b");
+            case OTHER -> inner().creates();
             default -> List.of();
         };
     }
@@ -443,6 +489,7 @@ record Op(Type type, List<String> args) {
                 case SPLIT -> arm.split(at.get(args.get(0)));
                 case MERGE -> arm.merge(at.get(args.get(0)));
                 case FAULT -> arm.armFault(Integer.parseInt(args.get(0)));
+                case OTHER -> throw new IllegalStateException("the run applies OTHER, to each session");
             }
         } finally {
             arm.releaseHeld();
@@ -461,7 +508,7 @@ record Op(Type type, List<String> args) {
     }
 
     /** Fresh lookup by containment path from the root. */
-    private static final class Lookup {
+    static final class Lookup {
         private final Arm arm;
         private final Map<String, List<String>> paths;
 

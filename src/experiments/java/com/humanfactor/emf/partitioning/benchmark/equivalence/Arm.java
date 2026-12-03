@@ -73,6 +73,34 @@ abstract class Arm {
     void split(EObject object) {
     }
 
+    /**
+     * Where each of {@code ids} is in this arm's own model: its containment path of IDs from the root, below it.
+     * {@code null} if one is not in the model. Walks the whole model, resolving as it goes.
+     */
+    java.util.Map<String, java.util.List<String>> pathsOf(java.util.Collection<String> ids) {
+        return read(() -> {
+            java.util.Set<String> wanted = new java.util.HashSet<>(ids);
+            java.util.Map<String, java.util.List<String>> paths = new java.util.LinkedHashMap<>();
+            for (var it = root().eAllContents(); it.hasNext() && paths.size() < wanted.size(); ) {
+                EObject object = it.next();
+                String id = idOf(object);
+                if (wanted.contains(id)) {
+                    java.util.List<String> path = new java.util.ArrayList<>();
+                    for (EObject at = object; at != null && at.eContainer() != null; at = at.eContainer()) {
+                        path.add(0, idOf(at));
+                    }
+                    paths.put(id, path);
+                }
+            }
+            if (paths.size() < wanted.size()) {
+                return null;
+            }
+            java.util.Map<String, java.util.List<String>> ordered = new java.util.LinkedHashMap<>();
+            ids.forEach(id -> ordered.put(id, paths.get(id)));
+            return ordered;
+        });
+    }
+
     /** Merge: inline the partition {@code object} roots into its parent's. A no-op where there is none. */
     void merge(EObject object) {
     }
@@ -421,10 +449,15 @@ abstract class Arm {
         private static final String S3_PREFIX = "models/equivalence";
 
         private DefaultPartitionManager newManager() {
+            return newManager(true);
+        }
+
+        /** A manager over this arm's storage; {@code faulted}: with the injector in front of it. */
+        private DefaultPartitionManager newManager(boolean faulted) {
             DefaultPartitionManager m = new DefaultPartitionManager(base, accessStrategy(access));
             if (s3 != null) {
-                m.installStore(new S3PartitionStore(faults.s3(s3)));
-            } else {
+                m.installStore(new S3PartitionStore(faulted ? faults.s3(s3) : s3));
+            } else if (faulted) {
                 m.resourceSet().getURIConverter().getURIHandlers().add(0, faults.fileHandler());
             }
             mm.registerIn(m.resourceSet());
@@ -523,6 +556,84 @@ abstract class Arm {
             faults.arm(nth);
         }
 
+        /**
+         * What another session's commit changed in the store ({@code OTHER}): the partitions whose stored copy it
+         * changed or deleted, by ID, with their bytes now ({@code null} if deleted), and any other object it
+         * changed, by key, with its bytes before and after ({@code null} where there was none). An object written
+         * again with the same bytes is not a change.
+         */
+        record OtherCommit(java.util.Map<String, byte[]> partitions, java.util.Map<String, byte[][]> others) {
+        }
+
+        /**
+         * Another session on the same object store, as another host would open one: a manager of its own attaches
+         * the model, makes {@code edit} through the arm it is given, saves and is closed. Injected failures never
+         * reach it. {@code null}, with nothing saved, if {@code edit} returns false: it had nothing to edit.
+         */
+        OtherCommit otherSession(java.util.function.Predicate<Arm> edit) {
+            if (s3 == null) {
+                throw new IllegalStateException("another session needs the object store");
+            }
+            java.util.Map<String, byte[]> before = contents();
+            DefaultPartitionManager other = newManager(false);
+            other.attachModel(rootId);
+            if (!edit.test(new OtherHost(mm, dir, other, base, rootId))) {
+                return null;
+            }
+            other.save();
+            java.util.Map<String, byte[]> after = contents();
+            java.util.Set<String> keys = new java.util.TreeSet<>(before.keySet());
+            keys.addAll(after.keySet());
+            DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
+            java.util.Map<String, byte[]> partitions = new java.util.TreeMap<>();
+            java.util.Map<String, byte[][]> others = new java.util.TreeMap<>();
+            for (String key : keys) {
+                if (java.util.Arrays.equals(before.get(key), after.get(key))
+                        || key.endsWith(".properties") && sameEntries(before.get(key), after.get(key))) {
+                    continue; // unchanged, or written again with the same content (a sidecar's date comment aside)
+                }
+                String id = resolver.fragmentRootIdIfPartition(URI.createURI("s3://" + S3_BUCKET + "/" + key));
+                if (id != null) {
+                    partitions.put(id, after.get(key));
+                } else {
+                    others.put(key, new byte[][] {before.get(key), after.get(key)});
+                }
+            }
+            return new OtherCommit(partitions, others);
+        }
+
+        /** Whether two sidecar shards, as stored, hold the same entries; {@code null} is no shard. */
+        private static boolean sameEntries(byte[] a, byte[] b) {
+            if (a == null || b == null) {
+                return a == b;
+            }
+            java.util.Properties left = new java.util.Properties();
+            java.util.Properties right = new java.util.Properties();
+            try {
+                left.load(new java.io.ByteArrayInputStream(a));
+                right.load(new java.io.ByteArrayInputStream(b));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return left.equals(right);
+        }
+
+        /** The stored bytes of every object of the model, by key. */
+        private java.util.Map<String, byte[]> contents() {
+            java.util.Map<String, byte[]> contents = new java.util.TreeMap<>();
+            for (String key : s3.list(S3_PREFIX + "/")) {
+                contents.put(key, s3.get(key));
+            }
+            return contents;
+        }
+
+        /** The stored copy of partition {@code id}: its bytes in the store, or {@code null} if it has none. */
+        byte[] stored(String id) {
+            URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(id);
+            String key = uri.path().substring(1);
+            return s3.head(key).isPresent() ? s3.get(key) : null;
+        }
+
         /** Disarm a fault that has not fired. */
         void disarmFault() {
             faults.disarm();
@@ -595,6 +706,50 @@ abstract class Arm {
                 }
             }
             return ids;
+        }
+    }
+
+    /** Another session's view of the model, on a manager of its own ({@link Tessera#otherSession}). */
+    private static final class OtherHost extends Arm {
+        private final DefaultPartitionManager manager;
+        private final URI base;
+        private final String rootId;
+
+        OtherHost(LibraryMetamodel mm, Path dir, DefaultPartitionManager manager, URI base, String rootId) {
+            super("other session", mm, dir);
+            this.manager = manager;
+            this.base = base;
+            this.rootId = rootId;
+        }
+
+        @Override
+        EObject root() {
+            URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(rootId);
+            return manager.resourceSet().getResource(uri, true).getContents().get(0);
+        }
+
+        @Override
+        void edit(Runnable edit) {
+            manager.accessStrategy().write(edit);
+        }
+
+        @Override
+        <T> T read(java.util.function.Supplier<T> read) {
+            return manager.accessStrategy().read(read);
+        }
+
+        @Override
+        void save() {
+            manager.save();
+        }
+
+        @Override
+        void reopen() {
+            throw new UnsupportedOperationException("the other session is opened for one commit");
+        }
+
+        @Override
+        void evictNow() {
         }
     }
 }
