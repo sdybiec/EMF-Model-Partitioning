@@ -36,6 +36,7 @@ one (and update the old record's Status).
 | [0009](0009-sharded-sidecars.md) | Sidecars sharded 256 ways, written only where they changed | §6.3, §9.4, §10.5, §13.6 |
 | [0010](0010-case-safe-partition-file-names.md) | Case-safe partition file names, legacy names found where they are | §9.1 |
 | [0011](0011-changed-partitions-leave-memory-between-operations.md) | Changed partitions leave memory only between operations, through `save()` (2.0) | §7.3 |
+| [0012](0012-split-and-merge-save.md) | A split or a merge is a save (2.0) | §14.8 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

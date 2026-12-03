@@ -232,12 +232,10 @@ public final class AdvancedLibraryTutorial {
         Book hotBook = system.getBranches().get(0).getBooks().get(0);
         Writer authorBefore = hotBook.getAuthor();
 
-        Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition
-        manager.save();
+        Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition, saved
         int afterSplit = manager.partitions().size();               // snippet:hide
 
-        manager.inlinePartition(promoted);                          // MERGE: −1 partition
-        manager.save();
+        manager.inlinePartition(promoted);                          // MERGE: −1 partition, saved
         int afterMerge = manager.partitions().size();               // snippet:hide
 
         // The book's cross-partition author still resolves to the same live writer after both moves.

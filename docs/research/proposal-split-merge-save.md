@@ -2,8 +2,8 @@
 
 # Proposal: a split or a merge is a save
 
-**Status:** accepted, for 2.0, with the two decisions below (2026-12-03). Not implemented yet. The decision
-becomes ADR 0012 when it is, and this page is kept as its background.
+**Status:** accepted, for 2.0, with the two decisions below (2026-12-03), and implemented: the decision is
+[ADR 0012](../adr/0012-split-and-merge-save.md), and this page is kept as its background.
 
 **Decided:**
 - **4.1:** a split or a merge saves the edits that are unsaved when it is called.

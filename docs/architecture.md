@@ -287,7 +287,9 @@ clobbered ([ADR 0007](adr/0007-manifest-single-cas-commit.md), [0008](adr/0008-o
 
 Splitting one aggregate into its own partition (§14) is a *framework-initiated* move, not a user
 edit — so it holds its operands resident, suspends the change source, preserves ids, and fixes up
-referrers through the persisted reverse index.
+referrers through the persisted reverse index. It is also a save, before and after the move
+([ADR 0012](adr/0012-split-and-merge-save.md)): the cut changes on a saved model, and the call
+returns with the new partition stored. The eviction pass comes last, when the operation ends.
 
 [![Flow 5 — promoteToPartition sequence diagram](diagrams/6-flow5-promote.png)](diagrams/6-flow5-promote.png)
 
@@ -307,7 +309,9 @@ sequenceDiagram
     participant ReverseIndex
 
     Client->>Manager: promoteToPartition(object)
+    Note over Manager: refuse inside an open write transaction
     Note over Manager: resolveOperand if proxy
+    Manager->>Manager: save — what is unsaved, without the eviction pass
     Manager->>Eviction: holdOperand(source) — pin during the move
     Manager->>ChangeSource: suspend()
     Manager->>Access: write(...)
@@ -317,10 +321,11 @@ sequenceDiagram
     Manager->>ResourceSet: parentResource.setModified(true) — now references via href
     Manager->>ReverseIndex: updateReferrers(target) — rewrite proxies (loaded & cold)
     deactivate Access
-    Manager->>Manager: enforceMemoryBudget()
     Manager->>ChangeSource: resume()
     Manager->>Eviction: releaseHeldOperands()
-    Manager-->>Client: new Partition
+    Manager->>Manager: save — the cut: parent, new partition, sidecars
+    Manager->>Eviction: end of the operation — eviction pass
+    Manager-->>Client: new Partition, stored
 ```
 
 </details>

@@ -88,23 +88,27 @@ needs only the dependency, with no repository entry and no token:
 - **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
   `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
   `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.
-- **A merge deletes the merged partition's file at the save, not at once.** `inlinePartition` takes
-  the partition out of the model immediately; the next `save()` writes its content where it is now
-  and deletes the old file last. Until then the stored model is the last saved one, whole, for
-  other sessions and after a crash. A delete that fails no longer fails `inlinePartition`: the save
-  that tried it throws `UncheckedIOException` after writing everything else, and the next save
-  deletes the file.
-- **`save()` can throw `ConflictException` for a partition this session merged.** On a store, if
+- **A split or a merge is a save.** `promoteToPartition` and `inlinePartition` save what is
+  unsaved, change the cut, and save again: they return with the model saved, the new partition
+  stored or the merged partition's file deleted, and they throw what `save()` throws
+  (`ConflictException`, `UncheckedIOException`). A `save()` straight after one, as 1.x needed,
+  writes nothing. If the second save fails, the cut is changed in memory and the next `save()`
+  completes it; within a save the merged file is deleted last, after everything else is written.
+  `promoteToPartitions` and `inlinePartitions` do several at once and write each parent once: use
+  them in loops. Both are refused inside an open EMF Transaction write transaction: call them
+  after it commits. See [ADR 0012](docs/adr/0012-split-and-merge-save.md).
+- **A save can throw `ConflictException` for a partition this session merged.** On a store, if
   another session changed the merged partition's stored copy after this session read it, the save
-  reports the conflict and writes nothing, as it does when another session changed a partition
+  (the merge's own, or a later one) reports the conflict and writes nothing, as it does when another session changed a partition
   this session is writing. A partition this session deleted cannot be refreshed: release the model
   (`releaseModel`), attach it again (`attachModel`) and redo the change.
-- **`refresh()` and `releaseModel()` undo an unsaved merge.** Both drop unsaved changes, and a merge
-  since the last save is one of them: `refresh()` of the partition the merge went into brings the
+- **`refresh()` and `releaseModel()` undo an unsaved merge,** one whose own save failed. Both drop
+  unsaved changes, and such a merge is one of them: `refresh()` of the partition the merge went into brings the
   merged partition back, loaded from its stored copy, and `releaseModel()` keeps that copy and its
   catalog and index entries. Before, the merged content could be lost.
-- **`refresh()` undoes an unsaved split too, and may leave the partition changed.** `refresh()` of
-  the partition a split came out of takes the split's partition out of the model again: a
+- **`refresh()` undoes an unsaved split too, and may leave the partition changed.** After a split
+  whose save failed, `refresh()` of the partition it came out of takes the split's partition out of
+  the model again: a
   `Partition` you hold for it is no longer valid. A split or a merge elsewhere in the model is kept,
   and the refreshed partition's references to the objects it moved are pointed at where they are
   now, so the partition can be unsaved (`isDirty()`) right after a refresh. Before, such references
