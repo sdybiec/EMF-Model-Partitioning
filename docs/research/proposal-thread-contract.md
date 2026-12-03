@@ -2,8 +2,8 @@
 
 # Proposal: Tessera's thread contract
 
-**Status:** proposed. Nothing here is implemented. The suspected faults in section 3 are being tested by a
-concurrent equivalence property (section 5); this page is updated with what it finds.
+**Status:** proposed. The contract is not implemented. The concurrent equivalence property of section 5 is built,
+and its first results (section 6) show that today's promise does not hold, and that one operation at a time does.
 
 **The decision asked for:** what may an application do with one partition manager from several threads at once?
 
@@ -122,3 +122,53 @@ It runs in two modes:
 The property is stress testing: a pass says only that the schedules it happened to run were safe. A failure is
 recorded with each thread's sequence. If it fails, deterministic scheduling (yield points at the lock and
 eviction boundaries, enumerated like the exhaustive sequences) is the way to make failures replayable.
+
+## 6. First results (2026-12-03)
+
+`ConcurrentRun`, in the equivalence harness (`src/experiments`):
+- three threads (four in the longest run), each with a model of 66 objects;
+- one manager on local files with plain access, resident budget B = 4;
+- 30 operations per thread;
+- one run per seed, on `da4f715`.
+
+| Mode | Runs | Failed |
+|---|--:|--:|
+| One thread (control: the harness itself) | 20 | 0 |
+| As promised today | 10 | 10 |
+| As promised, no eviction pressure (B = 100,000) | 10 | 5 |
+| As promised, no eviction pressure, edits only: no save, split, merge or refresh until the end | 10 | 6 |
+| Each operation in `manager.operation()`, as today | 10 | 9 |
+| One operation at a time, in `manager.operation()` (the proposed contract, the lock in the harness) | 50 | 0 |
+
+**What failed:**
+- **Dead copies.** `StaleObjectException`, where a thread's write reached a dead copy of its own partition, unloaded
+  by a pass another thread started. This fits F1 and F3.
+- **Lookups that found the model in a state no thread made.** An object not under its container, a list empty, a
+  `ConcurrentModificationException`.
+- **A save that could not serialize.**
+- **Broken bookkeeping and lost data after the run.**
+  - A partition detached from its model (R5).
+  - A loaded partition the manager does not manage (R3).
+  - A reference lost after a cold reopen.
+
+**The edits-only row** has no eviction, and no save or repartitioning until the end, yet 6 of 10 runs fail. So the
+promise of spec §10.4 and the configuration guide, that concurrent content edits to distinct partitions are safe,
+fails without F1, F2 or F3. Navigation loading partitions on several threads into the shared `ResourceSet` (F4), and
+with it the change source attaching itself to what loads, is the suspect. `ConcurrentEditTest` does not reach it:
+its edits touch only partitions already resident.
+
+**The serialized rows** show one operation at a time is enough. Each operation looks its objects up afresh from the
+root, as the contract's second rule asks.
+
+**Not yet done:**
+- **Attributing each failure to F1–F4.** That needs a failing schedule made replayable: deterministic scheduling,
+  option 3.
+- **Implementing the contract in Tessera.** An exclusive `operation()`, in place of the harness's lock.
+- **Running the property under EMF Transaction.**
+
+`ConcurrentEquivalenceTest` runs ten serialized runs in every build. `explore` runs any mode on demand:
+
+```bash
+mvn test -Dtest='ConcurrentEquivalenceTest#explore' -Dconcurrent.runs=10 -Dconcurrent.mode=AS_PROMISED \
+    [-Dconcurrent.threads=3 -Dconcurrent.budget=4 -Dconcurrent.ops=30 -Dconcurrent.seed=1 -Dconcurrent.editsOnly=true]
+```
