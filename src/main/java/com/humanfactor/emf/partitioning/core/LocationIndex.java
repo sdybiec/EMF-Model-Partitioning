@@ -21,12 +21,11 @@ import org.eclipse.emf.ecore.xmi.XMLResource;
  * partition's entry from what it writes, and a load from what it reads; nothing else does. A delete takes a
  * partition's entry out, and an undone delete puts it back, as for the catalog and the reverse-reference index.
  *
- * <p><b>A cache, not a record.</b> Like every sidecar, a shard is written whole, and a session does not read again
- * a shard another session has written since: two sessions saving partitions in one shard can each drop the other's
- * new entries from the stored copy. So nothing relies on the stored copy being complete. A session's own copy holds
- * what it has read and written, which covers every object it has moved; the stored {@code href}s are kept current by
- * the save; and an entry another session lost costs only that a lookup finds nothing, and the proxy is followed
- * where it points, as before the index existed.
+ * <p><b>Shared with other sessions</b> as every sidecar is: its shards merge on write ({@link ShardedSidecar#save}),
+ * so a session's save writes only the entries it changed, and another session's stay. Correctness does not hang on
+ * the stored copy all the same: a session's own copy holds what it has read and written, which covers every object
+ * it has moved; the stored {@code href}s are kept current by the save; and an entry that is missing costs only that a
+ * lookup finds nothing, and the proxy is followed where it points, as before the index existed.
  *
  * <p>It answers where an object is when the proxy that names it is out of date and its partition is not loaded: a
  * loaded partition answers for itself, through its ID map, and is asked first.

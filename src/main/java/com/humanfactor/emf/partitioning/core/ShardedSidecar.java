@@ -83,6 +83,19 @@ final class ShardedSidecar {
     /** Shards changed since the last save. */
     private final Set<String> dirty = new HashSet<>();
 
+    /**
+     * What this session changed in each dirty shard since the last save: each key's new value, or {@code null} for
+     * a key removed. The save writes these, and only these, over the shard as the store holds it then.
+     */
+    private final Map<String, Map<String, String>> changes = new HashMap<>();
+
+    /**
+     * Shards whose last write or delete failed. What the store holds for one is not known: a write that failed part
+     * way leaves a torn file, and merged over that, the entries torn away would be lost for good. Its next save writes
+     * this session's whole copy, as before shards merged, and merging resumes once that succeeds.
+     */
+    private final Set<String> unknown = new HashSet<>();
+
     private boolean legacyChecked;
     private boolean everything;
 
@@ -109,15 +122,20 @@ final class ShardedSidecar {
     void put(String key, String value) {
         String name = shardName(key);
         if (!value.equals(shard(name).put(key, value))) {
-            dirty.add(name);
+            changed(name, key, value);
         }
     }
 
     void remove(String key) {
         String name = shardName(key);
         if (shard(name).remove(key) != null) {
-            dirty.add(name);
+            changed(name, key, null);
         }
+    }
+
+    private void changed(String name, String key, String value) {
+        dirty.add(name);
+        changes.computeIfAbsent(name, n -> new HashMap<>()).put(key, value);
     }
 
     /**
@@ -138,6 +156,16 @@ final class ShardedSidecar {
     /**
      * Writes the shards that changed, and nothing when none did.
      *
+     * <p><b>Merged on write.</b> A shard is written whole, and another session may have written it since this one
+     * read it: written back as this session holds it, the other session's entries would be lost. So each shard is
+     * read again from the store, this session's own changes are applied over it, key by key, and that is written,
+     * and kept as this session's copy. A key both sessions changed takes the value of the one that saves last; for
+     * the catalog and the indexes a key is a partition, whose own file the store's compare-and-set guards (§13.5).
+     * What this does not close is the moment between the read and the write: two sessions saving one shard at that
+     * moment can still lose one's entries. After a write of a shard fails, the store's copy of it is not trusted: the
+     * next save writes this session's whole copy, as before. The cost is one read of each shard the save writes, just before it writes
+     * it; a save that writes nothing reads nothing.
+     *
      * @return how many shard files were written, which is the figure the tests assert on. A count
      *         rather than a timestamp or a length: rewriting a shard with the same bytes changes
      *         neither of those, so neither can witness the write that this class exists to avoid.
@@ -149,22 +177,34 @@ final class ShardedSidecar {
         int written = 0;
         for (String name : new ArrayList<>(dirty)) {
             URI file = directory.appendSegment(name);
-            Map<String, String> shard = shards.getOrDefault(name, Map.of());
+            Map<String, String> shard = unknown.contains(name)
+                    ? new HashMap<>(shards.getOrDefault(name, Map.of())) // after a failed write: this session's copy
+                    : read(file); // as the store holds it now, other sessions' writes included
+            changes.getOrDefault(name, Map.of()).forEach((key, value) -> {
+                if (value == null) {
+                    shard.remove(key);
+                } else {
+                    shard.put(key, value);
+                }
+            });
+            unknown.add(name); // until the write below is known to have succeeded
             if (shard.isEmpty()) {
                 delete(file); // an emptied shard leaves no file behind
-                written++;    // a delete is a write to the store as much as a store is
-                continue;
+            } else {
+                Properties props = new Properties();
+                shard.forEach(props::setProperty);
+                try (OutputStream out = converter.createOutputStream(file, Map.of())) {
+                    props.store(out, "Tessera " + prefix + " shard " + name);
+                } catch (IOException e) {
+                    throw new UncheckedIOException("failed to save sidecar shard " + name, e);
+                }
             }
-            Properties props = new Properties();
-            shard.forEach(props::setProperty);
-            try (OutputStream out = converter.createOutputStream(file, Map.of())) {
-                props.store(out, "Tessera " + prefix + " shard " + name);
-                written++;
-            } catch (IOException e) {
-                throw new UncheckedIOException("failed to save sidecar shard " + name, e);
-            }
+            unknown.remove(name);
+            written++; // a delete is a write to the store as much as a store is
+            shards.put(name, shard);
+            changes.remove(name);
+            dirty.remove(name);
         }
-        dirty.clear();
         // The legacy single file is superseded only once the shards are on the store, so a crash
         // mid-migration leaves the old file to be read again rather than a store with neither.
         deleteQuietly(legacyFile());
@@ -219,7 +259,7 @@ final class ShardedSidecar {
         for (Map.Entry<String, String> entry : read(legacy).entrySet()) {
             String name = shardName(entry.getKey());
             shards.computeIfAbsent(name, n -> new HashMap<>()).put(entry.getKey(), entry.getValue());
-            dirty.add(name);
+            changed(name, entry.getKey(), entry.getValue()); // written over whatever shard the store has
         }
         // Every shard is now known from the legacy file, so none needs reading from the store.
         for (int i = 0; i < SHARD_COUNT; i++) {

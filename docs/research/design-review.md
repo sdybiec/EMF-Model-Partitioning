@@ -617,8 +617,8 @@ proxy that is out of date all the same resolves.
 **A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
 whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
 harness, whose other session only narrows the reverse index; the location index grows with every new object, and
-showed it. Shards now merge on write. Until that is merged, the location index is treated as a cache whose stored
-copy nothing relies on being complete.
+showed it. Shards now merge on write, the location index's among them. Correctness does not hang on its stored copy
+all the same: an entry that is missing costs a lookup that finds nothing, and the proxy is followed where it points.
 
 **Location records.** One new row, and L5 now derived from where objects are rather than from L4:
 

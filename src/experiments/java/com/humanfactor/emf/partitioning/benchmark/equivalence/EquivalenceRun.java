@@ -568,7 +568,7 @@ public final class EquivalenceRun implements AutoCloseable {
         Totals.OTHER_COMMITS.incrementAndGet();
         otherCommitted = true; // the store is ahead of what this session saved, until it saves again
         for (Map.Entry<String, byte[][]> changed : commit.others().entrySet()) {
-            String problem = onlyNarrowsTheIndex(changed.getKey(), changed.getValue()[0], changed.getValue()[1]);
+            String problem = lostToThisSession(changed.getKey(), changed.getValue()[0], changed.getValue()[1]);
             if (problem != null) {
                 throw mismatch("the other session's content-only edit " + describe(op) + " changed "
                         + changed.getKey() + ", which this session cannot refresh: " + problem, null);
@@ -618,50 +618,17 @@ public final class EquivalenceRun implements AutoCloseable {
     }
 
     /**
-     * Why another session's change to sidecar {@code key} could be lost to this session, which keeps its own copy
-     * and cannot refresh it; {@code null} if it cannot be. A content-only edit adds no reference, so the one change
-     * it may make is to a reverse-reference index shard, dropping targets a partition no longer references when it
-     * saves that partition. This session's copy then still lists them: more than needed, which the index allows
-     * (a referrer it names that no longer refers is skipped), never less. The location index may change too, and is
-     * a cache whose stored copy nothing relies on being complete.
+     * Why another session's change to sidecar {@code key} could be lost to this session; {@code null} if it cannot be.
+     * Sidecar shards merge on write ({@code ShardedSidecar.save}): this session's save writes only the keys it changed
+     * over the shard as the store holds it, so another session's entries stay. A content-only edit changes only a
+     * partition this session has not saved since, so the two never change one key. What is left to check is that the
+     * key is a sidecar shard; the persisted-state check after each save finds an entry that was lost all the same.
      */
-    private static String onlyNarrowsTheIndex(String key, byte[] before, byte[] after) {
-        if (key.contains("location-index")) {
-            return null; // a cache: nothing relies on its stored copy being complete (LocationIndex)
+    private static String lostToThisSession(String key, byte[] before, byte[] after) {
+        if (key.contains("xref-index") || key.contains("partition-catalog") || key.contains("location-index")) {
+            return null;
         }
-        if (!key.contains("xref-index")) {
-            return "it is not a reverse-reference index shard";
-        }
-        Map<String, Set<String>> was = targets(before);
-        Map<String, Set<String>> is = targets(after);
-        for (Map.Entry<String, Set<String>> entry : is.entrySet()) {
-            Set<String> had = was.getOrDefault(entry.getKey(), Set.of());
-            if (!had.containsAll(entry.getValue())) {
-                Set<String> added = new java.util.TreeSet<>(entry.getValue());
-                added.removeAll(had);
-                return "partition " + entry.getKey() + " gained targets " + added;
-            }
-        }
-        return null;
-    }
-
-    /** A reverse-reference index shard: each partition's targets. */
-    private static Map<String, Set<String>> targets(byte[] shard) {
-        Map<String, Set<String>> targets = new java.util.HashMap<>();
-        if (shard == null) {
-            return targets;
-        }
-        java.util.Properties properties = new java.util.Properties();
-        try {
-            properties.load(new java.io.ByteArrayInputStream(shard));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-        for (String partition : properties.stringPropertyNames()) {
-            String value = properties.getProperty(partition);
-            targets.put(partition, value.isEmpty() ? Set.of() : Set.of(value.split(",")));
-        }
-        return targets;
+        return "it is not a sidecar shard";
     }
 
     /**
