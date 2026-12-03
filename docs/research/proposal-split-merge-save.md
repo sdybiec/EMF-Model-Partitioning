@@ -2,8 +2,12 @@
 
 # Proposal: a split or a merge is a save
 
-**Status:** proposed, for 2.0. Nothing here is implemented. If accepted, the decision becomes ADR 0012
-and this page is kept as its background.
+**Status:** accepted, for 2.0, with the two decisions below (2026-12-03). Not implemented yet. The decision
+becomes ADR 0012 when it is, and this page is kept as its background.
+
+**Decided:**
+- **4.1:** a split or a merge saves the edits that are unsaved when it is called.
+- **4.6:** both are refused inside an open EMF Transaction write transaction.
 
 **The decision asked for:** should `promoteToPartition` and `inlinePartition` save, instead of leaving
 their change for the next `save()`?
@@ -91,6 +95,8 @@ conflict check all stay as they are.
 
 ### 4.1 Unsaved edits at the call
 
+**Decided: save them.**
+
 The call writes to the store although the application did not call `save()`. Three ways to treat edits
 that are unsaved when it is called:
 
@@ -159,6 +165,8 @@ So `NEW` remains a state between operations for one case, a model never saved, a
 protects it (finding 30, and `refresh` refusing a partition never stored) stays.
 
 ### 4.6 Inside an open write transaction
+
+**Decided: refuse.**
 
 Under EMF Transaction, a transaction's changes reach Tessera's maintenance when it commits. A save
 inside an open write transaction would write partitions whose changes maintenance has not seen.
@@ -274,9 +282,9 @@ replaced; architecture flow 5; ADR 0012.
 
 ## 10. Order of work
 
-1. Decide 4.1 (save, or refuse) and 4.6.
-2. Merge the fixes of question 4 (findings 43 to 46) and the equivalence property's refresh operation,
-   whatever is decided here.
+1. ~~Decide 4.1 (save, or refuse) and 4.6.~~ Decided: save, and refuse inside a write transaction.
+2. Merge the fixes of question 4 (findings 43 to 46) and the equivalence property's refresh operation
+   (#70 and #71).
 3. The core change and the batch calls, as one reviewed change, with the tests moved.
 4. The harness, then depth 3 again in all 16 cells.
 5. The documentation and ADR 0012.
