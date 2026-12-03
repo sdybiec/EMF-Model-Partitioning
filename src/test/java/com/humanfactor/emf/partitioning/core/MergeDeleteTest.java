@@ -33,6 +33,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  * interleaving in the equivalence property found it.
  *
  * <p>The model: a library with branches A and B, a partition each, one book each.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class MergeDeleteTest {
 
@@ -50,7 +54,7 @@ class MergeDeleteTest {
         Partition a = session.partitionOf(book(root, 0));
         Path file = fileOf(a);
 
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
         assertTrue(Files.exists(file), "its stored copy stays until the save");
         assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
@@ -71,7 +75,7 @@ class MergeDeleteTest {
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         // The session goes no further: a crash before the save, or a save that failed at its first write.
 
         EObject reopened = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
@@ -89,7 +93,7 @@ class MergeDeleteTest {
         URI uri = a.resource().getURI();
         URIConverter converter = session.resourceSet().getURIConverter();
 
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         assertFalse(converter.exists(uri, null), "to this session, the merged partition's copy does not exist");
         assertThrows(FileNotFoundException.class, () -> converter.createInputStream(uri, null),
                 "and it cannot load it, through a reference that still names it");
@@ -104,7 +108,7 @@ class MergeDeleteTest {
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
         Path file = fileOf(a);
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
 
         session.releaseModel(session.partitionById(rootId)); // drops the unsaved merge
         session.save();
@@ -119,7 +123,7 @@ class MergeDeleteTest {
         String rootId = persist(base);
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
-        session.inlinePartition(session.partitionOf(book(root, 0)));
+        session.inlineUnsaved(session.partitionOf(book(root, 0)));
 
         session.deleteModel(session.partitionById(rootId));
         assertEquals(0, partitionFiles(base), "no partition file is left, the merged one's included");
@@ -140,7 +144,7 @@ class MergeDeleteTest {
         Partition a = session.partitionOf(book(root, 0));
         String aKey = a.resource().getURI().path().substring(1);
         String rootKey = session.partitionById(rootId).resource().getURI().path().substring(1);
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
 
         DefaultPartitionManager other = overStore(base, bucket);
         EObject otherRoot = other.attachModel(rootId).root();
@@ -171,8 +175,8 @@ class MergeDeleteTest {
         Partition a = session.partitionOf(branch);
         String aKey = a.resource().getURI().path().substring(1);
 
-        session.inlinePartition(a);
-        assertEquals(a.id(), session.promoteToPartition(branch).id(), "the same partition, made again");
+        session.inlineUnsaved(a);
+        assertEquals(a.id(), session.promoteUnsaved(branch).id(), "the same partition, made again");
         mm.many(root, mm.branches).remove(branch);
         session.save();
 

@@ -89,14 +89,12 @@ public final class DefaultGranularityController implements GranularityController
             case SPLIT -> {
                 EObject child = largestSeparableChild(partition.root());
                 if (child != null) {
-                    manager.promoteToPartition(child);
-                    manager.save();
+                    manager.promoteToPartition(child); // saves
                     cooldown.put(partition.id(), cooldownTicks);
                 }
             }
             case MERGE -> {
-                manager.inlinePartition(partition);
-                manager.save();
+                manager.inlinePartition(partition); // saves
             }
             case REBALANCE -> throw new UnsupportedOperationException("REBALANCE not yet implemented");
             case NONE -> { }

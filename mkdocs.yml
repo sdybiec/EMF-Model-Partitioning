@@ -89,6 +89,7 @@ nav:
           - adr/0009-sharded-sidecars.md
           - adr/0010-case-safe-partition-file-names.md
           - adr/0011-changed-partitions-leave-memory-between-operations.md
+          - adr/0012-split-and-merge-save.md
       - API reference (Javadoc): api/index.html
   - Project:
       - Contributing: contributing.md
@@ -102,6 +103,7 @@ not_in_nav: |
   research/deviations.md
   research/compatibility-matrix.md
   research/design-review.md
+  research/proposal-split-merge-save.md
   research/results/**
 
 # Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.

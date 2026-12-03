@@ -52,6 +52,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  *
  * <p>The model: a library with branches A and B, a partition each, one book each; A's book is related to B's, and
  * B's to A's.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class RefreshAfterRepartitionTest {
 
@@ -66,14 +70,14 @@ class RefreshAfterRepartitionTest {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persist(base);
         DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
-        String bookPartitionId = builder.promoteToPartition(book(builder.attachModel(rootId).root(), 0)).id();
+        String bookPartitionId = builder.promoteUnsaved(book(builder.attachModel(rootId).root(), 0)).id();
         builder.save();
 
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
         book(root, 0); // loads A's partition and the book's
         Partition b = session.partitionOf(book(root, 1));
-        session.inlinePartition(session.partitionById(bookPartitionId));
+        session.inlineUnsaved(session.partitionById(bookPartitionId));
         session.refresh(b);
         session.save();
 
@@ -92,7 +96,7 @@ class RefreshAfterRepartitionTest {
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
         Partition b = session.partitionOf(book(root, 1));
-        session.promoteToPartition(book(root, 0));
+        session.promoteUnsaved(book(root, 0));
         session.refresh(b);
         session.save();
 
@@ -114,14 +118,14 @@ class RefreshAfterRepartitionTest {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persist(base);
         DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
-        String bookPartitionId = builder.promoteToPartition(book(builder.attachModel(rootId).root(), 0)).id();
+        String bookPartitionId = builder.promoteUnsaved(book(builder.attachModel(rootId).root(), 0)).id();
         builder.save();
 
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(mm.many(root, mm.branches).get(0));
         URI aUri = a.resource().getURI();
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         session.refresh(session.partitionById(bookPartitionId));
         session.save();
 
@@ -155,7 +159,7 @@ class RefreshAfterRepartitionTest {
         Partition a = session.partitionOf(book(root, 0));
         String aId = a.id();
         Path aFile = Path.of(a.resource().getURI().toFileString());
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         fail[0] = true;
         assertThrows(UncheckedIOException.class, session::save);
 
@@ -180,7 +184,7 @@ class RefreshAfterRepartitionTest {
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
         mm.many(book(root, 1), mm.relatedBooks).get(0); // B's reference to A's book, resolved
-        String madeId = session.promoteToPartition(book(root, 0)).id();
+        String madeId = session.promoteUnsaved(book(root, 0)).id();
 
         session.refresh(a);
         assertNull(session.partitionById(madeId), "the split is undone with A's other unsaved changes");
@@ -205,7 +209,7 @@ class RefreshAfterRepartitionTest {
         InMemoryS3Api bucket = new InMemoryS3Api("tessera");
         String rootId = persist(overStore(base, bucket), base);
         DefaultPartitionManager builder = overStore(base, bucket);
-        String bookPartitionId = builder.promoteToPartition(book(builder.attachModel(rootId).root(), 0)).id();
+        String bookPartitionId = builder.promoteUnsaved(book(builder.attachModel(rootId).root(), 0)).id();
         builder.save();
 
         DefaultPartitionManager session = overStore(base, bucket);
@@ -216,7 +220,7 @@ class RefreshAfterRepartitionTest {
 
         DefaultPartitionManager other = overStore(base, bucket);
         book(other.attachModel(rootId).root(), 0);
-        other.inlinePartition(other.partitionById(bookPartitionId));
+        other.inlineUnsaved(other.partitionById(bookPartitionId));
         other.save();
 
         assertThrows(ConflictException.class, session::save);
@@ -243,8 +247,8 @@ class RefreshAfterRepartitionTest {
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
-        Partition made = session.promoteToPartition(book(root, 0));
-        session.inlinePartition(made);
+        Partition made = session.promoteUnsaved(book(root, 0));
+        session.inlineUnsaved(made);
 
         session.refresh(a);
         assertNull(session.partitionById(made.id()));
@@ -267,8 +271,8 @@ class RefreshAfterRepartitionTest {
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
         String aId = a.id();
-        session.inlinePartition(a);
-        Partition made = session.promoteToPartition(book(root, 0));
+        session.inlineUnsaved(a);
+        Partition made = session.promoteUnsaved(book(root, 0));
 
         EObject fresh = session.refresh(session.partitionById(rootId)); // the root's objects are new ones now
         assertNull(session.partitionById(made.id()), "the split is undone with the merge");
@@ -309,7 +313,7 @@ class RefreshAfterRepartitionTest {
         Partition a = session.partitionOf(book(root, 0));
         Partition b = session.partitionOf(book(root, 1));
         mm.many(book(root, 0), mm.relatedBooks).get(0); // A's reference to B's book, resolved
-        Partition made = session.promoteToPartition(book(root, 1));
+        Partition made = session.promoteUnsaved(book(root, 1));
         fail[0] = b.resource().getURI().lastSegment(); // A is registered before B: written first
         assertThrows(UncheckedIOException.class, session::save);
         assertFalse(a.isDirty(), "A was written, naming the book's partition");

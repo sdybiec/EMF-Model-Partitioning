@@ -106,8 +106,9 @@ last-write-wins). For cross-host pessimism, `coordination/LeaseLockService` prov
 
 ## 8. Re-shape at runtime — `granularity/`, and `promoteToPartition` / `inlinePartition`
 
-`DefaultPartitionManager.promoteToPartition` (~L502) and `inlinePartition` (~L570) are the manual
-structural moves (§14). Read one end to end and watch it **hold its operands resident** and
+`DefaultPartitionManager.promoteToPartitions` and `inlinePartitions` (and their one-object forms)
+are the manual structural moves (§14), and each is a save before and after the move
+([ADR 0012](adr/0012-split-and-merge-save.md)). Read one end to end and watch it **hold its operands resident** and
 **suspend the change source** around the move (again [ADR 0002](adr/0002-maintenance-ignores-framework-churn.md)),
 then use the persisted `ReverseReferenceIndex` to fix even *unloaded* referrers
 ([ADR 0004](adr/0004-no-global-crossreference-adapter.md)). `granularity/GranularityController` is

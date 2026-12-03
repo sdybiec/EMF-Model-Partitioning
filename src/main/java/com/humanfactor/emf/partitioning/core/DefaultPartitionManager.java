@@ -738,46 +738,147 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Promote a contained object to its own partition — an instance-level dynamic
-     * root (spec §14.1). Reuses the migration mechanics: the object is moved into a
-     * new resource via cross-document containment, so its parent keeps the link and
-     * re-serializes it as an href. Call {@link #save()} to persist.
+     * Promote a contained object to its own partition — an instance-level dynamic root (spec §14.1). Reuses the
+     * migration mechanics: the object is moved into a new resource via cross-document containment, so its parent
+     * keeps the link and re-serializes it as an href.
+     *
+     * <p><b>A split is a save</b> (docs/adr/0012): the call saves what is unsaved, as {@link #save()} does, changes
+     * the cut, and saves again, so it returns with the model saved and the new partition stored. It throws what
+     * {@code save()} throws. If the first save fails, the cut is unchanged; if the second does, the cut is changed in
+     * memory and not wholly stored, and the next {@code save()} completes it. An object that already roots a
+     * partition is returned as it is, and nothing is saved.
+     *
+     * @throws IllegalStateException inside an open write transaction (EMF Transaction), whose changes this session
+     *         has not seen yet; and for an object that cannot be resolved
      */
     public Partition promoteToPartition(EObject object) {
+        return promoteToPartitions(List.of(object)).get(0);
+    }
+
+    /**
+     * {@link #promoteToPartition} for several objects, in one change of the cut and one save after it: a loop of
+     * single calls under one parent rewrites that parent once a call.
+     *
+     * @return the partitions, in the order of {@code objects}
+     */
+    public List<Partition> promoteToPartitions(Collection<? extends EObject> objects) {
+        refuseInWriteTransaction("promoteToPartition");
         try (DefaultEvictionManager.Operation op = operation()) {
-            return promote(object);
+            return locked(() -> {
+                List<EObject> targets = resolveOperands(objects);
+                if (targets.stream().allMatch(target -> registry.byRoot(target) != null)) {
+                    return targets.stream().map(target -> (Partition) registry.byRoot(target)).toList(); // no change
+                }
+                saveCut(); // what is unsaved, first: the cut changes on a saved model
+                // The save may have left an operand's partition unloaded (it reloads nothing) or made one a partition
+                // (a fragment root added since the last save): look each up again.
+                targets = resolveOperands(targets);
+                Map<EObject, Partition> made = promote(targets);
+                saveCut();
+                List<Partition> result = new ArrayList<>();
+                for (EObject target : targets) {
+                    result.add(made.containsKey(target) ? made.get(target) : registry.byRoot(target));
+                }
+                return result;
+            });
         }
     }
 
-    private Partition promote(EObject object) {
-        return locked(() -> {
-            // Resolve a proxy operand (e.g. its partition was evicted between the caller reading it
-            // and this call) so we never move a proxy shell into a new partition (§14.5).
-            EObject target = object.eIsProxy() ? resolveOperand(object) : object;
-            DefaultPartition existing = registry.byRoot(target);
-            if (existing != null) {
-                return existing; // already its own partition
+    /**
+     * A split that saves nothing: the state {@link #promoteToPartition} leaves when its second save fails, a cut
+     * changed in memory and not stored. For tests of what is done with that state (a save, a refresh, a release).
+     */
+    Partition promoteUnsaved(EObject object) {
+        try (DefaultEvictionManager.Operation op = operation()) {
+            return locked(() -> {
+                EObject target = resolveOperands(List.of(object)).get(0);
+                DefaultPartition existing = registry.byRoot(target);
+                return existing != null ? existing : promote(List.of(target)).get(target);
+            });
+        }
+    }
+
+    /** A merge that saves nothing: the state {@link #inlinePartition} leaves when its second save fails. For tests. */
+    void inlineUnsaved(Partition partition) {
+        try (DefaultEvictionManager.Operation op = operation()) {
+            locked(() -> inline(linkOperands(List.of(partition))));
+        }
+    }
+
+    private List<EObject> resolveOperands(Collection<? extends EObject> objects) {
+        List<EObject> targets = new ArrayList<>();
+        for (EObject object : objects) {
+            // Resolve a proxy operand (e.g. its partition was evicted between the caller reading it and this call)
+            // so we never move a proxy shell into a new partition (§14.5).
+            targets.add(object.eIsProxy() ? resolveOperand(object) : object);
+        }
+        return targets;
+    }
+
+    /** Make each of {@code targets} that is not one already a partition, in one plan. */
+    private Map<EObject, Partition> promote(List<EObject> targets) {
+        Repartitioner.Repartition plan = new Repartitioner.Repartition();
+        for (EObject target : targets) {
+            if (registry.byRoot(target) != null || plan.newRoots.contains(target)) {
+                continue; // already its own partition
             }
             EObject container = target.eContainer();
             Resource parentResource = container != null ? container.eResource() : target.eResource();
-            DefaultPartition source = registry.byResource(parentResource);
+            // Hold the aggregate being re-cut resident: creating the new partition (and loading any referrers)
+            // drives eviction, which must not unload our own operands mid-move (§14.5).
+            holdOperand(registry.byResource(parentResource));
+            plan.newRoots.add(target);
+        }
+        plan.holdOperands = true;
+        // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
+        access.changeSource().suspend();
+        try {
+            access.write(() -> repartitioner.apply(plan));
+        } finally {
+            access.changeSource().resume();
+            releaseHeldOperands();
+            access.onRepartitioned(); // what holds partitions for objects may need to follow them
+        }
+        Map<EObject, Partition> made = new IdentityHashMap<>();
+        for (int i = 0; i < plan.newRoots.size(); i++) {
+            made.put(plan.newRoots.get(i), plan.created.get(i));
+        }
+        return made;
+    }
 
-            // Hold the aggregate being re-cut resident: creating the new partition (and loading any
-            // referrers) drives eviction, which must not unload our own operands mid-move (§14.5).
-            holdOperand(source);
-            // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
-            access.changeSource().suspend();
+    /**
+     * Inside a write transaction that has not committed (EMF Transaction), this session has not seen its changes:
+     * a split or a merge, which saves, would write partitions whose changes maintenance has not had.
+     */
+    private void refuseInWriteTransaction(String call) {
+        if (access.hasUndeliveredChanges()) {
+            throw new IllegalStateException(call + " saves, and cannot run inside an open write transaction: call it"
+                    + " after the transaction commits");
+        }
+    }
+
+    /**
+     * A save without its eviction pass: {@link #saveAsOperation}'s, and a split's or a merge's, whose operation ends
+     * with that pass after the cut has changed; one in between could unload the operands.
+     */
+    private void saveCut() {
+        locked(() -> {
+            evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
             try {
-                Repartitioner.Repartition plan = new Repartitioner.Repartition();
-                plan.newRoots.add(target);
-                plan.holdOperands = true;
-                access.write(() -> repartitioner.apply(plan));
-                enforceMemoryBudget(); // a new partition became resident (§7.3)
-                return plan.created.get(0);
+                try {
+                    if (maintenanceStarted) {
+                        access.fireCommitBoundary(); // enforcement phase (§6.3)
+                    }
+                    access.write(persistence::saveAll);
+                } finally {
+                    // Before any eviction pass, and whether or not the writes succeeded: reconcile may have made or
+                    // deleted partitions, and what holds partitions for objects (the undo history) must follow
+                    // them. A save that failed after making a partition left it unheld: once written it was
+                    // evicted, and the undo of the command that added its root changed a dead copy.
+                    access.onRepartitioned();
+                }
             } finally {
-                access.changeSource().resume();
-                releaseHeldOperands();
-                access.onRepartitioned(); // what holds partitions for objects may need to follow them
+                evictionDeferred = false;
             }
         });
     }
@@ -834,46 +935,76 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Inline a partition back into its parent (spec §14.3 merge): the root reverts
-     * to its container's resource and the partition file is deleted. Call
-     * {@link #save()} to persist the parent's now-inline content.
+     * Inline a partition back into its parent (spec §14.3 merge): the root reverts to its container's resource and
+     * the partition's stored copy is deleted.
+     *
+     * <p><b>A merge is a save</b> (docs/adr/0012): the call saves what is unsaved, as {@link #save()} does, merges, and
+     * saves again, writing the parent with the merged content and then deleting the merged partition's stored copy.
+     * It throws what {@code save()} throws. If the first save fails, nothing is merged; if the second does, the merge
+     * is made in memory and not wholly stored, and the next {@code save()} completes it.
+     *
+     * @throws IllegalStateException for the top-level root partition, and inside an open write transaction (EMF
+     *         Transaction), whose changes this session has not seen yet
      */
     public void inlinePartition(Partition partition) {
+        inlinePartitions(List.of(partition));
+    }
+
+    /**
+     * {@link #inlinePartition} for several partitions, in one change of the cut and one save after it.
+     */
+    public void inlinePartitions(Collection<? extends Partition> partitions) {
+        refuseInWriteTransaction("inlinePartition");
         try (DefaultEvictionManager.Operation op = operation()) {
-            inline(partition);
+            locked(() -> {
+                linkOperands(partitions); // fails for the top-level root before anything is saved
+                saveCut();
+                inline(linkOperands(partitions));
+                saveCut();
+            });
         }
     }
 
-    private void inline(Partition partition) {
-        // An evicted partition is loaded first, through its parent: its root is moved out of its contents, which
-        // an unloaded resource does not have, and only resolving it in its container's list reconnects the
-        // reloaded root to that container.
-        EObject root = locked(() -> {
+    /**
+     * Each partition's live root, linked to its container. An evicted partition is loaded first, through its
+     * parent: its root is moved out of its contents, which an unloaded resource does not have, and only resolving it
+     * in its container's list reconnects the reloaded root to that container.
+     */
+    private List<EObject> linkOperands(Collection<? extends Partition> partitions) {
+        List<EObject> roots = new ArrayList<>();
+        for (Partition partition : partitions) {
             EObject current = partition.root();
-            return current.eIsProxy() ? resolveInContainer(current) : current;
-        });
-        EObject container = root.eContainer();
-        if (container == null) {
-            throw new IllegalStateException("cannot inline the top-level root partition");
-        }
-        DefaultPartition parent = registry.byResource(container.eResource());
-        locked(() -> {
-            // Hold the parent (the inline target) and the partition being merged resident so a
-            // mid-operation eviction cannot unload our operands (§14.5).
-            holdOperand(parent);
-            holdOperand((DefaultPartition) partition);
-            // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
-            access.changeSource().suspend();
-            try {
-                Repartitioner.Repartition plan = new Repartitioner.Repartition();
-                plan.merges.add((DefaultPartition) partition);
-                access.write(() -> repartitioner.apply(plan));
-            } finally {
-                access.changeSource().resume();
-                releaseHeldOperands();
-                access.onRepartitioned(); // what holds partitions for objects may need to follow them
+            EObject root = current.eIsProxy() ? resolveInContainer(current) : current;
+            if (root.eContainer() == null) {
+                throw new IllegalStateException("cannot inline the top-level root partition");
             }
-        });
+            roots.add(root);
+        }
+        return roots;
+    }
+
+    private void inline(List<EObject> roots) {
+        Repartitioner.Repartition plan = new Repartitioner.Repartition();
+        for (EObject root : roots) {
+            DefaultPartition merged = registry.byRoot(root);
+            if (merged == null) {
+                continue; // inlined already, by an earlier entry or a save in between
+            }
+            // Hold the parent (the inline target) and the partition being merged resident so a mid-operation
+            // eviction cannot unload our operands (§14.5).
+            holdOperand(registry.byResource(root.eContainer().eResource()));
+            holdOperand(merged);
+            plan.merges.add(merged);
+        }
+        // This move IS partitioning, not a user edit — don't feed it back into maintenance (§6.1).
+        access.changeSource().suspend();
+        try {
+            access.write(() -> repartitioner.apply(plan));
+        } finally {
+            access.changeSource().resume();
+            releaseHeldOperands();
+            access.onRepartitioned(); // what holds partitions for objects may need to follow them
+        }
     }
 
     static String idOf(EObject object) {
@@ -954,23 +1085,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     private void saveAsOperation() {
         locked(() -> {
-            evictionDeferred = true; // until the partitions reconcile loads and rewrites are saved
-            try {
-                try {
-                    if (maintenanceStarted) {
-                        access.fireCommitBoundary(); // enforcement phase (§6.3)
-                    }
-                    access.write(persistence::saveAll);
-                } finally {
-                    // Before the pass below, and whether or not the writes succeeded: reconcile may have made or
-                    // deleted partitions, and what holds partitions for objects (the undo history) must follow
-                    // them. A save that failed after making a partition left it unheld: once written it was
-                    // evicted, and the undo of the command that added its root changed a dead copy.
-                    access.onRepartitioned();
-                }
-            } finally {
-                evictionDeferred = false;
-            }
+            saveCut();
             enforceMemoryBudget(); // reconcile may have materialized or loaded partitions (§7.3)
         });
     }

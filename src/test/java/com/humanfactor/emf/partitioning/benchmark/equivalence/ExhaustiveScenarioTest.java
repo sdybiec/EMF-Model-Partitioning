@@ -76,10 +76,10 @@ class ExhaustiveScenarioTest {
         assertEquals(alphabet, recorded.get("sequences"), "depth 1: each operation once");
         assertEquals(0, recorded.get("divergences"));
         assertEquals(0, recorded.get("mismatches"));
-        // One operation on a saved model writes nothing, so there is no write to fail: the failure points start at
-        // depth 2, which ExhaustiveSequencesTest runs.
-        assertEquals(0, recorded.get("fault_runs"));
-        assertEquals(0, recorded.get("faults_injected"));
+        // Of the operations on a saved model, only a split and a merge write (docs/adr/0012-split-and-merge-save.md):
+        // their writes are the failure points at depth 1, and each replay fails one of them.
+        assertTrue(recorded.get("fault_runs") > 0, "a split and a merge write: " + recorded);
+        assertEquals(recorded.get("fault_runs"), recorded.get("faults_injected"), "each replay fails one write");
         assertTrue(recorded.get("other_session_commits") >= 1, "the other session committed: " + recorded);
         assertTrue(recorded.containsKey("wall_time"));
     }

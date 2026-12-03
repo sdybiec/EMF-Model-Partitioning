@@ -915,6 +915,7 @@ The framework implements adaptive granularity as a controller over the existing 
 - **Instance-level split** (largest-subtree promotion, §14.4-1) and **merge** (inline back into parent, §14.3). Both preserve object identity via stable ids (§9.3) and rewrite crossing references to proxies for the new layout — **including referrers in *unloaded* partitions**, resolved through the persisted reverse-reference index (§9.4), so the rest of the model stays cold.
 - **Atomicity against concurrent work on the same manager:** split/merge execute under the manager's structural lock (§10.5), the same lock that serializes saves and proxy-resolving loads, so no reader observes a half-moved model.
 - **Anti-thrash:** cohesion-gated split (§14.4), a split/merge dead band, and a per-partition cooldown.
+- **A split or a merge is a save** (2.0, [ADR 0012](adr/0012-split-and-merge-save.md)): `promoteToPartition`, `inlinePartition` and their batch forms `promoteToPartitions`, `inlinePartitions` save what is unsaved, change the cut, and save again, so the stored model never lags a cut the call has returned from; a save that fails leaves the cut changed in memory for the next `save()`. They are refused inside an open EMF Transaction write transaction.
 
 **Not yet implemented / narrower than the design above:**
 

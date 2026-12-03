@@ -319,11 +319,9 @@ are safe to run against a live model:
 Book hotBook = system.getBranches().get(0).getBooks().get(0);
 Writer authorBefore = hotBook.getAuthor();
 
-Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition
-manager.save();
+Partition promoted = manager.promoteToPartition(hotBook);   // SPLIT: +1 partition, saved
 
-manager.inlinePartition(promoted);                          // MERGE: −1 partition
-manager.save();
+manager.inlinePartition(promoted);                          // MERGE: −1 partition, saved
 
 // The book's cross-partition author still resolves to the same live writer after both moves.
 boolean consistent = hotBook.getAuthor() == authorBefore && !hotBook.getAuthor().eIsProxy();
@@ -426,9 +424,9 @@ models too big to hold at once, so those are exactly the models a re-cut should 
 materialize. The design principle is that partitioning's memory floor is the **largest single
 partition**, not the whole model — so a correct re-cut *streams* one aggregate at a time. When the
 new boundaries **refine** the old ones (add finer cuts within existing partitions), each old
-partition is re-cut independently: `promoteToPartition` the new sub-roots within it and let eviction
-shed it (persisting it) before the next, so peak memory ≈ the largest single aggregate. A
-**coarsening** re-cut is the inverse (`inlinePartition` per parent). This is runnable and tested in
+partition is re-cut independently: `promoteToPartitions` the new sub-roots within it, one call a
+partition, which saves it, and let eviction shed it before the next, so peak memory ≈ the largest
+single aggregate. A **coarsening** re-cut is the inverse (`inlinePartitions` per parent). This is runnable and tested in
 [`RepartitionWholeModel#recutStreamingToFinerGranularity`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java)
 — it re-cuts a model to per-book granularity under a fixed eviction budget with **peak resident
 equal to the budget**, not the model size, and cross-partition references intact.
@@ -442,10 +440,9 @@ manager.installEviction(eviction);
 
 Library root = (Library) manager.attachModel(rootId).root();
 for (Library branch : root.getBranches()) {        // each loads lazily, evicts as you advance
-    for (Book book : new ArrayList<>(branch.getBooks())) {
-        manager.promoteToPartition(book);          // split; refs are preserved even when targets are cold
-    }
-    manager.save();                                // checkpoint this branch; eviction sheds it next
+    // One split for the branch's books, saved: refs are preserved even when targets are cold, and the
+    // branch is written once, not once a book. Eviction sheds it next.
+    manager.promoteToPartitions(new ArrayList<>(branch.getBooks()));
 }
 ```
 
