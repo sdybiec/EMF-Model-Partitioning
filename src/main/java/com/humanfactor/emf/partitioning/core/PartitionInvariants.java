@@ -59,8 +59,10 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  * <p><b>Saved</b>, right after {@link DefaultPartitionManager#save()}, also:
  * <ul>
  *   <li><b>S1 nothing pending</b>: no partition is dirty and no maintenance is pending;</li>
- *   <li><b>S2 references current</b>: every proxy in a loaded partition names the partition that holds its
- *       target now, one this model has; a containment proxy names a partition by its root;</li>
+ *   <li><b>S2 references current</b>: every proxy in a loaded partition resolves to the partition that holds its
+ *       target now, one this model has, whatever partition its URI names (design review, section 9, lever 2: the
+ *       location is derived, {@link DefaultPartitionManager#currentLocation}); a containment proxy names a partition
+ *       by its root;</li>
  *   <li><b>S3 cataloged</b>: the catalog records every partition, under its model;</li>
  *   <li><b>S4 stored</b>: no partition is new: every one has a stored copy;</li>
  *   <li><b>S5 located</b>: the location index names exactly the objects each loaded partition holds.</li>
@@ -71,8 +73,8 @@ public final class PartitionInvariants {
     /** A manager's bookkeeping, as {@link DefaultPartitionManager#inspect} hands it over. */
     record State(ResourceSet resourceSet, PartitionUriResolver resolver, PartitionRegistry registry,
                  PartitionCatalog catalog, ReverseReferenceIndex index, LocationIndex locations,
-                 DefaultMaintenanceCore maintenance, EvictionManager eviction, Map<String, String> containingPartition,
-                 boolean quiescent) {
+                 java.util.function.UnaryOperator<URI> currentLocation, DefaultMaintenanceCore maintenance,
+                 EvictionManager eviction, Map<String, String> containingPartition, boolean quiescent) {
     }
 
     private final State state;
@@ -315,7 +317,8 @@ public final class PartitionInvariants {
                     continue;
                 }
                 forEachCrossReferenceProxy(partition, proxyUri -> {
-                    String named = state.resolver().fragmentRootIdIfPartition(proxyUri.trimFragment());
+                    URI derived = state.currentLocation().apply(proxyUri); // where it resolves (lever 2)
+                    String named = state.resolver().fragmentRootIdIfPartition(derived.trimFragment());
                     if (id.equals(proxyUri.fragment()) && named != null && !named.equals(now)) {
                         add("R8 object " + id + " moved to partition " + now + " and was evicted, but partition "
                                 + partition.id() + " still names it in partition " + named
@@ -449,7 +452,7 @@ public final class PartitionInvariants {
         if (!(value instanceof InternalEObject target) || !target.eIsProxy() || target.eProxyURI() == null) {
             return;
         }
-        URI uri = target.eProxyURI();
+        URI uri = state.currentLocation().apply(target.eProxyURI()); // where it resolves, not what it says
         String objectId = uri.fragment();
         String named = state.resolver().fragmentRootIdIfPartition(uri.trimFragment());
         if (named == null) {

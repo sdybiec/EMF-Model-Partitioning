@@ -388,8 +388,8 @@ final class Repartitioner {
             InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
             URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
             if (now != null && !now.equals(container.eProxyURI())) {
-                container.eSetProxyURI(now);
-                each.resource().setModified(true); // re-saved with its parent's href
+                // Left as it is: it resolves where its parent is now (lever 2), and the save writes that href.
+                each.resource().setModified(true);
             }
         }
     }

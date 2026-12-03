@@ -202,7 +202,16 @@ public final class DefaultPartitionManager implements PartitionManager {
                                    PartitionUriResolver resolver,
                                    BiFunction<PartitionUriResolver, Function<EObject, String>,
                                            PartitionUriProvider> providerFactory) {
-        this.resourceSet = new ResourceSetImpl();
+        this.resourceSet = new ResourceSetImpl() {
+            /**
+             * A proxy names an object where it was when the proxy was made; nothing rewrites it when the object moves
+             * (design review, section 9, lever 2). Resolve it where the object is now.
+             */
+            @Override
+            public EObject getEObject(URI uri, boolean loadOnDemand) {
+                return super.getEObject(uri == null || locationIndex == null ? uri : currentLocation(uri), loadOnDemand);
+            }
+        };
         // Managed resources call back after load so a partition loaded on demand — by
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
@@ -1377,7 +1386,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
         return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
-                referenceIndex, locationIndex, maintenanceCore, eviction, Map.copyOf(containingPartition),
+                referenceIndex, locationIndex, this::currentLocation, maintenanceCore, eviction,
+                Map.copyOf(containingPartition),
                 decidedIds.isEmpty() && !evictionDeferred)));
     }
 
