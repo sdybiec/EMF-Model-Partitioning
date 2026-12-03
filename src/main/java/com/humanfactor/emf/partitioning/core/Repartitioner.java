@@ -174,7 +174,24 @@ final class Repartitioner {
             }
         }
         m.crossReferences.updateReferrers(rehome); // one pass over the loaded partitions for all of them
-        plan.deletions.values().forEach(m::deletePartition);
+        // Every deletion, even past one whose stored copy fails to delete: that one has left the model all the
+        // same (PartitionPersistence.deletePartition), and stopping would leave the rest registered, detached
+        // from their model with no removal pending to delete them.
+        RuntimeException failed = null;
+        for (DefaultPartition deleted : plan.deletions.values()) {
+            try {
+                m.deletePartition(deleted);
+            } catch (RuntimeException e) {
+                if (failed == null) {
+                    failed = e;
+                } else {
+                    failed.addSuppressed(e);
+                }
+            }
+        }
+        if (failed != null) {
+            throw failed;
+        }
     }
 
     /**
