@@ -49,7 +49,7 @@ Together they take about two minutes and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown` and `equivalence`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -250,6 +250,83 @@ a divergence.
 **Part B**, EMF's contracts under Tessera, is the [compatibility matrix](compatibility-matrix.md),
 asserted by `ContractCharacterizationTest` in every `mvn test`.
 
+### Exhaustive short sequences
+
+The property samples long random sequences. `ExhaustiveSequences` runs **every** short one instead: the
+same operations, arms and checks, in every order up to a depth, on a tiny model. The property's failing
+sequences shrink to two to six operations, so a bug that needs few operations is found here whatever
+seeds the property draws.
+
+- **The model** is tiny: a cell under 110 objects gets 5 branches of a few objects each (66 objects: 9
+  each), plus the 20 shared writers and the root. With the root, that is more partitions than B = 4 keeps
+  resident, so eviction has work to do.
+- **The operations at each step** are a fixed list drawn from the model's state then, about 22 to 24:
+  every operation type, on a few *focus* objects fixed at the start (two branches, a book in each, a
+  loan), so that successive operations meet on the same objects.
+  - A move takes a focus book to the other focus branch, and back once it is there.
+  - Split or merge is offered, whichever applies to the object.
+  - Undo and redo are offered on an EMF Transaction cell, and the other session's commits on an
+    object-store cell with plain access.
+
+  It is a small alphabet, not every operand: the count grows as its size to the depth.
+- **Every sequence of 1 to *d* operations** is run from a fresh model, and ends saved and reopened cold.
+  A sequence that diverges is recorded once, as a regression case, and nothing that extends it is run.
+- **Every failure point.** For each sequence that passes, every storage write and delete Tessera made in
+  it is failed in turn: the sequence is replayed with a `FAULT` before the operation that made it. This
+  replaces the property's random choice of which write fails.
+- **Every crash point between operations.** After every operation, the stored model is read cold by
+  another manager and must be the model as last saved, whole: what a session opening the store would
+  find if this one crashed there. Tessera may have saved since the sequence's last save, to evict at the
+  end of an operation, so any operation boundary since then is accepted. It is not checked while the
+  store holds no consistent commit (after an injected failure, until a save succeeds), nor while it holds
+  another session's commit this one has not saved over.
+- **Not checked: a crash inside a save.** Tessera's save is not atomic across partitions, so it promises
+  nothing about a store a crash leaves half written.
+
+`ExhaustiveSequencesTest` runs it in every `mvn test` at depth 2, in a file cell and an object-store cell
+(and an EMF Transaction cell with `-Pemf-transaction`): about a thousand sequences and 450 replays with
+a failed write, in about 25 seconds. Deeper, or other cells:
+
+```bash
+mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultDepth=3 \
+    -Dexhaustive.cells="seed 1, 66 objects, SHARDED, B = 4; seed 1, 66 objects, ROOT, B = 4, S3"
+```
+
+`exhaustive.depth` is the longest sequence, `exhaustive.faultDepth` the longest whose every write is
+failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
+`;`.
+
+At depth 3, on a 4-vCPU cloud VM (2026-12-03, commit `2e50ecc`), nothing diverged:
+
+| Cell | Sequences | Replays with a failed write | Time |
+|---|--:|--:|--:|
+| `seed 1, 66 objects, SHARDED, B = 4` (files) | 9,470 | 13,587 | 8 min 14 s |
+| `seed 1, 66 objects, ROOT, B = 4, S3` | 12,417 | 8,319 | 4 min 20 s |
+
+**The long run** goes through the runner, which records its totals with the run:
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+    -Dexperiment.args="--experiment exhaustive --timeout 10800"
+```
+
+- **Cells:** hub policy × budget (B = 4 and 64) × storage (files and the object store), with plain
+  access, one fork each: 8 cells. Add `-Pemf-transaction` (`-Pexperiments,emf-transaction`) for the same
+  8 under EMF Transaction. The model comes from the run's seed (`--seed`). Storage and access strategy
+  are in each row's `variant` column, as `s3/plain`.
+- **Depth:** the full profile runs every sequence of up to 3 operations and fails every write of each;
+  the smoke profile, of 1. `EXHAUSTIVE_DEPTH` and `EXHAUSTIVE_FAULT_DEPTH` set others. A step more
+  multiplies the run by the operations a step offers, about 22.
+- **Totals**, as measurement rows of experiment `exhaustive`: `sequences` (run without a fault),
+  `fault_runs` (replayed with a failed write), `alphabet` (the operations offered at the first step),
+  `divergences`, the harness's totals as for `equivalence`, and `wall_time`.
+- **A divergence** is a finding, not a failed fork: its sequence is printed and written to
+  `EQUIVALENCE_FAILURES` (default `target/equivalence-failures`) as a regression case, up to 10 a cell.
+  **The run passes when `divergences` is 0 in every cell.**
+- **Unlike the property's, the run is repeatable:** the same seed and depth run the same sequences.
+
+`ExhaustiveScenarioTest` checks the scenario: its cells, its totals, and what it does with a divergence.
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments,
@@ -320,6 +397,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment. The last column |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten
 columns by position still works.
@@ -524,6 +602,7 @@ configuration's other columns appended, then:
 - `xmx_mb`: the fork's `-Xmx`, in MiB;
 - `error_class`: `OutOfMemoryError` if the log names one anywhere, `timeout`, else the simple name of the
   first exception or error the log names, or `exit`.
+- `variant`, last, as in `measurements.csv`.
 
 A monolith that runs out of the equal heap is a row here: mode, size, `heap_series` `equal`, `xmx_mb`
 and `OutOfMemoryError`. It holds only a header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.

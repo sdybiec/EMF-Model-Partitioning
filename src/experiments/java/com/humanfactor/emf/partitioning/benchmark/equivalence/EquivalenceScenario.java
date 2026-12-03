@@ -200,14 +200,14 @@ public final class EquivalenceScenario implements Scenario {
         recorder.record("wall_time", wallMillis, "ms");
     }
 
-    private static Path failuresDirectory() throws java.io.IOException {
+    static Path failuresDirectory() throws java.io.IOException {
         String named = System.getenv(FAILURES_ENV);
         Path directory = (named == null || named.isBlank() ? Path.of("target", "equivalence-failures")
                 : Path.of(named)).toAbsolutePath();
         return Files.createDirectories(directory);
     }
 
-    private static int positive(String variable, int fallback) {
+    static int positive(String variable, int fallback) {
         String value = System.getenv(variable);
         if (value == null || value.isBlank()) {
             return fallback;

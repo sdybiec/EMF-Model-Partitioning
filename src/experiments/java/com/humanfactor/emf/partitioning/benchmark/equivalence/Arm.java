@@ -454,6 +454,10 @@ abstract class Arm {
 
         /** A manager over this arm's storage; {@code faulted}: with the injector in front of it. */
         private DefaultPartitionManager newManager(boolean faulted) {
+            return newManager(faulted, access);
+        }
+
+        private DefaultPartitionManager newManager(boolean faulted, EquivalenceRun.Access access) {
             DefaultPartitionManager m = new DefaultPartitionManager(base, accessStrategy(access));
             if (s3 != null) {
                 m.installStore(new S3PartitionStore(faulted ? faults.s3(s3) : s3));
@@ -637,6 +641,34 @@ abstract class Arm {
         /** Disarm a fault that has not fired. */
         void disarmFault() {
             faults.disarm();
+        }
+
+        /**
+         * Whether the object with this ID roots a partition of its own, to this session, loading nothing: one it has
+         * registered, or one with a stored copy it has yet to load (and has not deleted: a copy it merged is hidden
+         * from it until the save deletes it).
+         */
+        boolean rootsPartition(String id) {
+            if (manager.partitionById(id) != null) {
+                return true;
+            }
+            URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(id);
+            return manager.resourceSet().getURIConverter().exists(uri, null);
+        }
+
+        /** The storage writes and deletes this arm's sessions have made so far ({@link FaultInjector#seen}). */
+        long storageOps() {
+            return faults.seen();
+        }
+
+        /**
+         * The model as stored now: what a session that opened the store at this moment would read, were this one
+         * to crash. Read whole, every reference resolved, by a manager of its own with plain access, which shares
+         * nothing with this arm's session but the storage, and writes nothing.
+         */
+        List<String> storedDump() {
+            DefaultPartitionManager fresh = newManager(false, EquivalenceRun.Access.PLAIN);
+            return Dump.of(fresh.attachModel(rootId).root(), true);
         }
 
         DefaultPartitionManager manager() {

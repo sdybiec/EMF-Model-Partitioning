@@ -84,7 +84,7 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
             Map.entry(Type.FAULT, 3), Map.entry(Type.OTHER, 4));
 
-    private static final String REGION = "Writer region";
+    static final String REGION = "Writer region";
 
     @Override
     public String toString() {
@@ -246,7 +246,7 @@ record Op(Type type, List<String> args) {
     }
 
     /** The shared writers a branch's books may cite: the root's, or every writer region's. */
-    private static List<EObject> sharedWriters(LibraryMetamodel mm, EObject root, EObject branch) {
+    static List<EObject> sharedWriters(LibraryMetamodel mm, EObject root, EObject branch) {
         List<EObject> writers = new ArrayList<>(mm.many(root, mm.writers));
         for (EObject library : mm.many(root, mm.branches)) {
             if (String.valueOf(library.eGet(mm.libraryName)).startsWith(REGION)) {
