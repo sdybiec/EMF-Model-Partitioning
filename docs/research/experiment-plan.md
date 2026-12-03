@@ -1063,11 +1063,15 @@ experiment: nothing diverged with plain access; both findings are under EMF Tran
     Three operations, no failure injected. *Fix:* the history also holds the partitions of the objects a
     command's recorded changes refer to.
 
-**Tenth round, reading the save (findings 43–45).** Not found by a run. Working out whether a split or a merge
+**Tenth round, reading the save, then a refresh operation (findings 43–46).** 43 to 45 were not found by a
+run. Working out whether a split or a merge
 should save at once meant reading what a `refresh` does between a split or a merge and the save, and after a
 save that failed part-way. The property and the
 exhaustive sequences refreshed only to recover from a conflict, so neither reached these; depth 4 in the eight
-B = 4 cells, run the same day, is clean without them. Each is reproduced in `RefreshAfterRepartitionTest`.
+B = 4 cells, run the same day, is clean without them. The property and the exhaustive sequences then gained a
+`REFRESH` operation, applied only while nothing has been edited since the last save, so that it drops no edit.
+At depth 3 in one cell (`SHARDED`, B = 4, files) it found 43 to 45 on the code before their fixes, and on the
+code after them, a case of 44 and finding 46. Each is reproduced in `RefreshAfterRepartitionTest`.
 
 43. **A refresh after a split or a merge was saved with references to where their targets had been.** A split
     and a merge point every reference to the objects they move at the objects' new partition, when they are
@@ -1080,13 +1084,22 @@ B = 4 cells, run the same day, is clean without them. Each is reproduced in `Ref
 44. **A refresh of the partition a split came out of left two copies of the split objects.** The reloaded copy
     holds them, and the split's partition, still registered, held them too and was saved: a reference led to
     one copy and the containment to the other. The same when another session had merged a partition back and
-    this session refreshed its parent. *Fix:* a partition whose root the reloaded copy holds itself leaves the
-    model, as a merge into the refreshed partition was already undone (#65).
+    this session refreshed its parent, and when a merge the refresh undid brought back a partition the split
+    had come out of: *merge a branch, split its book, refresh the root*. *Fix:* a partition whose root a reloaded
+    copy holds itself leaves the model, as a merge into the refreshed partition was already undone (#65).
 45. **A refresh after a save that stored a merge and then failed brought the merged partition back.** The save
     had written the partition that took in the merged content, and failed at a sidecar; the queued delete still
     counted as an unsaved change, and a refresh of that partition undid it, beside a stored copy that already
     held the content. The merged partition then stayed, with its file and its catalog entry. *Fix:* a merge is
     no longer undone once the partition that took in its content is written.
+46. **A refresh that undid the merge of a partition never saved failed to load it.** *Split a book, merge it
+    back, refresh the branch*: the merge queued the delete of a stored copy the book's partition never had, and
+    the refresh, undoing the merge, loaded that copy, which threw. Found by the `REFRESH` operation. *Fix:* the
+    merge of a partition never saved queues no delete.
+
+The `REFRESH` operation is not applied after a failed write to a file until a save succeeds: a failed write to a
+file is torn, and nothing reloads a torn file. `refresh` of a partition whose stored copy is torn throws, and
+leaves the partition unloaded: what it held in memory, its unsaved changes, is gone, as the application asked.
 
 One case of 43 is left: after a save that failed part-way, a refresh of a referrer whose target's new partition
 has since been evicted cannot find where the target is, and keeps the stored reference. It needs a failed save,

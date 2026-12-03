@@ -617,7 +617,15 @@ public final class DefaultPartitionManager implements PartitionManager {
             if (!unmerged.isEmpty()) {
                 restoreUnmerged(unmerged);
             }
-            boolean unsplit = undoSplitsOutOf(refreshed);
+            List<DefaultPartition> reloaded = new ArrayList<>();
+            reloaded.add(refreshed);
+            for (String id : unmerged) {
+                DefaultPartition restored = registry.byId(id);
+                if (restored != null && restored.isLoaded()) {
+                    reloaded.add(restored); // loaded from its stored copy, which holds what was split out of it since
+                }
+            }
+            boolean unsplit = undoSplitsOutOf(reloaded);
             // The stored copy names each target where it was at the last save. A split or a merge since then moved
             // some, and pointed every reference at them when it was made: these must follow again, or the save
             // stores them naming a partition that no longer holds the target, or a file it deletes. A split undone
@@ -631,20 +639,23 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * After a refresh reloaded {@code refreshed}: a partition whose root the stored copy holds itself was split
-     * out of it since that copy was written, an unsaved change of {@code refreshed} like any other, and is dropped
-     * with them. Left registered, it would be saved beside the copy that holds its content.
+     * After a refresh loaded the partitions in {@code reloaded} from their stored copies (the refreshed one, and those
+     * whose merge into it the refresh undid): a partition whose root one of those copies holds itself was split out
+     * of it since that copy was written, an unsaved change like any other, and is dropped with them. Left registered,
+     * it would be saved beside the copy that holds its content.
      */
-    private boolean undoSplitsOutOf(DefaultPartition refreshed) {
-        if (!(refreshed.resource() instanceof XMLResource xml)) {
-            return false;
-        }
+    private boolean undoSplitsOutOf(List<DefaultPartition> reloaded) {
         boolean undone = false;
-        for (DefaultPartition each : registry.snapshot()) {
-            EObject inline = each == refreshed ? null : xml.getIDToEObjectMap().get(each.id());
-            if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
-                persistence.undoSplit(each, refreshed.id());
-                undone = true;
+        for (DefaultPartition holder : reloaded) {
+            if (!(holder.resource() instanceof XMLResource xml)) {
+                continue;
+            }
+            for (DefaultPartition each : registry.snapshot()) {
+                EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
+                if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
+                    persistence.undoSplit(each, holder.id());
+                    undone = true;
+                }
             }
         }
         return undone;
