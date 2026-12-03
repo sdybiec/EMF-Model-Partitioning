@@ -1063,6 +1063,53 @@ experiment: nothing diverged with plain access; both findings are under EMF Tran
     Three operations, no failure injected. *Fix:* the history also holds the partitions of the objects a
     command's recorded changes refer to.
 
+**Tenth round, reading the save, then a refresh operation (findings 43–46).** 43 to 45 were not found by a
+run. Working out whether a split or a merge
+should save at once meant reading what a `refresh` does between a split or a merge and the save, and after a
+save that failed part-way. The property and the
+exhaustive sequences refreshed only to recover from a conflict, so neither reached these; depth 4 in the eight
+B = 4 cells, run the same day, is clean without them. The property and the exhaustive sequences then gained a
+`REFRESH` operation, applied only while nothing has been edited since the last save, so that it drops no edit.
+At depth 3 in one cell (`SHARDED`, B = 4, files) it found 43 to 45 on the code before their fixes, and on the
+code after them, a case of 44 and finding 46. Each is reproduced in `RefreshAfterRepartitionTest`.
+
+43. **A refresh after a split or a merge was saved with references to where their targets had been.** A split
+    and a merge point every reference to the objects they move at the objects' new partition, when they are
+    called. A refresh after that reloaded a stored copy whose references name the old one, and the save stored
+    them as they were: naming a partition that no longer held the object, or a file the save deleted. A session
+    that had not loaded the partition holding the object could not resolve the reference; one that had, found
+    the object by its ID, which is why no check saw it. The same for a nested partition's reference to its
+    container. Three operations, no failure and no second session: *merge, refresh a referrer, save*. *Fix:*
+    after reloading, `refresh` points the copy's proxies at where their targets are now.
+44. **A refresh of the partition a split came out of left two copies of the split objects.** The reloaded copy
+    holds them, and the split's partition, still registered, held them too and was saved: a reference led to
+    one copy and the containment to the other. The same when another session had merged a partition back and
+    this session refreshed its parent, and when a merge the refresh undid brought back a partition the split
+    had come out of: *merge a branch, split its book, refresh the root*. *Fix:* a partition whose root a reloaded
+    copy holds itself leaves the model, as a merge into the refreshed partition was already undone (#65).
+45. **A refresh after a save that stored a merge and then failed brought the merged partition back.** The save
+    had written the partition that took in the merged content, and failed at a sidecar; the queued delete still
+    counted as an unsaved change, and a refresh of that partition undid it, beside a stored copy that already
+    held the content. The merged partition then stayed, with its file and its catalog entry. *Fix:* a merge is
+    no longer undone once the partition that took in its content is written.
+46. **A refresh that undid the merge of a partition never saved failed to load it.** *Split a book, merge it
+    back, refresh the branch*: the merge queued the delete of a stored copy the book's partition never had, and
+    the refresh, undoing the merge, loaded that copy, which threw. Found by the `REFRESH` operation. *Fix:* the
+    merge of a partition never saved queues no delete, unless a save that failed writing the partition left a
+    torn file: that one is deleted at the next save, and no refresh or release brings it back. (The first fix
+    queued nothing at all, and left the torn file an orphan; depth 3 in all 16 cells found it at once.)
+
+The `REFRESH` operation is not applied after a failed write to a file until a save succeeds: a failed write to a
+file is torn, and nothing reloads a torn file. `refresh` of a partition whose stored copy is torn throws, and
+leaves the partition unloaded: what it held in memory, its unsaved changes, is gone, as the application asked.
+
+A case of 43 needs a failed save: one that wrote a referrer, naming a split's new partition, and failed before
+writing the partition the split came out of. With the referrer evicted, a refresh of that partition undid the
+split and rewrote only the loaded referrers, and the evicted one kept naming a file never written. The `REFRESH`
+operation found it on the object store (*merge a branch, a failed save, split a book, refresh its branch*). *Fix:*
+a refresh that undoes a split rewrites the referrers the reverse-reference index names, loading them, as a merge
+does.
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails

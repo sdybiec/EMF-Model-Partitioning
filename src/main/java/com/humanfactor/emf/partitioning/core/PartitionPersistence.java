@@ -103,6 +103,13 @@ final class PartitionPersistence {
                     throw failed;
                 }
                 partition.moveTo(PartitionState.LOADED); // stored now, if it was new
+                // What it took in by a merge is stored with it: from here on a refresh or a release reads it there,
+                // and must not bring the merged partition back beside it, though the save may yet fail.
+                for (Pending pending : pendingDeletes.values()) {
+                    if (partition.id().equals(pending.mergedInto)) {
+                        pending.committed = true;
+                    }
+                }
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
                 m.catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 m.statSaves.increment();
@@ -142,13 +149,24 @@ final class PartitionPersistence {
      */
     void deletePartition(DefaultPartition partition, String mergedInto) {
         String token = partition.storeToken();
+        boolean stored = partition.isStored();
         Set<String> targets = m.referenceIndex.targetsOf(partition.id());
         Resource resource = forget(partition);
+        URI uri = normalized(resource.getURI());
         // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
         // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand.
-        pendingDeletes.putIfAbsent(normalized(resource.getURI()),
-                new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
-        guard().ensureFirst();
+        if (stored || pendingDeletes.containsKey(uri)) {
+            pendingDeletes.putIfAbsent(uri,
+                    new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
+            guard().ensureFirst();
+        } else if (m.resourceSet.getURIConverter().exists(uri, null)) {
+            // Never saved whole, but a save that failed writing it left something there: a torn file, which the stored
+            // model does not name. The next save deletes it; nothing undoes the delete, as nothing could load it.
+            pendingDeletes.put(uri, new Pending(partition.id(), partition.modelId(), null, false, mergedInto, Set.of(),
+                    false));
+            guard().ensureFirst();
+        }
+        // Otherwise it was never written: nothing to delete, or to bring back (finding 46).
         dropResource(resource);
     }
 
@@ -170,6 +188,49 @@ final class PartitionPersistence {
         }
     }
 
+    /**
+     * {@link DefaultPartitionManager#refresh} reloaded the partition {@code into} and found {@code partition}'s root
+     * in it: a split made since the stored copy was written, which the refresh drops with the partition's other
+     * unsaved changes. The partition leaves the model, its objects proxies, for the caller to point at
+     * {@code into}. A stored copy of it is one the stored model no longer names, {@code into}'s copy holding its
+     * content: another session merged it, and deleted the copy or is about to. The next save deletes it if it is
+     * there, without the check a delete of this session's own making gets.
+     */
+    void undoSplit(DefaultPartition partition, String into) {
+        boolean stored = partition.isStored();
+        Resource resource = partition.resource();
+        partition.moveTo(PartitionState.DELETED); // first: the unload that follows is not an eviction
+        if (resource.isLoaded()) {
+            resource.unload(); // not detached, as forget would: what refers to its objects must resolve them again
+        }
+        unregister(partition);
+        if (stored) {
+            pendingDeletes.putIfAbsent(normalized(resource.getURI()),
+                    new Pending(partition.id(), partition.modelId(), null, false, into, Set.of(), true));
+            guard().ensureFirst();
+        }
+        dropResource(resource);
+    }
+
+    /**
+     * The partition that holds what {@code id}'s held, if {@code id} is a partition this session merged and has
+     * not made again: the one it was merged into, or, if that one was merged too, the last of the chain.
+     * {@code null} otherwise.
+     */
+    String takerOf(String id) {
+        String taker = null;
+        String at = id;
+        for (int hops = 0; hops <= pendingDeletes.size() && !m.registry.containsId(at); hops++) {
+            Pending pending = pendingDeletes.get(normalized(m.resolver.partitionResourceUri(at)));
+            if (pending == null || pending.mergedInto == null) {
+                break;
+            }
+            taker = pending.mergedInto;
+            at = taker;
+        }
+        return taker;
+    }
+
     /** The model lets go of {@code partition}: its state, content, registry, index and catalog entries. */
     private Resource forget(DefaultPartition partition) {
         partition.moveTo(PartitionState.DELETED); // first: the unload that follows is not an eviction
@@ -180,6 +241,12 @@ final class PartitionPersistence {
         if (resource.isLoaded() && !resource.getContents().isEmpty()) {
             resource.getContents().clear();
         }
+        unregister(partition);
+        return resource;
+    }
+
+    /** Take a deleted partition out of the registry, the index, the catalog and the counts. */
+    private void unregister(DefaultPartition partition) {
         m.registry.remove(partition);
         m.referenceIndex.removePartition(partition.id());
         m.catalog.remove(partition.id());
@@ -189,7 +256,6 @@ final class PartitionPersistence {
             m.eviction.forget(partition); // stop counting it against the budget
         }
         m.statDeleted.increment();
-        return resource;
     }
 
     /** As {@code Resource.delete} leaves it, without deleting the stored copy. */
