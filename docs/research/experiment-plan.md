@@ -39,7 +39,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-02 | **Two eviction APIs, from Part B:** `DefaultEvictionManager.suspend()`, a scope with no eviction for whole-model passes such as validation ([#34](https://github.com/sdybiec/EMF-Model-Partitioning/pull/34)), and `DefaultPartitionManager.hold(EObject...)`, which keeps the partitions of kept references resident ([#35](https://github.com/sdybiec/EMF-Model-Partitioning/pull/35)). Both in the configuration guide (§1.5, §1.7), with tested examples. Separate reviewed changes ([guardrail 1](#guardrails)). |
 | 2026-12-02 | **Part B built: the [compatibility matrix](compatibility-matrix.md).** Nine EMF contracts in four columns (monolith, plain EMF on Tessera's partition files, Tessera with room, Tessera under a budget), each cell asserted by `ContractCharacterizationTest`. Tessera keeps the model, walks and opposites; under eviction it changes object references (adapters, identity, kept references), as the hand-split does, and holds keep them. Rows 2, 3, 5 and 7 are plain EMF's own behaviour on any split model. |
 | 2026-12-02 | **Maven plugins pinned** ([#36](https://github.com/sdybiec/EMF-Model-Partitioning/pull/36)). CI failed twice to download the unpinned `maven-resources-plugin` 3.4.0, and once got HTTP 429 from Central; the default lifecycle plugins are now pinned. Central's rate limit still applies. |
-| 2026-12-03 | **Injected storage failures** ([details](#workstream-5-equivalence-test), findings 32–35). A `FAULT` operation fails Tessera's n-th storage write or delete from then on, torn on files and whole on the object store; the property then requires that nothing in the logical model is lost and that the next save that succeeds leaves storage consistent. It found four Tessera bugs, all in what a failed write or delete leaves behind; each fix is a separate change ([guardrail 1](#guardrails)). |
+| 2026-12-03 | **Injected storage failures** ([details](#workstream-5-equivalence-test), findings 32–36). A `FAULT` operation fails Tessera's n-th storage write or delete from then on, torn on files and whole on the object store; the property then requires that nothing in the logical model is lost and that the next save that succeeds leaves storage consistent. It found five Tessera bugs, all in what a failed write or delete leaves behind; each fix is a separate change ([guardrail 1](#guardrails)). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -970,7 +970,7 @@ checks them after every operation.
     while the removed branch held only a proxy for it. *Fix:* the save loads such partitions into the removed
     subtree before deleting them.
 
-**Seventh round, injected storage failures (findings 32–35).** With `FAULT` among the operations, every
+**Seventh round, injected storage failures (findings 32–36).** With `FAULT` among the operations, every
 divergence was in what a failed write or delete leaves behind.
 
 32. **A partition whose save failed looked saved:** EMF marks a resource saved once it has serialized it, before
@@ -988,6 +988,10 @@ divergence was in what a failed write or delete leaves behind.
 35. **A failed delete of an emptied sidecar shard was swallowed:** the file kept the shard's old entries, and the
     catalog read back still listed a merged partition. *Fix:* the failure is reported and the shard stays dirty
     for the next save. The legacy single-file sidecar, deleted once after migration, is still deleted quietly.
+36. **A queued delete was skipped for a partition made again:** a merge whose delete failed, then a split of the
+    same branch, made the same partition; the save skipped the queued delete, expecting to write over the stale
+    copy, but on the object store a new partition is written only where there is no copy, and the save
+    conflicted. *Fix:* the save deletes every queued copy before it writes anything.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 

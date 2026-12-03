@@ -236,6 +236,68 @@ class FailedSaveTest {
         assertEquals(null, catalog.modelIdOf(a.id()), "the catalog read back no longer lists the merged partition");
     }
 
+    /**
+     * As {@link #aMergeWhoseDeleteFailsLeavesNoPartitionBehindAndTheNextSaveDeletesItsFile}, on the object store, and
+     * then the same object is split again, which makes the same partition. The save must still delete the stale
+     * copy before writing the new one: the store writes a new partition only where it has no copy, and the save
+     * conflicted with the stale one.
+     */
+    @Test
+    void aPartitionMadeAgainAfterItsDeleteFailedIsSavedOverTheStaleCopy() {
+        boolean[] fail = {false};
+        InMemoryS3Api bucket = new InMemoryS3Api("tessera");
+        S3Api s3 = new S3Api() { // the bucket, but a DELETE can fail
+            @Override
+            public String bucket() {
+                return bucket.bucket();
+            }
+
+            @Override
+            public Optional<String> head(String key) {
+                return bucket.head(key);
+            }
+
+            @Override
+            public byte[] get(String key) {
+                return bucket.get(key);
+            }
+
+            @Override
+            public String put(String key, byte[] content, Precondition precondition) {
+                return bucket.put(key, content, precondition);
+            }
+
+            @Override
+            public void delete(String key) {
+                if (fail[0] && key.contains("/partitions/")) {
+                    fail[0] = false;
+                    throw new UncheckedIOException(new IOException("connection reset"));
+                }
+                bucket.delete(key);
+            }
+
+            @Override
+            public List<String> list(String prefix) {
+                return bucket.list(prefix);
+            }
+        };
+        URI base = URI.createURI("s3://tessera/models/lib");
+        String rootId = persist(overStore(base, s3), base);
+
+        DefaultPartitionManager session = overStore(base, s3);
+        EObject root = session.attachModel(rootId).root();
+        EObject branch = mm.many(root, mm.branches).get(0);
+        Partition a = session.partitionOf(branch);
+        fail[0] = true;
+        assertThrows(UncheckedIOException.class, () -> session.inlinePartition(a));
+        Partition again = session.promoteToPartition(branch);
+        assertEquals(a.id(), again.id(), "the same partition, made again");
+
+        session.save();
+        assertEquals("A", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
+                "the model reads back whole");
+    }
+
     /** A file handler whose next delete fails while {@code fail} is set: of a partition file, or of a sidecar file. */
     private static FileURIHandlerImpl failingDeletes(boolean[] fail, boolean partitions) {
         return new FileURIHandlerImpl() {

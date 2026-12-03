@@ -1,0 +1,8 @@
+# The merge's delete of the branch's stored copy failed and was queued for the next save; the split made the
+# same partition again, and the save skipped the queued delete, expecting to write over the stale copy. On the
+# object store a new partition is written only where there is no copy: the closing save conflicted. The save
+# now deletes every queued copy before writing anything. Needs -Pemf-transaction.
+cell: seed 23, 500 objects, SHARDED, B = 64, S3, EMF_TRANSACTION
+FAULT 1
+MERGE on-33
+SPLIT on-33
