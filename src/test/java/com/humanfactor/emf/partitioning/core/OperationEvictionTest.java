@@ -22,9 +22,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
  * Operations (docs/research/design-review.md, item 3): inside one, eviction keeps the partitions it changes loaded
- * and evicts only unchanged ones; its end runs a pass, which may save and evict the changed ones. Outside one,
- * eviction saves and evicts a changed partition as it did. The model: branches A to D, a partition each, one shelf
- * each, one book on each shelf; a budget of 2, the library and one branch.
+ * and evicts only unchanged ones; its end runs a pass, which evicts unchanged partitions first and, if that is not
+ * enough, saves the model and evicts the changed ones. Outside one, eviction evicts only unchanged partitions, so a
+ * changed one stays until the next save or the end of the next operation (since 2.0). The model: branches A to D, a
+ * partition each, one shelf each, one book on each shelf; a budget of 2, the library and one branch.
  */
 class OperationEvictionTest {
 
@@ -77,18 +78,39 @@ class OperationEvictionTest {
             assertTrue(loaded().size() <= 4, "unchanged partitions were evicted along the way: " + loaded());
             assertTrue(eviction.isInOperation());
         }
-        assertFalse(a.isLoaded(), "its end saved and evicted A");
-        assertEquals("edited", coldName(0), "and the edit persisted");
+        assertEquals(List.of(rootId, a.id()), loaded(), "its end evicted the unchanged partitions, which was enough");
+        assertTrue(a.isDirty(), "so nothing was saved");
     }
 
     @Test
-    void outsideAnOperationAChangedPartitionIsSavedAndEvictedAlongTheWay() {
+    void theEndOfAnOperationSavesWhenOnlyChangedPartitionsAreLeftToEvict() {
+        Partition a;
+        Partition b;
+        try (DefaultEvictionManager.Operation op = session.operation()) {
+            mm.setName(bookOf(0), "edited");
+            mm.setName(bookOf(1), "edited too");
+            a = session.partitionOf(bookOf(0));
+            b = session.partitionOf(bookOf(1));
+            bookOf(2);
+            bookOf(3);
+        }
+        assertFalse(a.isLoaded(), "its end saved the model and evicted A, the least recently used");
+        assertTrue(b.isLoaded() && !b.isDirty(), "B, saved, stays within the budget");
+        assertEquals("edited", coldName(0), "and both edits persisted");
+        assertEquals("edited too", coldName(1));
+    }
+
+    @Test
+    void outsideAnOperationAChangedPartitionStaysUntilTheSave() {
         mm.setName(bookOf(0), "edited");
         Partition a = session.partitionOf(bookOf(0));
         for (int i = 1; i < 4; i++) {
             bookOf(i);
         }
-        assertFalse(a.isLoaded(), "saved and evicted by a pass, as before");
+        assertTrue(a.isLoaded() && a.isDirty(), "no pass outside an operation saves or evicts it (since 2.0)");
+        assertTrue(loaded().size() <= 4, "unchanged partitions were evicted along the way: " + loaded());
+        session.save();
+        assertFalse(a.isLoaded(), "the save's end evicted it, now unchanged");
         assertEquals("edited", coldName(0));
     }
 
@@ -97,13 +119,15 @@ class OperationEvictionTest {
         Partition[] a = new Partition[1];
         session.accessStrategy().write(() -> {
             mm.setName(bookOf(0), "edited");
+            mm.setName(bookOf(1), "edited too");
             a[0] = session.partitionOf(bookOf(0));
-            for (int i = 1; i < 4; i++) {
+            for (int i = 2; i < 4; i++) {
                 bookOf(i);
             }
             assertTrue(a[0].isLoaded() && a[0].isDirty(), "A stays loaded inside the write");
         });
         assertFalse(a[0].isLoaded(), "and goes once the write is done");
+        assertEquals("edited", coldName(0));
         assertFalse(eviction.isInOperation());
     }
 
@@ -113,8 +137,8 @@ class OperationEvictionTest {
         try (DefaultEvictionManager.Operation outer = session.operation()) {
             try (DefaultEvictionManager.Operation inner = session.operation()) {
                 mm.setName(bookOf(0), "edited");
+                mm.setName(bookOf(1), "edited too");
                 a = session.partitionOf(bookOf(0));
-                bookOf(1);
                 bookOf(2);
             }
             assertTrue(a.isLoaded(), "the inner end runs no pass that could save A");

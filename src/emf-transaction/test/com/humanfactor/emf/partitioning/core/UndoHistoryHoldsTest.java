@@ -205,7 +205,7 @@ class UndoHistoryHoldsTest {
         command("rename C", () -> mm.setName(book(C), "renamed")); // discards the undone rename of B
         assertFalse(stack.canRedo());
         eviction.setResidentBudget(1);
-        eviction.onMemoryPressure();
+        session.operation().close(); // the pass between operations: changed partitions, saved, may go
         assertFalse(session.partitionById(branchIds[B]).isLoaded(), "B is released with the discarded command");
         assertTrue(session.partitionById(branchIds[C]).isLoaded(), "C is still held");
 
@@ -228,9 +228,30 @@ class UndoHistoryHoldsTest {
         assertFalse(stack.canUndo(), "the rename of A left the history when the rename of B passed the limit");
         assertEquals("renamed A", mm.getName(book(A)));
         eviction.setResidentBudget(1);
-        eviction.onMemoryPressure();
+        session.operation().close(); // the pass between operations: changed partitions, saved, may go
         assertTrue(session.partitionById(branchIds[B]).isLoaded(), "B is held for the redo");
         assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A is released");
+    }
+
+    /**
+     * A command is an operation (since 2.0): the partitions it changes stay loaded until its transaction has
+     * committed, and the pass that ends it saves the model and evicts them, if only they are left to bring residency
+     * within budget. No pass outside a command evicts a changed partition.
+     */
+    @Test
+    void aCommandIsAnOperation() {
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        access.setUndoEnabled(false); // so that no history holds what the command changed
+        eviction.setResidentBudget(1);
+        command("rename B, reading A and C", () -> {
+            mm.setName(book(B), "renamed");
+            assertEquals("A", mm.getName(book(A)));
+            assertEquals("C", mm.getName(book(C)));
+            assertTrue(session.partitionById(branchIds[B]).isLoaded(), "B stays loaded inside the command");
+        });
+        assertFalse(session.partitionById(branchIds[B]).isLoaded(), "the command's end saved the model and evicted B");
+        assertEquals(List.of("renamed"), coldNames(B), "and the rename persisted");
     }
 
     // --- helpers ------------------------------------------------------------------------------------

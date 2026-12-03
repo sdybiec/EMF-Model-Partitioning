@@ -107,6 +107,21 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         return ids;
     }
 
+    /**
+     * Run the command as an operation ({@code DefaultEvictionManager.operation()}): the partitions it changes stay
+     * loaded until its transaction has committed, and the pass that then ends the operation may save and evict them.
+     * Under EMF Transaction, edits are made in transactions, so each command is the operation that brackets them.
+     */
+    @Override
+    public void execute(Command command, Map<?, ?> options) throws InterruptedException, RollbackException {
+        AutoCloseable operation = operation();
+        try {
+            super.execute(command, options);
+        } finally {
+            end(operation);
+        }
+    }
+
     @Override
     protected void doExecute(Command command, Map<?, ?> options) throws InterruptedException, RollbackException {
         Set<Object> notifiers = new LinkedHashSet<>();
@@ -164,16 +179,43 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
     }
 
+    /** Undo as an operation, as {@link #execute(Command, Map)} runs a command. */
     @Override
     public void undo() {
-        super.undo();
-        releaseDeparted();
+        AutoCloseable operation = operation();
+        try {
+            super.undo();
+            releaseDeparted();
+        } finally {
+            end(operation);
+        }
     }
 
+    /** Redo as an operation, as {@link #execute(Command, Map)} runs a command. */
     @Override
     public void redo() {
-        super.redo();
-        releaseDeparted();
+        AutoCloseable operation = operation();
+        try {
+            super.redo();
+            releaseDeparted();
+        } finally {
+            end(operation);
+        }
+    }
+
+    /** An operation of the partition manager this stack is bound to, if any. */
+    private AutoCloseable operation() {
+        return holds == null ? () -> { } : holds.operation();
+    }
+
+    private static void end(AutoCloseable operation) {
+        try {
+            operation.close();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("ending an operation failed", e);
+        }
     }
 
     @Override

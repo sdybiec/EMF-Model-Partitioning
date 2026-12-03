@@ -165,6 +165,7 @@ public final class ConfigurationGuideExamples {
             book.setTitle("Second edition"); // book is still the live object, not a stale proxy
         }
         // snippet:end hold
+        manager.save(); // the edit, made outside an operation, keeps its partition loaded until a save (2.0)
         readEveryBranch(root);
         eviction.onMemoryPressure();
         return new HeldReference(live, same, book.eIsProxy());

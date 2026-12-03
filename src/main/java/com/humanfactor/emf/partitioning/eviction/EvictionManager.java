@@ -38,18 +38,19 @@ public interface EvictionManager {
     /**
      * Run eviction until resident usage is within budget.
      *
-     * <p>Pseudo-code (§7.3):
+     * <p>Pseudo-code (§7.3). A pass like this one, outside an operation's end, evicts only unchanged
+     * partitions; changed ones leave memory at a save, or in the pass at the end of an operation
+     * ({@code DefaultEvictionManager.operation()}), as the dirty policy says:
      * <pre>
      *   while (resident &gt; budget):
-     *     p = lruCandidateSkippingPinned()
+     *     p = lruCandidateSkipping(pinned, held, changed)
      *     if (p == null) break                       // nothing evictable
-     *     if (p.isDirty()):
-     *       switch (dirtyPolicy):
-     *         SAVE_THEN_EVICT: save(p); unload(p)
-     *         REFUSE_DIRTY:    skip(p)
-     *         FORCE:           unload(p)              // discards changes
-     *     else:
-     *       unload(p)
+     *     unload(p)
+     *   // only at the end of an operation, while still over budget:
+     *   switch (dirtyPolicy):
+     *     SAVE_THEN_EVICT: save(); evict as above     // the partition manager's whole save
+     *     REFUSE_DIRTY:    nothing
+     *     FORCE:           unload changed, stored partitions   // discards their changes
      * </pre>
      */
     void onMemoryPressure();

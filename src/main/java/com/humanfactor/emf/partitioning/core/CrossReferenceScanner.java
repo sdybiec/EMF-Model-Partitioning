@@ -86,22 +86,6 @@ final class CrossReferenceScanner {
         rewriteLoadedProxies(newUris);
     }
 
-    /**
-     * Rewrite, in every loaded partition, the proxies that name an object of {@code moved}'s subtrees at a
-     * location it has left: the part of {@link #updateReferrers(Collection)} that needs no index and loads
-     * nothing.
-     */
-    void rewriteLoadedProxies(Collection<EObject> moved) {
-        rewriteLoadedProxies(newLocations(moved));
-    }
-
-    /** As {@link #rewriteLoadedProxies(Collection)}, in {@code resource} alone. */
-    void rewriteProxiesIn(Resource resource, Collection<EObject> moved) {
-        if (!moved.isEmpty()) {
-            rewriteProxiesIn(resource, newLocations(moved));
-        }
-    }
-
     private Map<String, URI> newLocations(Collection<EObject> moved) {
         Map<String, URI> newUris = new HashMap<>();
         for (EObject root : moved) {
@@ -154,21 +138,6 @@ final class CrossReferenceScanner {
         if (rewritten[0]) {
             resource.setModified(true); // re-saved with the corrected href
         }
-    }
-
-    /**
-     * Whether the reverse-reference index names a referrer of {@code object} or anything in its subtree:
-     * whether, if it has moved partition, some href to it may need rewriting. Resolves nothing.
-     */
-    boolean hasIndexedReferrers(EObject object) {
-        for (var it = EcoreUtil.getAllContents(Collections.singleton(object), false); it.hasNext(); ) {
-            EObject next = (EObject) it.next();
-            String id = next.eIsProxy() ? null : idOf(next);
-            if (id != null && !index.referrers(id).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

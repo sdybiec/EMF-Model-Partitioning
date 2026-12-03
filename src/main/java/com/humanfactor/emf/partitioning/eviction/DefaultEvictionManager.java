@@ -60,8 +60,10 @@ public class DefaultEvictionManager implements EvictionManager {
     private final Object lock = new Object();
     /** Open {@link Suspension}s; no eviction pass runs while there is one. Guarded by {@code lock}. */
     private int suspensions;
-    /** Open {@link Operation}s; while there is one, no pass evicts a dirty partition. Guarded by {@code lock}. */
+    /** Open {@link Operation}s. Guarded by {@code lock}. */
     private int operations;
+    /** Whether the {@link #setSaver saver} is running: the passes its own operation ends run do not call it again. */
+    private boolean saving;
     /** Open {@link Hold}s per partition; a held partition is never evicted. Guarded by {@code lock}. */
     private final Map<Partition, Integer> holds = new HashMap<>();
 
@@ -70,7 +72,7 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile DirtyPolicy dirtyPolicy = DirtyPolicy.SAVE_THEN_EVICT;
     private volatile java.util.function.BooleanSupplier evictionGate = () -> true;
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
-    private volatile DirtySaver dirtySaver = DefaultEvictionManager::saveUnconditionally;
+    private volatile java.util.function.BooleanSupplier saver = this::saveResidentDirty;
     private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
     /** The last partition admitted: the next admission's pass spares it, with its ancestors. */
     private volatile Partition lastAdmitted;
@@ -131,12 +133,6 @@ public class DefaultEvictionManager implements EvictionManager {
     }
 
     /**
-     * Set how a dirty partition is persisted before {@code SAVE_THEN_EVICT} eviction (spec §7.3).
-     * The default writes unconditionally; a store-backed manager installs one that writes with an
-     * {@code If-Match} ETag CAS, keeping a partition resident (rather than clobbering a concurrent
-     * write) when the CAS conflicts (§13.5).
-     */
-    /**
      * When eviction may run at all, asked before every pass. The partition manager sets it: under an access
      * strategy whose transactions record changes, as EMF Transaction's do for undo, an unload inside an open write
      * transaction would be recorded with the application's command, and undoing the command would replay it. The
@@ -147,8 +143,17 @@ public class DefaultEvictionManager implements EvictionManager {
         this.evictionGate = Objects.requireNonNull(gate, "gate");
     }
 
-    public void setDirtySaver(DirtySaver saver) {
-        this.dirtySaver = Objects.requireNonNull(saver, "saver");
+    /**
+     * How changed partitions are saved when the pass at the end of an operation needs to evict them under {@link
+     * DirtyPolicy#SAVE_THEN_EVICT} (spec §7.3). It saves them all and returns {@code true}, or returns {@code false}
+     * to keep them resident this pass (a store's compare-and-set conflict, §13.5). The partition manager installs its
+     * own {@code save()}, so eviction never writes a partition any other way. Without a partition manager, the
+     * default saves each changed resident partition's resource.
+     *
+     * @since 2.0, replacing {@code setDirtySaver}
+     */
+    public void setSaver(java.util.function.BooleanSupplier saver) {
+        this.saver = Objects.requireNonNull(saver, "saver");
     }
 
     @Override
@@ -339,15 +344,17 @@ public class DefaultEvictionManager implements EvictionManager {
     /**
      * Run an operation: until the returned scope is closed, eviction passes evict only partitions with no unsaved
      * changes, and the outermost close runs a pass, which may save and evict the changed ones (§7.3;
-     * docs/research/design-review.md, item 3).
+     * docs/research/design-review.md, item 3). That pass is the only one that evicts a changed partition.
      *
      * <p>An operation's changes stay loaded until it ends: none is saved half way, with changes the operation, the
      * save's maintenance or an undo still needs, and none is lost to a pass that could not save it. Partitions it
      * only reads can still be evicted under it, so a walk stays bounded. Resident load can then exceed the budget by
      * the partitions the operation has changed, which is the most an operation that changes them must hold anyway.
      * The partition manager runs its own operations (save, split, merge) as operations; {@code
-     * PlainModelAccessStrategy.write} runs the application's as operations. Outside any, a pass may save and evict a
-     * dirty partition, as {@link #setDirtyPolicy the dirty policy} says.
+     * PlainModelAccessStrategy.write} runs the application's as operations, and EMF Transaction's {@code
+     * HistoryCommandStack} runs each command, undo and redo as one. A pass outside any operation, such as the one a
+     * load runs, evicts only partitions with no unsaved changes: edits made outside an operation stay loaded until
+     * the next save, or the end of the next operation (since 2.0; before, such a pass saved and evicted them).
      *
      * <p>Scopes nest, and apply to this manager, so to every thread using it, as {@link #suspend()} does.
      *
@@ -367,7 +374,8 @@ public class DefaultEvictionManager implements EvictionManager {
             ended = operations == 0;
         }
         if (ended) {
-            onMemoryPressure(); // between operations: changed partitions may go now
+            admissionPassDeferred = false;
+            evictToTarget(Set.of(), true); // between operations: changed partitions may go now
         }
     }
 
@@ -403,7 +411,7 @@ public class DefaultEvictionManager implements EvictionManager {
     @Override
     public void onMemoryPressure() {
         admissionPassDeferred = false;
-        evictToTarget(Set.of());
+        evictToTarget(Set.of(), false);
     }
 
     /**
@@ -481,7 +489,7 @@ public class DefaultEvictionManager implements EvictionManager {
             return;
         }
         admissionPassDeferred = false;
-        evictToTarget(spared);
+        evictToTarget(spared, false);
     }
 
     /** Record {@code partition} as the last admitted at {@code depth}, dropping the deeper entries. */
@@ -559,30 +567,63 @@ public class DefaultEvictionManager implements EvictionManager {
         return null;
     }
 
-    private void evictToTarget(Set<Partition> spared) {
+    /**
+     * Bring resident load down to the low-water mark. Only the pass at the end of an outermost operation, {@code
+     * betweenOperations}, evicts changed partitions: under {@link DirtyPolicy#FORCE} by discarding their changes, and
+     * under {@link DirtyPolicy#SAVE_THEN_EVICT} by running the {@link #setSaver saver} once, when unchanged
+     * partitions alone cannot bring the load down, and then evicting what it saved.
+     */
+    private void evictToTarget(Set<Partition> spared, boolean betweenOperations) {
         synchronized (lock) {
-            if (suspensions > 0) {
-                return; // a whole-model pass is running: see suspend()
+            if (suspensions > 0 || !evictionGate.getAsBoolean()) {
+                return; // a whole-model pass is running (suspend()), or not now (setEvictionGate)
             }
-            if (!evictionGate.getAsBoolean()) {
-                return; // not now: see setEvictionGate
+            if (!evictDownToTarget(spared, betweenOperations) || !betweenOperations
+                    || dirtyPolicy != DirtyPolicy.SAVE_THEN_EVICT || saving || !anyEvictableDirty(spared)) {
+                return; // within budget, or nothing a save would let go
             }
-            if (residentLoad() <= residentBudget) {
-                return; // below the high-water mark — nothing to do
-            }
-            long target = Math.min(lowWaterMark, residentBudget); // free down to low-water
-            // Spared, or could not be saved this pass (§13.5).
-            Set<Partition> unevictable = new LinkedHashSet<>(spared);
-            while (residentLoad() > target) {
-                Partition victim = firstEvictable(unevictable);
-                if (victim == null) {
-                    break; // nothing evictable (pinned, dirty under REFUSE_DIRTY, or save-conflicted)
-                }
-                if (!evict(victim)) {
-                    unevictable.add(victim); // its dirty save conflicted — keep it resident
-                }
+            saving = true;
+        }
+        boolean saved;
+        try {
+            saved = saver.getAsBoolean(); // outside the lock: the partition manager's save takes its own
+        } finally {
+            synchronized (lock) {
+                saving = false;
             }
         }
+        if (saved) {
+            synchronized (lock) {
+                evictDownToTarget(spared, true); // what the save left unchanged
+            }
+        }
+    }
+
+    /** Evict down to the target; whether the load is still above it. Callers hold {@code lock}. */
+    private boolean evictDownToTarget(Set<Partition> spared, boolean betweenOperations) {
+        if (residentLoad() <= residentBudget) {
+            return false; // below the high-water mark — nothing to do
+        }
+        long target = Math.min(lowWaterMark, residentBudget); // free down to low-water
+        Set<Partition> unevictable = new LinkedHashSet<>(spared);
+        while (residentLoad() > target) {
+            Partition victim = firstEvictable(unevictable, betweenOperations && dirtyPolicy == DirtyPolicy.FORCE);
+            if (victim == null) {
+                return true; // nothing evictable: pinned, held, spared, or changed
+            }
+            evict(victim);
+        }
+        return false;
+    }
+
+    /** Whether a save would let a pass evict a partition it now cannot: a changed one, otherwise evictable. */
+    private boolean anyEvictableDirty(Set<Partition> spared) {
+        for (Partition partition : resident) {
+            if (partition.isDirty() && !spared.contains(partition) && isEvictable(partition)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The current resident budget (in {@link #sizeOf} units), for subclass quotas. */
@@ -604,27 +645,34 @@ public class DefaultEvictionManager implements EvictionManager {
         return total;
     }
 
-    private Partition firstEvictable(Set<Partition> exclude) {
+    /**
+     * The least recently used partition a pass may evict now, other than {@code exclude}. A changed partition only
+     * when {@code discardChanges}: the pass between operations under {@link DirtyPolicy#FORCE}.
+     */
+    private Partition firstEvictable(Set<Partition> exclude, boolean discardChanges) {
         for (Partition partition : resident) {
-            if (exclude.contains(partition) || pinned.contains(partition)
-                    || heldForOperation.contains(partition) || holds.containsKey(partition)) {
+            if (exclude.contains(partition) || !isEvictable(partition)) {
                 continue;
             }
-            if ((dirtyPolicy == DirtyPolicy.REFUSE_DIRTY || operations > 0) && partition.isDirty()) {
-                continue; // inside an operation, its changes stay until it ends: see operation()
-            }
-            if (dirtyPolicy == DirtyPolicy.FORCE && !partition.isStored() && partition.isDirty()) {
-                continue; // never saved: discarding its changes would lose the partition itself (Partition.isStored)
-            }
-            if (protectRoots && isInUseModelRoot(partition)) {
-                continue; // hold a model's root while the model is being navigated (§7.3)
-            }
-            if (isProtected(partition)) {
-                continue; // fairness/policy hold (§7.3) — e.g. a per-model floor
+            if (partition.isDirty() && (!discardChanges || !partition.isStored())) {
+                // Changes leave memory only through a save, or under FORCE between operations, and never for a
+                // partition not yet saved: discarding its changes would lose the partition itself (isStored).
+                continue;
             }
             return partition;
         }
         return null;
+    }
+
+    /** Whether {@code partition} may be evicted at all, its changes aside. */
+    private boolean isEvictable(Partition partition) {
+        if (pinned.contains(partition) || heldForOperation.contains(partition) || holds.containsKey(partition)) {
+            return false;
+        }
+        if (protectRoots && isInUseModelRoot(partition)) {
+            return false; // hold a model's root while the model is being navigated (§7.3)
+        }
+        return !isProtected(partition); // fairness/policy hold (§7.3) — e.g. a per-model floor
     }
 
     /**
@@ -682,28 +730,27 @@ public class DefaultEvictionManager implements EvictionManager {
         }
     }
 
-    private boolean evict(Partition partition) {
-        if (!partition.isLoaded()) {
-            // Already unloaded (by a caller's own resource().unload(), or a refresh): nothing to free, and above
-            // all nothing to save - its resource is empty now. Just stop counting it.
-            resident.remove(partition);
-            return true;
+    private void evict(Partition partition) {
+        if (partition.isLoaded()) {
+            // Not if already unloaded (by a caller's own resource().unload(), or a refresh): nothing to free.
+            partition.resource().unload(); // objects become proxies; re-access re-resolves (§7.3)
         }
-        if (partition.isDirty() && dirtyPolicy == DirtyPolicy.SAVE_THEN_EVICT
-                && !dirtySaver.trySave(partition)) {
-            return false; // could not persist (e.g. a store CAS conflict) — keep it resident (§13.5)
-        }
-        partition.resource().unload(); // objects become proxies; re-access re-resolves (§7.3)
         resident.remove(partition);
-        return true;
     }
 
-    private static boolean saveUnconditionally(Partition partition) {
-        try {
-            partition.resource().save(Collections.emptyMap());
-            return true;
-        } catch (IOException e) {
-            throw new UncheckedIOException("failed to save dirty partition before eviction", e);
+    /** The default {@link #setSaver saver}: save each changed resident partition's resource. */
+    private boolean saveResidentDirty() {
+        List<Partition> changed;
+        synchronized (lock) {
+            changed = resident.stream().filter(p -> p.isLoaded() && p.isDirty()).toList();
         }
+        for (Partition partition : changed) {
+            try {
+                partition.resource().save(Collections.emptyMap());
+            } catch (IOException e) {
+                throw new UncheckedIOException("failed to save a changed partition before eviction", e);
+            }
+        }
+        return true;
     }
 }

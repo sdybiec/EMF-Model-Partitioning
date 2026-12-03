@@ -280,7 +280,7 @@ Central.
   `s3://` base URI makes the manager persist partitions — and the reverse-reference/catalog
   sidecars (routed through the `URIConverter`) — to and from S3, with saves using an `If-Match`
   ETag CAS for cross-host optimistic concurrency (`S3BackedManagerTest`); eviction's
-  `SAVE_THEN_EVICT` uses the same conditional write via the `DirtySaver` hook. For high contention,
+  `SAVE_THEN_EVICT` saves through the manager's `save()`, and so the same conditional write. For high contention,
   `coordination` adds pessimistic lease locks. The S3 client is verified by an in-memory `S3Api`,
   an embedded S3 server over real sockets, and a SigV4 test vector; run `S3EndpointIntegrationTest`
   (env-gated) against a real endpoint such as ladon-s3-server.

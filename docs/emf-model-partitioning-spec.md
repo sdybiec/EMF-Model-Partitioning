@@ -419,6 +419,7 @@ stateDiagram-v2
 ```
 
 - **Dirty-partition eviction is configurable**: `SAVE_THEN_EVICT` (default), `REFUSE_DIRTY`, or `FORCE` — chosen via policy.
+- **Only the pass that ends an operation evicts a changed partition** (since 2.0). Every other pass, such as the one a load runs, evicts unchanged partitions only, so eviction never writes a partition on its own, mid-edit. Under `SAVE_THEN_EVICT`, the pass at the end of an operation evicts unchanged partitions first and, if that is not enough, runs the manager's whole `save()` (maintenance first, then each changed partition, with the store's CAS) before evicting. Operations: `operation()` scopes, plain access's `write`, EMF Transaction's commands, undos and redos, and the manager's own save, split and merge.
 - A resident-partition budget (count or estimated bytes) drives eviction.
 - Eviction must not break in-flight resolution; evicting a partition with live references only replaces contents with proxies, so later access re-resolves.
 - **An evicted partition is not kept in memory by its parent or by the manager.** EMF's unload turns a resource's objects into proxies *in place*, contents and all, so whatever still points at the root (its parent's containment list, the manager's partition record) would keep the whole unloaded tree alive, and evicting partitions under a resident root would free nothing. On unload, a managed partition therefore puts a fresh, empty proxy with the same URI in its root's place in the parent's list (a set, invisible to maintenance and to modification tracking) and in its record. The old tree is left as EMF leaves it, so code still walking it (a traversal that triggered the eviction) carries on, and it becomes garbage when that code lets go. What a *loaded* partition still references across the boundary (a non-containment reference into the evicted partition) stays reachable, together with what it reaches, as EMF keeps it.
@@ -431,14 +432,14 @@ Pseudo-policy:
 ```
 function onMemoryPressure():
     while resident > budget:
-        p = lru.evictCandidate()
-        if p.isDirty():
-            switch dirtyPolicy:
-                SAVE_THEN_EVICT: p.save(); unload(p)
-                REFUSE_DIRTY:    lru.skip(p); if allSkipped: break
-                FORCE:           unload(p)   # discards unsaved changes
-        else:
-            unload(p)
+        p = lru.evictCandidate()        # skips pinned, held and changed partitions
+        if p == null: break
+        unload(p)
+    if betweenOperations and resident > budget:   # only the pass that ends an operation
+        switch dirtyPolicy:
+            SAVE_THEN_EVICT: manager.save(); evict unchanged as above
+            REFUSE_DIRTY:    nothing
+            FORCE:           unload changed, stored partitions   # discards unsaved changes
 ```
 
 **Fairness across models (§10.5).** When many models share one budget, a plain global LRU can evict a cold model to zero residency because its partitions sit at the LRU head. `FairEvictionManager` groups partitions by model (via a classifier — typically the model's root-partition id) and protects each group's *N* most-recently-used partitions (`minResidentPerGroup`), so every model keeps a resident floor while a hot model still yields its coldest partitions first. Floors take priority over the soft budget; size the budget for at least `groups × floor`.

@@ -136,10 +136,11 @@ class ReopenedReparentTest {
         eviction.setResidentBudget(1); // evict everything but the root
         eviction.onMemoryPressure();
         assertTrue(loaded(session, B), "B holds X, whose referrers are not yet updated");
-        assertFalse(loaded(session, A), "A, which X left, could go");
+        assertTrue(loaded(session, A), "A, which X left, is changed too: no pass outside an operation evicts it");
         session.save();
         eviction.onMemoryPressure();
-        assertFalse(loaded(session, B), "after the save B can go too");
+        assertFalse(loaded(session, B), "after the save B can go");
+        assertFalse(loaded(session, A), "and A");
 
         EObject again = manager().attachModel(rootId).root();
         assertEquals("X", mm.getName(related(book(again, C, 0))));

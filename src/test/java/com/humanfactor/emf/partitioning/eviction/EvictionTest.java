@@ -76,44 +76,83 @@ class EvictionTest {
     }
 
     @Test
-    void saveThenEvictKeepsPartitionWhoseConditionalSaveConflicts() {
+    void aPassOutsideAnOperationEvictsNoChangedPartition() {
         Fixture f = partitioned(3); // root + 3 branches = 4 partitions
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(1);
-        eviction.setProtectRoots(false); // isolate the dirty-save-conflict mechanic from root protection
-        eviction.setDirtyPolicy(DirtyPolicy.SAVE_THEN_EVICT);
+        eviction.setProtectRoots(false);
 
-        // Simulate a store CAS conflict on one partition: its save returns false (must stay).
-        Partition conflicted = f.mgr.partitions().stream()
+        Partition clean = f.mgr.partitions().stream()
                 .filter(p -> !p.id().equals(f.root.id())).findFirst().orElseThrow();
-        eviction.setDirtySaver(p -> !p.equals(conflicted)); // conflicted "conflicts"; others persist
+        f.mgr.partitions().stream().filter(p -> p != clean)
+                .forEach(p -> ((Resource) p.resource()).setModified(true));
+        f.mgr.partitions().forEach(eviction::touch);
+
+        eviction.onMemoryPressure(); // as a load's pass: unbracketed edits are not saved or lost (since 2.0)
+
+        assertFalse(clean.isLoaded(), "the unchanged partition was evicted");
+        assertEquals(3, loadedCount(f), "every changed partition stays resident until a save or an operation ends");
+    }
+
+    @Test
+    void saveThenEvictKeepsChangedPartitionsWhoseSaveConflicts() {
+        Fixture f = partitioned(3); // root + 3 branches = 4 partitions
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        eviction.setProtectRoots(false); // isolate the save mechanic from root protection
+        eviction.setDirtyPolicy(DirtyPolicy.SAVE_THEN_EVICT);
+        int[] saves = {0};
+        eviction.setSaver(() -> { // a store CAS conflict: nothing saved (must stay)
+            saves[0]++;
+            return false;
+        });
 
         f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true)); // all dirty
         f.mgr.partitions().forEach(eviction::touch);
 
-        eviction.onMemoryPressure();
+        eviction.operation().close(); // the pass between operations
 
-        assertTrue(conflicted.isLoaded(),
-                "a dirty partition whose conditional save conflicts is kept resident, not clobbered (§13.5)");
-        assertEquals(1, loadedCount(f), "everything else was saved and evicted to budget");
+        assertEquals(1, saves[0], "the pass asked for one save");
+        assertEquals(4, loadedCount(f), "changed partitions whose save conflicts are kept resident, not clobbered (§13.5)");
     }
 
     @Test
-    void saveThenEvictWithTheDefaultSaverPersistsAndEvictsDirtyPartitions() {
+    void saveThenEvictWithTheDefaultSaverPersistsAndEvictsDirtyPartitionsBetweenOperations() {
         Fixture f = partitioned(3); // root + 3 branches = 4 partitions
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         eviction.setResidentBudget(1);
         eviction.setProtectRoots(false); // isolate the save-then-evict mechanic from root protection
-        // Default policy is SAVE_THEN_EVICT and the default saver actually writes to the store (no
-        // custom saver injected) — this exercises the real persist-before-evict path.
+        // Default policy is SAVE_THEN_EVICT and the default saver actually writes each changed partition (no
+        // custom saver injected): this exercises the real persist-before-evict path.
+
+        f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true)); // all dirty
+        f.mgr.partitions().forEach(eviction::touch);
+
+        try (DefaultEvictionManager.Operation op = eviction.operation()) {
+            eviction.onMemoryPressure(); // inside the operation: nothing changed goes
+            assertEquals(4, loadedCount(f), "an operation's changes stay loaded until it ends");
+        }
+
+        assertEquals(1, loadedCount(f),
+                "the end of the operation saved the changed partitions and evicted them to budget");
+    }
+
+    @Test
+    void forceDiscardsChangesOnlyBetweenOperations() {
+        Fixture f = partitioned(3); // root + 3 branches = 4 partitions, all stored
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(1);
+        eviction.setProtectRoots(false);
+        eviction.setDirtyPolicy(DirtyPolicy.FORCE);
 
         f.mgr.partitions().forEach(p -> ((Resource) p.resource()).setModified(true)); // all dirty
         f.mgr.partitions().forEach(eviction::touch);
 
         eviction.onMemoryPressure();
+        assertEquals(4, loadedCount(f), "outside an operation, FORCE discards nothing");
 
-        assertEquals(1, loadedCount(f),
-                "the default saver persisted each dirty partition so it could be evicted to budget");
+        eviction.operation().close();
+        assertEquals(1, loadedCount(f), "at the end of an operation, FORCE evicts changed partitions");
     }
 
     @Test
