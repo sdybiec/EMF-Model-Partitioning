@@ -1,0 +1,8 @@
+# Harness: the reopen's save failed, so Tessera kept its session and its undo history while the monolith
+# reopened with none, and Tessera offered an undo the monolith could not make. The property now retries a
+# reopen an injected failure interrupted, as an application would. Needs -Pemf-transaction.
+cell: seed 20, 500 objects, SHARDED, B = 4, S3, EMF_TRANSACTION, WEIGHTED
+FAULT 1
+MOVE_BOOK ok-1a ok-33
+REOPEN
+UNDO

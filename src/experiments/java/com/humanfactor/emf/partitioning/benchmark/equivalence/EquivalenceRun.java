@@ -346,6 +346,17 @@ public final class EquivalenceRun implements AutoCloseable {
                 }
                 failed = true;
                 Totals.FAULTS.incrementAndGet();
+                if (op.type() == Op.Type.REOPEN) {
+                    // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
+                    // history). An application whose close failed tries again: the fault has fired, so this one
+                    // must succeed.
+                    try {
+                        tessera.reopen();
+                    } catch (RuntimeException again) {
+                        throw mismatch("Tessera threw retrying " + describe(op) + " after an injected failure: "
+                                + again, again);
+                    }
+                }
             }
         }
         applied++;
