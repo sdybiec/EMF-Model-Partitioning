@@ -85,6 +85,13 @@ needs only the dependency, with no repository entry and no token:
 - **Under EMF Transaction, each command, undo and redo is an operation,** when the command stack is
   Tessera's `HistoryCommandStack`. With another command stack, wrap commands in
   `manager.operation()`, or changed partitions stay loaded until a save.
+- **A write to an object of an evicted partition throws `StaleObjectException`.** Eviction unloads
+  a partition by turning its objects into proxies in place, and a reference your code kept across
+  the eviction is a dead copy. In 1.x a write to an attribute or a containment through it changed
+  the dead copy and was silently lost; now it throws. Re-navigate from a live object to get the
+  reloaded one, or keep the partition loaded with `manager.hold(...)`.
+  `manager.setStaleWritePolicy(StaleWritePolicy.IGNORE)` restores the 1.x behaviour. See the
+  [configuration guide](docs/configuration-guide.md) on holds.
 - **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
   `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
   `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.
