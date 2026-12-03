@@ -13,13 +13,14 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                              String unit, String hubPolicy, Integer objectsPerPartition, String implementation,
                              String evictionBudgetUnit, Integer workingSet, String changeKind,
                              String accessDistribution, String locality, String heapSeries,
-                             Integer sessionHistory, Integer applicationHeld) {
+                             Integer sessionHistory, Integer applicationHeld, String variant) {
 
     /** The column order of {@code measurements.csv}. */
     public static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "iteration", "metric", "value", "unit", "hub_policy",
             "objects_per_partition", "implementation", "eviction_budget_unit", "working_set", "change_kind",
-            "access_distribution", "locality", "heap_series", "session_history", "application_held");
+            "access_distribution", "locality", "heap_series", "session_history", "application_held",
+            "variant");
 
     /** A row for {@code config}, as a microbenchmark adapter builds them. */
     public static MeasurementRow of(Configuration config, int fork, int iteration, String metric, double value,
@@ -28,7 +29,8 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 config.granularity(), config.evictionBudget(), fork, iteration, metric, value, unit,
                 config.hubPolicy(), config.objectsPerPartition(), config.implementation(),
                 config.evictionBudgetUnit(), config.workingSet(), config.changeKind(), config.accessDistribution(),
-                config.locality(), config.heapSeries(), config.sessionHistory(), config.applicationHeld());
+                config.locality(), config.heapSeries(), config.sessionHistory(), config.applicationHeld(),
+                config.variant());
     }
 
     static MeasurementRow of(Configuration config, int fork, Recorder.Measurement measurement) {
@@ -43,7 +45,7 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 Configuration.cell(evictionBudgetUnit), Configuration.cell(workingSet),
                 Configuration.cell(changeKind), Configuration.cell(accessDistribution),
                 Configuration.cell(locality), heapSeries, Configuration.cell(sessionHistory),
-                Configuration.cell(applicationHeld));
+                Configuration.cell(applicationHeld), Configuration.cell(variant));
     }
 
     static MeasurementRow parse(List<String> cells) {
@@ -57,6 +59,6 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 Configuration.emptyToNull(cells.get(13)), Configuration.optionalInt(cells.get(14)),
                 Configuration.emptyToNull(cells.get(15)), Configuration.emptyToNull(cells.get(16)),
                 Configuration.emptyToNull(cells.get(17)), cells.get(18), Configuration.optionalInt(cells.get(19)),
-                Configuration.optionalInt(cells.get(20)));
+                Configuration.optionalInt(cells.get(20)), Configuration.emptyToNull(cells.get(21)));
     }
 }

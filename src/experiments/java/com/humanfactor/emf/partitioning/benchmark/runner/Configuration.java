@@ -212,6 +212,18 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 accessDistribution, locality, sessionHistory, applicationHeld, series, warmup, iterations, params);
     }
 
+    /**
+     * The scenario parameter that names a configuration's <em>variant</em>: a dimension of the scenario's own cells
+     * that has no column of its own, such as the exhaustive sequences' storage and access strategy. It is written
+     * to the {@code variant} column of every result file, so cells that differ only in it stay apart.
+     */
+    public static final String VARIANT_PARAM = "variant";
+
+    /** This configuration's variant ({@link #VARIANT_PARAM}), or {@code null}: most scenarios have none. */
+    public String variant() {
+        return params.get(VARIANT_PARAM);
+    }
+
     /** A short human-readable name for logs and failure rows. */
     public String label() {
         return experiment + "/" + mode + "/" + modelSizeObjects + "/" + granularity
@@ -222,6 +234,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 + (locality == null ? "" : "/locality=" + locality)
                 + (sessionHistory == null ? "" : "/H=" + sessionHistory)
                 + (applicationHeld == null ? "" : "/R=" + applicationHeld)
+                + (variant() == null ? "" : "/" + variant())
                 + "/hub=" + hubPolicy + "/" + implementation + (HEAP_LARGE.equals(heapSeries) ? "/large-heap" : "");
     }
 

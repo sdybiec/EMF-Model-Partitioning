@@ -12,6 +12,7 @@ import com.humanfactor.emf.partitioning.benchmark.PartitionSizeSweepScenario;
 import com.humanfactor.emf.partitioning.benchmark.ReadMixScenario;
 import com.humanfactor.emf.partitioning.benchmark.UpdateSaveScenario;
 import com.humanfactor.emf.partitioning.benchmark.equivalence.EquivalenceScenario;
+import com.humanfactor.emf.partitioning.benchmark.equivalence.ExhaustiveScenario;
 
 /** Every scenario benchmark the runner knows, by name. Add a new scenario here. */
 public final class Scenarios {
@@ -22,7 +23,7 @@ public final class Scenarios {
     public static List<Scenario> all() {
         return List.of(new ColdStartScenario(), new ColdRandomReadScenario(), new PartitionSizeSweepScenario(),
                 new EvictionBudgetScenario(), new ReadMixScenario(), new UpdateSaveScenario(),
-                new HeapBreakdownScenario(), new EquivalenceScenario());
+                new HeapBreakdownScenario(), new EquivalenceScenario(), new ExhaustiveScenario());
     }
 
     public static Scenario byName(String name) {

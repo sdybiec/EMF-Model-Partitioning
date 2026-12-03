@@ -40,7 +40,7 @@ class ExperimentRunnerSmokeTest {
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
                 + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind,"
-                + "access_distribution,locality,heap_series,session_history,application_held", lines.get(0));
+                + "access_distribution,locality,heap_series,session_history,application_held,variant", lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));

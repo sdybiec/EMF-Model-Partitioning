@@ -56,6 +56,9 @@ class ExhaustiveSequencesTest {
                     + " operations at the first step, " + result.sequences() + " sequences, " + result.faultRuns()
                     + " with a failed write (depth " + FAULT_DEPTH + "), " + result.failures().size() + " diverged, "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
+            if (DEPTH >= 2 && FAULT_DEPTH >= 2) {
+                assertTrue(result.faultRuns() > 0, "an edit and a save write: there are writes to fail");
+            }
             if (!result.failures().isEmpty()) {
                 Path failures = Path.of(System.getProperty("equivalence.failures", "target/equivalence-failures"));
                 Files.createDirectories(failures);

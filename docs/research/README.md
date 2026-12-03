@@ -49,7 +49,7 @@ Together they take about two minutes and write only to a temporary directory.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown` and `equivalence`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -296,6 +296,30 @@ mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultD
 failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
 `;`.
 
+**The long run** goes through the runner, which records its totals with the run:
+
+```bash
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+    -Dexperiment.args="--experiment exhaustive --timeout 10800"
+```
+
+- **Cells:** hub policy × budget (B = 4 and 64) × storage (files and the object store), with plain
+  access, one fork each: 8 cells. Add `-Pemf-transaction` (`-Pexperiments,emf-transaction`) for the same
+  8 under EMF Transaction. The model comes from the run's seed (`--seed`). Storage and access strategy
+  are in each row's `variant` column, as `s3/plain`.
+- **Depth:** the full profile runs every sequence of up to 3 operations and fails every write of each;
+  the smoke profile, of 1. `EXHAUSTIVE_DEPTH` and `EXHAUSTIVE_FAULT_DEPTH` set others. A step more
+  multiplies the run by the operations a step offers, about 22.
+- **Totals**, as measurement rows of experiment `exhaustive`: `sequences` (run without a fault),
+  `fault_runs` (replayed with a failed write), `alphabet` (the operations offered at the first step),
+  `divergences`, the harness's totals as for `equivalence`, and `wall_time`.
+- **A divergence** is a finding, not a failed fork: its sequence is printed and written to
+  `EQUIVALENCE_FAILURES` (default `target/equivalence-failures`) as a regression case, up to 10 a cell.
+  **The run passes when `divergences` is 0 in every cell.**
+- **Unlike the property's, the run is repeatable:** the same seed and depth run the same sequences.
+
+`ExhaustiveScenarioTest` checks the scenario: its cells, its totals, and what it does with a divergence.
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments,
@@ -366,6 +390,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment. The last column |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten
 columns by position still works.
@@ -570,6 +595,7 @@ configuration's other columns appended, then:
 - `xmx_mb`: the fork's `-Xmx`, in MiB;
 - `error_class`: `OutOfMemoryError` if the log names one anywhere, `timeout`, else the simple name of the
   first exception or error the log names, or `exit`.
+- `variant`, last, as in `measurements.csv`.
 
 A monolith that runs out of the equal heap is a row here: mode, size, `heap_series` `equal`, `xmx_mb`
 and `OutOfMemoryError`. It holds only a header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
