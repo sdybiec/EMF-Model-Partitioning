@@ -110,11 +110,13 @@ class EvictionPersistenceTest {
     }
 
     /**
-     * A book promoted to a partition of its own and evicted before the save is written by the eviction,
-     * and is clean by the save. The catalog, which says which model a partition belongs to, must list it.
+     * A book promoted to a partition of its own and evicted before the save. Before 2.0, eviction wrote it on its
+     * own and the catalog, which says which model a partition belongs to, missed it. Now a pass outside an operation
+     * leaves it resident, and the pass at the end of one saves the model before evicting it, so the catalog lists
+     * it.
      */
     @Test
-    void aPartitionFirstWrittenByEvictionIsCataloged() {
+    void aPartitionEvictedBeforeItWasEverSavedIsCataloged() {
         DefaultPartitionManager session = manager();
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         session.installEviction(eviction);
@@ -125,9 +127,12 @@ class EvictionPersistenceTest {
 
         eviction.setResidentBudget(1);
         eviction.onMemoryPressure();
+        assertTrue(session.partitionById(bookPartition).isLoaded(), "a pass outside an operation leaves it");
+        assertFalse(Files.exists(partitionFile(bookPartition)), "unwritten");
+
+        session.operation().close(); // the pass between operations
         assertFalse(session.partitionById(bookPartition).isLoaded(), "the book's partition was evicted");
-        assertTrue(Files.exists(partitionFile(bookPartition)), "and written by the eviction");
-        session.save();
+        assertTrue(Files.exists(partitionFile(bookPartition)), "once the model's save had written it");
 
         PartitionCatalog catalog = new PartitionCatalog(new ExtensibleURIConverterImpl(), base);
         assertEquals(rootId, catalog.modelIdOf(bookPartition), "the catalog lists it, in the root's model");
@@ -225,13 +230,15 @@ class EvictionPersistenceTest {
         eviction.pin(session.partitionById(branchIds[B]));
         eviction.setResidentBudget(2); // the root and branch B
         eviction.onMemoryPressure();
+        assertTrue(session.partitionById(branchIds[A]).isLoaded(), "A's branch, changed, stays outside an operation");
+        session.operation().close(); // the pass between operations saves the model, then evicts
         assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A's branch was evicted");
 
         EObject a = bookOf(mm.many(root, mm.branches).get(A));
         mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
         eviction.unpin(session.partitionById(branchIds[B]));
         eviction.setResidentBudget(1);
-        eviction.onMemoryPressure();
+        session.operation().close();
         assertFalse(session.partitionById(branchIds[B]).isLoaded(), "B's branch was evicted too");
 
         assertFalse(read(partitionFile(branchIds[B])).contains(fileName(branchIds[A])),
@@ -301,12 +308,12 @@ class EvictionPersistenceTest {
         eviction.pin(book);
         eviction.setResidentBudget(1);
         eviction.onMemoryPressure();
-        assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A's branch was evicted");
+        // Before 2.0 this pass saved and evicted A's branch, changed by the split, while book A's partition was
+        // still unsaved; the branch, reloaded, then held book A as a proxy to a file not yet written.
+        assertTrue(session.partitionById(branchIds[A]).isLoaded(), "A's branch, changed, stays until a save");
         assertTrue(book.isLoaded() && !Files.exists(partitionFile(book.id())), "book A's partition is loaded, unsaved");
 
-        EObject branch = mm.many(root, mm.branches).get(A); // reloads the branch
-        assertTrue(((org.eclipse.emf.ecore.util.InternalEList<?>) shelfOf(branch).eGet(mm.books, false)).basicGet(0)
-                instanceof EObject held && held.eIsProxy(), "the reloaded branch holds book A as a proxy");
+        EObject branch = mm.many(root, mm.branches).get(A);
         mm.many(root, mm.branches).remove(branch);
         eviction.unpin(book);
         session.save();

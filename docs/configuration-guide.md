@@ -187,27 +187,26 @@ Eviction can only reach the budget if what it cannot evict fits under it:
 - **Floors / quotas** — with `FairEvictionManager` floors are additive (`groups × floor`); bound
   them. With `WeightedEvictionManager` quotas are *shares of the budget*, so they are
   self-bounding — prefer it for a hard-cap deployment (§3).
-- **Dirty policy** — `REFUSE_DIRTY` cannot shed dirty partitions, so a burst of edits can pin
-  memory above budget. Use `SAVE_THEN_EVICT` (the default) when the cap matters. `FORCE` discards
-  unsaved changes, but never a partition made since the last save (a split, or a new fragment root's).
-  Such a partition has no stored copy, so discarding it would lose it and leave its parent's reference
-  to it dangling; it stays loaded until the save. For the same reason, unloading or refreshing one
-  throws.
-- **Moves and new partitions wait for `save()`** — a partition that has gained a new fragment root, or
-  an object moved in from another partition that something references, stays resident until the next
-  `save()`, whatever the dirty policy. `save()` turns the new root into its own partition and rewrites
-  the moved object's referrers, and both need the object loaded. Other edits, including adding new
-  objects, do not hold a partition. Many moves without a save grow the resident set past budget by the
-  partitions they touched, so `save()` at transaction boundaries.
-- **An operation's changes stay until it ends.** Inside `manager.operation()`, eviction keeps the
-  partitions you change loaded, and evicts only those you have not changed. Closing the scope runs a
-  pass, which may then save and evict them. So a change is never saved half way through an operation,
-  while a walk inside one stays bounded. Resident load can exceed the budget by the partitions the
-  operation changed, which an operation that changes them has to hold anyway.
-  `accessStrategy().write(...)` under plain access runs its action as an operation, and so do
-  `save()`, splits and merges. Under EMF Transaction, nothing is evicted while a write transaction is
-  open. Edits made outside any operation are saved and evicted as the dirty policy says, as before.
-  Prefer brackets for edits that touch many partitions.
+- **Changed partitions leave memory only between operations** (since 2.0). Eviction never writes a
+  partition on its own: the only pass that evicts a changed partition is the one that ends an operation,
+  and under `SAVE_THEN_EVICT` (the default) it first evicts unchanged partitions and, only if that is not
+  enough, runs the manager's `save()` and then evicts. Every other pass, such as the one a load runs,
+  evicts unchanged partitions only. Operations are `manager.operation()` scopes;
+  `accessStrategy().write(...)` under plain access runs its action as one, under EMF Transaction each
+  command, undo and redo through Tessera's command stack is one, and so are `save()`, splits and
+  merges. Inside an operation, eviction keeps the partitions you change loaded and evicts the ones you
+  only read, so a change is never saved half way through, while a walk stays bounded. Resident load can
+  exceed the budget by the partitions the operation changed, which an operation that changes them has
+  to hold anyway.
+- **Edits outside any operation stay loaded until a save** (since 2.0; before, a load's pass saved and
+  evicted them, one partition at a time). Bracket edits that touch many partitions, or `save()` at your
+  own transaction boundaries, or the resident set grows past budget by the partitions they changed.
+- **Dirty policy** — `SAVE_THEN_EVICT` (the default) saves the model between operations when it must.
+  `REFUSE_DIRTY` never evicts a changed partition, so a burst of edits holds memory above budget until
+  you save. `FORCE` discards unsaved changes between operations, but never a partition made since the
+  last save (a split, or a new fragment root's). Such a partition has no stored copy, so discarding it
+  would lose it and leave its parent's reference to it dangling; it stays loaded until the save. For the
+  same reason, unloading or refreshing one throws.
 - **What a reader is in the middle of is spared** — the eviction pass that follows a load never
   evicts:
   - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the
@@ -656,8 +655,9 @@ partitions entirely from S3.
 - **Cross-host writes (optimistic)** — with a store installed, the manager saves each partition
   with an `If-Match` ETag CAS, so two hosts editing the same partition can't lose an update: the
   loser's `save()` throws `ConflictException` and its partition stays dirty — reload and retry.
-  Eviction's `SAVE_THEN_EVICT` uses the same CAS, so it keeps a conflicting partition resident
-  instead of clobbering the concurrent write.
+  Eviction's `SAVE_THEN_EVICT` saves through `save()`, so it uses the same CAS: on a conflict the
+  changed partitions stay resident instead of clobbering the concurrent write, and your next `save()`
+  reports it.
 - **Cross-host writes (pessimistic)** — when a partition is so contended that optimistic retries
   thrash, take a fleet-exclusive lease first (§13.5-2):
   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#lease -->

@@ -284,10 +284,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         locked(() -> {
             this.eviction = evictionManager;
             if (evictionManager instanceof DefaultEvictionManager dem) {
-                // Persist dirty partitions through the same conditional path as save() so
-                // SAVE_THEN_EVICT honours the store's ETag CAS (§13.5); a conflict keeps the
-                // partition resident rather than clobbering a concurrent write.
-                dem.setDirtySaver(persistence::saveDirtyForEviction);
+                // SAVE_THEN_EVICT saves changed partitions by saving the model, between operations, so eviction
+                // writes nothing save() would not: maintenance runs first, and the store's ETag CAS applies
+                // (§13.5). A conflict keeps them resident rather than clobbering a concurrent write.
+                dem.setSaver(this::saveForEviction);
                 // An unload inside an open write transaction of a recording access strategy would be recorded with
                 // the application's command, and undone with it: put the pass off until the transaction closes.
                 dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
@@ -832,6 +832,20 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
             enforceMemoryBudget(); // reconcile may have materialized or loaded partitions (§7.3)
         });
+    }
+
+    /**
+     * The eviction manager's saver (DefaultEvictionManager.setSaver): {@link #save()}, at the end of an operation,
+     * when the partitions it changed must go to bring residency within budget. False on a store conflict, which
+     * keeps them resident; the application's next save reports it.
+     */
+    private boolean saveForEviction() {
+        try {
+            save();
+            return true;
+        } catch (ConflictException conflict) {
+            return false;
+        }
     }
 
     /** The partition with the given fragment-root id, if known to this manager. */

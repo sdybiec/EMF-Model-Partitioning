@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
@@ -131,8 +132,9 @@ class ModelMembershipTest {
     }
 
     /**
-     * A partition loaded by its URI and edited before navigation links it is in the model: under a budget, eviction
-     * saves and evicts it. It was taken for removed, and kept resident, dirty, until the next save.
+     * A partition loaded by its URI and edited before navigation links it is in the model: under a budget, the pass
+     * at the end of an operation saves the model and evicts it. It was taken for removed, and kept resident, dirty,
+     * until the next save.
      */
     @Test
     void anEditedUnlinkedPartitionIsSavedAndEvicted() {
@@ -142,6 +144,8 @@ class ModelMembershipTest {
         assertEquals(true, partition.isDirty());
         eviction.setResidentBudget(1);
         eviction.onMemoryPressure();
+        assertTrue(partition.isLoaded(), "a pass outside an operation evicts no changed partition (since 2.0)");
+        session.operation().close();
         assertFalse(partition.isLoaded(), "saved and evicted");
 
         EObject again = manager().attachModel(rootId).root();
