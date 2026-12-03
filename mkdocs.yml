@@ -102,6 +102,7 @@ not_in_nav: |
   research/deviations.md
   research/compatibility-matrix.md
   research/design-review.md
+  research/proposal-split-merge-save.md
   research/results/**
 
 # Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.
