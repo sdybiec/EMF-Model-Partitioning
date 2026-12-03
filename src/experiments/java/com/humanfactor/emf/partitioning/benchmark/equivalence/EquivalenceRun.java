@@ -438,7 +438,7 @@ public final class EquivalenceRun implements AutoCloseable {
             // in its own model; one that is not there yet (made by an unsaved change) leaves it nothing to edit.
             commit = tessera.otherSession(host -> {
                 Map<String, List<String>> there = host.pathsOf(edit.operands());
-                if (there == null) {
+                if (there == null || !positionsExist(host, edit, there)) {
                     return false;
                 }
                 host.edit(() -> edit.apply(host, there, clears));
@@ -548,6 +548,22 @@ public final class EquivalenceRun implements AutoCloseable {
             targets.put(partition, value.isEmpty() ? Set.of() : Set.of(value.split(",")));
         }
         return targets;
+    }
+
+    /**
+     * Whether a {@code REORDER}'s positions are in the list as {@code arm} has it. The positions come from the
+     * monolith, which has this session's unsaved changes; a list they lengthened is in a partition this session has
+     * changed, so the commit would conflict, but the other session cannot even make the edit.
+     */
+    private static boolean positionsExist(Arm arm, Op edit, Map<String, List<String>> paths) {
+        if (edit.type() != Op.Type.REORDER) {
+            return true;
+        }
+        int size = arm.read(() -> {
+            EObject owner = new Op.Lookup(arm, paths).get(edit.args().get(0));
+            return ((List<?>) owner.eGet(owner.eClass().getEStructuralFeature(edit.args().get(1)), false)).size();
+        });
+        return Integer.parseInt(edit.args().get(2)) < size && Integer.parseInt(edit.args().get(3)) < size;
     }
 
     private static boolean causedByConflict(Throwable thrown) {

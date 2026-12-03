@@ -61,10 +61,12 @@ class EquivalenceRegressionTest {
         try (EquivalenceRun run = EquivalenceRun.start(cell, work)) {
             ops.forEach(run::apply);
             run.finish();
-            // Every operation applies, but an undo or redo with nothing to undo or redo, which is skipped on both
-            // arms by design (failed-reopen-is-retried.seq ends with one).
-            long undoRedo = ops.stream().filter(op -> Op.UNDO_REDO.contains(op.type())).count();
-            assertTrue(run.applied() >= ops.size() - undoRedo, "every operation applies: " + run.applied() + " of "
+            // Every operation applies, but those skipped on both arms by design: an undo or redo with nothing to
+            // undo or redo (failed-reopen-is-retried.seq ends with one), and another session's edit of what is not
+            // committed (other-session-reorder-past-the-committed-list.seq).
+            long skippable = ops.stream()
+                    .filter(op -> Op.UNDO_REDO.contains(op.type()) || op.type() == Op.Type.OTHER).count();
+            assertTrue(run.applied() >= ops.size() - skippable, "every operation applies: " + run.applied() + " of "
                     + ops.size());
         }
     }

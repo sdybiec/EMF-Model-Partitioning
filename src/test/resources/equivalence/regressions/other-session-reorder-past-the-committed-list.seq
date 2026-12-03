@@ -1,0 +1,5 @@
+# Harness: the other session's reorder named positions in the monolith's list, which this session's unsaved
+# additions had lengthened: past the end of the list as committed. The other session now skips an edit whose
+# positions are not in what is committed, as it skips one whose objects are not.
+cell: seed 42626, 500 objects, ROOT, B = 64, S3, FAIR
+OTHER REORDER oww2-2i books 41 23

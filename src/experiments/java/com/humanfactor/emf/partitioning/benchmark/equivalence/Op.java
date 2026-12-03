@@ -508,7 +508,7 @@ record Op(Type type, List<String> args) {
     }
 
     /** Fresh lookup by containment path from the root. */
-    private static final class Lookup {
+    static final class Lookup {
         private final Arm arm;
         private final Map<String, List<String>> paths;
 
