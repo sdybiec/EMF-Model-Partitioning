@@ -28,14 +28,17 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  * tiny model, in a cell of each storage and access strategy.
  *
  * <p>Deeper runs set {@code exhaustive.depth} (sequences), {@code exhaustive.faultDepth} (the sequences whose
- * every storage write is failed in turn) and {@code exhaustive.cells} (cells as a regression case names them,
- * separated by {@code ;}). A sequence that diverges is written to {@code target/equivalence-failures} as a
+ * every storage write is failed in turn), {@code exhaustive.cells} (cells as a regression case names them,
+ * separated by {@code ;}) and {@code exhaustive.shard} ({@code k/n}: one of n disjoint parts of each cell's
+ * sequences, to split a deep run over several processes). A sequence that diverges is written to {@code target/equivalence-failures} as a
  * regression case.
  */
 class ExhaustiveSequencesTest {
 
     private static final int DEPTH = Integer.getInteger("exhaustive.depth", 2);
     private static final int FAULT_DEPTH = Integer.getInteger("exhaustive.faultDepth", 2);
+    /** {@code k/n}: only shard k of n of each cell's sequences ({@link ExhaustiveSequences#explore}); all by default. */
+    private static final String SHARD = System.getProperty("exhaustive.shard", "0/1");
     /** Tiny: 5 branches of 9 objects, the 20 shared writers and the root. */
     static final long OBJECTS = 66;
 
@@ -51,12 +54,16 @@ class ExhaustiveSequencesTest {
     Stream<DynamicTest> everyShortSequenceKeepsTheLogicalModel() {
         return cells().stream().map(cell -> DynamicTest.dynamicTest(cell.toString(), () -> {
             long started = System.nanoTime();
-            ExhaustiveSequences.Result result = ExhaustiveSequences.explore(cell, DEPTH, FAULT_DEPTH, tmp, 10);
-            System.out.println("exhaustive: " + cell + ": depth " + DEPTH + ", " + result.alphabet()
+            int shard = Integer.parseInt(SHARD.split("/")[0].strip());
+            int shards = Integer.parseInt(SHARD.split("/")[1].strip());
+            ExhaustiveSequences.Result result =
+                    ExhaustiveSequences.explore(cell, DEPTH, FAULT_DEPTH, tmp, 10, shard, shards);
+            System.out.println("exhaustive: " + cell + (shards == 1 ? "" : ", shard " + SHARD) + ": depth " + DEPTH
+                    + ", " + result.alphabet()
                     + " operations at the first step, " + result.sequences() + " sequences, " + result.faultRuns()
                     + " with a failed write (depth " + FAULT_DEPTH + "), " + result.failures().size() + " diverged, "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
-            if (DEPTH >= 2 && FAULT_DEPTH >= 2) {
+            if (DEPTH >= 2 && FAULT_DEPTH >= 2 && shards == 1) {
                 assertTrue(result.faultRuns() > 0, "an edit and a save write: there are writes to fail");
             }
             if (!result.failures().isEmpty()) {
@@ -128,6 +135,23 @@ class ExhaustiveSequencesTest {
         assertEquals(one.alphabet(), one.sequences());
         assertEquals(0, one.faultRuns());
         assertTrue(one.failures().isEmpty(), one.failures().toString());
+    }
+
+    /** The shards of a cell are disjoint, and together all its sequences. */
+    @Test
+    void theShardsOfACellTogetherAreItsSequences() {
+        EquivalenceRun.Cell cell = new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.ROOT, 64);
+        ExhaustiveSequences.Result whole = ExhaustiveSequences.explore(cell, 1, 0, tmp, 10);
+        long inShards = 0;
+        for (int shard = 0; shard < 3; shard++) {
+            ExhaustiveSequences.Result part = ExhaustiveSequences.explore(cell, 1, 0, tmp, 10, shard, 3);
+            assertTrue(part.sequences() >= whole.sequences() / 3 && part.sequences() <= whole.sequences() / 3 + 1,
+                    "about a third: " + part);
+            inShards += part.sequences();
+        }
+        assertEquals(whole.sequences(), inShards);
+        assertEquals(0, ExhaustiveSequences.explore(cell, 2, 0, tmp, 10, 40, 41).sequences(),
+                "a shard beyond the first operations has no sequence");
     }
 
     /**
