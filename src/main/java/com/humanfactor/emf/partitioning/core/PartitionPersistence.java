@@ -126,15 +126,13 @@ final class PartitionPersistence {
     }
 
     /**
-     * Delete the stored copies earlier deletes failed to, unless the partition has been made again since (a split
-     * of the same object): then the save that follows writes it over. One that fails again stays for the next save.
+     * Delete the stored copies earlier deletes failed to, before the save writes anything. Even a partition made
+     * again since (a split of the same object): its new copy is written next, and a store writes a new partition
+     * only where it has no copy (§13.5), so the stale one must go first. One that fails again stays for the next save.
      */
     private void retryDeletes() throws IOException {
         for (Iterator<Map.Entry<URI, String>> it = pendingDeletes.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<URI, String> pending = it.next();
-            if (m.registry.byId(pending.getValue()) == null) {
-                m.resourceSet.getURIConverter().delete(pending.getKey(), Collections.emptyMap());
-            }
+            m.resourceSet.getURIConverter().delete(it.next().getKey(), Collections.emptyMap());
             it.remove();
         }
     }
