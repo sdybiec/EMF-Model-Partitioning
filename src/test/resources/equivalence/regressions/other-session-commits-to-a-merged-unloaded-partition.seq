@@ -1,0 +1,6 @@
+# Harness: as other-session-commits-to-a-merged-partition, but the merged branch was not loaded before the merge,
+# so it was not registered before the operation either. The harness counts the merged partition as deleted all the
+# same.
+cell: seed 32521, 500 objects, ROOT, B = 4, S3, WEIGHTED
+MERGE op3d-1
+OTHER SET_ATTRIBUTE op3d-t category Childrens

@@ -1,0 +1,6 @@
+# This session merged branch o1l1-7g, unsaved; its stored copy stays until the save (finding 39), and the other
+# session committed a new borrower to it. This session's save would have deleted that commit with the copy: it
+# must report a conflict instead, and write and delete nothing.
+cell: seed 2053, 500 objects, ROOT, B = 64, S3, WEIGHTED
+MERGE o1l1-7g
+OTHER ADD_BORROWER o1l1-7g n1l1-12x0 First-n1l1-12x0 Last-n1l1-12x0

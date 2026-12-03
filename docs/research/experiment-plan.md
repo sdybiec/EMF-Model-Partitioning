@@ -41,6 +41,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-02 | **Maven plugins pinned** ([#36](https://github.com/sdybiec/EMF-Model-Partitioning/pull/36)). CI failed twice to download the unpinned `maven-resources-plugin` 3.4.0, and once got HTTP 429 from Central; the default lifecycle plugins are now pinned. Central's rate limit still applies. |
 | 2026-12-03 | **Injected storage failures** ([details](#workstream-5-equivalence-test), findings 32–36). A `FAULT` operation fails Tessera's n-th storage write or delete from then on, torn on files and whole on the object store; the property then requires that nothing in the logical model is lost and that the next save that succeeds leaves storage consistent. It found five Tessera bugs, all in what a failed write or delete leaves behind; each fix is a separate change ([guardrail 1](#guardrails)). |
 | 2026-12-03 | **Two sessions on one store** ([details](#workstream-5-equivalence-test), findings 37–39). On object-store cells with plain access, an `OTHER` operation has a second Tessera session commit a content-only edit; this session refreshes what it wrote, or, with unsaved changes in the same partition, must report a conflict without overwriting the commit, which ends the sequence. It found two Tessera bugs (fixed, each a separate change, [guardrail 1](#guardrails)) and one gap left open: a merge deletes the merged partition's stored copy before the save writes its content elsewhere (finding 39). |
+| 2026-12-03 | **The other session after a merge** ([details](#workstream-5-equivalence-test), findings 39–40). Finding 39 is fixed in Tessera: a merge leaves the merged partition's stored copy until the save, and the save conflicts rather than delete a copy another session changed. The property no longer holds the other session off after a merge; a partition this session deleted since its last save counts as an unsaved change. With merges left unsaved for longer it found one more Tessera bug, older than the fix (finding 40): a merge left its nested partitions naming the merged file as their parent. Each fix is a separate change ([guardrail 1](#guardrails)). 1,500 sequences on object-store cells with plain access pass. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -756,8 +757,10 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   would, this session refreshes each partition the commit wrote that it holds loaded, and the arms are compared.
   Where this session has unsaved changes in such a partition, its save must instead throw `ConflictException`
   and leave the other session's commit in the store; the save is not atomic across partitions, so nothing can
-  be compared after it, and the sequence ends. There is no other session while the store holds no consistent
-  commit: after an injected failure, or a merge (finding 39), until a save succeeds.
+  be compared after it, and the sequence ends. A partition this session has deleted since its last save (a
+  merge, for one) counts as an unsaved change in it: the merged partition's stored copy stays until the save
+  (finding 39), so the other session can commit to it, and this session's save must then conflict too. There is no
+  other session while the store holds no consistent commit: after an injected failure, until a save succeeds.
 - **Two arms, fresh lookup only.** The hand-split arm and the stale-handle condition are gone from the
   property: the stale-handle condition is characterized in Part B, below, as a property of EMF's unload.
 - **Kept from the first version:** B = 4 and 64 (the root counts toward B, and the widest operation needs
@@ -1005,7 +1008,7 @@ divergence was in what a failed write or delete leaves behind.
     copy, but on the object store a new partition is written only where there is no copy, and the save
     conflicted. *Fix:* the save deletes every queued copy before it writes anything.
 
-**Eighth round, two sessions on one store (findings 37–39).**
+**Eighth round, two sessions on one store (findings 37–40).**
 
 37. **A partition's index entry took on its loaded children's references:** the scan behind the reverse-reference
     index, and the proxy rewrites, walked a partition without resolving, but such a walk still descends into a
@@ -1014,11 +1017,21 @@ divergence was in what a failed write or delete leaves behind.
 38. **Every save rewrote the catalog shard of every partition it saved,** unchanged: a sidecar put marked its
     shard dirty whatever the value. Besides the needless write, with two hosts on one store the rewrite
     overwrote what the other had written to the shard. *Fix:* a put dirties its shard only when the value changes.
-39. **Open: a merge deletes the merged partition's stored copy before its content is saved elsewhere.** Until
-    the save writes the partition that now holds the content, the store has neither: another host reads the
-    branch empty, and a crash in between loses it. Deferring the delete to after the save needs this session to
-    refuse loading the copy it is about to delete through the hrefs that still name it; not yet done. The
-    property holds the other session off until the save.
+39. **A merge deleted the merged partition's stored copy before its content was saved elsewhere.** Until the
+    save wrote the partition that now holds the content, the store had neither: another host read the branch
+    empty, and a crash in between lost it. *Fix:* the merged partition leaves the model at once, and its stored
+    copy is deleted last by the save, after the writes; until then a URI handler keeps this session from loading
+    it. With the copy kept, the other session can commit to it in between, and the save's delete would lose that
+    commit: on a store, the save first checks every copy it is to delete against the token this session saw, and
+    conflicts, writing and deleting nothing, if one changed. Holding the other session off until the save is no
+    longer needed.
+40. **A merge left its nested partitions naming the merged file as their parent.** With a container reference, a
+    partition names its parent by href in its stored copy, and in its root's container proxy once loaded from it.
+    The merge rewrote cross-references to the moved objects, but not those container hrefs; reading the container
+    later resolved a file that was gone (on main) or queued for deletion, which left an empty resource at its URI,
+    and splitting the same object again then registered the partition twice. Found once merges stayed unsaved for
+    longer, without the other session. *Fix:* the merge loads each partition nested directly in the merged one,
+    resolves its container while the merged file is still loaded, and marks it for saving.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 

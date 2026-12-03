@@ -1,0 +1,8 @@
+# Harness: a merged partition made again by a split, and saved by the eviction at the end of an operation, is a
+# partition again: the other session commits to its new copy, and this session, with nothing unsaved in it, has no
+# conflict with that commit.
+cell: seed 2825, 500 objects, SHARDED, B = 4, S3
+MERGE o26h-5k
+SPLIT o26h-5k
+SPLIT o26h-8p
+OTHER SET_ATTRIBUTE o26h-7d checkoutDate 1700000678090
