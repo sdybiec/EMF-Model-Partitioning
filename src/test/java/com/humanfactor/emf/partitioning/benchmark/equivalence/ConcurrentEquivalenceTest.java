@@ -172,7 +172,10 @@ class ConcurrentEquivalenceTest {
      *   <li>F3: another thread unloaded a partition of this thread's model;</li>
      *   <li>F4: this thread was suspended part way through loading a partition (its file opened, the resource not yet
      *       loaded), and another thread loaded or unloaded partitions in the shared resource set;</li>
-     *   <li>L: another thread loaded a partition of this thread's model.</li>
+     *   <li>L: another thread loaded a partition of this thread's model;</li>
+     *   <li>S: this thread started an operation while another was inside a load: from opening a partition file to
+     *       releasing the lock after registering it. A load suspends the manager's one change source, so this
+     *       thread's edits went unrecorded.</li>
      * </ul>
      * F1 needs an operation scope, so it cannot show in a run outside operations.
      */
@@ -182,6 +185,9 @@ class ConcurrentEquivalenceTest {
         java.util.Map<Integer, String> loading = new java.util.HashMap<>(); // the .xmi a thread has open for reading
         java.util.Set<Integer> threw = new java.util.HashSet<>();
         java.util.Map<Integer, java.util.Set<String>> seen = new java.util.HashMap<>(); // what touched it, this suspension
+        java.util.Set<Integer> inLoad = new java.util.TreeSet<>(); // from opening an .xmi to the unlock after registering
+        java.util.Set<Integer> registering = new java.util.HashSet<>();
+        java.util.Set<String> silenced = new java.util.LinkedHashSet<>();
         for (String entry : trace) {
             int space = entry.indexOf(' ');
             String who = entry.substring(0, space);
@@ -205,6 +211,21 @@ class ConcurrentEquivalenceTest {
             }
             if (!note) {
                 last.put(t, what);
+            }
+            if (!note && what.startsWith("op ") && (failing < 0 || t == failing)) {
+                java.util.Set<Integer> others = new java.util.TreeSet<>(inLoad);
+                others.remove(t);
+                if (!others.isEmpty()) {
+                    silenced.add("S: thread " + t + " started '" + what + "' while threads " + others
+                            + " were inside a load, so the change source was suspended");
+                }
+            }
+            if (what.startsWith("open read ") && what.endsWith(".xmi")) {
+                inLoad.add(t);
+            } else if (note && what.startsWith("loaded ")) {
+                registering.add(t);
+            } else if (!note && what.equals("unlock") && registering.remove(t)) {
+                inLoad.remove(t);
             }
             if (what.startsWith("open read ") && what.endsWith(".xmi")) {
                 loading.put(t, what.substring("open read ".length()));
@@ -233,6 +254,10 @@ class ConcurrentEquivalenceTest {
                     into.add("F4 " + verb + " " + file + " by " + t);
                 }
             }
+        }
+        if (!silenced.isEmpty()) {
+            List<String> first = new ArrayList<>(silenced);
+            causes.add(first.get(0) + (first.size() > 1 ? " (and " + (first.size() - 1) + " more operations)" : ""));
         }
         return causes;
     }

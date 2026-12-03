@@ -487,6 +487,7 @@ final class Scheduler {
             OutputStream file = super.createOutputStream(uri, options);
             return new FilterOutputStream(file) {
                 private int sinceYield;
+                private long written;
 
                 @Override
                 public void write(int b) throws IOException {
@@ -505,6 +506,7 @@ final class Scheduler {
 
                 private void count(int n) {
                     sinceYield += n;
+                    written += n;
                     if (sinceYield >= CHUNK) {
                         sinceYield = 0;
                         Scheduler.this.yield("write " + name);
@@ -514,6 +516,7 @@ final class Scheduler {
                 @Override
                 public void close() throws IOException {
                     super.close();
+                    note("wrote " + name + " (" + written + " bytes)");
                     Scheduler.this.yield("close write " + name);
                 }
             };
