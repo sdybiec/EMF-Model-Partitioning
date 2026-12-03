@@ -143,7 +143,7 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
             return;
         }
         if (holds != null && containsIdentical(command) && command.canUndo() && !entries.containsKey(command)) {
-            Set<String> ids = holds.partitionIdsOf(notifiers);
+            Set<String> ids = holds.partitionIdsOf(objectsOf(notifiers, change[0]));
             entries.put(command, new Entry(notifiers, ids, holds.hold(ids), change[0]));
         }
         boolean trimmed = trim();
@@ -167,7 +167,7 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         for (Map.Entry<Command, Entry> each : entries.entrySet()) {
             Entry entry = each.getValue();
             relocateProxies(entry.change());
-            Set<String> ids = holds.partitionIdsOf(entry.notifiers());
+            Set<String> ids = holds.partitionIdsOf(objectsOf(entry.notifiers(), entry.change()));
             if (!ids.equals(entry.partitionIds())) {
                 Runnable release = holds.hold(ids); // hold the new before releasing the old: none is let go between
                 entry.release().run();
@@ -252,6 +252,42 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
             return;
         }
         relocateWithin(change, visited); // feature and list changes, and the objects an undo puts back
+    }
+
+    /**
+     * The objects whose partitions a command's undo and redo need loaded: the ones it changed, and the ones its
+     * recorded changes refer to and put back by reference. A moved book is neither of the lists it moved between;
+     * once a split makes it a partition of its own, that partition is none of theirs either. Evicted, the book the
+     * changes refer to was a dead copy, and the undo put it back in place of the live one, which it took out.
+     */
+    private Set<Object> objectsOf(Set<Object> notifiers, ChangeDescription change) {
+        Set<Object> objects = Collections.newSetFromMap(new IdentityHashMap<>());
+        objects.addAll(notifiers);
+        referencedBy(change, objects);
+        return objects;
+    }
+
+    /** Add the objects in a resource that {@code change}'s tree refers to. Resolves nothing. */
+    private static void referencedBy(ChangeDescription change, Set<Object> into) {
+        if (change == null) {
+            return;
+        }
+        if (change instanceof CompositeChangeDescription composite) {
+            for (ChangeDescription child : childrenOf(composite)) { // its own maps cannot be iterated: see relocateProxies
+                referencedBy(child, into);
+            }
+            return;
+        }
+        for (var contents = EcoreUtil.getAllContents(java.util.List.of(change), false); contents.hasNext(); ) {
+            if (!(contents.next() instanceof EObject part)) {
+                continue;
+            }
+            for (var values = ((InternalEList<?>) part.eCrossReferences()).basicIterator(); values.hasNext(); ) {
+                if (values.next() instanceof EObject value && !value.eIsProxy() && value.eResource() != null) {
+                    into.add(value);
+                }
+            }
+        }
     }
 
     /**

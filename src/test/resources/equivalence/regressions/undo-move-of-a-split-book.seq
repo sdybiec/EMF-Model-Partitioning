@@ -1,0 +1,10 @@
+# A command moves a book to another branch, and the book is split into a partition of its own, in either order;
+# the undo of the move then lost the book. The undo history held the partitions of the objects the command changed,
+# the two branches', not the moved book's own: evicted, the book the command's recorded changes refer to was a dead
+# copy, and the undo put that back while taking the live one out, whose partition the save then deleted. The
+# history now also holds the partitions of the objects a command's changes refer to (finding 42, found by the
+# exhaustive sequences at depth 3).
+cell: seed 1, 66 objects, SHARDED, B = 4, S3, EMF_TRANSACTION
+MOVE_BOOK o1-o o1-v
+SPLIT o1-o
+UNDO

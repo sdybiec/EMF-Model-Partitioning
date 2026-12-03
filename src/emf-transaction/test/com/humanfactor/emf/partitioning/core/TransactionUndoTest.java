@@ -364,6 +364,38 @@ class TransactionUndoTest {
         assertFalse(java.nio.file.Files.exists(partitionFile(made.id())), "nor its partition");
     }
 
+    /**
+     * A command moves book A to B's shelf; the book is then split into a partition of its own, which is evicted.
+     * The undo must move the live book back. The history held the partitions of the objects the command changed,
+     * the two shelves', but not the moved book's own: evicted, the book the recorded changes refer to was a dead
+     * copy, and the undo put that back while taking the live one out, whose partition the next save then deleted
+     * (finding 42, found by the exhaustive sequences).
+     */
+    @Test
+    void theUndoOfAMoveFindsTheMovedObjectLoadedAfterItBecameAPartition() {
+        com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager eviction =
+                new com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager();
+        eviction.setResidentBudget(64);
+        session.installEviction(eviction);
+        EObject a = book(A);
+        command("move book A to B's shelf", () -> mm.add(shelf(B), mm.books, a));
+        Partition own = session.promoteToPartition(a);
+        session.save();
+        assertTrue(eviction.isHeld(own), "the undo history holds the moved book's own partition");
+
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure(); // everything that may go, goes
+        eviction.setResidentBudget(64);
+        stack.undo();
+
+        assertEquals(List.of("A"), names(shelf(A)), "the undo moved the book back");
+        assertEquals(List.of("B"), names(shelf(B)));
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        session.save();
+        assertEquals(List.of("A"), coldNames(A), "and the save stores it there");
+        assertEquals(List.of("B"), coldNames(B));
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void execute(TransactionalEditingDomain on, String label, Runnable edit) {
