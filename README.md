@@ -71,11 +71,11 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>1.1.2</version>
+  <version>2.0.0</version>
 </dependency>
 ```
 
-**Upgrading to 2.0** (unreleased on `main`): eviction no longer saves changed partitions in the
+**Upgrading to 2.0**: eviction no longer saves changed partitions in the
 middle of edits made outside an operation; they stay loaded until a save or the end of the next
 operation, and `DirtySaver` is replaced by `DefaultEvictionManager.setSaver`. See
 [ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md).
