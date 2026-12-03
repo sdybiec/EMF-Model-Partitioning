@@ -89,6 +89,13 @@ final class ShardedSidecar {
      */
     private final Map<String, Map<String, String>> changes = new HashMap<>();
 
+    /**
+     * Shards whose last write or delete failed. What the store holds for one is not known: a write that failed part
+     * way leaves a torn file, and merged over that, the entries torn away would be lost for good. Its next save writes
+     * this session's whole copy, as before shards merged, and merging resumes once that succeeds.
+     */
+    private final Set<String> unknown = new HashSet<>();
+
     private boolean legacyChecked;
     private boolean everything;
 
@@ -155,7 +162,8 @@ final class ShardedSidecar {
      * and kept as this session's copy. A key both sessions changed takes the value of the one that saves last; for
      * the catalog and the indexes a key is a partition, whose own file the store's compare-and-set guards (§13.5).
      * What this does not close is the moment between the read and the write: two sessions saving one shard at that
-     * moment can still lose one's entries. The cost is one read of each shard the save writes, just before it writes
+     * moment can still lose one's entries. After a write of a shard fails, the store's copy of it is not trusted: the
+     * next save writes this session's whole copy, as before. The cost is one read of each shard the save writes, just before it writes
      * it; a save that writes nothing reads nothing.
      *
      * @return how many shard files were written, which is the figure the tests assert on. A count
@@ -169,7 +177,9 @@ final class ShardedSidecar {
         int written = 0;
         for (String name : new ArrayList<>(dirty)) {
             URI file = directory.appendSegment(name);
-            Map<String, String> shard = read(file); // as the store holds it now, other sessions' writes included
+            Map<String, String> shard = unknown.contains(name)
+                    ? new HashMap<>(shards.getOrDefault(name, Map.of())) // after a failed write: this session's copy
+                    : read(file); // as the store holds it now, other sessions' writes included
             changes.getOrDefault(name, Map.of()).forEach((key, value) -> {
                 if (value == null) {
                     shard.remove(key);
@@ -177,6 +187,7 @@ final class ShardedSidecar {
                     shard.put(key, value);
                 }
             });
+            unknown.add(name); // until the write below is known to have succeeded
             if (shard.isEmpty()) {
                 delete(file); // an emptied shard leaves no file behind
             } else {
@@ -188,6 +199,7 @@ final class ShardedSidecar {
                     throw new UncheckedIOException("failed to save sidecar shard " + name, e);
                 }
             }
+            unknown.remove(name);
             written++; // a delete is a write to the store as much as a store is
             shards.put(name, shard);
             changes.remove(name);
