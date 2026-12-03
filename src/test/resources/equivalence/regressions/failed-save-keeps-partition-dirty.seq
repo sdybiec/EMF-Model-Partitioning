@@ -1,0 +1,8 @@
+# The reopen's save failed at its second write, after EMF had serialized the partition and marked it saved:
+# the partition looked clean with a torn file, so eviction unloaded it and a read loaded the torn file back.
+# A partition whose save fails now stays dirty.
+cell: seed 162, 500 objects, SHARDED, B = 4
+FAULT 2
+ADD_BORROWER o4i-5k n4i-20x0 First-n4i-20x0 Last-n4i-20x0
+SET_ATTRIBUTE o4i-cw checkoutDate 1700000255972
+REOPEN

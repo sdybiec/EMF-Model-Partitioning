@@ -1,0 +1,8 @@
+# The reopen's save failed at its first delete, of a removed branch's partition, and stopped there: the
+# book split out of that branch kept its partition, detached from the model with no removal pending. A
+# failed delete no longer stops the plan's other deletions.
+cell: seed 264, 500 objects, ROOT, B = 64, S3
+SPLIT o7c-5x
+REMOVE_BRANCH o7c-4z
+FAULT 1
+REOPEN

@@ -1,0 +1,6 @@
+# The merge emptied a catalog shard, and the reopen's save failed to delete its file: the failure was
+# swallowed and the file still listed the merged partition. It now throws, and the next save retries.
+cell: seed 235, 500 objects, ROOT, B = 64
+MERGE o6j-9x
+FAULT 4
+REOPEN

@@ -1,0 +1,5 @@
+# As failed-merge-delete, on the object store, whose URI handler reports the failure unchecked: the
+# resource stayed loaded at the partition's URI, unmanaged.
+cell: seed 88651, 500 objects, SHARDED, B = 4, S3
+FAULT 1
+MERGE o1wej-33
