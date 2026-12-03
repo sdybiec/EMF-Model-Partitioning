@@ -1,0 +1,7 @@
+# A merge queues the merged partition's stored copy for the save, with the store token it saw. A split of the same
+# object made the partition again, and its removal queued the copy again with the new partition's token, none, over
+# the first: the save reported a conflict with the unchanged copy. The first token stands.
+cell: seed 13, 500 objects, ROOT, B = 64, S3, WEIGHTED
+MERGE od-4z
+SPLIT od-4z
+REMOVE_BRANCH od-4z

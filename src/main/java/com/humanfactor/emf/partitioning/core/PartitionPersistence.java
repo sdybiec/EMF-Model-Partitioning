@@ -117,7 +117,10 @@ final class PartitionPersistence {
     void deletePartition(DefaultPartition partition) {
         String token = partition.storeToken();
         Resource resource = forget(partition);
-        pendingDeletes.put(normalized(resource.getURI()), new Pending(partition.id(), partition.modelId(), token, true));
+        // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
+        // copy is still the one the first delete saw, so its token stands.
+        pendingDeletes.putIfAbsent(normalized(resource.getURI()),
+                new Pending(partition.id(), partition.modelId(), token, true));
         guard().ensureFirst();
         dropResource(resource);
     }
