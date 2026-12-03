@@ -1095,7 +1095,9 @@ code after them, a case of 44 and finding 46. Each is reproduced in `RefreshAfte
 46. **A refresh that undid the merge of a partition never saved failed to load it.** *Split a book, merge it
     back, refresh the branch*: the merge queued the delete of a stored copy the book's partition never had, and
     the refresh, undoing the merge, loaded that copy, which threw. Found by the `REFRESH` operation. *Fix:* the
-    merge of a partition never saved queues no delete.
+    merge of a partition never saved queues no delete, unless a save that failed writing the partition left a
+    torn file: that one is deleted at the next save, and no refresh or release brings it back. (The first fix
+    queued nothing at all, and left the torn file an orphan; depth 3 in all 16 cells found it at once.)
 
 The `REFRESH` operation is not applied after a failed write to a file until a save succeeds: a failed write to a
 file is torn, and nothing reloads a torn file. `refresh` of a partition whose stored copy is torn throws, and

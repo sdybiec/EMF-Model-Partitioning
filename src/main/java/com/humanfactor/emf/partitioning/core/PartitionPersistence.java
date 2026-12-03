@@ -154,13 +154,19 @@ final class PartitionPersistence {
         Resource resource = forget(partition);
         URI uri = normalized(resource.getURI());
         // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
-        // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand. One
-        // never saved, and not made again over a deleted one, has no stored copy: nothing to delete, or to undo.
+        // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand.
         if (stored || pendingDeletes.containsKey(uri)) {
             pendingDeletes.putIfAbsent(uri,
                     new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
             guard().ensureFirst();
+        } else if (m.resourceSet.getURIConverter().exists(uri, null)) {
+            // Never saved whole, but a save that failed writing it left something there: a torn file, which the stored
+            // model does not name. The next save deletes it; nothing undoes the delete, as nothing could load it.
+            pendingDeletes.put(uri, new Pending(partition.id(), partition.modelId(), null, false, mergedInto, Set.of(),
+                    false));
+            guard().ensureFirst();
         }
+        // Otherwise it was never written: nothing to delete, or to bring back (finding 46).
         dropResource(resource);
     }
 
