@@ -144,6 +144,42 @@ class FailedSaveTest {
                 "the next save wrote it");
     }
 
+    /**
+     * A merge deletes the merged partition's stored copy. When that delete fails, the merge has already moved the
+     * content: the partition must be gone from the model all the same, and the next save deletes the stored copy.
+     */
+    @Test
+    void aMergeWhoseDeleteFailsLeavesNoPartitionBehindAndTheNextSaveDeletesItsFile() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        boolean[] fail = {true};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public void delete(URI uri, Map<?, ?> options) throws IOException {
+                if (fail[0] && uri.toString().contains("/partitions/")) {
+                    fail[0] = false;
+                    throw new IOException("permission denied");
+                }
+                super.delete(uri, options);
+            }
+        });
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        Path file = Path.of(a.resource().getURI().toFileString());
+
+        assertThrows(UncheckedIOException.class, () -> session.inlinePartition(a));
+        assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
+        assertTrue(java.nio.file.Files.exists(file), "its stored copy is still there");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+
+        session.save();
+        assertTrue(!java.nio.file.Files.exists(file), "the next save deleted it");
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(again, 0)), "and the model reads back whole");
+    }
+
     private String persist(DefaultPartitionManager builder, URI base) {
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
