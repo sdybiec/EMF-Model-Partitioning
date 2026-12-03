@@ -250,6 +250,52 @@ a divergence.
 **Part B**, EMF's contracts under Tessera, is the [compatibility matrix](compatibility-matrix.md),
 asserted by `ContractCharacterizationTest` in every `mvn test`.
 
+### Exhaustive short sequences
+
+The property samples long random sequences. `ExhaustiveSequences` runs **every** short one instead: the
+same operations, arms and checks, in every order up to a depth, on a tiny model. The property's failing
+sequences shrink to two to six operations, so a bug that needs few operations is found here whatever
+seeds the property draws.
+
+- **The model** is tiny: a cell under 110 objects gets 5 branches of a few objects each (66 objects: 9
+  each), plus the 20 shared writers and the root. With the root, that is more partitions than B = 4 keeps
+  resident, so eviction has work to do.
+- **The operations at each step** are a fixed list drawn from the model's state then, about 22 to 24:
+  every operation type, on a few *focus* objects fixed at the start (two branches, a book in each, a
+  loan), so that successive operations meet on the same objects.
+  - A move takes a focus book to the other focus branch, and back once it is there.
+  - Split or merge is offered, whichever applies to the object.
+  - Undo and redo are offered on an EMF Transaction cell, and the other session's commits on an
+    object-store cell with plain access.
+
+  It is a small alphabet, not every operand: the count grows as its size to the depth.
+- **Every sequence of 1 to *d* operations** is run from a fresh model, and ends saved and reopened cold.
+  A sequence that diverges is recorded once, as a regression case, and nothing that extends it is run.
+- **Every failure point.** For each sequence that passes, every storage write and delete Tessera made in
+  it is failed in turn: the sequence is replayed with a `FAULT` before the operation that made it. This
+  replaces the property's random choice of which write fails.
+- **Every crash point between operations.** After every operation, the stored model is read cold by
+  another manager and must be the model as last saved, whole: what a session opening the store would
+  find if this one crashed there. Tessera may have saved since the sequence's last save, to evict at the
+  end of an operation, so any operation boundary since then is accepted. It is not checked while the
+  store holds no consistent commit (after an injected failure, until a save succeeds), nor while it holds
+  another session's commit this one has not saved over.
+- **Not checked: a crash inside a save.** Tessera's save is not atomic across partitions, so it promises
+  nothing about a store a crash leaves half written.
+
+`ExhaustiveSequencesTest` runs it in every `mvn test` at depth 2, in a file cell and an object-store cell
+(and an EMF Transaction cell with `-Pemf-transaction`): about a thousand sequences and 450 replays with
+a failed write, in about 25 seconds. Deeper, or other cells:
+
+```bash
+mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultDepth=3 \
+    -Dexhaustive.cells="seed 1, 66 objects, SHARDED, B = 4; seed 1, 66 objects, ROOT, B = 4, S3"
+```
+
+`exhaustive.depth` is the longest sequence, `exhaustive.faultDepth` the longest whose every write is
+failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
+`;`.
+
 ## Microbenchmarks
 
 The two JMH benchmarks are ports of the `SmallUpdateHarness` and `ReferenceCostHarness` experiments,

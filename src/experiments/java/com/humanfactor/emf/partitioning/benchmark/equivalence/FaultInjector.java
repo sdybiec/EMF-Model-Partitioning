@@ -42,6 +42,7 @@ final class FaultInjector {
 
     /** Writes and deletes left until the armed one, which fails; 0 when disarmed. */
     private int countdown;
+    private long seen;
 
     /** Fail the {@code nth} write or delete from now (1 is the next). */
     void arm(int nth) {
@@ -55,8 +56,14 @@ final class FaultInjector {
         countdown = 0;
     }
 
+    /** Every write and delete so far, armed or not: how many storage operations something made. */
+    long seen() {
+        return seen;
+    }
+
     /** Count one write or delete: whether it is the one to fail. Disarms once it fires. */
     private boolean failsNow() {
+        seen++;
         if (countdown == 0) {
             return false;
         }

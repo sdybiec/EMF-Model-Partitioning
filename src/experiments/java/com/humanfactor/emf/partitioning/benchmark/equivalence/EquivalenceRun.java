@@ -66,9 +66,24 @@ public final class EquivalenceRun implements AutoCloseable {
             this(seed, objects, hub, budget, storage, Access.PLAIN, Eviction.DEFAULT);
         }
 
+        /**
+         * The model: the generator's default branches (89 objects each), as many as bring it closest to
+         * {@code objects}. Below {@link #TINY}, where that would be one branch, a <em>tiny</em> model instead, for
+         * the exhaustive sequences ({@link ExhaustiveSequences}): {@link #TINY_BRANCHES} small branches, more than
+         * the smallest budget keeps resident, sharing out the objects the 20 shared writers and the root leave.
+         */
         ExtendedLibraryGenerator.Config model() {
-            return ExtendedLibraryGenerator.Config.defaults(seed, 1).withHubPolicy(hub, 16).withObjects(objects);
+            ExtendedLibraryGenerator.Config defaults = ExtendedLibraryGenerator.Config.defaults(seed, 1).withHubPolicy(hub, 16);
+            if (objects < TINY) {
+                int perBranch = (int) Math.max(4, (objects - 21) / TINY_BRANCHES);
+                return defaults.withBranches(TINY_BRANCHES).withObjectsPerBranch(perBranch);
+            }
+            return defaults.withObjects(objects);
         }
+
+        /** Below this many objects a cell's model is tiny: one default branch and the shared writers are 110. */
+        static final long TINY = 110;
+        static final int TINY_BRANCHES = 5;
 
         /**
          * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy and eviction
@@ -258,6 +273,14 @@ public final class EquivalenceRun implements AutoCloseable {
      * to each, which a commit of it by another session conflicts with, as with a dirty one.
      */
     private final Set<String> deletedSinceSave = new HashSet<>();
+    /**
+     * With {@link #checkCrashes}: the monolith's model at each operation boundary since the last save this sequence
+     * made, oldest first. What is stored must be one of them: Tessera writes the store only in a save, its own at
+     * the end of an operation included, and a save writes the model as it is then.
+     */
+    private List<List<String>> committable;
+    /** Whether another session has committed since this one last saved: the store then holds its edit too. */
+    private boolean otherCommitted;
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -282,6 +305,19 @@ public final class EquivalenceRun implements AutoCloseable {
 
     public Cell cell() {
         return cell;
+    }
+
+    /**
+     * Check, after every operation from now, what a crash at that moment would leave: the stored model, read cold
+     * by another manager, must be the model as last saved, whole. It is the model at one of the operation
+     * boundaries since this sequence's last save, as Tessera may have saved since to evict. Not checked while the
+     * store holds no consistent commit (after an injected failure, until a save succeeds), nor while it holds
+     * another session's commit this one has not saved over. Costs a cold read of the whole model per operation,
+     * so it is for small models.
+     */
+    public void checkCrashes() {
+        committable = new ArrayList<>();
+        committable.add(Dump.of(monolith.root(), true));
     }
 
     /** The operations offered so far, applied or skipped. */
@@ -416,6 +452,37 @@ public final class EquivalenceRun implements AutoCloseable {
         if (saved) {
             checkPersisted("after " + after);
         }
+        checkCrash(saved, "after " + after);
+    }
+
+    /** {@link #checkCrashes}: record this operation boundary, and check what is stored against them. */
+    private void checkCrash(boolean saved, String where) {
+        if (committable == null) {
+            return;
+        }
+        if (saved) {
+            committable.clear();
+            otherCommitted = false;
+        }
+        committable.add(Dump.of(monolith.root(), true));
+        if (storeInconsistent != null || otherCommitted || ended) {
+            return;
+        }
+        List<String> stored;
+        try {
+            stored = tessera.storedDump();
+        } catch (RuntimeException e) {
+            throw mismatch("a crash " + where + " would leave a stored model that cannot be read: " + e, e);
+        }
+        for (int at = committable.size() - 1; at >= 0; at--) {
+            if (committable.get(at).equals(stored)) {
+                committable.subList(0, at).clear(); // the store never goes back
+                return;
+            }
+        }
+        throw mismatch("a crash " + where + " would leave a stored model that was never saved: neither the model as"
+                + " last saved by this sequence nor as at any operation since (last saved -, stored +):\n"
+                + Dump.firstDifference(committable.get(0), stored), null);
     }
 
     /** The IDs of the partitions Tessera's manager has registered. */
@@ -428,7 +495,7 @@ public final class EquivalenceRun implements AutoCloseable {
     }
 
     /** Whether another session commits in this cell's sequences: on the object store, with plain access. */
-    private boolean otherSessions() {
+    boolean otherSessions() {
         return cell.storage() == Storage.S3 && cell.access() == Access.PLAIN;
     }
 
@@ -480,6 +547,7 @@ public final class EquivalenceRun implements AutoCloseable {
         applied++;
         Totals.APPLIED.incrementAndGet();
         Totals.OTHER_COMMITS.incrementAndGet();
+        otherCommitted = true; // the store is ahead of what this session saved, until it saves again
         for (Map.Entry<String, byte[][]> changed : commit.others().entrySet()) {
             String problem = onlyNarrowsTheIndex(changed.getKey(), changed.getValue()[0], changed.getValue()[1]);
             if (problem != null) {
@@ -527,6 +595,7 @@ public final class EquivalenceRun implements AutoCloseable {
         checkInvariants(false, "after " + describe(op) + " and the refreshes");
         compare(false, "after " + describe(op) + " and the refreshes");
         checkInvariants(false, "after " + describe(op) + " and its comparison");
+        checkCrash(false, "after " + describe(op)); // records the boundary; nothing to check until a save
     }
 
     /**
@@ -748,7 +817,7 @@ public final class EquivalenceRun implements AutoCloseable {
     }
 
     /** Whether every object the operation names exists in the monolith, and none it creates does. */
-    private boolean applicable(Op op) {
+    boolean applicable(Op op) {
         if (Op.UNDO_REDO.contains(op.type())) {
             // Tessera's history may have dropped its oldest commands past its partition limit, so the monolith's can
             // be longer; but whatever Tessera can undo or redo, the monolith must be able to as well.
