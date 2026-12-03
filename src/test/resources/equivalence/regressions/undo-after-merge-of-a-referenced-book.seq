@@ -1,0 +1,6 @@
+# Found by the equivalence property: undoing a loan's removal after a merge put back references naming the
+# merged partition, deleted by the merge. Needs -Pemf-transaction.
+cell: seed 2138, 500 objects, SHARDED, B = 4, EMF_TRANSACTION, WEIGHTED
+REMOVE_LOAN o1ne-a7
+MERGE o1ne-m
+UNDO

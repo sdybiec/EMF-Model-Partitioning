@@ -1,0 +1,7 @@
+# Under EMF Transaction, an eviction pass inside the application's command unloaded a clean partition,
+# and the unload was recorded with the command: the undo put the dead tree back, and a branch read as
+# empty. Eviction now waits while a write transaction is open. Needs -Pemf-transaction.
+cell: seed 737, 500 objects, ROOT, B = 4, EMF_TRANSACTION
+ADD_BOOK okh-4z nkh-0x0 Book-nkh-0x0
+SET_AUTHOR okh-q okh-ct
+UNDO

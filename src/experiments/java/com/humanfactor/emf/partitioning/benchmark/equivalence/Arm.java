@@ -7,9 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -23,10 +21,11 @@ import com.humanfactor.emf.partitioning.benchmark.UuidXmi;
 import com.humanfactor.emf.partitioning.benchmark.XmiOptions;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
-import com.humanfactor.emf.partitioning.benchmark.handsplit.HandSplitModel;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
+import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
@@ -40,8 +39,6 @@ abstract class Arm {
     final String name;
     final LibraryMetamodel mm;
     final Path dir;
-    /** Handles kept across operations, for the stale-handle condition. */
-    final Map<String, EObject> handles = new HashMap<>();
     /**
      * The counter on the current resource set, and the totals of the ones before it. Only the current one
      * is kept: a counter's adapters keep a reference to what they were last attached to, so keeping every
@@ -68,6 +65,25 @@ abstract class Arm {
 
     /** Evict everything the arm can; a no-op for the monolith. */
     abstract void evictNow();
+
+    /**
+     * Split: make {@code object} the root of a partition of its own. Repartitioning must not change the
+     * logical model, so it is a no-op for the monolith, and for an object that already roots a partition.
+     */
+    void split(EObject object) {
+    }
+
+    /** Merge: inline the partition {@code object} roots into its parent's. A no-op where there is none. */
+    void merge(EObject object) {
+    }
+
+    /**
+     * Whether {@code a} and {@code b} live in the same partition: for the monolith, always. Read without
+     * loading anything; used to tell moves within a partition from moves across partitions.
+     */
+    boolean samePartition(EObject a, EObject b) {
+        return true;
+    }
 
     /**
      * Run {@code work} with eviction suspended, then restore the budget. For the resolving dump, which
@@ -100,10 +116,36 @@ abstract class Arm {
             closedUnloads += counter.unloads();
         }
         counter = LoadCounter.attach(resourceSet);
-        handles.clear(); // a new resource set: the old handles belong to a closed model
     }
 
     /** An object's persistent ID: its {@code xmi:id}, or a proxy's URI fragment, without resolving it. */
+    /** Apply an application's edit: in a write transaction where the arm has one. */
+    void edit(Runnable edit) {
+        edit.run();
+    }
+
+    /** Whether the arm's last edit can be undone: never, but on an EMF Transaction cell. */
+    boolean canUndo() {
+        return false;
+    }
+
+    boolean canRedo() {
+        return false;
+    }
+
+    void undo() {
+        throw new UnsupportedOperationException(name + " has no undo");
+    }
+
+    void redo() {
+        throw new UnsupportedOperationException(name + " has no redo");
+    }
+
+    /** Read the model: in a read transaction where the arm has one. */
+    <T> T read(java.util.function.Supplier<T> read) {
+        return read.get();
+    }
+
     static String idOf(EObject object) {
         if (object == null) {
             return null;
@@ -142,16 +184,24 @@ abstract class Arm {
         }
     }
 
-    // --- the three modes -----------------------------------------------------------------------------
+    // --- the two arms -----------------------------------------------------------------------------
 
     /** One XMI file. The reference arm: operations are generated from its state. */
     static final class Monolith extends Arm {
 
         private final URI uri;
         private XMLResource resource;
+        /** Edits as commands on an editing domain, for undo: on an EMF Transaction cell; else {@code null}. */
+        private final UndoDriver undo;
+        private Object domain;
 
         Monolith(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model) {
+            this(mm, dir, model, null);
+        }
+
+        Monolith(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, UndoDriver undo) {
             super("monolith", mm, dir);
+            this.undo = undo;
             uri = base(dir).appendSegment("monolith.xmi");
             XMLResource generated = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(uri);
             generate(model, mm, generated);
@@ -163,6 +213,36 @@ abstract class Arm {
             ResourceSet resourceSet = UuidXmi.resourceSet(mm.pkg);
             count(resourceSet);
             resource = (XMLResource) resourceSet.getResource(uri, true);
+            domain = undo == null ? null : undo.domainOver(resourceSet);
+        }
+
+        @Override
+        void edit(Runnable edit) {
+            if (undo == null) {
+                edit.run();
+            } else {
+                undo.execute(domain, edit);
+            }
+        }
+
+        @Override
+        boolean canUndo() {
+            return undo != null && undo.canUndo(domain);
+        }
+
+        @Override
+        boolean canRedo() {
+            return undo != null && undo.canRedo(domain);
+        }
+
+        @Override
+        void undo() {
+            undo.undo(domain);
+        }
+
+        @Override
+        void redo() {
+            undo.redo(domain);
         }
 
         /** The object with {@code id}, or {@code null}: the monolith's ID map is the oracle for paths. */
@@ -204,23 +284,138 @@ abstract class Arm {
     static final class Tessera extends Arm {
 
         private final int budget;
+        private final EquivalenceRun.Storage storage;
+        private final EquivalenceRun.Access access;
+        private final EquivalenceRun.Eviction evictionKind;
+        /** The application's edits as commands, for undo: on an EMF Transaction cell; else {@code null}. */
+        private final UndoDriver undo;
+        /** The object store's contents, kept across reopens as a real store would be; {@code null} on files. */
+        private final InMemoryS3Api s3;
+        private final URI base;
         private final String rootId;
         private DefaultPartitionManager manager;
         private DefaultEvictionManager eviction;
         private final List<Partition> held = new ArrayList<>();
 
         Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget) {
+            this(mm, dir, model, budget, EquivalenceRun.Storage.FILE);
+        }
+
+        Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
+                EquivalenceRun.Storage storage) {
+            this(mm, dir, model, budget, storage, EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.DEFAULT);
+        }
+
+        Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
+                EquivalenceRun.Storage storage, EquivalenceRun.Access access, EquivalenceRun.Eviction evictionKind) {
             super("tessera", mm, dir);
             this.budget = budget;
+            this.storage = storage;
+            this.access = access;
+            this.evictionKind = evictionKind;
+            this.undo = access == EquivalenceRun.Access.EMF_TRANSACTION ? UndoDriver.load() : null;
+            this.s3 = storage == EquivalenceRun.Storage.S3 ? new InMemoryS3Api(S3_BUCKET) : null;
+            this.base = storage == EquivalenceRun.Storage.S3
+                    ? URI.createURI("s3://" + S3_BUCKET + "/" + S3_PREFIX) : base(dir);
             DefaultPartitionManager builder = newManager();
             XMLResource source = (XMLResource) builder.resourceSet().createResource(base(dir).appendSegment("source.xmi"));
-            generate(model, mm, source);
+            builder.accessStrategy().write(() -> generate(model, mm, source)); // an application's edit
             rootId = builder.partition(source).id();
             open();
         }
 
+        /**
+         * The access strategy's factory. EMF Transaction's is looked up by name: it is compiled only with
+         * {@code -Pemf-transaction}, and the default build compiles this class without it.
+         */
+        private static java.util.function.Function<org.eclipse.emf.ecore.resource.ResourceSet,
+                com.humanfactor.emf.partitioning.access.ModelAccessStrategy> accessStrategy(EquivalenceRun.Access access) {
+            if (access == EquivalenceRun.Access.PLAIN) {
+                return resourceSet -> new com.humanfactor.emf.partitioning.access.PlainModelAccessStrategy();
+            }
+            try {
+                java.lang.reflect.Method over = Class.forName(EquivalenceRun.Access.TRANSACTION_STRATEGY)
+                        .getMethod("over", org.eclipse.emf.ecore.resource.ResourceSet.class);
+                return resourceSet -> {
+                    try {
+                        return (com.humanfactor.emf.partitioning.access.ModelAccessStrategy) over.invoke(null, resourceSet);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("EMF Transaction access needs -Pemf-transaction", e);
+            }
+        }
+
+        /** How many groups the fair and weighted eviction managers divide partitions into. */
+        static final int GROUPS = 3;
+
+        /** Group a partition by a hash of its ID: stable across runs and JVMs. */
+        static Object groupOf(Partition partition) {
+            return Math.floorMod(partition.id().hashCode(), GROUPS);
+        }
+
+        private static DefaultEvictionManager newEviction(EquivalenceRun.Eviction kind) {
+            return switch (kind) {
+                case DEFAULT -> new DefaultEvictionManager();
+                case FAIR -> {
+                    com.humanfactor.emf.partitioning.eviction.FairEvictionManager fair =
+                            new com.humanfactor.emf.partitioning.eviction.FairEvictionManager(Tessera::groupOf);
+                    fair.setMinResidentPerGroup(1);
+                    yield fair;
+                }
+                case WEIGHTED -> new com.humanfactor.emf.partitioning.eviction.WeightedEvictionManager(
+                        Tessera::groupOf, group -> 1 + (Integer) group);
+            };
+        }
+
+        @Override
+        void edit(Runnable edit) {
+            if (undo == null) {
+                manager.accessStrategy().write(edit);
+            } else {
+                undo.execute(undo.domainOf(manager.accessStrategy()), edit); // a command, as an application's
+            }
+        }
+
+        @Override
+        boolean canUndo() {
+            return undo != null && undo.canUndo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        boolean canRedo() {
+            return undo != null && undo.canRedo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        void undo() {
+            undo.undo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        void redo() {
+            undo.redo(undo.domainOf(manager.accessStrategy()));
+        }
+
+        @Override
+        <T> T read(java.util.function.Supplier<T> read) {
+            return manager.accessStrategy().read(read);
+        }
+
+        EquivalenceRun.Access access() {
+            return access;
+        }
+
+        private static final String S3_BUCKET = "tessera";
+        private static final String S3_PREFIX = "models/equivalence";
+
         private DefaultPartitionManager newManager() {
-            DefaultPartitionManager m = new DefaultPartitionManager(base(dir));
+            DefaultPartitionManager m = new DefaultPartitionManager(base, accessStrategy(access));
+            if (s3 != null) {
+                m.installStore(new S3PartitionStore(s3));
+            }
             mm.registerIn(m.resourceSet());
             UuidXmi.useLoadOptions(m.resourceSet());
             m.setStrategy(PartitioningStrategy.newBuilder().fragmentOn(mm.branches).build());
@@ -229,9 +424,12 @@ abstract class Arm {
 
         private void open() {
             manager = newManager();
-            eviction = new DefaultEvictionManager();
+            eviction = newEviction(evictionKind);
             eviction.setResidentBudget(budget);
             manager.installEviction(eviction);
+            if (undo != null) {
+                undo.setUndoHistoryPartitionLimit(manager.accessStrategy(), budget); // B = 4 exercises its trimming
+            }
             count(manager.resourceSet());
             held.clear();
             manager.attachModel(rootId);
@@ -239,7 +437,7 @@ abstract class Arm {
 
         @Override
         EObject root() {
-            URI uri = new DefaultPartitionUriResolver(base(dir)).partitionResourceUri(rootId);
+            URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(rootId);
             return manager.resourceSet().getResource(uri, true).getContents().get(0);
         }
 
@@ -290,72 +488,92 @@ abstract class Arm {
             eviction.onMemoryPressure();
             eviction.setResidentBudget(budget);
         }
-    }
 
-    /**
-     * The hand-split baseline, with the same budget. It runs only operations it supports (no new or
-     * removed fragment roots, no moves between resources, no cross-partition opposites), so its
-     * sequences use {@link Op#HAND_SPLIT_TYPES}.
-     */
-    static final class HandSplit extends Arm {
-
-        private final int budget;
-        private final String rootId;
-        private HandSplitModel model;
-
-        HandSplit(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config config, int budget) {
-            super("hand-split", mm, dir);
-            this.budget = budget;
-            HandSplitModel builder = newModel();
-            XMLResource source = (XMLResource) builder.resourceSet().createResource(base(dir).appendSegment("source.xmi"));
-            generate(config, mm, source);
-            rootId = builder.split(source);
-            open();
-        }
-
-        private HandSplitModel newModel() {
-            HandSplitModel m = new HandSplitModel(base(dir), List.of(mm.branches), XmiOptions.LOAD, XmiOptions.SAVE);
-            mm.registerIn(m.resourceSet());
-            return m;
-        }
-
-        private void open() {
-            model = newModel();
-            model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
-            count(model.resourceSet());
-            model.open(rootId);
+        @Override
+        void split(EObject object) {
+            manager.promoteToPartition(object); // returns the existing partition if it already roots one
         }
 
         @Override
-        EObject root() {
-            return model.resourceSet().getResource(model.resourceUri(rootId), true).getContents().get(0);
-        }
-
-        @Override
-        <T> T unbounded(java.util.function.Supplier<T> work) {
-            model.setBudget(null, HandSplitModel.BudgetUnit.RESOURCES);
-            try {
-                return work.get();
-            } finally {
-                model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
+        void merge(EObject object) {
+            Partition partition = manager.partitionOf(object);
+            if (partition != null && partition.root() == object && object.eContainer() != null) {
+                manager.inlinePartition(partition);
             }
         }
 
         @Override
-        void save() {
-            model.save();
+        boolean samePartition(EObject a, EObject b) {
+            return !a.eIsProxy() && !b.eIsProxy() && a.eResource() == b.eResource();
         }
 
-        @Override
-        void reopen() {
-            save();
-            open();
+        DefaultPartitionManager manager() {
+            return manager;
         }
 
-        @Override
-        void evictNow() {
-            model.setBudget(1L, HandSplitModel.BudgetUnit.RESOURCES); // the root is never unloaded
-            model.setBudget((long) budget, HandSplitModel.BudgetUnit.RESOURCES);
+        DefaultEvictionManager eviction() {
+            return eviction;
+        }
+
+        EquivalenceRun.Storage storage() {
+            return storage;
+        }
+
+        URI base() {
+            return base;
+        }
+
+        String rootId() {
+            return rootId;
+        }
+
+        /** The partitions the storage holds, by ID: partition files, or partition objects in the store. */
+        java.util.Set<String> storedPartitionIds() {
+            DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
+            java.util.Set<String> ids = new java.util.TreeSet<>();
+            if (s3 != null) {
+                for (String key : s3.list(S3_PREFIX + "/")) {
+                    String id = resolver.fragmentRootIdIfPartition(URI.createURI("s3://" + S3_BUCKET + "/" + key));
+                    if (id != null) {
+                        ids.add(id);
+                    }
+                }
+                return ids;
+            }
+            Path partitions = Path.of(resolver.partitionResourceUri(rootId).trimSegments(1).toFileString());
+            try (var files = Files.list(partitions)) {
+                files.forEach(file -> {
+                    String id = resolver.fragmentRootIdIfPartition(URI.createFileURI(file.toString()));
+                    if (id != null) {
+                        ids.add(id);
+                    }
+                });
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return ids;
+        }
+
+        /** Resident partitions: loaded, of this model. */
+        long resident() {
+            return manager.partitions().stream().filter(Partition::isLoaded).count();
+        }
+
+        /**
+         * The IDs of the libraries in the model root's partition: the root, and any branch merged into it.
+         * Read from the root's branch list without resolving, so it loads nothing.
+         */
+        java.util.Set<String> librariesInRootPartition() {
+            EObject root = root();
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            ids.add(idOf(root));
+            for (Object branch : ((org.eclipse.emf.ecore.util.InternalEList<?>) root.eGet(mm.branches, false)).basicList()) {
+                EObject library = (EObject) branch;
+                if (!library.eIsProxy() && library.eResource() == root.eResource()) {
+                    ids.add(idOf(library));
+                }
+            }
+            return ids;
         }
     }
 }

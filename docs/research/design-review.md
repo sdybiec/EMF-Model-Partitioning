@@ -1,0 +1,406 @@
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+
+# Design review: partitions, proxies and eviction
+
+The equivalence property ([workstream 5](experiment-plan.md#workstream-5-equivalence-test)) keeps finding
+bugs in how Tessera manages partitions and the proxies between them, and each fix adds code. This review asks
+why, and what would reduce the complexity rather than add to it. It covers:
+
+- the evidence;
+- an inventory of the state Tessera keeps;
+- the lifecycle that state implies;
+- the rules the state must keep, now executable;
+- what checking those rules found;
+- the redesigns worth making, and the decision they hang on.
+
+Sections 1–6 are findings; sections 7 and 8 are recommendations.
+
+## 1. Evidence
+
+**The fixes concentrate in two classes.**
+
+| | |
+|---|---|
+| Fix commits on `main` | 15 (3 in July, 2 in November, 10 in the first two days of December) |
+| ...touching `DefaultPartitionManager` | 10 |
+| ...touching `DefaultEvictionManager` | 7 |
+| `DefaultPartitionManager`, lines | 749 (July 13) → 1,129 (October 5) → 1,674 (December 2, `main`) |
+| `DefaultEvictionManager`, lines | 622 on `main` |
+
+The partition manager does six jobs:
+- the registry;
+- loading;
+- splitting and merging (`promoteToPartition`, `inlinePartition`);
+- maintenance (`reconcile`);
+- saving;
+- deleting.
+
+**The bugs fall into three groups.** Of the 26 findings so far, plus the 2 found by this review:
+
+| Group | Findings | What went wrong |
+|---|---|---|
+| A. Eviction in the middle of another operation | 1, 3, 4, 7, 9, 15, 17, 22 | A pass ran inside a save, a load, a walk, a transaction or a command, and unloaded something that operation still used |
+| B. Location records drifting apart | 2, 5, 6, 12, 13, 16, 18, 25, 26, 27 | A move, split, merge or undo updated some of the places that record where an object is, but not all, or not in the right order |
+| C. Stale objects from EMF's `unload()` | 9, 14, 21, 24 | Unloading turns objects into dead copies in place; code still holding them carried on without an error |
+| D. Model membership | 8, 19, 28 | A removal was judged by a test of "still in the model" that a particular state got wrong |
+
+(Finding 9 is in both A and C.)
+
+Group B is the largest, and both new findings are in groups B and D. Every fix in group A added a guard against one
+interleaving. Every fix in group B added one more update to one more record, in one more code path.
+
+## 2. The state Tessera keeps
+
+Where an object is, and which partition it is in, is recorded in **nine** places:
+
+| # | Record | Held in | Changed by |
+|---|---|---|---|
+| L1 | Containment | the objects (`eContainer`) | the application; promote, inline; EMF on unload and undo |
+| L2 | Resource membership | the resources' contents | materialize, promote, inline, delete |
+| L3 | ID maps | each `XMLResource` | `setId`, `reapplyIds`; EMF on attach and detach |
+| L4 | Proxy URIs, in memory | references in loaded partitions | `CrossReferenceScanner` on moves; EMF on unload |
+| L5 | `href`s, on disk | the partition files | save; the eviction saver |
+| L6 | Partition registry | `PartitionRegistry`, three maps (by id, by resource, by root) | register, register on load, rekey on reload, remove |
+| L7 | Reverse-reference index | sidecar, plus an in-memory reverse map | save; the eviction saver; merge; delete |
+| L8 | Catalog (partition → model) | sidecar | save; the eviction saver; delete |
+| L9 | Containing-partition hints | `DefaultPartitionManager.containingPartition` | load; unload |
+
+Beside these, there's other state that decides **when** things may happen:
+
+- the maintenance core's three pending sets (new roots, removals, reference updates), drained at the save;
+- `evictionDeferred` and `decidedIds` in the manager;
+- in the eviction manager:
+  - the LRU set, pins, counted holds and structural holds;
+  - suspensions and the eviction gate;
+  - `lastAdmitted`, `admissionPassDeferred`, and the look-ahead per nesting depth;
+- the undo history's holds (`HistoryCommandStack`).
+
+**Ten mechanisms keep a partition from eviction**, each added for one case:
+1. pins;
+2. counted holds;
+3. structural holds (`holdResident`);
+4. suspension;
+5. the transaction gate;
+6. protected in-use roots;
+7. subclass protection (fair and weighted managers);
+8. the admission pass's spared set (the partition admitted, its ancestors, the one before, and one per nesting
+   depth), with a pass put off when the parent is unknown;
+9. `evictionDeferred` during a save;
+10. the eviction saver's refusals: an open transaction, pending maintenance, removed from the model, a store
+    conflict.
+
+**Five places decide whether an object is still in the model**, and before this review they disagreed:
+
+| Where | Test | An unlinked root (§3) counts as |
+|---|---|---|
+| `DefaultPartitionManager.inModel` (eviction saver) | containers lead to the model's root, or to a proxy | removed |
+| `reconcile` (the save), before finding 28 | has a container | removed |
+| `reconcile`, after finding 28 (`stillInModel`) | containers lead to a registered partition root that isn't itself removed, or to a proxy | in the model |
+| `DefaultEvictionManager.addWithAncestors` | container chain to a resident partition | unknown (`UNLINKED`) |
+| `PartitionInvariants` R5 | as `stillInModel`, then asks the parent | in the model, if its parent holds a proxy for it |
+
+## 3. The lifecycle
+
+A partition's state is never stored as one value. It is implied by:
+- the registry;
+- `resource.isLoaded()` and `isModified()`;
+- the root's container;
+- the maintenance sets;
+- the eviction manager's sets;
+- whether a file exists.
+
+The states this review found the code relying on:
+
+| State | How it is recognised |
+|---|---|
+| New | registered and loaded; no file yet; created by materialize or promote |
+| Resident, clean or dirty | loaded; `isModified()` |
+| Evicted | registered, not loaded; `root()` is a fresh stub proxy; the parent's list holds that stub |
+| Known only on disk | cataloged, not registered (a cold `attachModel` registers on load) |
+| **Unlinked** | loaded by its URI (a referrer being re-homed, `resolve(URI)`), not through its parent: the root has no container, and the parent, if loaded, holds a stub proxy for it. Navigation links it again. |
+| **Linked through a dead copy** | the parent was evicted and reloaded while this partition stayed loaded: the root's container is the parent's dead copy, a proxy |
+| Pending removal | the root, or an ancestor, is in the maintenance core's removals |
+| Removed by a redo | held by EMF Transaction's change description (finding 28) |
+| Deleted | unregistered; file, catalog entry and index entry removed |
+
+Nothing in the code names the two states in bold. Both were found by writing the rules down and checking them
+(section 5). Code written before they were understood treats an unlinked partition as removed:
+`saveDirtyForEviction` refuses to save, and so to evict, a dirty unlinked partition until the next save. That
+costs memory, not correctness, but it is the pattern behind group D.
+
+## 4. The rules, made executable
+
+[`PartitionInvariants`](../../src/main/java/com/humanfactor/emf/partitioning/core/PartitionInvariants.java)
+states the rules the in-memory state keeps between operations, and checks them without resolving, loading or
+changing anything. It ships in the library as a diagnostic: a long-lived server can call it.
+
+**At rest**, between any two of the manager's operations:
+
+| Rule | What it says |
+|---|---|
+| R1 registry | Each partition is found by its id and by its resource, at the URI its id names, in the resource set |
+| R2 loaded shape | A loaded partition has one root, not a proxy, carrying its id, by which the registry finds it |
+| R3 no unmanaged partition | Every loaded resource at a partition URI is registered |
+| R4 one model | A partition is in its parent's model, and in the one the catalog records |
+| R5 linked | The root leads to the model's root, a persisted parent, or a pending removal; an unlinked root's loaded parent holds a proxy for it |
+| R6 eviction accounting | The eviction manager counts exactly the loaded partitions |
+| R7 nothing left over | No structural hold, deferred eviction or half-made partition remains |
+| R8 maintenance can run | No pending new root is evicted. An evicted moved object, which the save no longer re-homes, is named at its old partition by no loaded partition |
+| R9 ID maps | A loaded partition's ID map names only objects it holds |
+
+**After a save**, also:
+
+| Rule | What it says |
+|---|---|
+| S1 nothing pending | No partition is dirty; no maintenance is pending |
+| S2 references current | Every proxy in a loaded partition names the partition that holds its target now, one the model has |
+| S3 cataloged | The catalog records every partition |
+
+The harness already checked the persisted state after each save and reopen (`PersistedState`):
+- every stored partition is in the model, and every partition in the model is stored;
+- the catalog lists exactly the stored partitions;
+- the index has every cross-partition reference.
+
+**Where the rules are checked:**
+- **Unit tests.** `PartitionInvariantsTest` breaks each rule behind the manager's back and expects it reported,
+  and checks that a session used as documented keeps them all.
+- **The equivalence property.** It checks the rules after every operation, after every comparison, and after
+  the closing save.
+
+## 5. What checking the rules found
+
+**Five bugs**, each fixed as its own change:
+
+27. **A new partition's ID map named another partition's objects** (R9). When the save made a new branch a
+    partition, it recorded the ids of a book promoted inside it, and of the book's contents, in the branch's ID
+    map. Nothing read them there yet. *Fix:* `fragmentChildren` skips a child that already roots a partition
+    ([#43](https://github.com/sdybiec/EMF-Model-Partitioning/pull/43)).
+28. **A removal undone and redone before the save left a nested partition on disk** (found by the property's
+    persisted-state check; R5 reports it too). After an EMF Transaction redo, the change description holds the
+    removed objects, so the removed branch had a container. The save took that to mean the branch had moved,
+    not been removed. *Fix:* a removal counts as a move only if the object's containers lead into the model
+    ([#44](https://github.com/sdybiec/EMF-Model-Partitioning/pull/44)).
+29. **An undo after a merge put back a reference to the merged partition's deleted file** (S2, at the closing
+    save). Removing a loan kept the loan whole for the undo, its reference to a book as it was: a proxy naming
+    the book's partition. A merge then moved the book into its parent's partition and deleted that file,
+    rewriting the proxies in loaded partitions, but not in the detached loan. The undo put the loan back, and the
+    save wrote the stale reference. (A reopen still found the book, by looking its id up in the loaded
+    partitions, but only while the book's new partition was loaded.) *Fix:* after a repartition, the undo
+    history points the proxies in its recorded changes, and in the detached objects they would put back, at
+    where their targets are now ([#45](https://github.com/sdybiec/EMF-Model-Partitioning/pull/45)).
+
+30. **Under `FORCE`, eviction lost a partition made since the last save** (found by writing the lifecycle's
+    transitions down, item 4). It unloaded the partition without saving, as `FORCE` says. But the partition had no
+    stored copy, so it was gone, and the save wrote its parent's reference to it dangling. *Fix:*
+    `Partition.isStored()`, and `FORCE` never discards a partition without a stored copy. Unloading or refreshing
+    one throws ([#49](https://github.com/sdybiec/EMF-Model-Partitioning/pull/49)).
+
+31. **An undo after the save lost a partition nested in the removed one, never loaded** (found by the property while
+    item 6 was tested). Book B was its own partition inside branch B. In a later session the branch was read, but the
+    book stayed a proxy in it. Removing the branch and saving deleted the book's file without loading it, and undoing
+    the removal put the branch back with a proxy to that file. Finding 24's fix had kept a removed partition's content,
+    but only a loaded one's. *Fix:* the save loads each such partition into its place in the removed subtree, with
+    delivery off, before deleting it ([#51](https://github.com/sdybiec/EMF-Model-Partitioning/pull/51)).
+
+**Three rules had to be corrected** against real sessions. Each correction is a design rule the code relies on
+but never stated:
+
+- **R5.** A partition loaded by its URI is unlinked until navigation reaches it, by design (section 3).
+- **R8.** An evicted moved object matters only where a loaded partition still names its old place. If it was
+  loaded again since, the dead copy still listed as pending says nothing about where it is.
+- **S2.** An object's partition is the resource holding it, not every ID map that names it (finding 27 was the
+  reverse case).
+
+**After the fixes, and items 1 and 2 of section 7:**
+- all 33 regression sequences pass with the rules checked;
+- the property passed 3,000 sequences with the profile on, across every dimension, including undo and redo on
+  EMF Transaction cells.
+
+## 6. The decision: evict only between operations?
+
+Group A has the most findings, and most of the ten eviction guards exist because a pass can run in the middle of an
+operation. Evicting only between operations would make that whole group impossible, and would let most of those
+guards go. The cost is memory: within one operation, loaded partitions are no longer bounded by the budget.
+
+**What "between operations" can mean.** Tessera does not see most loads coming: they happen inside the
+application's own navigation, when EMF resolves a proxy. So the boundary has to be one of these:
+
+- **A Tessera call:** `save`, `resolve`, `promoteToPartition`, `inlinePartition`. Navigation never evicts, and an
+  application that only navigates grows without bound until it calls one. Not enough on its own.
+- **A transaction:** the access strategy's `read` and `write` brackets, and EMF Transaction's transactions and
+  commands. The gate (finding 17) already treats an open write transaction as a boundary.
+- **An explicit scope:** `try (var op = manager.operation()) { ... }`, as `suspend()` is today, with eviction
+  running when it closes.
+
+**Measured.** `SafePointProbe` runs the property's random sequences twice per cell:
+- once as Tessera is;
+- once with eviction suspended for each edit, and run when the edit ends.
+
+It records, per edit, the most partitions loaded at once, counted from outside Tessera by the resources' load and
+unload notifications. Each sequence must still pass the comparisons and the invariants.
+
+Setup:
+- PLAIN access, files, the default eviction manager;
+- 30 sequences of 50 operations per cell;
+- B counts partitions, the root included.
+
+Results:
+
+| Model | Hub | B | Eviction | Edits | Most over B | p99 | p95 |
+|---|---|---|---|---|---|---|---|
+| 2,000 objects, 23–25 partitions | ROOT | 4 | as now | 1,175 | 6 | 3 | 2 |
+| | | | between operations | 1,175 | 17 | 10 | 2 |
+| | | 16 | as now | 1,174 | 1 | 1 | 1 |
+| | | | between operations | 1,174 | 9 | 4 | 1 |
+| | SHARDED | 4 | as now | 1,175 | 5 | 4 | 2 |
+| | | | between operations | 1,175 | 15 | 7 | 2 |
+| | | 16 | as now | 1,174 | 1 | 1 | 1 |
+| | | | between operations | 1,174 | 11 | 4 | 1 |
+| 10,000 objects, 113–119 partitions | ROOT | 4 | as now | 1,180 | 6 | 3 | 2 |
+| | | | between operations | 1,180 | 83 | 37 | 4 |
+| | | 16 | as now | 1,186 | 1 | 1 | 1 |
+| | | | between operations | 1,186 | 96 | 31 | 2 |
+| | | 64 | as now | 1,174 | 2 | 1 | 1 |
+| | | | between operations | 1,174 | 49 | 27 | 2 |
+| | SHARDED | 4 | as now | 1,178 | 7 | 4 | 2 |
+| | | | between operations | 1,178 | 22 | 8 | 3 |
+| | | 16 | as now | 1,187 | 1 | 1 | 1 |
+| | | | between operations | 1,187 | 20 | 8 | 2 |
+| | | 64 | as now | 1,173 | 1 | 1 | 1 |
+| | | | between operations | 1,173 | 22 | 5 | 2 |
+
+(At B = 64 the 2,000-object models never reach the budget. The probe's Javadoc gives the command that
+reproduces this table and writes every edit's peak to a CSV.)
+
+**What it shows:**
+
+- **Correctness.** Every sequence passed the comparisons and the invariants with eviction between operations.
+  That is the simplicity it promises: none of group A can happen.
+- **Typical edits cost the same.** At the 95th percentile the two designs are within one or two partitions.
+  Both run over B about as often, because the reactive pass leaves a few partitions over the budget between
+  operations under either design.
+- **The tail is an order of magnitude worse.** Three edits make it:
+  - removing a book (up to 83 over B);
+  - removing a branch (96);
+  - changing a book's author (71).
+
+  Each updates the opposite references in every partition that refers to the object. With eviction between
+  operations, all of those stay loaded until the edit ends. On the ROOT model, one removal held 96 of 113
+  partitions over a budget of 16: 85% of the model. Today's design saves and evicts those referrers as it goes,
+  and stays within 7.
+- **A whole-model walk in one operation** (the comparisons, an export, a validation) would hold the whole model
+  between operations, by construction. Today the look-ahead sparing bounds it.
+- **Under EMF Transaction, writes already work between operations.** The gate (finding 17) puts off eviction
+  until a write transaction commits, so those edits already reach these peaks there. Saving a referrer half
+  way through a transaction would break its atomicity.
+
+**The decision.** Evicting only between operations is not acceptable as Tessera's only rule. One ordinary edit
+can load most of the model, which breaks the claim that cost tracks the working set. But the measurements locate
+where the in-operation eviction actually earns its keep: **clean partitions read in passing**. That is, a walk's
+finished branches, and the referrers an edit only reads. The rest of group A comes from evicting partitions the
+operation has changed or is about to change. Of the eight group A findings:
+
+| Findings | What went wrong | Still possible if mid-operation eviction takes only clean partitions? |
+|---|---|---|
+| 1, 3, 7, 17, 22 | Saving or unloading a partition with changes an operation, a save or maintenance still needed | No |
+| 4, 9, 15 | A walk's own partitions were unloaded under it | Yes: these need the walk's position (§7, item 3) |
+
+So the recommendation is:
+- **Changed partitions are evicted only between operations.** Under EMF Transaction, between transactions,
+  which it already does for writes.
+- **Clean partitions may be evicted inside an operation**, sparing what the operation is walking.
+
+The bound becomes **B, plus what the current operation has changed, plus its walk's spine**. That is the most
+an atomic operation must hold anyway, and it is the same bound for plain access and EMF Transaction.
+
+**Built and measured.** Item 3 adds operation scopes:
+- `DefaultEvictionManager.operation()`;
+- `DefaultPartitionManager.operation()`;
+- `PlainModelAccessStrategy.write` runs as one;
+- so do the save, splits and merges.
+
+Inside a scope, eviction passes take clean partitions only; the end of the scope runs a pass. Outside any scope,
+eviction works as before. The harness makes its edits through `write`, so with item 3 in, every edit in the probe
+is an operation. The same probe, rerun:
+
+| 10,000 objects | B | Most over B: before item 3 | Most over B: between operations only | Most over B: operations |
+|---|---|---|---|---|
+| ROOT | 4 | 6 | 83 | 10 |
+| ROOT | 16 | 1 | 96 | 7 |
+| ROOT | 64 | 2 | 49 | 2 |
+| SHARDED | 4 | 7 | 22 | 16 |
+| SHARDED | 16 | 1 | 20 | 5 |
+| SHARDED | 64 | 1 | 22 | 1 |
+
+What this shows:
+- **Same typical cost.** At the 95th percentile all three designs are within a partition or two.
+- **A higher worst case, for a reason.** It rises by what an edit changes: the worst, a branch removal, changes
+  every partition that refers to the branch, and those now stay until the edit ends.
+- **Ten times better than evicting only between operations,** which held up to 96 over budget.
+- **Correctness.** Every sequence passed, and the property passed 3,000 sequences with the invariants checked.
+
+## 7. Recommendations
+
+In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
+
+**Progress:**
+- **Item 1 is done:** `ModelMembership`, [#46](https://github.com/sdybiec/EMF-Model-Partitioning/pull/46).
+- **Item 2 is done:** `Repartition` and `apply`, [#47](https://github.com/sdybiec/EMF-Model-Partitioning/pull/47).
+- **Item 6 is done:** [#52](https://github.com/sdybiec/EMF-Model-Partitioning/pull/52). `DefaultPartitionManager` went from 1,892 lines to 1,196, with
+  three package-private classes beside it:
+  - `PartitionResource`: a partition's resource on load and unload, and the dead-copy guard;
+  - `Repartitioner`: reconcile, the plan and `apply`;
+  - `PartitionPersistence`: the save, store writes, the eviction saver and deletion.
+
+  No behaviour changed; the property found finding 31 while it was tested.
+- **Item 5 is done:** [#50](https://github.com/sdybiec/EMF-Model-Partitioning/pull/50). A write to an attribute or a containment of a dead copy
+  throws `StaleObjectException` instead of being lost; `StaleWritePolicy.IGNORE` restores the silent loss. Two
+  changes EMF itself makes to dead copies pass:
+  - updating a two-way reference's far end;
+  - moving a live child off the dead container it still names, when `eContainer()` resolves it.
+
+  The property found the second; it is now a regression case.
+- **Item 4 is done:** `PartitionState`, [#49](https://github.com/sdybiec/EMF-Model-Partitioning/pull/49). Each partition's state is held as
+  one value (new, loaded, evicted, deleted, released) and changed only through checked transitions. The
+  invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
+  transitions down found finding 30.
+- **Item 3 is done:** operation scopes, [#48](https://github.com/sdybiec/EMF-Model-Partitioning/pull/48).
+  - Unbracketed edits keep the old behaviour.
+  - The guards that exist only for them (deferral during the save, the eviction saver's refusals) can go once
+    unbracketed eviction of changed partitions is retired in a major version.
+
+1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
+   the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes
+   group D and costs little.
+2. **One place that moves objects between partitions.** A split, a merge, a reconcile and a redo each compute a
+   plan (objects moved, partitions created, partitions deleted) and apply it to the nine location records in one
+   fixed order. Findings 6, 13, 18, 25 and 27 were each one record or one order missed. This also gives the
+   access-strategy SPI a single "repartitioned" event instead of a hook per fix.
+3. **Evict changed partitions only between operations**, as section 6 decides; mid-operation passes take clean
+   partitions only. That removes:
+   - deferral during the save;
+   - the gate;
+   - the eviction saver's refusals;
+   - most of the saver itself.
+
+   Pins and holds stay: they are the application's own requests. The walk heuristics (the spared set and the
+   look-ahead per depth) would go too if Tessera offered its own traversal that evicts behind itself, since it
+   knows where it is in the tree. EMF's iterators make the eviction manager guess.
+4. **An explicit lifecycle per partition.** Store the state of section 3 as one value with checked transitions,
+   once 1–3 have shrunk the set of states.
+5. **Fail fast on dead copies.** Report a write to an object of an evicted partition, instead of losing it
+   (group C).
+6. **Split `DefaultPartitionManager`** along the lines 1–4 draw: the registry and lifecycle, repartitioning,
+   persistence, and reference maintenance. Done first, it would only spread the same complexity over more files.
+
+**Keep the safety net in front.** The invariants stay on in the property. A redesigned component runs as a
+second Tessera arm in the equivalence harness, beside the current one, until it has passed the long run.
+Re-measure the size of the largest class, the number of location records, the eviction guards, and fix commits
+per month, so "less complex" is a number.
+
+## 8. Not recommended
+
+- **A rewrite.** It would throw away the 28 edge cases the current code encodes, each now a regression
+  sequence.
+- **Rebuilding the index and catalog from the files at each save.** It is simple, but its cost grows with the
+  model. A verify mode in tests (the persisted-state check) gives most of the benefit.

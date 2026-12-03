@@ -1,0 +1,4 @@
+# Before a save, removing the moved book could not clear it from its author's list.
+cell: seed 1000164, 2000 objects, SHARDED, B = 4
+MOVE_BOOK olfqc-ld olfqc-cz
+REMOVE_BOOK olfqc-ld

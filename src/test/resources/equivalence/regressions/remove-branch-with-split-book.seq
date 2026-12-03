@@ -1,0 +1,10 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging.
+# A book split into a partition of its own, its branch merged into the root's partition and then removed:
+# the save deleted the branch but not the book's partition inside it, and saved that partition, whose
+# references named objects no longer in the model (DanglingHREFException).
+# Fixed: a removal deletes the partitions nested in the removed subtree too
+# (DefaultPartitionManager.deleteNestedPartitions). Core test: RemovedPartitionTest.
+cell: seed 52, 500 objects, SHARDED, B = 64
+SPLIT o1g-1t
+MERGE o1g-m
+REMOVE_BRANCH o1g-m

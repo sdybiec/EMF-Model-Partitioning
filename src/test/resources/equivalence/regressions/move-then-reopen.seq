@@ -1,0 +1,5 @@
+# Moving a book to another branch left referrers' proxies pointing at its old partition: a stale href
+# was saved, and after a reopen the writer's books no longer resolved.
+cell: seed 1000202, 2000 objects, SHARDED, B = 64
+MOVE_BOOK olfre-uz olfre-fg
+SAVE

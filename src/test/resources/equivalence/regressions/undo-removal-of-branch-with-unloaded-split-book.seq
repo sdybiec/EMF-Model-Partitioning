@@ -1,0 +1,10 @@
+# Found by the equivalence property (finding 31): a book split into a partition of its own; in a fresh
+# session its branch is removed while the book is still a proxy in it, and saved; the undo brought the branch
+# back with a proxy to the book's deleted file. Fixed: the save loads such partitions into the removed subtree
+# before deleting them. Needs -Pemf-transaction.
+cell: seed 38954, 500 objects, SHARDED, B = 64, S3, EMF_TRANSACTION
+SPLIT ou22-6g
+SAVE
+REMOVE_BRANCH ou22-5k
+SAVE
+UNDO

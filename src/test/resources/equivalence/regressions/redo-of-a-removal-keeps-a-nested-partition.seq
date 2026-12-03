@@ -1,0 +1,11 @@
+# Found by the equivalence property, with the partition invariants on. A branch is merged into the root's
+# partition and one of its books split into a partition of its own; the branch is removed, the removal undone
+# and redone. After the redo, EMF Transaction's change description holds the removed branch, so it had a
+# container, and the save took it for moved within the model: the book's partition was left on disk, an orphan.
+# Fixed: a removal counts as a move only if the object's containers lead into the model. Needs -Pemf-transaction.
+cell: seed 144, 500 objects, ROOT, B = 4, S3, EMF_TRANSACTION, WEIGHTED
+MERGE o40-7g
+SPLIT o40-87
+REMOVE_BRANCH o40-7g
+UNDO
+REDO

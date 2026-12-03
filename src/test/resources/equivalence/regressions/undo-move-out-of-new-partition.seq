@@ -1,0 +1,8 @@
+# A book moved out of a new branch, the save made the branch a partition, and the move was undone:
+# the history held only the partition the branch was in when the move ran, and the new one was
+# evicted under the undo. The history's holds now follow its objects. Needs -Pemf-transaction.
+cell: seed 19, 500 objects, SHARDED, B = 4, EMF_TRANSACTION
+ADD_BRANCH nj-23x0 Branch-nj-23x0
+MOVE_BOOK nj-23x0b oj-0
+SAVE
+UNDO

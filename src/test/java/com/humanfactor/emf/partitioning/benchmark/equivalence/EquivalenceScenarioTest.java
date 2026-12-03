@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.benchmark.equivalence;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
+import com.humanfactor.emf.partitioning.benchmark.runner.Profile;
+import com.humanfactor.emf.partitioning.benchmark.runner.Recorder;
+
+/**
+ * The long run's scenario ({@link EquivalenceScenario}), in-process: its cells, its totals, and what it does
+ * with a divergence. The runner end to end is the smoke profile's job ({@code --experiment equivalence}).
+ */
+class EquivalenceScenarioTest {
+
+    @TempDir
+    Path tmp;
+
+    private final EquivalenceScenario scenario = new EquivalenceScenario();
+
+    @AfterEach
+    void noFault() {
+        EquivalenceRun.faultForTesting = null;
+    }
+
+    @Test
+    void oneForkPerCellOfHubPolicyAndBudget() {
+        List<Configuration> full = scenario.configurations(Profile.FULL);
+        assertEquals(4, full.size());
+        assertEquals(Map.of("root", 2L, "sharded", 2L),
+                full.stream().collect(Collectors.groupingBy(Configuration::hubPolicy, Collectors.counting())));
+        assertTrue(full.stream().allMatch(c -> c.param(ExperimentRunner.FORKS_PARAM).equals("1")
+                && c.mode().equals(Configuration.TESSERA) && List.of(4, 64).contains(c.evictionBudget())));
+        assertEquals(4, scenario.configurations(Profile.SMOKE).size());
+        assertTrue(scenario.configurations(Profile.PILOT).isEmpty(), "no variance to estimate");
+    }
+
+    @Test
+    void aCleanRunRecordsItsTotals() {
+        Map<String, Double> recorded = measure(cell(2));
+        assertEquals(2, recorded.get("sequences"));
+        assertEquals(0, recorded.get("divergences"));
+        assertEquals(0, recorded.get("mismatches"));
+        assertEquals(2 * 15, recorded.get("operations"), "every sequence ran to its length");
+        assertTrue(recorded.get("checkpoints") >= 2, "the closing comparisons at least");
+        assertTrue(recorded.containsKey("wall_time"));
+        assertNull(System.getProperty("equivalence.hub"), "the cell's system properties are cleared afterwards");
+    }
+
+    /**
+     * Tessera "forgets" every attribute edit. Every sequence that edits an attribute diverges; each is a
+     * divergence, not a failed fork, and its minimal sequence, one edit, is written as a regression case.
+     */
+    @Test
+    void aDivergenceIsRecordedAndItsMinimalSequenceWritten() throws IOException {
+        EquivalenceRun.faultForTesting = (arm, op) -> op.type() == Op.Type.SET_ATTRIBUTE;
+        Map<String, Double> recorded = measure(cell(3));
+        double divergences = recorded.get("divergences");
+        assertTrue(divergences >= 1, "a planted fault diverges: " + recorded);
+        assertEquals(3, recorded.get("sequences") + divergences, "and the run goes on to its sequence count");
+        assertEquals(divergences, recorded.get("mismatches"), "shrinking's replays are not counted");
+        List<Path> written;
+        try (Stream<Path> files = Files.list(tmp.resolve("failures"))) {
+            written = files.toList();
+        }
+        assertEquals((int) divergences, written.size());
+        List<String> lines = Files.readAllLines(written.get(0));
+        assertTrue(lines.get(1).startsWith("cell: "), lines.toString());
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("SET_ATTRIBUTE ")), lines.toString());
+    }
+
+    private Configuration cell(int sequences) {
+        return scenario.configurations(Profile.SMOKE).get(0).withParam(EquivalenceScenario.SEQUENCES,
+                Integer.toString(sequences));
+    }
+
+    private Map<String, Double> measure(Configuration config) {
+        Recorder recorder = new Recorder();
+        scenario.measure(config, tmp.resolve("run"), recorder, tmp.resolve("failures"));
+        return recorder.measurements().stream()
+                .collect(Collectors.toMap(Recorder.Measurement::metric, Recorder.Measurement::value));
+    }
+}

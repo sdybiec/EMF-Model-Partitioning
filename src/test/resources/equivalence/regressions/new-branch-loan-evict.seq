@@ -1,0 +1,5 @@
+# As new-branch-then-evict, through a loan of the new branch's book.
+cell: seed 1000181, 2000 objects, ROOT, B = 64
+ADD_BRANCH nlfqt-69 Branch-nlfqt-69
+ADD_LOAN olfqt-9x nlfqt-76 nlfqt-69b olfqt-bn
+EVICT_NOW

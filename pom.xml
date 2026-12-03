@@ -51,6 +51,7 @@
     <emf-ecore-xmi.version>2.39.0</emf-ecore-xmi.version>
 
     <junit.version>5.14.4</junit.version>
+    <jqwik.version>1.10.2</jqwik.version>
 
     <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
@@ -115,6 +116,23 @@
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!--
+      Property-based testing for the equivalence test (docs/research/experiment-plan.md, workstream 5):
+      generated operation sequences, shrunk to a minimal one on failure. Built against the same JUnit
+      Platform as junit.version; keep the two in step.
+    -->
+    <dependency>
+      <groupId>net.jqwik</groupId>
+      <artifactId>jqwik</artifactId>
+      <version>${jqwik.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <!-- The experiment runner's long equivalence run launches the jqwik property in its forks. -->
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -769,7 +787,6 @@
       <properties>
         <experiment.profile>smoke</experiment.profile>
         <experiment.args></experiment.args>
-        <equivalence.args>--tier smoke</equivalence.args>
       </properties>
       <build>
         <plugins>
@@ -782,15 +799,6 @@
               <classpathScope>test</classpathScope>
               <commandlineArgs>-classpath %classpath com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner --profile ${experiment.profile} ${experiment.args}</commandlineArgs>
             </configuration>
-            <executions>
-              <!-- The equivalence suite (workstream 5): mvn -Pexperiments test-compile exec:exec@equivalence -Dequivalence.args="..." -->
-              <execution>
-                <id>equivalence</id>
-                <configuration>
-                  <commandlineArgs>-classpath %classpath com.humanfactor.emf.partitioning.benchmark.equivalence.EquivalenceSuite ${equivalence.args}</commandlineArgs>
-                </configuration>
-              </execution>
-            </executions>
           </plugin>
         </plugins>
       </build>

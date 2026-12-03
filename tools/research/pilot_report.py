@@ -85,11 +85,14 @@ def main(run_dir):
     settled = defaultdict(lambda: [0, 0])  # cell -> [settled forks, forks]
     for m in measurements:
         if m["metric"] == "heap_settled":
-            cell = (m["experiment"], m["mode"], m["model_size_objects"], m["hub_policy"], m.get("working_set", ""))
+            cell = (m["experiment"], m["mode"], m["model_size_objects"], m["hub_policy"], m.get("working_set", ""),
+                    m.get("heap_series", ""))
             settled[cell][0] += int(float(m["value"]))
             settled[cell][1] += 1
 
-    # (experiment, mode, size, hub, W, metric) -> fork -> iteration values
+    # (experiment, mode, size, hub, W, heap series, metric) -> fork -> iteration values. The heap series
+    # keeps the monolith's two series apart (the equal heap and the large one); runs before it existed
+    # have none.
     cells = defaultdict(lambda: defaultdict(list))
     units = {}
     for m in measurements:
@@ -97,14 +100,14 @@ def main(run_dir):
         if m["metric"] not in kinds:
             continue
         key = (m["experiment"], m["mode"], int(m["model_size_objects"]), m["hub_policy"],
-               m.get("working_set", ""), m["metric"])
+               m.get("working_set", ""), m.get("heap_series", ""), m["metric"])
         cells[key][m["fork"]].append(float(m["value"]))
         units[key] = m["unit"]
 
     rng = random.Random(1)
     results = []
     for key in sorted(cells):
-        experiment, mode, size, hub, w, metric = key
+        experiment, mode, size, hub, w, heap, metric = key
         kind = dict(PRIMARY[experiment])[metric]
         per_fork = sorted(statistics.median(v) for v in cells[key].values())
         forks = len(per_fork)
@@ -121,7 +124,7 @@ def main(run_dir):
         gate_fail = size >= LARGE_N and not (rel_iqr <= GATE)
         results.append({
             "experiment": experiment, "mode": mode, "model_size_objects": size, "hub_policy": hub,
-            "working_set": w, "metric": metric, "kind": kind, "unit": units[key],
+            "working_set": w, "heap_series": heap, "metric": metric, "kind": kind, "unit": units[key],
             "forks": forks, "median": median, "rel_iqr": rel_iqr, "rel_range": rel_range,
             "rel_ci_half_width": rel_half, "forks_needed": need,
             "gate": ("FAIL" if gate_fail else "pass") if size >= LARGE_N else "",
@@ -142,13 +145,23 @@ def main(run_dir):
     def value(r):
         v, unit = r["median"], r["unit"]
         if unit == "ns":
-            return f"{v / 1e6:,.1f} ms"
+            return f"{v / 1e6:,.1f} ms" if v >= 1e6 else f"{v / 1e3:,.1f} µs"
         if unit == "bytes":
             return f"{v / 2**20:,.1f} MiB"
         return f"{v:,.0f} {unit}"
 
     gated = [r for r in results if r["gate"]]
     failed = [r for r in gated if r["gate"] == "FAIL"]
+    def heaps(jvm):
+        # The runner records one entry per heap series ("equal", every mode; "large", the monolith's
+        # second series and the prepare forks); runs before the series existed record one flat entry.
+        series = {name: jvm[name] for name in ("equal", "large") if isinstance(jvm.get(name), dict)}
+        if not series:
+            return f"-Xms {jvm.get('xms', '?')}, -Xmx {jvm.get('xmx', '?')}, {jvm.get('gc', '?')}"
+        return "; ".join(
+            f"{name} heap -Xms {s.get('xms', '?')}, -Xmx {s.get('xmx', '?')}, {s.get('gc', '?')} "
+            f"({s.get('forks', '?'):,} forks)" for name, s in series.items())
+
     jvm = environment.get("jvm", {})
     jdk = environment.get("jdk", {})
     host = environment.get("host", {})
@@ -161,8 +174,7 @@ def main(run_dir):
         f"- **Host:** {host.get('cpu_model', '?')}, {host.get('logical_processors', '?')} logical "
         f"processors, {int(host.get('total_memory_bytes', 0)) / 2**30:.0f} GiB; "
         f"{host.get('os_name', '?')} {host.get('os_version', '')}",
-        f"- **JVM:** {jdk.get('vendor', '')} {jdk.get('version', '')}, -Xms {jvm.get('xms', '?')}, "
-        f"-Xmx {jvm.get('xmx', '?')}, {jvm.get('gc', '?')}",
+        f"- **JVM:** {jdk.get('vendor', '')} {jdk.get('version', '')}, {heaps(jvm)}",
         f"- **Failed forks:** {len(failures)}",
         f"- **Gate** (interquartile range ≤ {GATE:.0%} of the median for every primary metric at "
         f"N = 10⁶): **{'FAIL' if failed else 'pass'}**"
@@ -176,23 +188,24 @@ def main(run_dir):
         f"{TARGET['time']:.0%} (time) or {TARGET['memory']:.0%} (memory), with floors of {FLOOR['time']} "
         f"(cold time), {FLOOR['warm_time']} (warm time) and {FLOOR['memory']} (memory), and a cap of {CAP}.",
         "",
-        "| Experiment | Mode | N | Hub | W | Metric | Median | Spread | Range | Half-width | Forks needed | Gate |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Experiment | Mode | N | Hub | W | Heap | Metric | Median | Spread | Range | Half-width | Forks needed | Gate |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in sorted(results, key=lambda r: (r["experiment"], r["model_size_objects"], r["hub_policy"],
-                                           r["working_set"], r["mode"], r["kind"], r["metric"])):
+                                           r["working_set"], r["mode"], r["heap_series"], r["kind"], r["metric"])):
         lines.append(
             f"| {r['experiment']} | {r['mode']} | {r['model_size_objects']:,} | {r['hub_policy']} | "
-            f"{r['working_set'] or '–'} | "
+            f"{r['working_set'] or '–'} | {r['heap_series'] or '–'} | "
             f"`{r['metric']}` | {value(r)} | {pct(r['rel_iqr'])} | {pct(r['rel_range'])} | "
             f"{pct(r['rel_ci_half_width'])} | {r['forks_needed']} | {r['gate']} |")
     lines += ["", "## Heap settling", "",
               "Measured iterations whose before and after heap readings both settled (two readings within "
               "max(1%, 256 KiB)):", "",
-              "| Experiment | Mode | N | Hub | W | Settled |", "|---|---|---|---|---|---|"]
+              "| Experiment | Mode | N | Hub | W | Heap | Settled |", "|---|---|---|---|---|---|---|"]
     for cell, (ok, total) in sorted(settled.items(),
-                                    key=lambda kv: (kv[0][0], int(kv[0][2]), kv[0][3], kv[0][4], kv[0][1])):
-        lines.append(f"| {cell[0]} | {cell[1]} | {int(cell[2]):,} | {cell[3]} | {cell[4] or '–'} | {ok} of {total} |")
+                                    key=lambda kv: (kv[0][0], int(kv[0][2]), kv[0][3], kv[0][4], kv[0][1], kv[0][5])):
+        lines.append(f"| {cell[0]} | {cell[1]} | {int(cell[2]):,} | {cell[3]} | {cell[4] or '–'} | "
+                     f"{cell[5] or '–'} | {ok} of {total} |")
     for kind in ("time", "warm_time", "memory"):
         needs = [r["forks_needed"] for r in results if r["kind"] == kind]
         if needs:

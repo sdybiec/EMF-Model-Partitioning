@@ -1,0 +1,13 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging. The harness looks objects up
+# by walking containment under the budget, so a load could evict the partition being walked.
+# A new branch's new book is split, the book is moved to another new branch after a save, and a
+# branch is merged: after a cold reopen the book was an empty, unresolvable stub in Tessera.
+# Fixed: an admission's eviction pass spares the partitions containing the one loaded and the
+# previous one (DefaultEvictionManager.onAdmission).
+cell: seed 106308, 500 objects, SHARDED, B = 4
+ADD_BRANCH n2a10-9x0 Branch-n2a10-9x0
+SPLIT n2a10-9x0b
+ADD_BRANCH n2a10-17x0 Branch-n2a10-17x0
+SAVE
+MOVE_BOOK n2a10-9x0b n2a10-17x0
+MERGE o2a10-y

@@ -1,0 +1,4 @@
+# As added-objects-then-lookup, through a move and an author change.
+cell: seed 1000040, 2000 objects, SHARDED, B = 4
+MOVE_BOOK olfmw-60 olfmw-1c6
+SET_AUTHOR olfmw-nh olfmw-14c

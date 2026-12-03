@@ -1,0 +1,6 @@
+# A first fix kept every partition with an added object resident until the save; three of them and the
+# root filled B = 4, and the next partition loaded was evicted inside its own load.
+cell: seed 1000020, 2000 objects, SHARDED, B = 4
+ADD_LOAN olfmc-ai nlfmc-28 olfmc-1f4 olfmc-c1
+ADD_LOAN olfmc-cz nlfmc-31 olfmc-ks olfmc-ef
+ADD_LOAN olfmc-81 nlfmc-33 olfmc-up olfmc-9e

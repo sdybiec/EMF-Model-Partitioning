@@ -4,89 +4,182 @@ package com.humanfactor.emf.partitioning.benchmark.equivalence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.ref.WeakReference;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Random;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.util.InternalEList;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
 /**
  * The equivalence harness tested on itself, not on Tessera: the arms agree on an unedited model; a
- * divergence an arm is made to commit is found and shrunk to the one operation that caused it; a
- * sequence is deterministic; and the dump after a reopen catches a reference that no longer resolves.
+ * divergence Tessera is made to commit is caught at the next checkpoint; split and merge change the
+ * partitions but not the logical model; a move within a partition is told from one across partitions;
+ * the invariants catch an inconsistent opposite; the dump after a reopen catches a reference that no
+ * longer resolves; and a reopened arm lets its closed model go.
  */
 class EquivalenceHarnessTest {
 
     @TempDir
     Path work;
 
-    private static Sequence.Cell cell(boolean handSplit, int budget, int ops) {
-        return new Sequence.Cell(4242, 500, HubPolicy.SHARDED, budget, false, handSplit, ops);
+    private static EquivalenceRun.Cell cell(int budget) {
+        return new EquivalenceRun.Cell(4242, 500, HubPolicy.SHARDED, budget);
+    }
+
+    @AfterEach
+    void noFault() {
+        EquivalenceRun.faultForTesting = null;
+    }
+
+    private static Op op(String line) {
+        return Op.parse(line);
+    }
+
+    /** The first branch (not a writer region) of the monolith, and its first book. */
+    private static EObject[] branchAndBook(EquivalenceRun run) {
+        LibraryMetamodel mm = run.monolith().mm;
+        for (EObject library : mm.many(run.monolith().root(), mm.branches)) {
+            if (!String.valueOf(library.eGet(mm.libraryName)).startsWith("Writer region")
+                    && !mm.many(library, mm.books).isEmpty()) {
+                return new EObject[] {library, mm.many(library, mm.books).get(0)};
+            }
+        }
+        throw new AssertionError("a branch with a book");
     }
 
     @Test
-    void everyArmBuildsAndReopensTheSameModel() {
-        Sequence.Result result = Sequence.run(cell(true, 4, 0), work.resolve("s"));
-        assertNull(result.divergence(), () -> String.valueOf(result.divergence()));
-        assertEquals(1, result.checkpoints(), "the closing save, reopen and resolving dump");
-        assertTrue(result.modelObjects() > 400);
-    }
-
-    @Test
-    void aDivergenceIsFoundAndShrunkToTheOperationThatCausedIt() {
-        // Tessera "forgets" every attribute edit; nothing else differs.
-        Sequence.faultForTesting = (arm, op) -> arm.name.equals("tessera") && op.type() == Op.Type.SET_ATTRIBUTE;
-        try {
-            Sequence.Cell cell = cell(true, 64, 60);
-            Sequence.Result result = Sequence.run(cell, work.resolve("run"));
-            assertNotNull(result.divergence(), "attribute edits within 60 operations, then a dump, must expose it");
-            assertEquals("tessera", result.divergence().arm());
-
-            List<Op> minimal = Sequence.shrink(cell, work.resolve("shrink"), result.ops());
-            assertEquals(1, minimal.size(), "shrunk to one operation: " + minimal);
-            assertEquals(Op.Type.SET_ATTRIBUTE, minimal.get(0).type());
-            assertNotNull(Sequence.replay(cell, work.resolve("again"), minimal).divergence(), "and it reproduces");
-        } finally {
-            Sequence.faultForTesting = null;
+    void bothArmsBuildAndReopenTheSameModel() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(4), work)) {
+            run.finish();
+            assertEquals(1, run.checkpoints(), "the closing save, reopen and resolving comparison");
         }
     }
 
     @Test
-    void aSequenceIsDeterministic() {
-        Sequence.Cell cell = cell(true, 4, 40);
-        Sequence.Result first = Sequence.run(cell, work.resolve("a"));
-        Sequence.Result second = Sequence.run(cell, work.resolve("b"));
-        assertEquals(first.ops(), second.ops());
-        assertEquals(first.digest(), second.digest());
-        assertTrue(first.unloads() > 0, "B = 4 evicts: the manipulation check");
-        Sequence.Result replayed = Sequence.replay(cell, work.resolve("c"), first.ops());
-        assertEquals(first.digest(), replayed.digest(), "replaying the recorded operations is the same run");
+    void aDivergenceIsCaughtAtTheNextCheckpoint() {
+        // Tessera "forgets" every attribute edit; nothing else differs.
+        EquivalenceRun.faultForTesting = (arm, op) -> op.type() == Op.Type.SET_ATTRIBUTE;
+        try (EquivalenceRun run = EquivalenceRun.start(cell(64), work)) {
+            String book = Arm.idOf(branchAndBook(run)[1]);
+            run.apply(op("SET_ATTRIBUTE " + book + " pages 1234")); // not a checkpoint: no comparison yet
+            AssertionError mismatch = assertThrows(AssertionError.class, () -> run.apply(op("SAVE")));
+            assertTrue(mismatch.getMessage().contains("pages=1234"), mismatch.getMessage());
+        }
     }
 
-    /** A reopened arm lets its closed model go: kept, 20 reopens of a 10⁵-object model ran a deep-tier fork out of heap. */
+    @Test
+    void splitAndMergeChangeThePartitionsButNotTheModel() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(4), work)) {
+            EObject[] found = branchAndBook(run);
+            String branch = Arm.idOf(found[0]);
+            String book = Arm.idOf(found[1]);
+            assertTrue(partitionFile(run, branch), "a branch is a partition");
+            assertFalse(partitionFile(run, book), "a book is not");
+            run.apply(op("SPLIT " + book));
+            run.apply(op("SAVE"));
+            assertTrue(partitionFile(run, book), "after a split and a save, the book is a partition of its own");
+            run.apply(op("MERGE " + branch));
+            run.apply(op("SAVE"));
+            assertFalse(partitionFile(run, branch), "after a merge and a save, the branch's file is gone");
+            assertTrue(run.tessera().librariesInRootPartition().contains(branch));
+            run.apply(op("REOPEN"));
+            run.finish();
+            assertEquals(5, run.applied(), "every operation applied");
+        }
+    }
+
+    /** Whether Tessera's store has a partition file for the object with {@code id}. */
+    private static boolean partitionFile(EquivalenceRun run, String id) {
+        URI uri = new DefaultPartitionUriResolver(Arm.base(run.tessera().dir)).partitionResourceUri(id);
+        return Files.exists(Path.of(uri.toFileString()));
+    }
+
+    @Test
+    void aMoveWithinThePartitionIsToldFromOneAcross() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(64), work)) {
+            EObject[] found = branchAndBook(run);
+            String branch = Arm.idOf(found[0]);
+            String book = Arm.idOf(found[1]);
+            String root = Arm.idOf(run.monolith().root());
+            long within = EquivalenceRun.Totals.MOVES_WITHIN.get();
+            run.apply(op("MERGE " + branch));
+            run.apply(op("MOVE_BOOK " + book + " " + root)); // the branch now shares the root's partition
+            assertEquals(within + 1, EquivalenceRun.Totals.MOVES_WITHIN.get());
+            run.apply(op("SAVE"));
+            run.finish();
+        }
+    }
+
+    @Test
+    void generatedOperationsApplyAndEvict() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(4), work)) {
+            Random random = new Random(7);
+            for (int i = 0; i < 60; i++) {
+                run.apply(run.generate(random));
+            }
+            run.finish();
+            assertTrue(run.applied() > 40, "most generated operations apply: " + run.applied());
+            assertTrue(run.unloads() > 0, "B = 4 evicts: the manipulation check");
+        }
+    }
+
+    @Test
+    void theInvariantsCatchAnInconsistentOpposite() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(64), work)) {
+            LibraryMetamodel mm = run.monolith().mm;
+            EObject book = branchAndBook(run)[1];
+            EObject stranger = mm.create(mm.writer);
+            mm.add(book.eContainer(), mm.writers, stranger);
+            @SuppressWarnings("unchecked")
+            InternalEList<EObject> books = (InternalEList<EObject>) stranger.eGet(mm.writerBooks);
+            books.basicAdd(book, null); // one end only: the book's author is still its own writer
+            List<String> violations = Invariants.violations(run.monolith().root(), 5);
+            assertTrue(violations.stream().anyMatch(v -> v.startsWith("opposite:")), violations.toString());
+        }
+    }
+
+    @Test
+    void theResolvingDumpMarksAReferenceThatNoLongerResolves() {
+        try (EquivalenceRun run = EquivalenceRun.start(cell(64), work)) {
+            LibraryMetamodel mm = run.monolith().mm;
+            EObject root = run.monolith().root();
+            EObject book = branchAndBook(run)[1];
+            EObject stale = mm.create(mm.writer);
+            ((InternalEObject) stale).eSetProxyURI(URI.createURI("nowhere.xmi#ghost"));
+            book.eSet(mm.bookAuthor, stale);
+
+            assertTrue(Dump.of(root, false).stream().anyMatch(l -> l.contains("author->ghost")), "unresolved: the proxy's ID");
+            assertTrue(Dump.of(root, true).stream().anyMatch(l -> l.contains("author->!ghost")), "resolving: marked dangling");
+            assertFalse(Dump.of(root, true).stream().anyMatch(l -> l.contains("author->ghost")));
+            assertTrue(Invariants.violations(root, 5).stream().anyMatch(v -> v.startsWith("dangling:")));
+        }
+    }
+
+    /** A reopened arm lets its closed model go: kept, 20 reopens of a 10⁵-object model ran a long run out of heap. */
     @Test
     void aReopenedArmLetsItsClosedModelGo() {
-        LibraryMetamodel mm = LibraryMetamodel.dynamic();
-        ExtendedLibraryGenerator.Config model = cell(false, 4, 0).model();
-        List<Arm> arms = List.of(new Arm.Monolith(mm, work.resolve("m"), model),
-                new Arm.Tessera(mm, work.resolve("t"), model, 4));
-        for (Arm arm : arms) {
-            WeakReference<EObject> closed = new WeakReference<>(arm.root());
-            arm.reopen();
-            assertTrue(collected(closed), arm.name + ": the model before the reopen is unreachable");
-            assertTrue(arm.loads() > 1, arm.name + ": loads before and after the reopen are still counted");
+        try (EquivalenceRun run = EquivalenceRun.start(cell(4), work)) {
+            for (Arm arm : List.of(run.monolith(), run.tessera())) {
+                WeakReference<EObject> closed = new WeakReference<>(arm.root());
+                arm.reopen();
+                assertTrue(collected(closed), arm.name + ": the model before the reopen is unreachable");
+                assertTrue(arm.loads() > 1, arm.name + ": loads before and after the reopen are still counted");
+            }
         }
     }
 
@@ -101,20 +194,5 @@ class EquivalenceHarnessTest {
             }
         }
         return ref.get() == null;
-    }
-
-    @Test
-    void theResolvingDumpMarksAReferenceThatNoLongerResolves() {
-        LibraryMetamodel mm = LibraryMetamodel.dynamic();
-        Arm.Monolith monolith = new Arm.Monolith(mm, work.resolve("m"), cell(false, 64, 0).model());
-        EObject root = monolith.root();
-        EObject book = mm.many(mm.many(root, mm.branches).get(1), mm.books).get(0);
-        EObject stale = mm.create(mm.writer);
-        ((InternalEObject) stale).eSetProxyURI(URI.createURI("nowhere.xmi#ghost"));
-        book.eSet(mm.bookAuthor, stale);
-
-        assertTrue(Dump.of(root, false).stream().anyMatch(l -> l.contains("author->ghost")), "unresolved: the proxy's ID");
-        assertTrue(Dump.of(root, true).stream().anyMatch(l -> l.contains("author->!ghost")), "resolving: marked dangling");
-        assertFalse(Dump.of(root, true).stream().anyMatch(l -> l.contains("author->ghost")));
     }
 }

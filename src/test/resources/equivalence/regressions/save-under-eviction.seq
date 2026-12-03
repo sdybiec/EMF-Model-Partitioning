@@ -1,0 +1,7 @@
+# CrossReferenceScanner.referencesAny resolved proxies while scanning, so under an eviction budget a
+# save threw ConcurrentModificationException.
+cell: seed 1004, 2000 objects, ROOT, B = 4
+ADD_LOAN orw-162 nrw-15 orw-rq orw-17f
+MOVE_BOOK orw-14w orw-hc
+SET_ATTRIBUTE orw-f category Reference
+SAVE

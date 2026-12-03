@@ -1,0 +1,12 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging.
+# Under B = 4 the comparison walk loads branch o6-1, then reaches branch o6-m, resident already, and loads
+# the split book o6-z inside it. That load's eviction pass did not know o6-z's container (EMF links it once
+# the load returns) and evicted o6-m mid-iteration; the walk then read book o6-16 as an empty stub. The
+# files are correct.
+# Fixed: the pass for a partition not yet linked to its container waits for the next admission, which
+# spares it with its ancestors (DefaultEvictionManager.onAdmission). Core test: NestedPartitionWalkTest.
+cell: seed 6, 500 objects, SHARDED, B = 4
+SPLIT o6-z
+MOVE_BOOK o6-6k o6-ai
+MERGE o6-33
+SPLIT o6-16

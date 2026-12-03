@@ -1,0 +1,7 @@
+# Found by the equivalence property with dead copies guarded (design review item 5): a book split into
+# a partition of its own names its branch's dead copy as its container after the branch is evicted and
+# reloaded; removing the book, eContainer() resolves that, which EMF does by removing the book from the dead
+# copy's list. The guard first took that for the application writing to a dead copy.
+cell: seed 4, 500 objects, SHARDED, B = 4, FAIR
+SPLIT o4-3h
+REMOVE_BOOK o4-3h

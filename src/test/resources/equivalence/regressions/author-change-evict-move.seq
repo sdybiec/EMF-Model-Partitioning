@@ -1,0 +1,13 @@
+# A writer gained a book since the last save; the book's partition was evicted, so the writer held a
+# proxy to it there. The book then moved into the writer's partition, which eviction wrote with that
+# stale href beside the book's own reference to its author. Reloaded, the writer listed the book twice.
+# Eviction now rewrites stale proxies to pending moves before it saves.
+cell: seed 2, 500 objects, SHARDED, B = 4, S3
+ADD_BRANCH n2-2x0 Branch-n2-2x0
+SAVE
+REORDER o2-ai books 27 0
+SET_ATTRIBUTE o2-ah checkoutDate 1700000136087
+SET_AUTHOR o2-bc o2-34
+SET_ATTRIBUTE o2-1a copies 5
+MOVE_BOOK o2-bc o2-33
+MERGE n2-2x0

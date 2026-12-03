@@ -1,0 +1,13 @@
+# After a reopen, the dump's walk loaded a book partition not yet linked to its shelf, so that load's
+# eviction pass was put off; it then went into a branch already resident, and the pass of a book load
+# there evicted that branch under the walk, which read the rest as dead proxies. The manager now tells
+# the pass which partition holds the loaded partition's proxy. On the object store, as found.
+cell: seed 999999, 500 objects, ROOT, B = 4, S3
+SPLIT olflr-1c
+ADD_BRANCH nlflr-23x0 Branch-nlflr-23x0
+SPLIT olflr-68
+SPLIT olflr-5l
+REOPEN
+SET_AUTHOR nlflr-23x0b olflr-2k
+SET_ATTRIBUTE olflr-75 returned true
+SAVE

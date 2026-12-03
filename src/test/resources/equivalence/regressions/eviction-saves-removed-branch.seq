@@ -1,0 +1,11 @@
+# Found by the jqwik equivalence property, shrunk by delta debugging.
+# A branch removed from the model, then a book its partition references: the eviction pass saved the
+# removed branch's dirty partition, and the save failed on the reference to the detached book
+# (DanglingHREFException).
+# Fixed: eviction keeps a partition removed from the model resident until save() deletes it
+# (DefaultPartitionManager.saveDirtyForEviction). Core test: RemovedPartitionTest.
+cell: seed 1000000, 500 objects, SHARDED, B = 64
+REOPEN
+REMOVE_BRANCH olfls-81
+REMOVE_BOOK olfls-43
+EVICT_NOW
