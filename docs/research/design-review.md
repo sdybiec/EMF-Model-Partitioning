@@ -521,7 +521,7 @@ recent fixes do not start with "fix".
   - **Route `refresh`, `releaseModel` and the undo of a merge through plans** (done: [section 10](#10-lever-1-refresh-and-release-through-plans-2026-12-03)). A refresh would compute the
     difference between the reloaded copy and memory as a `Repartition`, and `apply` would make it. That moves
     L4, L6, L7, L8 and L10's side writes into the plan.
-  - **Derive in-memory proxy locations instead of maintaining them.** A proxy would name its target by ID; a
+  - **Derive in-memory proxy locations instead of maintaining them** (in part: [section 11](#11-lever-2-derived-locations-as-far-as-they-go-2026-12-03)). A proxy would name its target by ID; a
     lookup from object ID to its current partition would resolve it; and `href`s would be written from that at
     the save. L4 would stop being a record, and the three repairs above would become the only way of resolving.
     This needs a forward location index for unloaded objects, which is derived, not maintained.
@@ -582,4 +582,61 @@ writes none.
 - the exhaustive sequences to depth 3, with every storage write failed in turn to depth 3, in the default cells
   (sharded files, root on S3, sharded files under EMF Transaction): 39,915 sequences and 127,509 runs with a failed
   write, none diverged.
+
+## 11. Lever 2: derived locations, as far as they go (2026-12-03)
+
+The second lever of section 9 asked that in-memory proxy locations be derived instead of maintained: a proxy would
+name its target by ID, a lookup would say where the target is now, and the save would write the `href` from that.
+L4 would stop being a record.
+
+**What was built:**
+1. **A location index, L12.** A sidecar that names, for each partition, the objects its stored copy holds
+   (`LocationIndex`). It is derived, not maintained: the save writes a partition's entry from what it writes, and a
+   load from what it reads. A delete takes the entry out and an undone delete puts it back, as for the catalog. The
+   reverse map, by object, is built on the first lookup. A new after-save invariant, S5, checks that it names
+   exactly the objects each loaded partition holds.
+2. **`href`s derived at the save.** Each partition is saved with every `href` written where its target is now
+   (`DefaultPartitionManager.currentLocation`), whatever URI the proxy in memory carries. The common case stays
+   cheap: the named partition's ID map if it is loaded, or its one index entry if it is not.
+3. **Resolution derives the location** when a proxy is out of date. The manager's resource set asks
+   `currentLocation` before EMF resolves a proxy, and `relocated` falls back to the index for a partition not loaded.
+   `relocated` now also returns only an object its partition still holds.
+
+**What was not:** retiring L4. With proxies no longer rewritten on a move, the full suites under EMF Transaction
+failed one regression case (`redo-of-a-removal-keeps-a-nested-partition`). A merge leaves proxies in the root's
+partition naming the merged partition; a removal clears references through them; and the undo puts back two books
+detached from the model, so the save after it finds a dangling `href`. Rewriting the proxies in loaded partitions
+alone mended it, and turning derived resolution off did not. So EMF Transaction's undo relies on the proxies it
+records carrying current URIs. How exactly is not yet known, and is the open question for anyone taking this lever
+further.
+
+So proxies in loaded partitions are rewritten on a move, as before, and S2 and R8 judge them strictly. What lever 2
+changed is that nothing stored depends on that bookkeeping: the save writes `href`s from where objects are, and a
+proxy that is out of date all the same resolves.
+
+**A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
+whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
+harness, whose other session only narrows the reverse index; the location index grows with every new object, and
+showed it. Shards now merge on write. Until that is merged, the location index is treated as a cache whose stored
+copy nothing relies on being complete.
+
+**Location records.** One new row, and L5 now derived from where objects are rather than from L4:
+
+| Record | Plan (`apply`) | Save | Load | Unload | `deleteModel` | Undo history |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| L4 proxy URIs, in memory | ✓ | | | ✓ | | |
+| L5 `href`s, on disk | | ✓ (derived) | | | | |
+| L12 location index | ✓ (delete, undone delete) | ✓ (derived) | ✓ (derived) | | ✓ | |
+
+**Size**, against main with lever 1:
+
+| | Before | After |
+|---|--:|--:|
+| `DefaultPartitionManager`, lines | 1,343 | 1,422 |
+| `LocationIndex`, lines | | 138 |
+| `core` package, lines | 4,673 | 4,932 |
+
+Lever 2 added code rather than removing it: the record it was to retire stays, and the index and the derivation
+are new. What it buys is robustness, not size: the stored model no longer depends on every proxy in memory having
+been rewritten.
 
