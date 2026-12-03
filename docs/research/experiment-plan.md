@@ -40,6 +40,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-02 | **Part B built: the [compatibility matrix](compatibility-matrix.md).** Nine EMF contracts in four columns (monolith, plain EMF on Tessera's partition files, Tessera with room, Tessera under a budget), each cell asserted by `ContractCharacterizationTest`. Tessera keeps the model, walks and opposites; under eviction it changes object references (adapters, identity, kept references), as the hand-split does, and holds keep them. Rows 2, 3, 5 and 7 are plain EMF's own behaviour on any split model. |
 | 2026-12-02 | **Maven plugins pinned** ([#36](https://github.com/sdybiec/EMF-Model-Partitioning/pull/36)). CI failed twice to download the unpinned `maven-resources-plugin` 3.4.0, and once got HTTP 429 from Central; the default lifecycle plugins are now pinned. Central's rate limit still applies. |
 | 2026-12-03 | **Injected storage failures** ([details](#workstream-5-equivalence-test), findings 32–36). A `FAULT` operation fails Tessera's n-th storage write or delete from then on, torn on files and whole on the object store; the property then requires that nothing in the logical model is lost and that the next save that succeeds leaves storage consistent. It found five Tessera bugs, all in what a failed write or delete leaves behind; each fix is a separate change ([guardrail 1](#guardrails)). |
+| 2026-12-03 | **Two sessions on one store** ([details](#workstream-5-equivalence-test), findings 37–39). On object-store cells with plain access, an `OTHER` operation has a second Tessera session commit a content-only edit; this session refreshes what it wrote, or, with unsaved changes in the same partition, must report a conflict without overwriting the commit, which ends the sequence. It found two Tessera bugs (fixed, each a separate change, [guardrail 1](#guardrails)) and one gap left open: a merge deletes the merged partition's stored copy before the save writes its content elsewhere (finding 39). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -746,6 +747,17 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   rest checked. The checks that assume a save completed wait for the next save that succeeds, and then hold
   in full. A failure that left storage inconsistent and then crashed is not covered: that needs an atomic
   multi-partition commit.
+- **Another session.** On object-store cells with plain access, `OTHER e` has a second Tessera session on the
+  same store, as another host would open one, attach the model, make edit `e` and commit it; the monolith makes
+  it too. The other session finds `e`'s objects in what is committed: one an unsaved change made leaves it
+  nothing to edit, and the operation is skipped. Its edits change a partition's content only (an attribute, an
+  order, a new borrower), so neither session changes the catalog, and the index only by dropping targets: Tessera
+  has no way to refresh its sidecars after another host commits. Then, as an application told of the commit
+  would, this session refreshes each partition the commit wrote that it holds loaded, and the arms are compared.
+  Where this session has unsaved changes in such a partition, its save must instead throw `ConflictException`
+  and leave the other session's commit in the store; the save is not atomic across partitions, so nothing can
+  be compared after it, and the sequence ends. There is no other session while the store holds no consistent
+  commit: after an injected failure, or a merge (finding 39), until a save succeeds.
 - **Two arms, fresh lookup only.** The hand-split arm and the stale-handle condition are gone from the
   property: the stale-handle condition is characterized in Part B, below, as a property of EMF's unload.
 - **Kept from the first version:** B = 4 and 64 (the root counts toward B, and the widest operation needs
@@ -992,6 +1004,21 @@ divergence was in what a failed write or delete leaves behind.
     same branch, made the same partition; the save skipped the queued delete, expecting to write over the stale
     copy, but on the object store a new partition is written only where there is no copy, and the save
     conflicted. *Fix:* the save deletes every queued copy before it writes anything.
+
+**Eighth round, two sessions on one store (findings 37–39).**
+
+37. **A partition's index entry took on its loaded children's references:** the scan behind the reverse-reference
+    index, and the proxy rewrites, walked a partition without resolving, but such a walk still descends into a
+    child partition that is loaded. What the index recorded for the library depended on which branches were
+    loaded at its save. *Fix:* the scans stop at a contained object in another resource.
+38. **Every save rewrote the catalog shard of every partition it saved,** unchanged: a sidecar put marked its
+    shard dirty whatever the value. Besides the needless write, with two hosts on one store the rewrite
+    overwrote what the other had written to the shard. *Fix:* a put dirties its shard only when the value changes.
+39. **Open: a merge deletes the merged partition's stored copy before its content is saved elsewhere.** Until
+    the save writes the partition that now holds the content, the store has neither: another host reads the
+    branch empty, and a crash in between loses it. Deferring the delete to after the save needs this session to
+    refuse loading the copy it is about to delete through the hrefs that still name it; not yet done. The
+    property holds the other session off until the save.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 

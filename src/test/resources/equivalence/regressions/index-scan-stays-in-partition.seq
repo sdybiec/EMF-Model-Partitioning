@@ -1,0 +1,9 @@
+# The other session loaded the whole model to find its objects, and its save of the library's partition gave
+# the library's index entry its loaded branches' references: the scan walked into child partitions. It now
+# stops at them.
+cell: seed 841812, 500 objects, SHARDED, B = 64, S3
+MERGE oi1jo-5k
+SAVE
+ADD_BOOK oi1jo-5k ni1jo-15x0 Book-ni1jo-15x0
+SAVE
+OTHER SET_ATTRIBUTE oi1jo-5t pages 1221

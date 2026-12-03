@@ -419,7 +419,7 @@ public final class EquivalenceRun implements AutoCloseable {
      *
      * <p>Not while the store holds no consistent commit, until a save succeeds: after an injected failure, as a save
      * is not atomic across partitions, or after a merge, which deletes the merged partition's stored copy at once
-     * (docs/research/experiment-plan.md, finding 38). Another session would read it whatever it did.
+     * (docs/research/experiment-plan.md, finding 39). Another session would read it whatever it did.
      *
      * <p>Unless this session has unsaved changes in a partition the commit wrote. Then its next save must throw
      * a {@code ConflictException} and leave the other session's commit in the store, and that ends the sequence:
