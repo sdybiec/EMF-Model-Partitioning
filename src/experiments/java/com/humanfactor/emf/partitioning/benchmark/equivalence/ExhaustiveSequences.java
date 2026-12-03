@@ -76,6 +76,20 @@ public final class ExhaustiveSequences {
      * to {@code faultDepth}. Stops once {@code maxFailures} sequences have diverged.
      */
     public static Result explore(EquivalenceRun.Cell cell, int depth, int faultDepth, Path work, int maxFailures) {
+        return explore(cell, depth, faultDepth, work, maxFailures, 0, 1);
+    }
+
+    /**
+     * As {@link #explore(EquivalenceRun.Cell, int, int, Path, int)}, but only the sequences of one <em>shard</em>
+     * of {@code shards}: those whose first operation is candidate number {@code shard}, {@code shard + shards},
+     * and so on. The shards of a cell are disjoint and together are all its sequences, so a deep run can be split
+     * over several processes, each short enough to finish.
+     */
+    public static Result explore(EquivalenceRun.Cell cell, int depth, int faultDepth, Path work, int maxFailures,
+                                 int shard, int shards) {
+        if (shards < 1 || shard < 0 || shard >= shards) {
+            throw new IllegalArgumentException("shard " + shard + " of " + shards);
+        }
         List<Failure> failures = new ArrayList<>();
         Set<String> failed = new LinkedHashSet<>(); // the diverging prefixes found, each once
         long sequences = 0;
@@ -83,12 +97,14 @@ public final class ExhaustiveSequences {
         int alphabet = 0;
         for (int length = 1; length <= depth && failures.size() < maxFailures; length++) {
             int[] choice = new int[length];
+            choice[0] = shard;
             while (failures.size() < maxFailures) {
                 int[] counts = new int[length];
                 long[] storageOps = new long[length];
                 List<Op> ops = new ArrayList<>();
                 String message = null;
                 boolean pruned = false;
+                boolean none = false;
                 try (EquivalenceRun run = EquivalenceRun.start(cell, work)) {
                     run.checkCrashes();
                     Focus focus = Focus.of(run.monolith());
@@ -97,6 +113,10 @@ public final class ExhaustiveSequences {
                         counts[step] = candidates.size();
                         if (step == 0) {
                             alphabet = candidates.size();
+                            if (choice[0] >= alphabet) {
+                                none = true; // fewer first operations than shards: this one has no sequence
+                                break;
+                            }
                         }
                         Op op = candidates.get(choice[step]);
                         ops.add(op);
@@ -113,6 +133,9 @@ public final class ExhaustiveSequences {
                     }
                 } catch (AssertionError mismatch) {
                     message = mismatch.getMessage();
+                }
+                if (none) {
+                    break;
                 }
                 int last = ops.size() - 1; // the step that diverged, or, if none did, the last
                 if (last < 0) {
@@ -144,12 +167,12 @@ public final class ExhaustiveSequences {
                 // step that diverged takes every sequence beyond it with it.
                 int step = last;
                 java.util.Arrays.fill(choice, step + 1, length, 0);
-                choice[step]++;
+                choice[step] += step == 0 ? shards : 1; // the first step, within the shard
                 while (step >= 0 && choice[step] >= counts[step]) {
                     choice[step] = 0;
                     step--;
                     if (step >= 0) {
-                        choice[step]++;
+                        choice[step] += step == 0 ? shards : 1;
                     }
                 }
                 if (step < 0) {
