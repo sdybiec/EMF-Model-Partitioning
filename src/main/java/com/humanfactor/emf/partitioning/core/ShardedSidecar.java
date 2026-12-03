@@ -101,10 +101,16 @@ final class ShardedSidecar {
         return shardFor(key).get(key);
     }
 
+    /**
+     * Set {@code key}'s value. The shard is written at the next save only if the value changed: a save that
+     * re-states what the shard holds (a partition saved again, with its catalog entry and targets unchanged) writes
+     * nothing, and so cannot overwrite what another host has since written to the shard.
+     */
     void put(String key, String value) {
         String name = shardName(key);
-        shard(name).put(key, value);
-        dirty.add(name);
+        if (!value.equals(shard(name).put(key, value))) {
+            dirty.add(name);
+        }
     }
 
     void remove(String key) {
