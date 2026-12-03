@@ -37,6 +37,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  *
  * <p>The model: a library with branches A and B, a partition each, one book each; A's book is related to B's, and
  * B's to A's.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class UnsavedMergeUndoTest {
 
@@ -55,7 +59,7 @@ class UnsavedMergeUndoTest {
         String aId = a.id();
         Path aFile = fileOf(a);
         mm.many(book(root, 1), mm.relatedBooks).get(0); // B's reference to A's book, resolved
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         assertNull(session.partitionById(aId));
 
         EObject fresh = session.refresh(session.partitionById(rootId));
@@ -81,7 +85,7 @@ class UnsavedMergeUndoTest {
         Partition a = session.partitionOf(book(root, 0));
         String aId = a.id();
         String bBookId = idOf(book(root, 1));
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
 
         session.releaseModel(session.partitionById(rootId));
         session.save(); // writes the sidecar shards the merge changed
@@ -113,7 +117,7 @@ class UnsavedMergeUndoTest {
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
         Path aFile = fileOf(a);
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         assertThrows(UncheckedIOException.class, session::save, "the save wrote everything, then failed to delete");
 
         session.releaseModel(session.partitionById(rootId));
@@ -133,7 +137,7 @@ class UnsavedMergeUndoTest {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persist(base);
         DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
-        String bookId = builder.promoteToPartition(book(builder.attachModel(rootId).root(), 0)).id();
+        String bookId = builder.promoteUnsaved(book(builder.attachModel(rootId).root(), 0)).id();
         builder.save();
 
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
@@ -141,7 +145,7 @@ class UnsavedMergeUndoTest {
         Partition a = session.partitionOf(mm.many(root, mm.branches).get(0));
         String aFile = a.resource().getURI().lastSegment();
         String rootFile = session.partitionById(rootId).resource().getURI().lastSegment();
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         session.refresh(session.partitionById(rootId));
         assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
         session.save();

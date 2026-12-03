@@ -404,6 +404,8 @@ public final class EquivalenceRun implements AutoCloseable {
         }
         BiPredicate<Arm, Op> fault = faultForTesting;
         Set<String> registered = partitionIds();
+        boolean recuttable = op.type() == Op.Type.SPLIT || op.type() == Op.Type.MERGE;
+        boolean rootedBefore = recuttable && tessera.rootsPartition(op.args().get(0));
         boolean failed = false; // an injected storage failure interrupted Tessera's operation
         if (fault == null || !fault.test(tessera, op)) {
             try {
@@ -435,9 +437,14 @@ public final class EquivalenceRun implements AutoCloseable {
         applied++;
         Totals.APPLIED.incrementAndGet();
         String after = describe(op) + (failed ? ", which an injected storage failure interrupted" : "");
-        boolean saved = !failed && (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN);
-        boolean savedNow = !failed && op.type() == Op.Type.SAVE;
-        registered.removeAll(partitionIds());
+        // A split or a merge that changed the cut saved (docs/adr/0012-split-and-merge-save.md): what was unsaved,
+        // then the cut. One that changed nothing (a split of an object that roots a partition already, loaded or
+        // not, or a merge of one that roots none) saved nothing.
+        Set<String> now = partitionIds();
+        boolean recut = recuttable && rootedBefore != tessera.rootsPartition(op.args().get(0));
+        boolean savedNow = !failed && (op.type() == Op.Type.SAVE || recut);
+        boolean saved = savedNow || !failed && op.type() == Op.Type.REOPEN;
+        registered.removeAll(now);
         deletedSinceSave.addAll(registered); // eviction keeps partitions registered: these were deleted
         if (op.type() == Op.Type.MERGE && tessera.manager().partitionById(op.args().get(0)) == null) {
             deletedSinceSave.add(op.args().get(0)); // and the merged one, which it may have loaded only to merge

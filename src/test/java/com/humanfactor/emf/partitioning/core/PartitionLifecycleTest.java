@@ -26,6 +26,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 /**
  * Each partition's life as one value ({@link PartitionState}; docs/research/design-review.md, item 4), and what it
  * forbids: losing a partition never saved. The model: branches A to D, a partition each, one shelf each.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class PartitionLifecycleTest {
 
@@ -62,7 +66,7 @@ class PartitionLifecycleTest {
 
     @Test
     void aPartitionGoesFromNewToLoadedToEvictedAndBack() {
-        DefaultPartition shelf = (DefaultPartition) session.promoteToPartition(shelfOf(0));
+        DefaultPartition shelf = (DefaultPartition) session.promoteUnsaved(shelfOf(0));
         assertEquals(PartitionState.NEW, shelf.state());
         assertFalse(shelf.isStored());
         session.save();
@@ -74,7 +78,7 @@ class PartitionLifecycleTest {
         eviction.setResidentBudget(Long.MAX_VALUE);
         mm.many(shelfOf(0), mm.books); // navigation loads it again
         assertEquals(PartitionState.LOADED, shelf.state());
-        session.inlinePartition(shelf);
+        session.inlineUnsaved(shelf);
         assertEquals(PartitionState.DELETED, shelf.state());
     }
 
@@ -89,7 +93,7 @@ class PartitionLifecycleTest {
         mm.add(root, mm.branches, added);
         EObject shelf = mm.create(mm.shelf);
         mm.add(added, mm.shelves, shelf);
-        Partition partition = session.promoteToPartition(shelf);
+        Partition partition = session.promoteUnsaved(shelf);
         eviction.setResidentBudget(1);
         eviction.onMemoryPressure();
         assertTrue(partition.isLoaded(), "kept: discarding its changes would lose it");
@@ -103,7 +107,7 @@ class PartitionLifecycleTest {
 
     @Test
     void unloadingAPartitionNeverSavedThrowsAndKeepsIt() {
-        Partition partition = session.promoteToPartition(shelfOf(1));
+        Partition partition = session.promoteUnsaved(shelfOf(1));
         IllegalStateException refused = assertThrows(IllegalStateException.class, () -> partition.resource().unload());
         assertTrue(refused.getMessage().contains("never been saved"), refused.getMessage());
         assertTrue(partition.isLoaded());
@@ -124,7 +128,7 @@ class PartitionLifecycleTest {
         assertTrue(PartitionInvariants.atRest(session, 10).contains("R10 partition " + a.id() + " is EVICTED but loaded"));
         a.moveTo(PartitionState.LOADED);
         assertEquals(List.of(), PartitionInvariants.saved(session, 10));
-        session.promoteToPartition(shelfOf(2));
+        session.promoteUnsaved(shelfOf(2));
         assertTrue(PartitionInvariants.saved(session, 10).stream().anyMatch(v -> v.startsWith("S4 partition")),
                 "a new partition before the save");
     }

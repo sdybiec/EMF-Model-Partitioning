@@ -37,6 +37,10 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  * a half-written file read back. The equivalence property's injected storage failures found it.
  *
  * <p>The model: branches A and B, a partition each, one book each.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class FailedSaveTest {
 
@@ -118,13 +122,13 @@ class FailedSaveTest {
             }
         });
         EObject root = session.attachModel(rootId).root();
-        Partition made = session.promoteToPartition(book(root, 0));
+        Partition made = session.promoteUnsaved(book(root, 0));
         Path madeFile = Path.of(made.resource().getURI().toFileString());
         tear[0] = made.resource().getURI().lastSegment();
         assertThrows(UncheckedIOException.class, session::save);
         assertTrue(Files.exists(madeFile), "the failed save left a torn file");
 
-        session.inlinePartition(made);
+        session.inlineUnsaved(made);
         session.save();
         assertFalse(Files.exists(madeFile), "the save deleted the torn file with the partition");
         assertEquals(List.of(), PartitionInvariants.saved(session, 5));
@@ -210,7 +214,7 @@ class FailedSaveTest {
         Partition a = session.partitionOf(book(root, 0));
         Path file = Path.of(a.resource().getURI().toFileString());
 
-        session.inlinePartition(a);
+        session.inlineUnsaved(a);
         assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
         assertThrows(UncheckedIOException.class, session::save, "the failed delete is reported");
         assertTrue(java.nio.file.Files.exists(file), "its stored copy is still there");
@@ -238,7 +242,7 @@ class FailedSaveTest {
         session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, true));
         EObject root = session.attachModel(rootId).root();
         EObject branch = mm.many(root, mm.branches).get(0);
-        Partition book = session.promoteToPartition(book(root, 0)); // a partition nested in branch A's
+        Partition book = session.promoteUnsaved(book(root, 0)); // a partition nested in branch A's
         Partition a = session.partitionOf(branch);
         mm.many(root, mm.branches).remove(branch);
 
@@ -269,7 +273,7 @@ class FailedSaveTest {
         session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, false));
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
-        session.inlinePartition(a); // empties A's catalog shard; the save deletes it, and A's partition file
+        session.inlineUnsaved(a); // empties A's catalog shard; the save deletes it, and A's partition file
 
         fail[0] = true;
         assertThrows(UncheckedIOException.class, session::save, "the failed shard delete is reported");
@@ -332,8 +336,8 @@ class FailedSaveTest {
         EObject root = session.attachModel(rootId).root();
         EObject branch = mm.many(root, mm.branches).get(0);
         Partition a = session.partitionOf(branch);
-        session.inlinePartition(a);
-        Partition again = session.promoteToPartition(branch);
+        session.inlineUnsaved(a);
+        Partition again = session.promoteUnsaved(branch);
         assertEquals(a.id(), again.id(), "the same partition, made again");
 
         fail[0] = true;

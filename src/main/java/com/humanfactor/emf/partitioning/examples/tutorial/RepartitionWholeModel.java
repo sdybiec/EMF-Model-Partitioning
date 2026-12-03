@@ -140,10 +140,9 @@ public final class RepartitionWholeModel {
         Library root = (Library) manager.attachModel(rootId).root();
         long peakResident = 0;                                         // snippet:hide
         for (Library branch : root.getBranches()) {        // each loads lazily, evicts as you advance
-            for (Book book : new ArrayList<>(branch.getBooks())) {
-                manager.promoteToPartition(book);          // split; refs are preserved even when targets are cold
-            }
-            manager.save();                                // checkpoint this branch; eviction sheds it next
+            // One split for the branch's books, saved: refs are preserved even when targets are cold, and the
+            // branch is written once, not once a book. Eviction sheds it next.
+            manager.promoteToPartitions(new ArrayList<>(branch.getBooks()));
             peakResident = Math.max(peakResident, resident(manager));  // snippet:hide
         }
         // snippet:end streaming

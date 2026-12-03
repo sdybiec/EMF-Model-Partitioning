@@ -48,6 +48,10 @@ import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
  * Branches name their library by a container reference, the opposite of the library's branches, as in
  * the extended library; and a book's {@code cites} has {@code citedBy} as its opposite, as a writer's books
  * have a book's author.
+ *
+ * <p>Since 2.0 a split and a merge save (docs/adr/0012-split-and-merge-save.md). The unsaved cut these tests start
+ * from is the one a split or a merge leaves when its own save fails; {@code promoteUnsaved} and {@code inlineUnsaved}
+ * make it directly.
  */
 class EvictionPersistenceTest {
 
@@ -122,7 +126,7 @@ class EvictionPersistenceTest {
         session.installEviction(eviction);
         EObject root = session.attachModel(rootId).root();
         EObject book = bookOf(mm.many(root, mm.branches).get(A));
-        session.promoteToPartition(book);
+        session.promoteUnsaved(book);
         String bookPartition = session.partitionOf(book).id();
 
         eviction.setResidentBudget(1);
@@ -148,7 +152,7 @@ class EvictionPersistenceTest {
     void aMergeKeepsTheMergedPartitionsReferencesIndexed() {
         DefaultPartitionManager builder = manager();
         EObject built = builder.attachModel(rootId).root();
-        builder.promoteToPartition(bookOf(mm.many(built, mm.branches).get(A)));
+        builder.promoteUnsaved(bookOf(mm.many(built, mm.branches).get(A)));
         builder.save();
         DefaultPartitionManager referrer = manager(); // the reference is indexed under book A's partition alone
         EObject linked = referrer.attachModel(rootId).root();
@@ -163,7 +167,7 @@ class EvictionPersistenceTest {
         EObject root = session.attachModel(rootId).root();
         EObject merged = bookOf(mm.many(root, mm.branches).get(A));
         assertEquals(aPartition, session.partitionOf(merged).id(), "book A roots its own partition");
-        session.inlinePartition(session.partitionOf(merged));
+        session.inlineUnsaved(session.partitionOf(merged));
         EObject d = bookOf(mm.many(root, mm.branches).get(D));
         mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, d);
         eviction.pin(session.partitionById(branchIds[A]));
@@ -188,7 +192,7 @@ class EvictionPersistenceTest {
     void aPartitionRootMovedAndThenEvictedKeepsItsPartition() {
         DefaultPartitionManager builder = manager();
         EObject built = builder.attachModel(rootId).root();
-        builder.promoteToPartition(bookOf(mm.many(built, mm.branches).get(A)));
+        builder.promoteUnsaved(bookOf(mm.many(built, mm.branches).get(A)));
         builder.save();
         String aPartition = bookIds[A];
 
@@ -275,7 +279,7 @@ class EvictionPersistenceTest {
                 instanceof EObject proxy && proxy.eIsProxy(), "C holds book A as a proxy to A's partition");
         EObject a = bookOf(mm.many(root, mm.branches).get(A));
         mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
-        session.inlinePartition(session.partitionById(branchIds[A]));
+        session.inlineUnsaved(session.partitionById(branchIds[A]));
         assertTrue(Files.exists(partitionFile(branchIds[A])), "the merge leaves A's partition file for the save");
         Object held = ((org.eclipse.emf.ecore.util.InternalEList<?>) c.eGet(mm.relatedBooks, false)).basicGet(0);
         assertFalse(held instanceof org.eclipse.emf.ecore.InternalEObject proxy && proxy.eIsProxy()
@@ -304,7 +308,7 @@ class EvictionPersistenceTest {
         session.installEviction(eviction);
         EObject root = session.attachModel(rootId).root();
         EObject a = bookOf(mm.many(root, mm.branches).get(A));
-        session.promoteToPartition(a);
+        session.promoteUnsaved(a);
         Partition book = session.partitionOf(a);
         eviction.pin(book);
         eviction.setResidentBudget(1);
