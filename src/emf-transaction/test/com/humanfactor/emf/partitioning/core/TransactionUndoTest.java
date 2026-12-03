@@ -312,6 +312,58 @@ class TransactionUndoTest {
         assertEquals(List.of("B"), coldNames(B), "B is back with its book");
     }
 
+    /**
+     * A command adds a branch and fills it, and the save that makes it a partition fails at a later write. The undo history must
+     * hold the new partition all the same: it was told of a save's repartitioning only when the save succeeded, so
+     * the partition, written and unheld, was evicted, and the undo changed a dead copy. EMF then rolled the undo
+     * back and flushed the history, and the partition was left detached from its model (finding 41, found by the
+     * exhaustive sequences' failure points).
+     */
+    @Test
+    void afterASaveThatFailedTheUndoOfAnAddedBranchFindsItsPartitionLoaded() {
+        com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager eviction =
+                new com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager();
+        eviction.setResidentBudget(64);
+        session.installEviction(eviction);
+        boolean[] fail = {false};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0,
+                new org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl() {
+                    @Override
+                    public java.io.OutputStream createOutputStream(URI uri, Map<?, ?> options) throws java.io.IOException {
+                        if (fail[0] && !uri.toString().contains("/partitions/")) { // a sidecar: after the partitions
+                            fail[0] = false;
+                            throw new java.io.IOException("disk full");
+                        }
+                        return super.createOutputStream(uri, options);
+                    }
+                });
+        EObject[] added = new EObject[1];
+        command("add a branch with a shelf", () -> {
+            added[0] = mm.create(mm.branch);
+            mm.add(root, mm.branches, added[0]);
+            mm.add(added[0], mm.shelves, mm.create(mm.shelf)); // a change to the branch itself, which the undo reverses
+        });
+        fail[0] = true;
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class, session::save);
+        Partition made = session.partitionOf(added[0]);
+        assertTrue(made != null && made.root() == added[0] && !made.isDirty(),
+                "the save made the branch a partition and wrote it, before it failed");
+        assertTrue(eviction.isHeld(made), "the undo history holds the new partition");
+
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure(); // everything that may go, goes
+        eviction.setResidentBudget(64);
+        assertTrue(made.isLoaded(), "so an eviction pass keeps it");
+        stack.undo();
+
+        assertEquals(3, read(() -> mm.many(root, mm.branches).size()), "the undo took the branch out again");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        session.save();
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals(3, mm.many(again, mm.branches).size(), "and the next save stores the model without it");
+        assertFalse(java.nio.file.Files.exists(partitionFile(made.id())), "nor its partition");
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void execute(TransactionalEditingDomain on, String label, Runnable edit) {
