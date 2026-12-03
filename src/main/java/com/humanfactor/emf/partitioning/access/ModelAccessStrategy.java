@@ -104,4 +104,14 @@ public interface ModelAccessStrategy {
     default boolean serializesAccess() {
         return false;
     }
+
+    /**
+     * The partition manager reloaded these partitions from storage ({@code refresh}), or let them go
+     * ({@code releaseModel}): their objects are new ones, or gone, and what still refers to the old ones (an undo
+     * history) can no longer change them. Called under the manager's structural lock.
+     *
+     * <p>Plain: nothing to do.
+     */
+    default void onReloaded(java.util.Set<String> partitionIds) {
+    }
 }

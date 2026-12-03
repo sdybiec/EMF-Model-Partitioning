@@ -396,6 +396,49 @@ class TransactionUndoTest {
         assertEquals(List.of("B"), coldNames(B));
     }
 
+    /**
+     * A command renames A's book, the save stores it, and A's partition is refreshed: its objects are new ones, and
+     * the command's recorded change is to the old. An undo then changed a dead copy and left the live book renamed,
+     * where the model it was undone on had it back (finding 47, found by the exhaustive sequences at depth 4). The
+     * history drops the command instead, and every older one.
+     */
+    @Test
+    void aRefreshDropsTheCommandsItCouldNoLongerUndo() {
+        command("other", () -> mm.setName(book(B), "B, renamed"));
+        command("rename", () -> mm.setName(book(A), "renamed"));
+        session.save();
+        assertTrue(stack.canUndo());
+
+        session.refresh(session.partitionById(branchIds[A]));
+        assertFalse(stack.canUndo(), "the rename touched the refreshed partition, and the older command goes with it");
+        assertEquals("renamed", mm.getName(book(A)), "the refreshed book is as stored");
+        assertEquals("B, renamed", mm.getName(book(B)));
+    }
+
+    /** A command on a partition the refresh did not reload, newer than the one it drops, stays undoable. */
+    @Test
+    void aRefreshKeepsTheNewerCommandsOnOtherPartitions() {
+        command("rename", () -> mm.setName(book(A), "renamed"));
+        command("other", () -> mm.setName(book(B), "B, renamed"));
+        session.save();
+
+        session.refresh(session.partitionById(branchIds[A]));
+        assertTrue(stack.canUndo());
+        assertEquals("other", stack.getUndoCommand().getLabel());
+        stack.undo();
+        assertEquals("B", mm.getName(book(B)));
+        assertFalse(stack.canUndo(), "the rename of A's book is gone");
+    }
+
+    /** Releasing the model lets its partitions go: the history drops the commands that touched them. */
+    @Test
+    void releasingTheModelDropsItsCommands() {
+        command("rename", () -> mm.setName(book(A), "renamed"));
+        session.save();
+        session.releaseModel(session.partitionById(rootId));
+        assertFalse(stack.canUndo());
+    }
+
     // --- helpers ------------------------------------------------------------------------------------
 
     private void execute(TransactionalEditingDomain on, String label, Runnable edit) {

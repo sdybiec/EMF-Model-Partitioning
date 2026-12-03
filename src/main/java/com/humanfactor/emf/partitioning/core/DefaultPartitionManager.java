@@ -648,7 +648,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                     reloaded.add(restored); // loaded from its stored copy, which holds what was split out of it since
                 }
             }
-            boolean unsplit = undoSplitsOutOf(reloaded);
+            Set<String> reloadedIds = new LinkedHashSet<>();
+            reloaded.forEach(each -> reloadedIds.add(each.id()));
+            boolean unsplit = undoSplitsOutOf(reloaded, reloadedIds);
             // The stored copy names each target where it was at the last save. A split or a merge since then moved
             // some, and pointed every reference at them when it was made: these must follow again, or the save
             // stores them naming a partition that no longer holds the target, or a file it deletes. A split undone
@@ -657,6 +659,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             for (Resource each : unsplit ? loadedPartitionResources() : List.of(resource)) {
                 crossReferences.repoint(each, uri -> now.computeIfAbsent(uri, this::whereNow));
             }
+            access.onReloaded(reloadedIds); // what still refers to their old objects (an undo history) lets go
             return resource.getContents().isEmpty() ? null : resource.getContents().get(0);
         });
     }
@@ -667,7 +670,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      * of it since that copy was written, an unsaved change like any other, and is dropped with them. Left registered,
      * it would be saved beside the copy that holds its content.
      */
-    private boolean undoSplitsOutOf(List<DefaultPartition> reloaded) {
+    private boolean undoSplitsOutOf(List<DefaultPartition> reloaded, Set<String> undoneIds) {
         List<EObject> back = new ArrayList<>();
         for (DefaultPartition holder : reloaded) {
             if (!(holder.resource() instanceof XMLResource xml)) {
@@ -677,6 +680,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
                 if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
                     persistence.undoSplit(each, holder.id());
+                    undoneIds.add(each.id());
                     back.add(inline);
                 }
             }
@@ -1163,7 +1167,9 @@ public final class DefaultPartitionManager implements PartitionManager {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
             persistence.undoPendingOf(modelId); // its unsaved merges are dropped: their copies and sidecar entries stay
+            Set<String> released = new LinkedHashSet<>();
             for (DefaultPartition partition : membersOf(modelId)) {
+                released.add(partition.id());
                 partition.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
                 Resource resource = partition.resource();
                 if (resource.isLoaded()) {
@@ -1172,6 +1178,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 resourceSet.getResources().remove(resource); // keep the file, drop the handle
                 unregister(partition);
             }
+            access.onReloaded(released); // what still refers to its objects (an undo history) lets go
         });
     }
 

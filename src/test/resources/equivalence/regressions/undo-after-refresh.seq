@@ -1,0 +1,9 @@
+# A command renames a book, the save stores it, and the book's partition is refreshed: its objects are new ones, and
+# the command's recorded change is to the old. The undo then changed a dead copy and left the live book renamed. The
+# undo history now drops the commands it could no longer undo on a reloaded partition (finding 47, found by the
+# exhaustive sequences at depth 4).
+cell: seed 1, 66 objects, ROOT, B = 4, EMF_TRANSACTION
+SET_ATTRIBUTE o1-3 title Title-0
+SAVE
+REFRESH o1-3
+UNDO

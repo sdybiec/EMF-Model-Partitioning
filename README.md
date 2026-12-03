@@ -92,6 +92,16 @@ needs only the dependency, with no repository entry and no token:
   operations, were promised safe for distinct partitions; they are not, and are no longer
   supported. Under EMF Transaction nothing changes: the editing domain serializes access. See
   [ADR 0013](docs/adr/0013-one-thread-at-a-time.md).
+- **A write to an object of an evicted partition throws `StaleObjectException`.** Eviction unloads
+  a partition by turning its objects into proxies in place, and a reference your code kept across
+  the eviction is a dead copy. In 1.x a write to an attribute or a containment through it changed
+  the dead copy and was silently lost; now it throws. Re-navigate from a live object to get the
+  reloaded one, or keep the partition loaded with `manager.hold(...)`.
+  `manager.setStaleWritePolicy(StaleWritePolicy.IGNORE)` restores the 1.x behaviour. See the
+  [configuration guide](docs/configuration-guide.md) on holds.
+- **Under EMF Transaction, `refresh()` and `releaseModel()` trim the undo history.** A refreshed
+  partition's objects are new ones, and a released one's are gone: the history drops the commands
+  that changed them, and every older one, rather than undo them on dead copies.
 - **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
   `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
   `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.

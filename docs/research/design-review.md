@@ -343,7 +343,7 @@ What this shows:
 
 In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
 
-**Progress:**
+**Progress:** all six items are done. The re-measurement section 7 asks for is [section 9](#9-re-measurement-after-the-six-items-2026-12-03).
 - **Item 1 is done:** `ModelMembership`, [#46](https://github.com/sdybiec/EMF-Model-Partitioning/pull/46).
 - **Item 2 is done:** `Repartition` and `apply`, [#47](https://github.com/sdybiec/EMF-Model-Partitioning/pull/47).
 - **Item 6 is done:** [#52](https://github.com/sdybiec/EMF-Model-Partitioning/pull/52). `DefaultPartitionManager` went from 1,892 lines to 1,196, with
@@ -407,3 +407,123 @@ per month, so "less complex" is a number.
   sequence.
 - **Rebuilding the index and catalog from the files at each save.** It is simple, but its cost grows with the
   model. A verify mode in tests (the persisted-state check) gives most of the benefit.
+
+## 9. Re-measurement after the six items (2026-12-03)
+
+Section 7 asked for this, so that "less complex" is a number. It is measured on `30c31ea`, the head of #72 (a split
+or a merge is a save), which includes #70 and #71: the code planned for 2.0. The baseline is the review's own
+commit, `56d07d3`.
+
+**In short:** the six items did what each set out to do, but the code is not simpler overall. Splits, merges and
+the save's reconcile move objects through one plan; whether an object is in the model has one answer; a
+partition's state is one value. But no location record was removed, two were added, and eight operations now
+write them, of which the plan is one. Of the 18 findings since the review, 8 were location records drifting apart,
+and 7 of those 8 were on a path outside the plan.
+
+### Size
+
+| | Review (`56d07d3`) | After item 6 (#52) | After ADR 0011 (#54) | Now (`30c31ea`) |
+|---|--:|--:|--:|--:|
+| `DefaultPartitionManager`, lines | 1,712 | 1,196 | 1,210 | 1,455 |
+| `DefaultEvictionManager`, lines | 640 | 709 | 756 | 756 |
+| `core` package, lines | 3,355 | 3,920 | 3,838 | 4,570 |
+| `eviction` package, lines | 973 | 1,042 | 1,074 | 1,074 |
+| `HistoryCommandStack`, lines | 251 | 343 | 385 | 421 |
+
+The split took the largest class from 1,712 lines to 1,196. Since then it has grown again by 259 lines, mostly in
+`refresh` (#65, #70) and the save of a split or a merge (#72). The `core` package is 36% larger than at the review.
+
+### Location records
+
+Section 2 counted nine. There are now eleven:
+- **L10, queued deletes.** The stored copies of deleted partitions, deleted at the next save, with what each delete
+  took out of the sidecars, and the URI handler that hides them from this session (#61, #63, #65, #70).
+- **L11, the undo history's references.** The proxies in its recorded changes and in the detached objects an undo
+  puts back, pointed at where their targets are after each repartition (#45, #68).
+
+Which operations write each record, as the code stands (✓ writes it). The unloads that `refresh` and
+`releaseModel` make are in the Unload column; their own columns show what they write besides.
+
+| Record | Split, merge, reconcile (`apply`) | Save | Load | Unload | `refresh` | `releaseModel` | `deleteModel` | Undo history |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| L1 containment | ✓ | | | ✓ | | | ✓ | |
+| L2 resource contents | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| L3 ID maps | ✓ | | ✓ | | ✓ | | | |
+| L4 proxy URIs, in memory | ✓ | | | ✓ | ✓ | | | |
+| L5 `href`s, on disk | | ✓ | | | | | | |
+| L6 registry | ✓ | | ✓ | | ✓ | ✓ | ✓ | |
+| L7 reverse-reference index | ✓ | ✓ | | | ✓ | ✓ | ✓ | |
+| L8 catalog | ✓ | ✓ | | | ✓ | ✓ | ✓ | |
+| L9 containing-partition hints | | | ✓ | ✓ | | | | |
+| L10 queued deletes | ✓ | ✓ | | | ✓ | ✓ | ✓ | |
+| L11 undo history's references | | | | | | | | ✓ |
+
+- **One record is derived:** L5, written only by the save, from what each partition holds.
+- **Two are derived and patched:** L7 and L8 are recomputed for each partition the save writes, but a merge, a
+  delete, a refresh and a release patch them in memory between saves.
+- **The rest are maintained by hand.** L4 is written in two operations other than the plan, the unload and
+  `refresh`. `refresh` alone writes seven records.
+- **Three places derive a location instead of reading one:** a proxy that no longer resolves is looked up by its
+  object ID in the loaded partitions (`PartitionResource.getEObject`, `relocated`), and `refresh` follows a merged
+  partition to the one that took in its content (`takerOf`). They repair L4 when it has drifted.
+
+### Eviction guards
+
+Section 2 counted ten. Nine remain:
+- pins;
+- counted holds, which the undo history also uses;
+- structural holds;
+- suspension;
+- the transaction gate;
+- in-use roots;
+- subclass protection;
+- the admission pass's spared set, with the look-ahead per nesting depth;
+- the save's deferral.
+
+The eviction saver's refusals are gone (ADR 0011). In their place, one rule: a changed partition leaves memory
+only between operations, through a save, and one never saved is never discarded.
+
+### Model membership
+
+Section 2 found five places deciding whether an object is in the model. Two remain:
+- `ModelMembership`, which the save's reconcile and the invariants use;
+- the eviction manager's walk to a partition's resident ancestors, which asks a different question, which
+  partitions to spare.
+
+The eviction saver's test went with the saver.
+
+### Findings since the review
+
+Findings 29 to 46, all fixed, by where the fault was:
+
+| Where | Findings | Location records drifting (group B) |
+|---|---|---|
+| The plan (`apply`, `reconcile`) | 31, 40 | 40 |
+| Persistence: failed writes and deletes, queued deletes, sidecars | 32, 33, 34, 35, 36, 38, 39, 46 | 46 |
+| `refresh` | 43, 44, 45 | 43, 44, 45 |
+| The undo history | 29, 41, 42 | 29, 42 |
+| The reverse-reference index's scan | 37 | 37 |
+| Eviction | 30 | |
+
+The review counted 28 findings in the property's first two days, and these 18 came in the next two. That is not
+a slowdown: the search changed in between, from samples to injected failures, a second session, exhaustive
+sequences and a refresh operation. Counting fix commits by their subject, as section 1 did, now undercounts: most
+recent fixes do not start with "fix".
+
+### What this says
+
+- **Items 1, 3, 4 and 5 removed what they targeted.** Model membership has one answer, the eviction saver is
+  gone, a partition's state is checked, and writes to dead copies throw.
+- **Item 2 put one operation's moves in order, not all of them.** The plan covers a split, a merge and a
+  reconcile. The paths added since (`refresh`, `releaseModel`, queued deletes, the undo history) each write the
+  records their own way, and those are where the drift has been.
+- **Two levers would reduce the records themselves:**
+  - **Route `refresh`, `releaseModel` and the undo of a merge through plans.** A refresh would compute the
+    difference between the reloaded copy and memory as a `Repartition`, and `apply` would make it. That moves
+    L4, L6, L7, L8 and L10's side writes into the plan.
+  - **Derive in-memory proxy locations instead of maintaining them.** A proxy would name its target by ID; a
+    lookup from object ID to its current partition would resolve it; and `href`s would be written from that at
+    the save. L4 would stop being a record, and the three repairs above would become the only way of resolving.
+    This needs a forward location index for unloaded objects, which is derived, not maintained.
+
+  Each would run as a separate change, under the property, with this table measured again after it.
