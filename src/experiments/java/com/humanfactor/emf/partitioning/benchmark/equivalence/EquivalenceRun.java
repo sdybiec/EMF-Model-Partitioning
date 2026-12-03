@@ -245,6 +245,11 @@ public final class EquivalenceRun implements AutoCloseable {
     private int checkpoints;
     /** Whether a conflict ended the sequence ({@link #applyOther}): what follows is not applied. */
     private boolean ended;
+    /**
+     * Whether an injected failure has interrupted a write since the last save that succeeded: the store then holds
+     * a partial commit (Tessera's save is not atomic across partitions), and another session would read it.
+     */
+    private boolean partialCommit;
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -359,6 +364,7 @@ public final class EquivalenceRun implements AutoCloseable {
                     throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
                 }
                 failed = true;
+                partialCommit = true;
                 Totals.FAULTS.incrementAndGet();
                 if (op.type() == Op.Type.REOPEN) {
                     // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
@@ -378,6 +384,9 @@ public final class EquivalenceRun implements AutoCloseable {
         String after = describe(op) + (failed ? ", which an injected storage failure interrupted" : "");
         boolean saved = !failed && (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN);
         boolean savedNow = !failed && op.type() == Op.Type.SAVE;
+        if (saved) {
+            partialCommit = false; // a save that succeeded completes what an interrupted one left
+        }
         checkInvariants(saved, "right after " + after);
         if (savedNow) {
             checkNothingPending("right after " + after);
@@ -404,12 +413,18 @@ public final class EquivalenceRun implements AutoCloseable {
      * as an application told of the commit would, this session refreshes each partition the commit wrote that it
      * holds loaded, and the arms are compared.
      *
+     * <p>Not while an injected failure has left a partial commit in the store, until a save succeeds: another
+     * session would read it whatever Tessera did, as long as a save is not atomic across partitions.
+     *
      * <p>Unless this session has unsaved changes in a partition the commit wrote. Then its next save must throw
      * a {@code ConflictException} and leave the other session's commit in the store, and that ends the sequence:
      * Tessera's save is not atomic across partitions, so the one that conflicted may have written others first,
      * and nothing can be compared after it.
      */
     private void applyOther(Op op) {
+        if (partialCommit) {
+            return; // the store holds a partial commit, which any other reader would see: not applied
+        }
         Op edit = op.inner();
         List<Op.Clear> clears = List.of(); // the other session makes content-only edits (Op.CONTENT_ONLY)
         Arm.Tessera.OtherCommit commit;

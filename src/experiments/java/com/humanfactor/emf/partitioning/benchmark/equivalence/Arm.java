@@ -588,8 +588,9 @@ abstract class Arm {
             java.util.Map<String, byte[]> partitions = new java.util.TreeMap<>();
             java.util.Map<String, byte[][]> others = new java.util.TreeMap<>();
             for (String key : keys) {
-                if (java.util.Arrays.equals(before.get(key), after.get(key))) {
-                    continue; // unchanged, or written again with the same bytes
+                if (java.util.Arrays.equals(before.get(key), after.get(key))
+                        || key.endsWith(".properties") && sameEntries(before.get(key), after.get(key))) {
+                    continue; // unchanged, or written again with the same content (a sidecar's date comment aside)
                 }
                 String id = resolver.fragmentRootIdIfPartition(URI.createURI("s3://" + S3_BUCKET + "/" + key));
                 if (id != null) {
@@ -599,6 +600,22 @@ abstract class Arm {
                 }
             }
             return new OtherCommit(partitions, others);
+        }
+
+        /** Whether two sidecar shards, as stored, hold the same entries; {@code null} is no shard. */
+        private static boolean sameEntries(byte[] a, byte[] b) {
+            if (a == null || b == null) {
+                return a == b;
+            }
+            java.util.Properties left = new java.util.Properties();
+            java.util.Properties right = new java.util.Properties();
+            try {
+                left.load(new java.io.ByteArrayInputStream(a));
+                right.load(new java.io.ByteArrayInputStream(b));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return left.equals(right);
         }
 
         /** The stored bytes of every object of the model, by key. */
