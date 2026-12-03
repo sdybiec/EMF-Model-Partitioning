@@ -15,10 +15,10 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * The concurrent equivalence property ({@link ConcurrentRun}; docs/research/proposal-thread-contract.md, section 5).
  *
- * <p>{@link #threadsOneOperationAtATimeKeepEveryModel} runs in every build: several threads share a manager, one
- * operation at a time, as the proposed contract allows. {@link #explore} runs {@code concurrent.runs} runs (default
- * 0) in mode {@code concurrent.mode} and prints what they find: today, runs {@code AS_PROMISED} and
- * {@code IN_OPERATIONS} fail.
+ * <p>{@link #threadsInOperationsKeepEveryModel} runs in every build: several threads share a manager, each step in
+ * {@code manager.operation()}, which is exclusive (docs/adr/0013-one-thread-at-a-time.md). {@link #explore} runs
+ * {@code concurrent.runs} runs (default 0) in mode {@code concurrent.mode} and prints what they find: runs
+ * {@code AS_PROMISED}, outside operations, fail, as the contract expects.
  */
 class ConcurrentEquivalenceTest {
 
@@ -26,10 +26,10 @@ class ConcurrentEquivalenceTest {
     Path tmp;
 
     @Test
-    void threadsOneOperationAtATimeKeepEveryModel() throws Exception {
+    void threadsInOperationsKeepEveryModel() throws Exception {
         List<String> failed = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
-            ConcurrentRun.Config config = new ConcurrentRun.Config(3, 66, 4, 30, 1 + i, ConcurrentRun.Mode.SERIALIZED);
+            ConcurrentRun.Config config = new ConcurrentRun.Config(3, 66, 4, 30, 1 + i, ConcurrentRun.Mode.IN_OPERATIONS);
             ConcurrentRun.Result result = ConcurrentRun.run(config, Files.createDirectories(tmp.resolve("run-" + i)));
             if (!result.passed()) {
                 failed.add(result.report());

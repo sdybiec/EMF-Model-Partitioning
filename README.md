@@ -85,6 +85,13 @@ needs only the dependency, with no repository entry and no token:
 - **Under EMF Transaction, each command, undo and redo is an operation,** when the command stack is
   Tessera's `HistoryCommandStack`. With another command stack, wrap commands in
   `manager.operation()`, or changed partitions stay loaded until a save.
+- **One thread at a time per manager, in operations.** Under plain access, `manager.operation()`
+  is exclusive: it waits for another thread's operation, and the manager's calls on other threads
+  wait for it. To share a manager between threads, run each unit of work in an operation, and
+  re-navigate (or hold) objects in each one. Edits from several threads at once, outside
+  operations, were promised safe for distinct partitions; they are not, and are no longer
+  supported. Under EMF Transaction nothing changes: the editing domain serializes access. See
+  [ADR 0013](docs/adr/0013-one-thread-at-a-time.md).
 - **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
   `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
   `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.
@@ -393,9 +400,9 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 - **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
   `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
   touches another), namespace separation (distinct files; a colliding fragment-root id is
-  rejected fail-fast, not silently overwritten), manager thread-safety — a re-entrant
-  structural lock serializes partitioning, split/merge, save, and proxy-resolving loads, so
-  many request threads can share one manager without external coordination — **eviction
+  rejected fail-fast, not silently overwritten), manager thread-safety — many request threads
+  share one manager by running each unit of work in `manager.operation()`, which is exclusive:
+  one thread's operation at a time ([ADR 0013](docs/adr/0013-one-thread-at-a-time.md)) — **eviction
   fairness** (`FairEvictionManager` gives each model a resident floor; `WeightedEvictionManager`
   divides the budget by a per-model weight; both compose with a partition-count or byte budget,
   §7.3), **leak-free lifecycle**
@@ -410,8 +417,7 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
   `deleteModel` cleans even never-loaded partitions via the catalog. **Observing is lazy**: the
   plain maintenance change source adapts *on resolve*, so `attachModel` loads only the root and each
   partition is adapted as it is navigated — re-attaching to observe edits never force-loads the whole
-  model. Concurrent content edits to distinct partitions record maintenance deltas thread-safely, so
-  every new fragment root is reconciled at save without loss. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
+  model. Edits from many threads, each in an operation, are all reconciled at save without loss. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
   runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
   test` partitions, edits through a write transaction, and re-partitions from batched commit
   deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain

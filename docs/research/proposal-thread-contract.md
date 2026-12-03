@@ -2,7 +2,8 @@
 
 # Proposal: Tessera's thread contract
 
-**Status:** proposed. The contract is not implemented. The concurrent equivalence property of section 5 is built,
+**Status:** accepted and implemented ([ADR 0013](../adr/0013-one-thread-at-a-time.md)): under plain access
+`operation()` is exclusive, and with it 50 of 50 concurrent runs pass in operations. The concurrent equivalence property of section 5 is built,
 and its first results (section 6) show that today's promise does not hold, and that one operation at a time does.
 
 **The decision asked for:** what may an application do with one partition manager from several threads at once?

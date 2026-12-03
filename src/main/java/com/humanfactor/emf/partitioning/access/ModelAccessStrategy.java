@@ -93,4 +93,15 @@ public interface ModelAccessStrategy {
      * directly for plain, inside a write transaction for EMF Transaction.
      */
     void fireCommitBoundary();
+
+    /**
+     * Whether this strategy serializes access to the model across threads itself, as EMF Transaction's editing domain
+     * does. If it does not, the partition manager makes its operations exclusive: one thread's operation at a time
+     * (docs/adr/0013-one-thread-at-a-time.md).
+     *
+     * <p>Plain: no.
+     */
+    default boolean serializesAccess() {
+        return false;
+    }
 }
