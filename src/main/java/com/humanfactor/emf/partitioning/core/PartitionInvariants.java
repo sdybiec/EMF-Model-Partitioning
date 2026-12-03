@@ -62,15 +62,17 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *   <li><b>S2 references current</b>: every proxy in a loaded partition names the partition that holds its
  *       target now, one this model has; a containment proxy names a partition by its root;</li>
  *   <li><b>S3 cataloged</b>: the catalog records every partition, under its model;</li>
- *   <li><b>S4 stored</b>: no partition is new: every one has a stored copy.</li>
+ *   <li><b>S4 stored</b>: no partition is new: every one has a stored copy;</li>
+ *   <li><b>S5 located</b>: the location index names exactly the objects each loaded partition holds.</li>
  * </ul>
  */
 public final class PartitionInvariants {
 
     /** A manager's bookkeeping, as {@link DefaultPartitionManager#inspect} hands it over. */
     record State(ResourceSet resourceSet, PartitionUriResolver resolver, PartitionRegistry registry,
-                 PartitionCatalog catalog, ReverseReferenceIndex index, DefaultMaintenanceCore maintenance,
-                 EvictionManager eviction, Map<String, String> containingPartition, boolean quiescent) {
+                 PartitionCatalog catalog, ReverseReferenceIndex index, LocationIndex locations,
+                 DefaultMaintenanceCore maintenance, EvictionManager eviction, Map<String, String> containingPartition,
+                 boolean quiescent) {
     }
 
     private final State state;
@@ -90,7 +92,7 @@ public final class PartitionInvariants {
         return manager.inspect(state -> new PartitionInvariants(state, limit).checkAtRest().found);
     }
 
-    /** The violations of the at-rest and the saved rules (R1-R10, S1-S4), at most {@code limit}; empty if none. */
+    /** The violations of the at-rest and the saved rules (R1-R10, S1-S5), at most {@code limit}; empty if none. */
     public static List<String> saved(DefaultPartitionManager manager, int limit) {
         return manager.inspect(state -> {
             PartitionInvariants check = new PartitionInvariants(state, limit).checkAtRest();
@@ -369,6 +371,18 @@ public final class PartitionInvariants {
             }
             if (partition.state() == PartitionState.NEW) {
                 add("S4 partition " + partition.id() + " has never been saved");
+            }
+            if (partition.isLoaded()) {
+                Set<String> holds = LocationIndex.objectIdsOf(partition.resource());
+                Set<String> recorded = state.locations().objectsOf(partition.id());
+                if (!holds.equals(recorded)) {
+                    Set<String> missing = new java.util.TreeSet<>(holds);
+                    missing.removeAll(recorded);
+                    Set<String> extra = new java.util.TreeSet<>(recorded);
+                    extra.removeAll(holds);
+                    add("S5 the location index is out of date for partition " + partition.id() + ": missing "
+                            + missing + ", extra " + extra);
+                }
             }
         }
         Map<String, DefaultPartition> holderOf = holders();

@@ -52,16 +52,19 @@ final class PartitionPersistence {
         final boolean checked;
         final String mergedInto;
         final Set<String> targets;
+        /** Its location-index entry: the objects its stored copy holds. */
+        final Set<String> objects;
         boolean committed;
 
         Pending(String id, String modelId, String token, boolean checked, String mergedInto, Set<String> targets,
-                boolean committed) {
+                Set<String> objects, boolean committed) {
             this.id = id;
             this.modelId = modelId;
             this.token = token;
             this.checked = checked;
             this.mergedInto = mergedInto;
             this.targets = targets;
+            this.objects = objects;
             this.committed = committed;
         }
     }
@@ -112,10 +115,12 @@ final class PartitionPersistence {
                 }
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
                 m.catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
+                m.locationIndex.setPartitionObjects(partition.id(), LocationIndex.objectIdsOf(resource)); // as written
                 m.statSaves.increment();
             }
             m.referenceIndex.save();
             m.catalog.save();
+            m.locationIndex.save();
             pendingDeletes.values().forEach(pending -> pending.committed = true); // nothing stored names them now
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
@@ -151,19 +156,20 @@ final class PartitionPersistence {
         String token = partition.storeToken();
         boolean stored = partition.isStored();
         Set<String> targets = m.referenceIndex.targetsOf(partition.id());
+        Set<String> objects = m.locationIndex.objectsOf(partition.id());
         Resource resource = forget(partition);
         URI uri = normalized(resource.getURI());
         // A partition deleted, made again (a split of the same object) and deleted again before the save: the stored
         // copy is still the one the first delete saw, so its token and what it took out of the sidecars stand.
         if (stored || pendingDeletes.containsKey(uri)) {
             pendingDeletes.putIfAbsent(uri,
-                    new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, false));
+                    new Pending(partition.id(), partition.modelId(), token, true, mergedInto, targets, objects, false));
             guard().ensureFirst();
         } else if (m.resourceSet.getURIConverter().exists(uri, null)) {
             // Never saved whole, but a save that failed writing it left something there: a torn file, which the stored
             // model does not name. The next save deletes it; nothing undoes the delete, as nothing could load it.
             pendingDeletes.put(uri, new Pending(partition.id(), partition.modelId(), null, false, mergedInto, Set.of(),
-                    false));
+                    Set.of(), false));
             guard().ensureFirst();
         }
         // Otherwise it was never written: nothing to delete, or to bring back (finding 46).
@@ -180,7 +186,7 @@ final class PartitionPersistence {
             resource.delete(Collections.emptyMap());
         } catch (IOException | RuntimeException e) { // a store's URI handler reports an I/O failure unchecked
             pendingDeletes.put(normalized(resource.getURI()), // the model is deleted, and its sidecars saved, anyway
-                    new Pending(partition.id(), partition.modelId(), null, false, null, Set.of(), true));
+                    new Pending(partition.id(), partition.modelId(), null, false, null, Set.of(), Set.of(), true));
             guard().ensureFirst();
             dropResource(resource);
             throw new UncheckedIOException("failed to delete partition " + partition.id()
@@ -206,7 +212,7 @@ final class PartitionPersistence {
         unregister(partition);
         if (stored) {
             pendingDeletes.putIfAbsent(normalized(resource.getURI()),
-                    new Pending(partition.id(), partition.modelId(), null, false, into, Set.of(), true));
+                    new Pending(partition.id(), partition.modelId(), null, false, into, Set.of(), Set.of(), true));
             guard().ensureFirst();
         }
         dropResource(resource);
@@ -250,6 +256,7 @@ final class PartitionPersistence {
         m.registry.remove(partition);
         m.referenceIndex.removePartition(partition.id());
         m.catalog.remove(partition.id());
+        m.locationIndex.removePartition(partition.id());
         m.statAccess.remove(partition.id());
         m.concurrency.forget(partition); // drop version stamp + lock (no leak)
         if (m.eviction != null) {
@@ -380,6 +387,7 @@ final class PartitionPersistence {
             it.remove(); // the guard no longer hides its stored copy
             m.catalog.put(pending.id, pending.modelId);
             m.referenceIndex.setPartitionTargets(pending.id, pending.targets);
+            m.locationIndex.setPartitionObjects(pending.id, pending.objects);
         }
     }
 
@@ -411,6 +419,7 @@ final class PartitionPersistence {
         }
         m.referenceIndex.removePartition(id);
         m.catalog.remove(id);
+        m.locationIndex.removePartition(id);
         m.statAccess.remove(id);
     }
 }

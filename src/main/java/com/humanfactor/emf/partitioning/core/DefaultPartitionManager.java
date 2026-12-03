@@ -29,6 +29,7 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.util.InternalEList;
@@ -122,6 +123,8 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     final ReverseReferenceIndex referenceIndex;
     final PartitionCatalog catalog;
+    /** Where each object is stored, as the last save wrote it (design review, section 9, lever 2). */
+    final LocationIndex locationIndex;
     final CrossReferenceScanner crossReferences;
     private final Repartitioner repartitioner = new Repartitioner(this);
     final PartitionPersistence persistence = new PartitionPersistence(this);
@@ -220,6 +223,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         // tolerates the store handler being registered after construction.
         this.referenceIndex = new ReverseReferenceIndex(resourceSet.getURIConverter(), baseUri);
         this.catalog = new PartitionCatalog(resourceSet.getURIConverter(), baseUri);
+        this.locationIndex = new LocationIndex(resourceSet.getURIConverter(), baseUri);
         this.crossReferences = new CrossReferenceScanner(resourceSet, registry, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
@@ -1051,6 +1055,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
             referenceIndex.save();
             catalog.save();
+            locationIndex.save();
         });
     }
 
@@ -1246,7 +1251,12 @@ public final class DefaultPartitionManager implements PartitionManager {
         extensionToFactory.put(Resource.Factory.Registry.DEFAULT_EXTENSION, uuidFactory);
     }
 
-    /** The object with ID {@code id} in a loaded partition other than {@code from}, or {@code null}. */
+    /**
+     * The object with ID {@code id}, which a proxy named in {@code from} and {@code from} does not hold: in a loaded
+     * partition other than {@code from}; else in the partition the location index says stores it, loaded for it
+     * (design review, section 9, lever 2). {@code null} if neither has it. Never loads while {@code from} is itself
+     * loading: its own forward references are its own business.
+     */
     EObject relocated(Resource from, String id) {
         if (id == null || id.isEmpty()) {
             return null;
@@ -1259,7 +1269,24 @@ public final class DefaultPartitionManager implements PartitionManager {
                 }
             }
         }
-        return null;
+        if (from instanceof ResourceImpl loading && loading.isLoading()) {
+            return null;
+        }
+        String stored = locked(() -> locationIndex.partitionOf(id));
+        if (stored == null) {
+            return null;
+        }
+        URI uri = resolver.partitionResourceUri(stored);
+        if (from != null && resourceSet.getURIConverter().normalize(uri).equals(
+                resourceSet.getURIConverter().normalize(from.getURI()))) {
+            return null; // the index is out of date about this one: nothing more to try
+        }
+        try {
+            Resource holder = resourceSet.getResource(uri, true); // registers it, if it is not yet
+            return holder instanceof XMLResource xml && holder.isLoaded() ? xml.getIDToEObjectMap().get(id) : null;
+        } catch (RuntimeException notStored) { // deleted since, or the store cannot read it now
+            return null;
+        }
     }
 
     /**
@@ -1309,7 +1336,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
         return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
-                referenceIndex, maintenanceCore, eviction, Map.copyOf(containingPartition),
+                referenceIndex, locationIndex, maintenanceCore, eviction, Map.copyOf(containingPartition),
                 decidedIds.isEmpty() && !evictionDeferred)));
     }
 
