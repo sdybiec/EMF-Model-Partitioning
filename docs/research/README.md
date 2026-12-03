@@ -296,6 +296,11 @@ mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultD
 failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
 `;`.
 
+A depth-4 cell is about 200,000 to 300,000 sequences and more than an hour in one process.
+`-Dexhaustive.shard=k/n` runs one of n disjoint parts of each cell's sequences (those whose first
+operation is number k, k + n, and so on, of the first step's), so that a cell can be split over several
+processes or cores: run every k from 0 to n − 1 and add the counts.
+
 At depth 3, every cell of the runner's experiment has been run once (seed 1, a 4-vCPU cloud VM,
 2026-12-03). With plain access nothing diverged. Under EMF Transaction the four B = 4 cells found two
 Tessera bugs in undo ([findings 41 and 42](experiment-plan.md#findings)); with both fixed, nothing
