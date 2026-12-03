@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -248,10 +249,15 @@ public final class EquivalenceRun implements AutoCloseable {
     /**
      * Why the store holds no consistent commit until the next save succeeds, or {@code null} if it does: another
      * session would read it. An injected failure interrupted a write, and Tessera's save is not atomic across
-     * partitions; or a merge has deleted the merged partition's stored copy, while the partition that now holds
-     * its content is written only at the save.
+     * partitions. (A merge leaves the last commit whole: the merged partition's stored copy is deleted only by the
+     * save that writes its content elsewhere, finding 39.)
      */
     private String storeInconsistent;
+    /**
+     * The partitions this session deleted since its last save that succeeded (a merge, for one): an unsaved change
+     * to each, which a commit of it by another session conflicts with, as with a dirty one.
+     */
+    private final Set<String> deletedSinceSave = new HashSet<>();
 
     private EquivalenceRun(Cell cell, Path work) {
         this.cell = cell;
@@ -353,6 +359,7 @@ public final class EquivalenceRun implements AutoCloseable {
             throw new IllegalStateException("harness error: the monolith failed " + describe(op), e);
         }
         BiPredicate<Arm, Op> fault = faultForTesting;
+        Set<String> registered = partitionIds();
         boolean failed = false; // an injected storage failure interrupted Tessera's operation
         if (fault == null || !fault.test(tessera, op)) {
             try {
@@ -386,10 +393,14 @@ public final class EquivalenceRun implements AutoCloseable {
         String after = describe(op) + (failed ? ", which an injected storage failure interrupted" : "");
         boolean saved = !failed && (op.type() == Op.Type.SAVE || op.type() == Op.Type.REOPEN);
         boolean savedNow = !failed && op.type() == Op.Type.SAVE;
+        registered.removeAll(partitionIds());
+        deletedSinceSave.addAll(registered); // eviction keeps partitions registered: these were deleted
+        if (op.type() == Op.Type.MERGE && tessera.manager().partitionById(op.args().get(0)) == null) {
+            deletedSinceSave.add(op.args().get(0)); // and the merged one, which it may have loaded only to merge
+        }
         if (saved) {
             storeInconsistent = null; // a save that succeeded completes what was left
-        } else if (op.type() == Op.Type.MERGE && !failed) {
-            storeInconsistent = "a merge deleted the merged partition's stored copy before its content's is saved";
+            deletedSinceSave.clear(); // ... and deletes them in the store
         }
         checkInvariants(saved, "right after " + after);
         if (savedNow) {
@@ -407,6 +418,15 @@ public final class EquivalenceRun implements AutoCloseable {
         }
     }
 
+    /** The IDs of the partitions Tessera's manager has registered. */
+    private Set<String> partitionIds() {
+        Set<String> ids = new HashSet<>();
+        for (Partition partition : tessera.manager().partitions()) {
+            ids.add(partition.id());
+        }
+        return ids;
+    }
+
     /** Whether another session commits in this cell's sequences: on the object store, with plain access. */
     private boolean otherSessions() {
         return cell.storage() == Storage.S3 && cell.access() == Access.PLAIN;
@@ -418,10 +438,11 @@ public final class EquivalenceRun implements AutoCloseable {
      * holds loaded, and the arms are compared.
      *
      * <p>Not while the store holds no consistent commit, until a save succeeds: after an injected failure, as a save
-     * is not atomic across partitions, or after a merge, which deletes the merged partition's stored copy at once
-     * (docs/research/experiment-plan.md, finding 39). Another session would read it whatever it did.
+     * is not atomic across partitions. Another session would read it whatever it did. After a merge it may: the
+     * merged partition's stored copy stays until the save (docs/research/experiment-plan.md, finding 39).
      *
-     * <p>Unless this session has unsaved changes in a partition the commit wrote. Then its next save must throw
+     * <p>Unless this session has unsaved changes in a partition the commit wrote, or has deleted it since its last
+     * save (a merge, for one). Then its next save must throw
      * a {@code ConflictException} and leave the other session's commit in the store, and that ends the sequence:
      * Tessera's save is not atomic across partitions, so the one that conflicted may have written others first,
      * and nothing can be compared after it.
@@ -468,7 +489,8 @@ public final class EquivalenceRun implements AutoCloseable {
         }
         List<String> conflicting = commit.partitions().keySet().stream().filter(id -> {
             Partition partition = tessera.manager().partitionById(id);
-            return partition != null && partition.isDirty();
+            // One deleted and made again (a split of the same object) is a partition again: its changes count.
+            return partition != null ? partition.isDirty() : deletedSinceSave.contains(id);
         }).toList();
         if (!conflicting.isEmpty()) {
             tessera.disarmFault(); // the save below must fail with the conflict, not an injected failure
