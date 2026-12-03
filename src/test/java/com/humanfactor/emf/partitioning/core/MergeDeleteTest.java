@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.FileNotFoundException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.URIConverter;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+
+/**
+ * A merge deletes the merged partition's stored copy at the save, after the save has written the partition that took
+ * in its content (docs/research/experiment-plan.md, finding 39). It deleted it at once: until the save, the store held
+ * the content nowhere, so another session read the branch empty, and a crash in between lost it. Two-session
+ * interleaving in the equivalence property found it.
+ *
+ * <p>The model: a library with branches A and B, a partition each, one book each.
+ */
+class MergeDeleteTest {
+
+    @TempDir
+    Path tmp;
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+
+    @Test
+    void untilTheSaveTheStoredModelIsTheLastSavedOneWhole() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        Path file = fileOf(a);
+
+        session.inlinePartition(a);
+        assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
+        assertTrue(Files.exists(file), "its stored copy stays until the save");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        EObject other = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(other, 0)), "another session, or a reopen after a crash, reads it whole");
+
+        session.save();
+        assertFalse(Files.exists(file), "the save deleted it, after writing its content where it is now");
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(again, 0)), "and the model reads back whole");
+        assertEquals(2, partitionFiles(base), "the root's and B's partitions are left");
+    }
+
+    @Test
+    void aSaveThatFailsBeforeItsWritesLeavesTheStoredModelWhole() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        session.inlinePartition(a);
+        // The session goes no further: a crash before the save, or a save that failed at its first write.
+
+        EObject reopened = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(reopened, 0)), "the branch is not lost");
+        assertEquals(1, mm.many(mm.many(mm.many(reopened, mm.branches).get(0), mm.shelves).get(0), mm.books).size());
+    }
+
+    @Test
+    void thisSessionSeesNoStoredCopyOfThePartitionItMerged() throws Exception {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        URI uri = a.resource().getURI();
+        URIConverter converter = session.resourceSet().getURIConverter();
+
+        session.inlinePartition(a);
+        assertFalse(converter.exists(uri, null), "to this session, the merged partition's copy does not exist");
+        assertThrows(FileNotFoundException.class, () -> converter.createInputStream(uri, null),
+                "and it cannot load it, through a reference that still names it");
+        assertEquals("A", mm.getName(book(root, 0)), "its content is where the merge put it");
+    }
+
+    @Test
+    void releasingTheModelKeepsTheStoredCopyOfAnUnsavedMerge() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        Partition a = session.partitionOf(book(root, 0));
+        Path file = fileOf(a);
+        session.inlinePartition(a);
+
+        session.releaseModel(session.partitionById(rootId)); // drops the unsaved merge
+        session.save();
+        assertTrue(Files.exists(file), "the stored model still needs it");
+        EObject again = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(again, 0)));
+    }
+
+    @Test
+    void deletingTheModelDeletesTheStoredCopyOfAnUnsavedMerge() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        session.inlinePartition(session.partitionOf(book(root, 0)));
+
+        session.deleteModel(session.partitionById(rootId));
+        assertEquals(0, partitionFiles(base), "no partition file is left, the merged one's included");
+    }
+
+    private String persist(URI base) {
+        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        for (int i = 0; i < 2; i++) {
+            EObject branch = mm.create(mm.branch);
+            mm.add(library, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            EObject book = mm.create(mm.book);
+            mm.setName(book, String.valueOf((char) ('A' + i)));
+            mm.add(shelf, mm.books, book);
+        }
+        mono.getContents().add(library);
+        String rootId = builder.partition(mono).id();
+        builder.save();
+        return rootId;
+    }
+
+    private EObject book(EObject root, int branch) {
+        EObject shelf = mm.many(mm.many(root, mm.branches).get(branch), mm.shelves).get(0);
+        return mm.many(shelf, mm.books).get(0);
+    }
+
+    private static Path fileOf(Partition partition) {
+        return Path.of(partition.resource().getURI().toFileString());
+    }
+
+    private static long partitionFiles(URI base) {
+        try (var files = Files.walk(Path.of(base.toFileString()))) {
+            return files.filter(path -> path.toString().contains("/partitions/") && path.toString().endsWith(".xmi"))
+                    .count();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+}

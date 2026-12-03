@@ -256,8 +256,8 @@ class EvictionPersistenceTest {
 
     /**
      * Book C, on C's shelf, references book A; book A moves to B's shelf, and A's branch is then merged into the
-     * root's partition, whose file the merge deletes. C's reference is a proxy to A's partition, which the save
-     * would re-home; the merge must re-home it first, or it names a file that no longer exists. Resolving such an
+     * root's partition, whose file the save then deletes. C's reference is a proxy to A's partition, which the save
+     * would re-home; the merge must re-home it first, or it names a file that is about to go. Resolving such an
      * href creates an empty resource for the deleted file, which under EMF Transaction stays in the resource
      * set marked loaded and hides the partition when a split creates it again.
      */
@@ -276,7 +276,7 @@ class EvictionPersistenceTest {
         EObject a = bookOf(mm.many(root, mm.branches).get(A));
         mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
         session.inlinePartition(session.partitionById(branchIds[A]));
-        assertFalse(Files.exists(partitionFile(branchIds[A])), "the merge deleted A's partition file");
+        assertTrue(Files.exists(partitionFile(branchIds[A])), "the merge leaves A's partition file for the save");
         Object held = ((org.eclipse.emf.ecore.util.InternalEList<?>) c.eGet(mm.relatedBooks, false)).basicGet(0);
         assertFalse(held instanceof org.eclipse.emf.ecore.InternalEObject proxy && proxy.eIsProxy()
                 && proxy.eProxyURI().trimFragment().equals(partitionUri(branchIds[A])),
@@ -286,6 +286,7 @@ class EvictionPersistenceTest {
         assertFalse(reference.eIsProxy(), "before the save, C's reference resolves to book A");
         assertEquals("A", mm.getName(reference));
         session.save();
+        assertFalse(Files.exists(partitionFile(branchIds[A])), "the save deleted A's partition file");
         EObject again = manager().attachModel(rootId).root();
         EObject cold = mm.many(bookOf(mm.many(again, mm.branches).get(C)), mm.relatedBooks).get(0);
         assertEquals("A", mm.getName(cold), "and after the save and a cold reopen");

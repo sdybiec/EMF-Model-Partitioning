@@ -145,34 +145,29 @@ class FailedSaveTest {
     }
 
     /**
-     * A merge deletes the merged partition's stored copy. When that delete fails, the merge has already moved the
-     * content: the partition must be gone from the model all the same, and the next save deletes the stored copy.
+     * A merge deletes the merged partition from the model, and its stored copy at the save, after the writes. When
+     * that delete fails, the save has written everything else: the partition stays gone, the stored model reads back
+     * whole, and the next save deletes the stored copy.
      */
     @Test
-    void aMergeWhoseDeleteFailsLeavesNoPartitionBehindAndTheNextSaveDeletesItsFile() {
+    void aMergeWhoseDeleteFailsAtTheSaveLeavesNoPartitionBehindAndTheNextSaveDeletesItsFile() {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persist(LibraryManagers.branchFragmenting(base, mm), base);
 
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
         boolean[] fail = {true};
-        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
-            @Override
-            public void delete(URI uri, Map<?, ?> options) throws IOException {
-                if (fail[0] && uri.toString().contains("/partitions/")) {
-                    fail[0] = false;
-                    throw new IOException("permission denied");
-                }
-                super.delete(uri, options);
-            }
-        });
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, true));
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
         Path file = Path.of(a.resource().getURI().toFileString());
 
-        assertThrows(UncheckedIOException.class, () -> session.inlinePartition(a));
+        session.inlinePartition(a);
         assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
+        assertThrows(UncheckedIOException.class, session::save, "the failed delete is reported");
         assertTrue(java.nio.file.Files.exists(file), "its stored copy is still there");
         assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+        EObject meanwhile = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
+        assertEquals("A", mm.getName(book(meanwhile, 0)), "the save wrote the content where it is now");
 
         session.save();
         assertTrue(!java.nio.file.Files.exists(file), "the next save deleted it");
@@ -225,7 +220,7 @@ class FailedSaveTest {
         session.resourceSet().getURIConverter().getURIHandlers().add(0, failingDeletes(fail, false));
         EObject root = session.attachModel(rootId).root();
         Partition a = session.partitionOf(book(root, 0));
-        session.inlinePartition(a); // deletes A's partition file, and empties A's catalog shard
+        session.inlinePartition(a); // empties A's catalog shard; the save deletes it, and A's partition file
 
         fail[0] = true;
         assertThrows(UncheckedIOException.class, session::save, "the failed shard delete is reported");
@@ -237,13 +232,13 @@ class FailedSaveTest {
     }
 
     /**
-     * As {@link #aMergeWhoseDeleteFailsLeavesNoPartitionBehindAndTheNextSaveDeletesItsFile}, on the object store, and
-     * then the same object is split again, which makes the same partition. The save must still delete the stale
-     * copy before writing the new one: the store writes a new partition only where it has no copy, and the save
-     * conflicted with the stale one.
+     * A merge leaves the merged partition's stored copy for the save, on the object store, and then the same object
+     * is split again, which makes the same partition. The save must delete the stale copy before writing the new one:
+     * the store writes a new partition only where it has no copy, and the save conflicted with the stale one. When
+     * that delete fails, the save writes nothing, and the next one does it all.
      */
     @Test
-    void aPartitionMadeAgainAfterItsDeleteFailedIsSavedOverTheStaleCopy() {
+    void aPartitionMadeAgainAfterAMergeIsSavedOverTheStaleCopy() {
         boolean[] fail = {false};
         InMemoryS3Api bucket = new InMemoryS3Api("tessera");
         S3Api s3 = new S3Api() { // the bucket, but a DELETE can fail
@@ -288,11 +283,14 @@ class FailedSaveTest {
         EObject root = session.attachModel(rootId).root();
         EObject branch = mm.many(root, mm.branches).get(0);
         Partition a = session.partitionOf(branch);
-        fail[0] = true;
-        assertThrows(UncheckedIOException.class, () -> session.inlinePartition(a));
+        session.inlinePartition(a);
         Partition again = session.promoteToPartition(branch);
         assertEquals(a.id(), again.id(), "the same partition, made again");
 
+        fail[0] = true;
+        assertThrows(UncheckedIOException.class, session::save, "the stale copy's failed delete is reported");
+        assertEquals("A", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
+                "before anything was written: the stored model is still the last saved one");
         session.save();
         assertEquals("A", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
                 "the model reads back whole");

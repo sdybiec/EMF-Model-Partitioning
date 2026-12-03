@@ -303,7 +303,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         });
     }
 
-    /** Delete {@code partition}: its file, its registry, index and catalog entries (see {@link PartitionPersistence}). */
+    /**
+     * Delete {@code partition}: its registry, index and catalog entries now, and its stored copy at the next save,
+     * after the writes (see {@link PartitionPersistence}).
+     */
     void deletePartition(DefaultPartition partition) {
         persistence.deletePartition(partition);
     }
@@ -881,6 +884,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     public void releaseModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
+            persistence.keepPendingOf(modelId); // its unsaved merges are dropped: their stored copies stay
             for (DefaultPartition partition : membersOf(modelId)) {
                 partition.moveTo(PartitionState.RELEASED); // first: the unload below is not an eviction
                 Resource resource = partition.resource();
@@ -918,8 +922,9 @@ public final class DefaultPartitionManager implements PartitionManager {
     public void deleteModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
         locked(() -> {
+            persistence.deletePendingOf(modelId); // copies its merges left for the save
             for (DefaultPartition partition : membersOf(modelId)) {
-                deletePartition(partition); // deletes file + prunes maps, counters, index, catalog
+                persistence.deletePartitionNow(partition); // deletes file + prunes maps, counters, index, catalog
             }
             for (String id : catalog.partitionsOf(modelId)) {
                 persistence.deleteUnregisteredPartition(id); // unloaded partitions, from the persisted catalog
