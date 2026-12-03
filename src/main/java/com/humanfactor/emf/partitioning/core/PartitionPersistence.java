@@ -121,7 +121,7 @@ final class PartitionPersistence {
                 resource.getResourceSet().getResources().remove(resource);
             }
             throw new UncheckedIOException("failed to delete partition " + partition.id()
-                    + "'s stored copy; the next save deletes it", e);
+                    + "'s stored copy; the next save deletes it", e instanceof IOException io ? io : new IOException(e));
         }
     }
 
