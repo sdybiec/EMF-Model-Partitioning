@@ -260,11 +260,14 @@ seeds the property draws.
 - **The model** is tiny: a cell under 110 objects gets 5 branches of a few objects each (66 objects: 9
   each), plus the 20 shared writers and the root. With the root, that is more partitions than B = 4 keeps
   resident, so eviction has work to do.
-- **The operations at each step** are a fixed list drawn from the model's state then, about 22 to 24:
+- **The operations at each step** are a fixed list drawn from the model's state then, about 25 to 27:
   every operation type, on a few *focus* objects fixed at the start (two branches, a book in each, a
   loan), so that successive operations meet on the same objects.
   - A move takes a focus book to the other focus branch, and back once it is there.
   - Split or merge is offered, whichever applies to the object.
+  - A refresh of the partition that holds each focus object, applied only while nothing has been edited
+    since the last save, so that it drops no edit: what it meets is a split or a merge since that save,
+    or a save that failed. Not after a failed write to a file, which is torn: nothing reloads it.
   - Undo and redo are offered on an EMF Transaction cell, and the other session's commits on an
     object-store cell with plain access.
 
@@ -324,6 +327,12 @@ diverges there either. The counts are sequences, then replays with a failed writ
 - A cell took 4 to 13 minutes. Most ran several at a time on the 4 cores, so the times are not
   comparable.
 
+**With the refresh operation**, depth 3 was run again in all 16 cells (seed 1, the same VM, 2026-12-03).
+The first round, on the code with the fixes of findings 43 to 46, found 47 sequences in 8 cells: two cases
+of those findings that the fixes had missed, and a torn file the fix of finding 46 had left behind
+([findings](experiment-plan.md#findings)). On the code with those fixed too, nothing diverged: 208,866
+sequences and 168,687 replays with a failed write, about 92 CPU-minutes.
+
 **The long run** goes through the runner, which records its totals with the run:
 
 ```bash
@@ -337,7 +346,7 @@ mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
   are in each row's `variant` column, as `s3/plain`.
 - **Depth:** the full profile runs every sequence of up to 3 operations and fails every write of each;
   the smoke profile, of 1. `EXHAUSTIVE_DEPTH` and `EXHAUSTIVE_FAULT_DEPTH` set others. A step more
-  multiplies the run by the operations a step offers, about 22.
+  multiplies the run by the operations a step offers, about 25.
 - **Totals**, as measurement rows of experiment `exhaustive`: `sequences` (run without a fault),
   `fault_runs` (replayed with a failed write), `alphabet` (the operations offered at the first step),
   `divergences`, the harness's totals as for `equivalence`, and `wall_time`.

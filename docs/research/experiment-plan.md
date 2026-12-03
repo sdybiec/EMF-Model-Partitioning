@@ -1071,7 +1071,9 @@ exhaustive sequences refreshed only to recover from a conflict, so neither reach
 B = 4 cells, run the same day, is clean without them. The property and the exhaustive sequences then gained a
 `REFRESH` operation, applied only while nothing has been edited since the last save, so that it drops no edit.
 At depth 3 in one cell (`SHARDED`, B = 4, files) it found 43 to 45 on the code before their fixes, and on the
-code after them, a case of 44 and finding 46. Each is reproduced in `RefreshAfterRepartitionTest`.
+code after them, a case of 44 and finding 46. In all 16 cells it then found a case of 43 and a torn file the
+fix of 46 left behind; with those fixed, depth 3 is clean in all 16 cells (208,866 sequences). Each is
+reproduced in `RefreshAfterRepartitionTest` or `FailedSaveTest`.
 
 43. **A refresh after a split or a merge was saved with references to where their targets had been.** A split
     and a merge point every reference to the objects they move at the objects' new partition, when they are
