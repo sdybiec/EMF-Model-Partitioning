@@ -518,7 +518,7 @@ recent fixes do not start with "fix".
   reconcile. The paths added since (`refresh`, `releaseModel`, queued deletes, the undo history) each write the
   records their own way, and those are where the drift has been.
 - **Two levers would reduce the records themselves:**
-  - **Route `refresh`, `releaseModel` and the undo of a merge through plans.** A refresh would compute the
+  - **Route `refresh`, `releaseModel` and the undo of a merge through plans** (done: [section 10](#10-lever-1-refresh-and-release-through-plans-2026-12-03)). A refresh would compute the
     difference between the reloaded copy and memory as a `Repartition`, and `apply` would make it. That moves
     L4, L6, L7, L8 and L10's side writes into the plan.
   - **Derive in-memory proxy locations instead of maintaining them.** A proxy would name its target by ID; a
@@ -527,3 +527,56 @@ recent fixes do not start with "fix".
     This needs a forward location index for unloaded objects, which is derived, not maintained.
 
   Each would run as a separate change, under the property, with this table measured again after it.
+
+## 10. Lever 1: refresh and release through plans (2026-12-03)
+
+The first lever of section 9. `refresh` and `releaseModel` each build a `Repartition` plan (`refreshPlan`,
+`releasePlan`), and `Repartitioner.apply` makes it in the same fixed order as a split, a merge or the reconcile. New
+steps run ahead of theirs:
+1. undo queued deletes: their stored copies stay, and their catalog and index entries return;
+2. release: unload, out of the resource set and the registry;
+3. reload: unload, and load from the stored copy;
+4. restore the partitions whose merge is undone, and point what refers to them back at them;
+5. undo the splits a reloaded copy shows were made since it was stored.
+
+After the steps of a split, a merge and the reconcile come re-pointing the reloaded copies' proxies, the deletes, and
+last, telling the access strategy which partitions' objects were replaced (finding 47). The undo of a queued delete is
+split in two: the plan names which (`undoableMergesInto`, `undoableOf`), and `apply` undoes them (`undoDeletes`).
+`whereNow`, `restoreUnmerged` and `undoSplitsOutOf` moved from the manager into `Repartitioner`.
+
+**Location records.** The `refresh` and `releaseModel` columns of section 9's table are now part of the plan's:
+
+| Record | Plan (`apply`): split, merge, reconcile, refresh, release | Save | Load | Unload | `deleteModel` | Undo history |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| L1 containment | ✓ | | | ✓ | ✓ | |
+| L2 resource contents | ✓ | | ✓ | ✓ | ✓ | |
+| L3 ID maps | ✓ | | ✓ | | | |
+| L4 proxy URIs, in memory | ✓ | | | ✓ | | |
+| L5 `href`s, on disk | | ✓ | | | | |
+| L6 registry | ✓ | | ✓ | | ✓ | |
+| L7 reverse-reference index | ✓ | ✓ | | | ✓ | |
+| L8 catalog | ✓ | ✓ | | | ✓ | |
+| L9 containing-partition hints | | | ✓ | ✓ | | |
+| L10 queued deletes | ✓ | ✓ | | | ✓ | |
+| L11 undo history's references | | | | | | ✓ |
+
+Outside the plan, only the save, loads and unloads, `deleteModel` and the undo history write a record. `deleteModel`
+takes a whole model out of the store at once and was not part of the lever.
+
+**Size**, against the finding-47 fix it builds on:
+
+| | Before | After |
+|---|--:|--:|
+| `DefaultPartitionManager`, lines | 1,462 | 1,320 |
+| `Repartitioner`, lines | 443 | 646 |
+| `PartitionPersistence`, lines | 404 | 416 |
+| `core` package, lines | 4,577 | 4,650 |
+
+The code moved more than it shrank: the package grew by 73 lines, most of them the documentation of the new steps.
+What changed is where the writes are. `refresh` was the one operation that wrote seven records by itself, and now
+writes none.
+
+**Tests.** No behaviour changes, and none was intended:
+- the full suites pass, plain access (503 tests) and EMF Transaction (536 tests);
+- so do the regression sequences, including those of findings 43–47.
+
