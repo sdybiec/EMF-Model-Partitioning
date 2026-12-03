@@ -1,0 +1,10 @@
+# Book ok-3w is a partition nested in branch ok-33, saved, and so names its shelf by an href to ok-33's file. The
+# merge of ok-33 left that href; reading the book's container then resolved a file that was gone, which left an
+# empty resource at its URI, and splitting ok-33 again registered that partition twice (finding 40).
+cell: seed 20, 500 objects, SHARDED, B = 4, S3, WEIGHTED
+SPLIT ok-3w
+SAVE
+MERGE ok-33
+MOVE_BOOK ok-3w ok-0
+SPLIT ok-33
+REMOVE_BRANCH ok-5k
