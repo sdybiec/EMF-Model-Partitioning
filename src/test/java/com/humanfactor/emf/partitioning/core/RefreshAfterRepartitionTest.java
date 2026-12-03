@@ -44,8 +44,8 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
  *       partition whose stored copy already held its content.</li>
  * </ul>
  *
- * <p>Found by reading the save for docs/research/proposal-split-merge-save.md, not by the equivalence property, which
- * refreshed only after a conflict.
+ * <p>Findings 43 to 45 of docs/research/experiment-plan.md. Found by reading the save, not by the equivalence
+ * property, which refreshed only after a conflict.
  *
  * <p>The model: a library with branches A and B, a partition each, one book each; A's book is related to B's, and
  * B's to A's.

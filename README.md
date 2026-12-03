@@ -103,6 +103,12 @@ needs only the dependency, with no repository entry and no token:
   since the last save is one of them: `refresh()` of the partition the merge went into brings the
   merged partition back, loaded from its stored copy, and `releaseModel()` keeps that copy and its
   catalog and index entries. Before, the merged content could be lost.
+- **`refresh()` undoes an unsaved split too, and may leave the partition changed.** `refresh()` of
+  the partition a split came out of takes the split's partition out of the model again: a
+  `Partition` you hold for it is no longer valid. A split or a merge elsewhere in the model is kept,
+  and the refreshed partition's references to the objects it moved are pointed at where they are
+  now, so the partition can be unsaved (`isDirty()`) right after a refresh. Before, such references
+  were saved naming the old partition, and a refreshed split was stored twice.
 
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
