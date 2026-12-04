@@ -56,10 +56,11 @@ final class CrossReferenceScanner {
     }
 
     /**
-     * After a re-home, rewrite the proxies in every partition that references an object in
-     * {@code moved}'s subtree — including <em>unloaded</em> partitions, located via the persisted
-     * reverse-reference index (spec §9.4). Only actual referrers are loaded, so lazy loading is
-     * preserved for everything else.
+     * After a re-home, mark for saving every partition that references an object in {@code moved}'s subtree —
+     * including <em>unloaded</em> partitions, located via the persisted reverse-reference index (spec §9.4), which
+     * are loaded. The save writes their {@code href}s where the objects are now; their proxies in memory are left as
+     * they are, and resolve there too (design review, section 9, lever 2). Only actual referrers are loaded, so lazy
+     * loading is preserved for everything else.
      */
     void updateReferrers(EObject moved) {
         updateReferrers(List.of(moved));
@@ -71,9 +72,9 @@ final class CrossReferenceScanner {
      *
      * <p>The index is persisted, so it names only references that were on disk at the last save. A
      * reference made since then lives in a loaded partition, and if its target's partition was evicted
-     * meanwhile, it is a proxy to the target's old location: such proxies are rewritten too, in every
-     * loaded partition. Without this, a merge after such an eviction saved an href to the deleted
-     * partition, and on reload EMF's opposite handling could add the target to a list a second time.
+     * meanwhile, it is a proxy to the target's old location: a loaded partition holding one is marked too.
+     * Without this, a merge after such an eviction saved an href to the deleted partition, and on reload
+     * EMF's opposite handling could add the target to a list a second time.
      */
     void updateReferrers(Collection<EObject> moved) {
         Map<String, URI> newUris = new HashMap<>();
@@ -110,7 +111,7 @@ final class CrossReferenceScanner {
         }
     }
 
-    /** Point every proxy in a loaded partition whose ID is in {@code newUris} at that ID's new location. */
+    /** Mark for saving every loaded partition holding a proxy whose ID is in {@code newUris}, at another location. */
     private void rewriteLoadedProxies(Map<String, URI> newUris) {
         if (newUris.isEmpty()) {
             return;
@@ -126,36 +127,31 @@ final class CrossReferenceScanner {
         if (newUris.isEmpty()) {
             return;
         }
-        boolean[] rewritten = {false};
+        boolean[] stale = {false};
         forEachCrossReferenceValue(resource, value -> {
             if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
                 URI newUri = newUris.get(e.eProxyURI().fragment());
-                if (newUri != null && !newUri.equals(e.eProxyURI())) {
-                    e.eSetProxyURI(newUri);
-                    rewritten[0] = true;
-                }
+                stale[0] |= newUri != null && !newUri.equals(e.eProxyURI());
             }
         });
-        if (rewritten[0]) {
-            resource.setModified(true); // re-saved with the corrected href
+        if (stale[0]) {
+            resource.setModified(true); // re-saved with the href where the object is now
         }
     }
 
     /**
-     * Point every proxy {@code resource} holds, a cross-reference's or a root's container, where {@code now} says
-     * its target is, and mark the resource for saving if any changed. For a partition just reloaded
+     * Mark {@code resource} for saving if a proxy it holds, a cross-reference's or a root's container, names its
+     * target anywhere but where {@code now} says it is. For a partition just reloaded
      * ({@link DefaultPartitionManager#refresh}): its stored copy names its targets where they were at the last
-     * save.
+     * save. The proxies are left as they are, and resolve where the targets are (design review, section 9, lever 2);
+     * the save writes their {@code href}s there.
      */
     boolean repoint(Resource resource, UnaryOperator<URI> now) {
         boolean[] rewritten = {false};
         Consumer<Object> repoint = value -> {
             if (value instanceof InternalEObject e && e.eIsProxy() && e.eProxyURI() != null) {
                 URI to = now.apply(e.eProxyURI());
-                if (to != null && !to.equals(e.eProxyURI())) {
-                    e.eSetProxyURI(to);
-                    rewritten[0] = true;
-                }
+                rewritten[0] |= to != null && !to.equals(e.eProxyURI());
             }
         };
         forEachCrossReferenceValue(resource, repoint);
@@ -201,8 +197,7 @@ final class CrossReferenceScanner {
             if (resource == null) {
                 continue;
             }
-            rewriteProxies(resource, targetId, newUri);
-            resource.setModified(true); // referrer must be re-saved with the corrected href
+            resource.setModified(true); // re-saved with the href where the object is now, which the save derives
         }
     }
 
@@ -224,10 +219,6 @@ final class CrossReferenceScanner {
             return null;
         }
         return resourceSet.getResource(uri, true);
-    }
-
-    private static void rewriteProxies(Resource resource, String targetId, URI newUri) {
-        forEachCrossReferenceValue(resource, value -> rewriteIfProxy(value, targetId, newUri));
     }
 
     private static boolean referencesAny(Resource resource, Set<EObject> targets) {
@@ -306,15 +297,6 @@ final class CrossReferenceScanner {
             contents.add(object);
         }
         return contents;
-    }
-
-    private static void rewriteIfProxy(Object value, String targetId, URI newUri) {
-        if (value instanceof InternalEObject e && e.eIsProxy()) {
-            URI proxyUri = e.eProxyURI();
-            if (proxyUri != null && targetId.equals(proxyUri.fragment())) {
-                e.eSetProxyURI(newUri);
-            }
-        }
     }
 
     private static void addTarget(Object value, Resource owner, Set<String> targets) {

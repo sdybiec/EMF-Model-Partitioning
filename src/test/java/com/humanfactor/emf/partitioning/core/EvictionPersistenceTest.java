@@ -260,10 +260,11 @@ class EvictionPersistenceTest {
 
     /**
      * Book C, on C's shelf, references book A; book A moves to B's shelf, and A's branch is then merged into the
-     * root's partition, whose file the save then deletes. C's reference is a proxy to A's partition, which the save
-     * would re-home; the merge must re-home it first, or it names a file that is about to go. Resolving such an
-     * href creates an empty resource for the deleted file, which under EMF Transaction stays in the resource
-     * set marked loaded and hides the partition when a split creates it again.
+     * root's partition, whose file the save then deletes. C's reference is a proxy to A's partition, and keeps that
+     * URI (design review, section 11): it must resolve where book A is now, not through A's file. Resolving it
+     * through the file would create an empty resource for the deleted file, which under EMF Transaction stays in the
+     * resource set marked loaded and hides the partition when a split creates it again. The save then writes C's
+     * href where book A is.
      */
     @Test
     void aMergeLeavesNoHrefToItsDeletedFileForAnObjectMovedOutOfIt() {
@@ -281,16 +282,16 @@ class EvictionPersistenceTest {
         mm.add(shelfOf(mm.many(root, mm.branches).get(B)), mm.books, a);
         session.inlineUnsaved(session.partitionById(branchIds[A]));
         assertTrue(Files.exists(partitionFile(branchIds[A])), "the merge leaves A's partition file for the save");
-        Object held = ((org.eclipse.emf.ecore.util.InternalEList<?>) c.eGet(mm.relatedBooks, false)).basicGet(0);
-        assertFalse(held instanceof org.eclipse.emf.ecore.InternalEObject proxy && proxy.eIsProxy()
-                && proxy.eProxyURI().trimFragment().equals(partitionUri(branchIds[A])),
-                "C's href no longer names A's deleted partition: " + held);
 
         EObject reference = mm.many(c, mm.relatedBooks).get(0);
         assertFalse(reference.eIsProxy(), "before the save, C's reference resolves to book A");
         assertEquals("A", mm.getName(reference));
+        Resource aFile = session.resourceSet().getResource(partitionUri(branchIds[A]), false);
+        assertTrue(aFile == null || !aFile.isLoaded(), "resolving it made no resource for A's partition: " + aFile);
         session.save();
         assertFalse(Files.exists(partitionFile(branchIds[A])), "the save deleted A's partition file");
+        assertFalse(read(partitionFile(branchIds[C])).contains(fileName(branchIds[A])),
+                "the save wrote C's href where book A is now");
         EObject again = manager().attachModel(rootId).root();
         EObject cold = mm.many(bookOf(mm.many(again, mm.branches).get(C)), mm.relatedBooks).get(0);
         assertEquals("A", mm.getName(cold), "and after the save and a cold reopen");

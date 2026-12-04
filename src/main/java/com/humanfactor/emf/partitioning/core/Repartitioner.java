@@ -175,10 +175,10 @@ final class Repartitioner {
      *   <li>make the new partitions: resources, ids, registry;</li>
      *   <li>merge: roots back into their parents' resources, ids reapplied, index entries merged;</li>
      *   <li>mark the referrers of reparented objects for saving;</li>
-     *   <li>re-home: rewrite every proxy, loaded or found through the index, to a moved object, and, when
-     *       partitions are deleted, to every object moved since the last save, whose referrers may still name a
-     *       file about to go;</li>
-     *   <li>re-point the reloaded copies: each proxy names its target where it is now;</li>
+     *   <li>re-home: mark for saving every partition, loaded or found through the index, that refers to a moved
+     *       object, and, when partitions are deleted, to every object moved since the last save, so the save writes
+     *       their hrefs where the objects are now; proxies in memory keep their URIs and resolve there anyway;</li>
+     *   <li>re-point the reloaded copies: mark for saving each one with a proxy whose target has moved;</li>
      *   <li>delete: files, registry, index and catalog entries;</li>
      *   <li>tell the access strategy which partitions' objects were replaced or let go of (finding 47).</li>
      * </ol>
@@ -388,8 +388,8 @@ final class Repartitioner {
             InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
             URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
             if (now != null && !now.equals(container.eProxyURI())) {
-                container.eSetProxyURI(now);
-                each.resource().setModified(true); // re-saved with its parent's href
+                // Left as it is: it resolves where its parent is now (lever 2), and the save writes that href.
+                each.resource().setModified(true);
             }
         }
     }
