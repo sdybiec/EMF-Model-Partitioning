@@ -38,6 +38,7 @@ one (and update the old record's Status).
 | [0011](0011-changed-partitions-leave-memory-between-operations.md) | Changed partitions leave memory only between operations, through `save()` (2.0) | §7.3 |
 | [0012](0012-split-and-merge-save.md) | A split or a merge is a save (2.0) | §14.8 |
 | [0013](0013-one-thread-at-a-time.md) | One thread at a time per manager, in operations (2.0) | §10.4, §10.5 |
+| [0014](0014-a-walk-that-evicts-behind-itself.md) | A walk that evicts behind itself | §7.3 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

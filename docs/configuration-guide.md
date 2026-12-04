@@ -283,6 +283,34 @@ resource. To validate with your own validator registry or checks, pass a `Resolv
 a subclass of one: `manager.validate(root, diagnostician)`. `ResolvingDiagnostician` works on plain
 EMF too, on any model whose containment crosses resources.
 
+### 1.8 Walk the model with `manager.walk`
+
+A pass that only needs each object once, in turn, does not need the whole model resident. Walk it with
+`manager.walk(root)`, which visits what `root.eAllContents()` visits, in the same order, and keeps
+loaded only the partitions it is inside
+([ADR 0014](adr/0014-a-walk-that-evicts-behind-itself.md)):
+
+<!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#bounded-walk -->
+```java
+int objects = 0;
+try (PartitionWalk walk = manager.walk(root)) {
+    while (walk.hasNext()) {
+        EObject object = walk.next(); // loaded when the walk reaches it, let go when it leaves
+        objects++;
+    }
+}
+```
+
+It loads a partition only when it reaches its root, holds it while it is inside it, and lets it go
+when it leaves, so an eviction pass can evict it at once. Under a budget B it keeps at most B
+partitions, or, where partitions nest deeper than that, the ones it is inside. `eAllContents()` works
+under a budget too, but resolves one element ahead and does not say where it is, so the eviction
+manager spares partitions it might still need, and keeps more loaded.
+
+An object the walk returned stays live while the walk is inside its partition. Keep it longer with
+`manager.hold(object)`. `walk.prune()` skips the contents of the object last returned, and loads none
+of them. A walk that runs to its end lets go of everything; close one you leave part way, as above.
+
 ---
 
 ## 2. Choosing partition granularity

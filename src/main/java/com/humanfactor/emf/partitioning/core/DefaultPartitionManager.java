@@ -564,6 +564,40 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * A walk over everything under {@code root}, as {@code root.eAllContents()} walks it, that keeps loaded only the
+     * partitions it is inside and lets each go as soon as it leaves it (docs/adr/0014-a-walk-that-evicts-behind-itself.md).
+     * Under a resident budget B it keeps at most B partitions, and more only by the partitions it is inside. Close it,
+     * best with try-with-resources, if it may not run to its end:
+     * <pre>{@code
+     * try (PartitionWalk walk = manager.walk(root)) {
+     *     while (walk.hasNext()) {
+     *         EObject object = walk.next();
+     *         ...
+     *     }
+     * }
+     * }</pre>
+     *
+     * @throws IllegalArgumentException if {@code root} is a proxy, or is not in a partition of this manager
+     */
+    public PartitionWalk walk(EObject root) {
+        return new PartitionWalk(this, root);
+    }
+
+    /** {@link PartitionWalk}: the load it is about to make is its own ({@link DefaultEvictionManager#walkLoad}). */
+    DefaultEvictionManager.Hold walkLoad() {
+        return locked(() -> eviction) instanceof DefaultEvictionManager dem
+                ? dem.walkLoad() : new DefaultEvictionManager.Hold(() -> { });
+    }
+
+    /** {@link PartitionWalk}: after the walk lets a partition go, a pass, which may evict it at once. */
+    void evictBehind() {
+        EvictionManager installed = locked(() -> eviction);
+        if (installed != null) {
+            installed.onMemoryPressure();
+        }
+    }
+
+    /**
      * Run an operation of the application's (§7.3; docs/research/design-review.md, item 3): until the returned scope
      * is closed, eviction keeps the partitions it changes loaded and evicts only unchanged ones, and closing it runs
      * a pass, which may then save and evict them. An operation's changes are never saved half way, and a walk inside

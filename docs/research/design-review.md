@@ -371,6 +371,11 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
     Transaction's commands are operations. The eviction saver and its refusals are gone. Deferral during the
     save and the gate stay: a clean-only pass inside either can still unload what the save is rewriting, or
     record an unload with a command.
+  - **Tessera's own traversal is built** ([ADR 0014](../adr/0014-a-walk-that-evicts-behind-itself.md)):
+    `manager.walk(root)` visits what `eAllContents()` visits, holds the partitions it is inside, resolves nothing
+    ahead, and lets each partition go when it leaves it. Its own loads skip the heuristics. On a model of
+    partitions nested two deep it peaked at 3 partitions at B = 2, where `eAllContents()` peaked at 5. The walk
+    heuristics stay, for applications that walk with EMF's iterators; retiring them would be breaking.
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes

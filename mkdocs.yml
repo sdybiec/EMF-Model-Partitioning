@@ -91,6 +91,7 @@ nav:
           - adr/0011-changed-partitions-leave-memory-between-operations.md
           - adr/0012-split-and-merge-save.md
           - adr/0013-one-thread-at-a-time.md
+          - adr/0014-a-walk-that-evicts-behind-itself.md
       - API reference (Javadoc): api/index.html
   - Project:
       - Contributing: contributing.md
