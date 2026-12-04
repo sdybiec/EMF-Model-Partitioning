@@ -41,6 +41,7 @@ import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.core.StaleObjectException;
 import com.humanfactor.emf.partitioning.core.StaleWritePolicy;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.validation.ResolvingDiagnostician;
 
 /**
  * EMF's contracts, characterized under Tessera (docs/research/experiment-plan.md, workstream 5, Part B; the
@@ -250,7 +251,10 @@ class ContractCharacterizationTest {
      *   <li>after {@code EcoreUtil.resolveAll}, the reference result, in plain EMF and in Tessera with room;</li>
      *   <li>under a budget smaller than the model, even recursive validation differs, because resolving one
      *       cross-reference evicts the previous target before it is checked;</li>
-     *   <li>with eviction suspended for the pass ({@link DefaultEvictionManager#suspend()}), the reference result.</li>
+     *   <li>with eviction suspended for the pass ({@link DefaultEvictionManager#suspend()}), the reference result;</li>
+     *   <li>with a {@link ResolvingDiagnostician}, which walks resolving, the reference result with nothing resolved
+     *       first, in plain EMF; and through {@code DefaultPartitionManager.validate}, which also suspends eviction,
+     *       the same at B = 4.</li>
      * </ul>
      */
     @Test
@@ -279,6 +283,14 @@ class ContractCharacterizationTest {
             assertEquals(reference, problems(Diagnostician.INSTANCE.validate(all)), "tessera B = 4, suspended");
         }
         assertTrue(resident(suspended) <= 4, "and back within the budget once the scope closes");
+
+        Arm.Tessera fresh = tessera("t64v", 64);
+        EObject unloaded = plainEmf(fresh).getResources().get(0).getContents().get(0);
+        assertEquals(reference, problems(ResolvingDiagnostician.INSTANCE.validate(unloaded)),
+                "plain EMF, partitions unloaded, a resolving walk");
+        Arm.Tessera helped = tessera("t4v", 4);
+        assertEquals(reference, problems(helped.manager().validate(helped.root())), "tessera B = 4, validate()");
+        assertTrue(resident(helped) <= 4, "back within the budget");
     }
 
     // --- 6. Opposites ---------------------------------------------------------------------------------

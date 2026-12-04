@@ -23,6 +23,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.emf.common.util.Diagnostic;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -31,6 +32,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.util.Diagnostician;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.util.InternalEList;
 import org.eclipse.emf.ecore.xmi.XMLResource;
@@ -45,6 +47,7 @@ import com.humanfactor.emf.partitioning.concurrency.DefaultConcurrencyController
 import com.humanfactor.emf.partitioning.coordination.LeaseLockService;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 import com.humanfactor.emf.partitioning.eviction.EvictionManager;
+import com.humanfactor.emf.partitioning.validation.ResolvingDiagnostician;
 import com.humanfactor.emf.partitioning.maintenance.DefaultMaintenanceCore;
 import com.humanfactor.emf.partitioning.observability.PartitionStat;
 import com.humanfactor.emf.partitioning.observability.PartitioningStatistics;
@@ -950,6 +953,45 @@ public final class DefaultPartitionManager implements PartitionManager {
             enforceMemoryBudget();
             return resolved;
         });
+    }
+
+    /**
+     * Validate the model under {@code root} with EMF's checks, as {@code Diagnostician.INSTANCE.validate(root)} would on
+     * the same model held in one resource: a {@link ResolvingDiagnostician}, which walks the containment tree resolving
+     * as it goes, run as one operation with eviction suspended for the pass.
+     *
+     * <p>Why not {@code Diagnostician.INSTANCE.validate(root)}: on a model whose containment crosses resources, in plain
+     * EMF as here, its default mode reports containment proxies as unresolved and can throw inside EMF (see
+     * {@link ResolvingDiagnostician}); and under a resident budget, resolving one cross-reference can evict the target
+     * of the one before it is checked. Here the pass loads what it validates, and the budget applies again once it
+     * returns. Under EMF Transaction it runs in a read transaction.
+     *
+     * @return the diagnostic, as {@code Diagnostician.validate} returns it
+     */
+    public Diagnostic validate(EObject root) {
+        return validate(root, ResolvingDiagnostician.INSTANCE);
+    }
+
+    /**
+     * {@link #validate(EObject)} with {@code diagnostician}: one over another validator registry, say, or a subclass
+     * with checks of its own. Give a {@link ResolvingDiagnostician}, or one that resolves as it walks: EMF's default
+     * mode does not, and fails on a partitioned model as {@link #validate(EObject)} describes.
+     */
+    public Diagnostic validate(EObject root, Diagnostician diagnostician) {
+        Objects.requireNonNull(root, "root");
+        Objects.requireNonNull(diagnostician, "diagnostician");
+        try (DefaultEvictionManager.Operation op = operation()) { // one thread's use of the manager (ADR 0013)
+            EvictionManager installed = locked(() -> eviction);
+            DefaultEvictionManager.Suspension whole =
+                    installed instanceof DefaultEvictionManager manager ? manager.suspend() : null;
+            try {
+                return access.read(() -> diagnostician.validate(root));
+            } finally {
+                if (whole != null) {
+                    whole.close(); // evicts back within the budget
+                }
+            }
+        }
     }
 
     /** A cheap, load-safe snapshot of operational statistics for tuning (spec §12). */
