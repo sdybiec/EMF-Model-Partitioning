@@ -106,8 +106,10 @@ Keep writing for GitHub first: relative links to other docs, to `../src/...` and
 work on both. [`tools/mkdocs/hooks.py`](tools/mkdocs/hooks.py) adapts them for the site and turns
 the PNG + folded mermaid diagrams in `architecture.md` into live ones. The strict build fails on a
 broken link, a missing anchor or a link to a repository file that does not exist, and the **Docs**
-workflow runs it on every push. Two Python-Markdown habits differ from GitHub: put a blank line
-before a list, and indent a nested list by four spaces.
+workflow runs it on every pull request and every push to `main`. A pull request that changes only
+documentation (`docs/`, Markdown files, `mkdocs.yml`, `tools/mkdocs/`) runs the Docs workflow
+alone; the **CI** build runs when anything else changes. Two Python-Markdown habits differ from
+GitHub: put a blank line before a list, and indent a nested list by four spaces.
 
 The site serves its own copy of [Mermaid](https://mermaid.js.org/), so readers' browsers fetch
 nothing from a CDN. The first build downloads the pinned release from the npm registry into
