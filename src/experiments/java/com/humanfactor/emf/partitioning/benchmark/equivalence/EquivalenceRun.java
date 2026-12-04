@@ -625,7 +625,7 @@ public final class EquivalenceRun implements AutoCloseable {
      * key is a sidecar shard; the persisted-state check after each save finds an entry that was lost all the same.
      */
     private static String lostToThisSession(String key, byte[] before, byte[] after) {
-        if (key.contains("xref-index") || key.contains("partition-catalog")) {
+        if (key.contains("xref-index") || key.contains("partition-catalog") || key.contains("location-index")) {
             return null;
         }
         return "it is not a sidecar shard";

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.core;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.URIConverter;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+
+/**
+ * Where each object is stored: for each partition, the IDs of the objects its stored copy holds itself
+ * (docs/research/design-review.md, section 9, lever 2). <b>Derived, not maintained</b>: the save writes a
+ * partition's entry from what it writes, and a load from what it reads; nothing else does. A delete takes a
+ * partition's entry out, and an undone delete puts it back, as for the catalog and the reverse-reference index.
+ *
+ * <p><b>Shared with other sessions</b> as every sidecar is: its shards merge on write ({@link ShardedSidecar#save}),
+ * so a session's save writes only the entries it changed, and another session's stay. Correctness does not hang on
+ * the stored copy all the same: a session's own copy holds what it has read and written, which covers every object
+ * it has moved; the stored {@code href}s are kept current by the save; and an entry that is missing costs only that a
+ * lookup finds nothing, and the proxy is followed where it points, as before the index existed.
+ *
+ * <p>It answers where an object is when the proxy that names it is out of date and its partition is not loaded: a
+ * loaded partition answers for itself, through its ID map, and is asked first.
+ *
+ * <p>Stored like the reverse-reference index ({@link ReverseReferenceIndex}): keyed by partition, so a save writes
+ * the one shard each partition it writes is in ({@link ShardedSidecar}), and the reverse map, by object, is derived
+ * from every shard on the first lookup and kept in step after. A session that never follows an out-of-date proxy
+ * never builds it. The entries cost about one ID, and a comma, an object.
+ *
+ * <p>A store written before this index existed has no entries for its partitions until each is saved again; a
+ * lookup there finds nothing, and resolution falls back to what it did before.
+ */
+final class LocationIndex {
+
+    /** The sidecar's name; shards are {@code location-index-<hh>.properties} beside the partitions. */
+    static final String SIDECAR_PREFIX = "location-index";
+
+    private final ShardedSidecar sidecar;
+
+    /** Object ID to the partition whose stored copy holds it. Null until something asks. */
+    private Map<String, String> partitionByObject;
+    /** The entries read so far, split: the save asks the same partition's entry once for each href to it. */
+    private final Map<String, Set<String>> read = new HashMap<>();
+
+    LocationIndex(URIConverter converter, URI directory) {
+        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
+    }
+
+    /** Record that {@code partitionId}'s stored copy holds the objects {@code objectIds}, and no others. */
+    void setPartitionObjects(String partitionId, Set<String> objectIds) {
+        Set<String> previous = objectsOf(partitionId);
+        if (previous.equals(objectIds)) {
+            return; // nothing changed: do not dirty the shard, so a clean save writes nothing
+        }
+        if (objectIds.isEmpty()) {
+            sidecar.remove(partitionId);
+        } else {
+            sidecar.put(partitionId, String.join(",", objectIds));
+        }
+        read.remove(partitionId);
+        if (partitionByObject == null) {
+            return; // no reverse map built, so nothing to keep in step
+        }
+        for (String object : previous) {
+            partitionByObject.remove(object, partitionId);
+        }
+        for (String object : objectIds) {
+            partitionByObject.put(object, partitionId);
+        }
+    }
+
+    void removePartition(String partitionId) {
+        setPartitionObjects(partitionId, Set.of());
+    }
+
+    /** The objects recorded for {@code partitionId}; empty if none. */
+    Set<String> objectsOf(String partitionId) {
+        return java.util.Collections.unmodifiableSet(read.computeIfAbsent(partitionId, id -> {
+            String csv = sidecar.get(id);
+            return csv == null || csv.isEmpty() ? Set.of() : new LinkedHashSet<>(Arrays.asList(csv.split(",")));
+        }));
+    }
+
+    /**
+     * The partition whose stored copy holds {@code objectId}, or {@code null} if none is recorded. Builds the reverse
+     * map from every shard the first time it is asked, and keeps it after.
+     */
+    String partitionOf(String objectId) {
+        if (partitionByObject == null) {
+            partitionByObject = new HashMap<>();
+            sidecar.entries().forEach((partitionId, csv) -> {
+                for (String object : csv.split(",")) {
+                    if (!object.isEmpty()) {
+                        partitionByObject.put(object, partitionId);
+                    }
+                }
+            });
+        }
+        return partitionByObject.get(objectId);
+    }
+
+    /** Writes the shards that changed, and nothing at all when none did. */
+    void save() {
+        sidecar.save();
+    }
+
+    /**
+     * The IDs of the objects {@code resource} holds itself, as its stored copy holds them: a child partition, loaded
+     * or not, is its own. Resolves nothing.
+     */
+    static Set<String> objectIdsOf(Resource resource) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (!(resource instanceof XMLResource xml)) {
+            return ids;
+        }
+        for (var it = EcoreUtil.<EObject>getAllContents(resource, false); it.hasNext(); ) {
+            EObject object = it.next();
+            if (object.eIsProxy() || object.eResource() != resource) {
+                it.prune(); // a child partition: its own entry names its objects
+                continue;
+            }
+            String id = xml.getID(object);
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+}
