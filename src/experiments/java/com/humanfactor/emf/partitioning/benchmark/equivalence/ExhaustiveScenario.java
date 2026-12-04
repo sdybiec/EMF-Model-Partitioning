@@ -69,10 +69,7 @@ public final class ExhaustiveScenario implements Scenario {
         int depth = EquivalenceScenario.positive(DEPTH_ENV, profile == Profile.FULL ? FULL_DEPTH : 1);
         int faultDepth = Math.min(depth, EquivalenceScenario.positive(FAULT_DEPTH_ENV, depth));
         List<Configuration> configs = new ArrayList<>();
-        for (EquivalenceRun.Access access : EquivalenceRun.Access.values()) {
-            if (!access.available()) {
-                continue; // EMF Transaction, without -Pemf-transaction
-            }
+        for (EquivalenceRun.Access access : EquivalenceScenario.accesses(profile)) {
             for (EquivalenceRun.Storage storage : EquivalenceRun.Storage.values()) {
                 for (HubPolicy hub : List.of(HubPolicy.ROOT, HubPolicy.SHARDED)) {
                     for (int budget : List.of(4, 64)) {

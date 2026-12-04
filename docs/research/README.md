@@ -214,13 +214,16 @@ jqwik reruns a failing seed first. Delete `target/jqwik-database` to start from 
 **The long run** goes through the runner, which records its totals:
 
 ```bash
-mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
     -Dexperiment.args="--experiment equivalence --timeout 10800"
 ```
 
-- **Size:** 2,500 sequences of 100 operations a cell, on 2,000 objects, in four cells: hub policy ×
-  budget, one fork each. That is about half an hour a cell on a 4-core machine; the timeout above
-  allows three hours a fork.
+- **Size:** 2,500 sequences of 100 operations a cell, on 2,000 objects, in eight cells: hub policy ×
+  budget × access strategy (plain and EMF Transaction), one fork each. That is about half an hour a
+  cell on a 4-core machine; the timeout above allows three hours a fork.
+- **EMF Transaction is part of it.** A full run refuses to start without it on the classpath, hence
+  `emf-transaction` in the profiles above. `EQUIVALENCE_ACCESS=PLAIN` leaves it out on purpose. The
+  access strategy is in each row's `variant` column, as `plain` or `emf_transaction`.
 - **Overrides:** `EQUIVALENCE_SEQUENCES` and `EQUIVALENCE_LENGTH` set other sizes. The smoke profile
   runs 3 sequences of 15 per cell.
 - **Totals**, as measurement rows of experiment `equivalence`: `sequences`, `divergences`, `operations`,
@@ -343,14 +346,15 @@ merge that changed the cut counts as a save in the harness's bookkeeping: after 
 **The long run** goes through the runner, which records its totals with the run:
 
 ```bash
-mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
     -Dexperiment.args="--experiment exhaustive --timeout 10800"
 ```
 
-- **Cells:** hub policy × budget (B = 4 and 64) × storage (files and the object store), with plain
-  access, one fork each: 8 cells. Add `-Pemf-transaction` (`-Pexperiments,emf-transaction`) for the same
-  8 under EMF Transaction. The model comes from the run's seed (`--seed`). Storage and access strategy
-  are in each row's `variant` column, as `s3/plain`.
+- **Cells:** hub policy × budget (B = 4 and 64) × storage (files and the object store) × access
+  strategy (plain and EMF Transaction), one fork each: 16 cells. As for `equivalence`, a full run
+  refuses to start without EMF Transaction, and `EQUIVALENCE_ACCESS=PLAIN` leaves it out. The model
+  comes from the run's seed (`--seed`). Storage and access strategy are in each row's `variant`
+  column, as `s3/plain`.
 - **Depth:** the full profile runs every sequence of up to 3 operations and fails every write of each;
   the smoke profile, of 1. `EXHAUSTIVE_DEPTH` and `EXHAUSTIVE_FAULT_DEPTH` set others. A step more
   multiplies the run by the operations a step offers, about 25.
