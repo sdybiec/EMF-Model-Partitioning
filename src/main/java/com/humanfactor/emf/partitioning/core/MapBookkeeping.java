@@ -114,6 +114,11 @@ final class MapBookkeeping implements Bookkeeping {
     }
 
     @Override
+    public void commitDelete(URI uri) {
+        queuedDeletes.computeIfPresent(uri, (key, delete) -> delete.committedCopy());
+    }
+
+    @Override
     public void dequeueDelete(URI uri) {
         queuedDeletes.remove(uri);
     }

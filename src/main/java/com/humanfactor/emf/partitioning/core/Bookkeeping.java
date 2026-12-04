@@ -14,8 +14,8 @@ import org.eclipse.emf.ecore.resource.Resource;
 /**
  * The partition-level bookkeeping a {@link DefaultPartitionManager} keeps (ADR 0015): its registry of partitions
  * (L6), the containing-partition hints (L9), and its queued deletes (L10). The manager and its parts read and write
- * these records only through this interface, so that another representation, such as the EMF model ADR 0015
- * proposes, can be put behind it. {@link MapBookkeeping}, today's maps, is the only implementation.
+ * these records only through this interface, so that another representation can be put behind it:
+ * {@link MapBookkeeping}, today's maps, and {@link EmfBookkeeping}, the EMF model ADR 0015 proposes.
  *
  * <p>Not here: what each {@link DefaultPartition} holds of its own (its lifecycle state, store token and version),
  * which the partition object already stands in front of; the eviction manager's pins, holds and LRU order, behind the
@@ -25,6 +25,20 @@ import org.eclipse.emf.ecore.resource.Resource;
  * {@link #recordContainingPartition}, which an unload calls without it.
  */
 interface Bookkeeping {
+
+    /**
+     * The bookkeeping a new manager keeps: {@link MapBookkeeping}, or {@link EmfBookkeeping} under
+     * {@code -Dtessera.bookkeeping=emf}. An internal switch, so that every test can run under either while ADR 0015's
+     * prototype is evaluated; not an option for applications.
+     */
+    static Bookkeeping create() {
+        String which = System.getProperty("tessera.bookkeeping", "map");
+        return switch (which) {
+            case "map" -> new MapBookkeeping();
+            case "emf" -> new EmfBookkeeping();
+            default -> throw new IllegalStateException("tessera.bookkeeping is " + which + ": expected map or emf");
+        };
+    }
 
     // The registry (L6): every partition of every attached model, by resource, by id and by root object, kept in
     // lock-step. A partition is present under all three keys or none.
@@ -86,10 +100,13 @@ interface Bookkeeping {
     /** Queue {@code delete} unless one is queued for its URI already. */
     void queueDeleteIfAbsent(QueuedDelete delete);
 
+    /** Mark the delete queued for {@code uri} committed, in its place in the queue; nothing if none is queued. */
+    void commitDelete(URI uri);
+
     /** Take the delete queued for {@code uri} off the queue: done, or undone. */
     void dequeueDelete(URI uri);
 
-    /** A copy of the queue, in the order queued. */
+    /** A copy of the queue, in the order queued. The records are values: a later change does not show in them. */
     List<QueuedDelete> queuedDeletes();
 
     int queuedDeleteCount();

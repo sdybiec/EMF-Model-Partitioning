@@ -139,8 +139,10 @@ ModelForge (`-Pcodegen`).
     - **How values are modelled matters more than either.** In option 3's measurements, a `String` per object ID cost
       up to five times the heap of one string per partition. The bookkeeping holds no per-object values, but a list
       with thousands of elements is modelled with the same care.
-    - **Lookups by ID** use `Resource.getEObject(id)`, which scans the resource unless its intrinsic-ID map is on. It
-      is on.
+    - **Lookups by ID** use the resource's intrinsic-ID map, which EMF keeps current as objects are attached and
+      detached. A lookup that misses the map still scans the whole resource (`ResourceImpl.getEObjectByID`), and the
+      bookkeeping misses often: a partition not registered, and a URI not queued for delete, which the delete guard
+      asks of every load. So the resource answers from the map alone.
     - **Large lists are non-unique** where the code ensures uniqueness. A unique list checks every add against all its
       elements. Containment lists are exempt: their check is the container.
     - **Notifications stay on.** The `ChangeRecorder` that makes a plan all-or-nothing depends on them, so the
@@ -170,8 +172,9 @@ ModelForge (`-Pcodegen`).
   would hold it strongly. These references must be transient, cleared on unload, or kept as URIs and IDs instead of
   objects.
 - **Threading is unchanged.** Under the thread contract ([ADR 0013](0013-one-thread-at-a-time.md)), one thread uses a
-  manager at a time, so the model needs no locking of its own. The unload's write of L9 runs without the manager's
-  lock today. It must keep running on the thread that holds the operation, or it must stay outside the model.
+  manager at a time. But the unload's write of L9 runs without the manager's lock, and an EMF model, unlike the
+  concurrent map it replaces, is not safe to change from two threads. The prototype synchronizes each bookkeeping
+  call; an uncontended lock costs little beside a call's work.
 - **Costs:**
     - EMF's overhead on every bookkeeping read and write, at thousands of objects, not millions: with generated code,
       reads and writes through typed accessors, and notifications that cost a flag check unless a plan is recording;
@@ -180,8 +183,15 @@ ModelForge (`-Pcodegen`).
 - **How it would be accepted.** As section 7 of the design review asks of every redesign:
     - **First, a seam, with no change in behaviour.** Done: the registry (L6), the containing-partition hints (L9)
       and the queued deletes (L10) are read and written only through an internal `Bookkeeping` interface. Today's
-      maps (`MapBookkeeping`) are its only implementation; the prototype would be a second. A partition's own
-      lifecycle state stays on `DefaultPartition`, the facade this decision keeps.
+      maps (`MapBookkeeping`) were its first implementation. A partition's own lifecycle state stays on
+      `DefaultPartition`, the facade this decision keeps.
+    - **Then an EMF implementation behind it.** Done: `EmfBookkeeping`, dynamic EMF on `tessera-bookkeeping.ecore`
+      in a resource set of its own. An internal switch, `-Dtessera.bookkeeping=emf`, selects it, so that every test
+      can run under it. Its records are registered partitions, and IDs a hint or a queued delete names; the hints
+      are the opposites `containedIn` and `contains`, and `mergedInto` is a reference. The lookups by resource and by
+      root stay Java indexes. Not yet the `EValidator`: the rules given to it above are about records still outside
+      the model (the lifecycle state, the eviction counts, the catalog), and the registry's own consistency is R1,
+      checked through the seam. It comes with the first of those records to move in.
     - **A prototype as a second Tessera arm** in the equivalence harness, beside the current one. It must pass the
       property and depth 3 in every cell, plain and EMF Transaction.
     - **Then measured, as the levers were:** the records and mechanisms it removes, and the lines of code. Also the
