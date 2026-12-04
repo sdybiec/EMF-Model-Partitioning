@@ -52,9 +52,16 @@ public final class EquivalenceRun implements AutoCloseable {
      * @param storage  where Tessera's partitions and sidecars are kept
      * @param access   Tessera's access strategy
      * @param eviction Tessera's eviction manager
+     * @param bookkeeping how Tessera keeps its partition-level bookkeeping
      */
     public record Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
-                       Eviction eviction) {
+                       Eviction eviction, Bookkeeping bookkeeping) {
+
+        /** A cell with the map bookkeeping. */
+        public Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
+                    Eviction eviction) {
+            this(seed, objects, hub, budget, storage, access, eviction, Bookkeeping.MAP_BOOKKEEPING);
+        }
 
         /** A cell on local files, plain access and the default eviction manager. */
         public Cell(long seed, long objects, HubPolicy hub, int budget) {
@@ -86,15 +93,16 @@ public final class EquivalenceRun implements AutoCloseable {
         static final int TINY_BRANCHES = 5;
 
         /**
-         * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy and eviction
-         * manager when they are not the defaults: {@code , S3, EMF_TRANSACTION, FAIR}.
+         * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy, eviction manager
+         * and bookkeeping when they are not the defaults: {@code , S3, EMF_TRANSACTION, FAIR, EMF_BOOKKEEPING}.
          */
         @Override
         public String toString() {
             return "seed " + seed + ", " + objects + " objects, " + hub + ", B = " + budget
                     + (storage == Storage.FILE ? "" : ", " + storage)
                     + (access == Access.PLAIN ? "" : ", " + access)
-                    + (eviction == Eviction.DEFAULT ? "" : ", " + eviction);
+                    + (eviction == Eviction.DEFAULT ? "" : ", " + eviction)
+                    + (bookkeeping == Bookkeeping.MAP_BOOKKEEPING ? "" : ", " + bookkeeping);
         }
 
         /** Parse what {@link #toString} wrote; the optional parts in any order. */
@@ -103,18 +111,21 @@ public final class EquivalenceRun implements AutoCloseable {
             Storage storage = Storage.FILE;
             Access access = Access.PLAIN;
             Eviction eviction = Eviction.DEFAULT;
+            Bookkeeping bookkeeping = Bookkeeping.MAP_BOOKKEEPING;
             for (int i = 8; i < parts.length; i++) {
                 String part = parts[i];
                 if (isConstant(Storage.class, part)) {
                     storage = Storage.valueOf(part);
                 } else if (isConstant(Access.class, part)) {
                     access = Access.valueOf(part);
+                } else if (isConstant(Bookkeeping.class, part)) {
+                    bookkeeping = Bookkeeping.valueOf(part);
                 } else {
                     eviction = Eviction.valueOf(part);
                 }
             }
             return new Cell(Long.parseLong(parts[1]), Long.parseLong(parts[2]), HubPolicy.valueOf(parts[4]),
-                    Integer.parseInt(parts[7]), storage, access, eviction);
+                    Integer.parseInt(parts[7]), storage, access, eviction, bookkeeping);
         }
 
         private static <E extends Enum<E>> boolean isConstant(Class<E> type, String name) {
@@ -177,6 +188,46 @@ public final class EquivalenceRun implements AutoCloseable {
         FAIR,
         /** {@code WeightedEvictionManager}: each group keeps a share of the budget weighted 1, 2 and 3. */
         WEIGHTED
+    }
+
+    /**
+     * How Tessera keeps its partition-level bookkeeping: the registry, the containing-partition hints and the
+     * queued deletes (ADR 0015). Tessera chooses it once, as a manager is made, by the internal switch
+     * {@code tessera.bookkeeping}; {@link #construct} sets the switch around making one.
+     */
+    public enum Bookkeeping {
+        /** {@code MapBookkeeping}: Java maps, the default. */
+        MAP_BOOKKEEPING("map"),
+        /** {@code EmfBookkeeping}: an EMF model, ADR 0015's prototype. */
+        EMF_BOOKKEEPING("emf");
+
+        static final String SWITCH = "tessera.bookkeeping";
+        private static final Object LOCK = new Object();
+
+        private final String value;
+
+        Bookkeeping(String value) {
+            this.value = value;
+        }
+
+        /**
+         * A manager {@code make} makes, keeping this bookkeeping. The switch is a system property, so it is set and
+         * put back under a lock; a manager another thread makes meanwhile, outside this method, would see it too.
+         */
+        public <M> M construct(java.util.function.Supplier<M> make) {
+            synchronized (LOCK) {
+                String before = System.setProperty(SWITCH, value);
+                try {
+                    return make.get();
+                } finally {
+                    if (before == null) {
+                        System.clearProperty(SWITCH);
+                    } else {
+                        System.setProperty(SWITCH, before);
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -297,7 +348,7 @@ public final class EquivalenceRun implements AutoCloseable {
         monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model(),
                 cell.access() == Access.EMF_TRANSACTION ? UndoDriver.load() : null);
         tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage(),
-                cell.access(), cell.eviction());
+                cell.access(), cell.eviction(), cell.bookkeeping());
         idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
     }
 

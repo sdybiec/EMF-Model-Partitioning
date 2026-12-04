@@ -91,6 +91,9 @@ class ExhaustiveSequencesTest {
         }
         cells.add(new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.FILE));
         cells.add(new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.ROOT, 4, EquivalenceRun.Storage.S3));
+        // ADR 0015's prototype on the same cell: the property draws it in every other combination.
+        cells.add(new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.ROOT, 4, EquivalenceRun.Storage.S3,
+                EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.DEFAULT, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING));
         if (EquivalenceRun.Access.EMF_TRANSACTION.available()) {
             cells.add(new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.FILE,
                     EquivalenceRun.Access.EMF_TRANSACTION, EquivalenceRun.Eviction.DEFAULT));

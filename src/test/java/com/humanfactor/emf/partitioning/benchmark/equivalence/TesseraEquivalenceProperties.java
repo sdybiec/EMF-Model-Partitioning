@@ -106,8 +106,13 @@ class TesseraEquivalenceProperties {
         String eviction = System.getProperty("equivalence.eviction");
         Arbitrary<EquivalenceRun.Eviction> evictions = eviction != null
                 ? Arbitraries.just(EquivalenceRun.Eviction.valueOf(eviction)) : Arbitraries.of(EquivalenceRun.Eviction.class);
-        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages, accesses, evictions)
-                .as((seed, h, b, st, ac, ev) -> new EquivalenceRun.Cell(seed, objects, h, b, st, ac, ev))
+        String bookkeeping = System.getProperty("equivalence.bookkeeping");
+        Arbitrary<EquivalenceRun.Bookkeeping> bookkeepings = bookkeeping != null
+                ? Arbitraries.just(EquivalenceRun.Bookkeeping.valueOf(bookkeeping))
+                : Arbitraries.of(EquivalenceRun.Bookkeeping.class);
+        return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages, accesses, evictions,
+                        bookkeepings)
+                .as((seed, h, b, st, ac, ev, bk) -> new EquivalenceRun.Cell(seed, objects, h, b, st, ac, ev, bk))
                 .dontShrink(); // shrinking the model would orphan the IDs the sequence names; shrink the sequence
     }
 

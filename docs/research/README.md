@@ -223,7 +223,10 @@ Beyond the logical model, it checks Tessera's own state:
       the class path;
     - the eviction manager: the default (LRU), the fair one or the weighted one. The fair and weighted
       managers divide partitions into three groups by a hash of their ID, so their floors and quotas
-      protect partitions the default manager would evict.
+      protect partitions the default manager would evict;
+    - how Tessera keeps its partition-level bookkeeping: Java maps, the default, or the EMF model of
+      [ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md), its prototype. Tessera chooses it by an
+      internal switch as a manager is made; the arm sets the switch around making each of its managers.
 - **On a failure** the property shrinks the sequence by delta debugging over the recorded operations,
   prints it with the cell, and writes it to `target/equivalence-failures/minimal-*.seq`, in the format of
   the regression cases.
@@ -238,8 +241,8 @@ mvn test -Dtest=TesseraEquivalenceProperties -Djqwik.tries.default=1000 -Dequiva
 ```
 
 Each `equivalence.*` override fixes that dimension of the cell: `equivalence.storage` is `FILE` or `S3`,
-`equivalence.access` is `PLAIN` or `EMF_TRANSACTION`, and `equivalence.eviction` is `DEFAULT`, `FAIR` or
-`WEIGHTED`. To include EMF Transaction:
+`equivalence.access` is `PLAIN` or `EMF_TRANSACTION`, `equivalence.eviction` is `DEFAULT`, `FAIR` or
+`WEIGHTED`, and `equivalence.bookkeeping` is `MAP_BOOKKEEPING` or `EMF_BOOKKEEPING`. To include EMF Transaction:
 
 ```bash
 mvn test -Pemf-transaction -Dtest=TesseraEquivalenceProperties -Dequivalence.access=EMF_TRANSACTION

@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver;
 
 /**
@@ -39,6 +40,30 @@ class EquivalenceHarnessTest {
 
     private static EquivalenceRun.Cell cell(int budget) {
         return new EquivalenceRun.Cell(4242, 500, HubPolicy.SHARDED, budget);
+    }
+
+    @Test
+    void aCellNamesItsBookkeepingOnlyWhenItIsNotTheMaps() {
+        EquivalenceRun.Cell emf = new EquivalenceRun.Cell(6, 500, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.S3,
+                EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.FAIR, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING);
+        assertEquals("seed 6, 500 objects, SHARDED, B = 4, S3, FAIR, EMF_BOOKKEEPING", emf.toString());
+        assertEquals(emf, EquivalenceRun.Cell.parse(emf.toString()));
+        assertEquals("seed 4242, 500 objects, SHARDED, B = 4", cell(4).toString());
+        assertEquals(EquivalenceRun.Bookkeeping.MAP_BOOKKEEPING, EquivalenceRun.Cell.parse(cell(4).toString()).bookkeeping());
+    }
+
+    @Test
+    void aManagerMadeForABookkeepingKeepsItAndTheSwitchIsPutBack() throws ReflectiveOperationException {
+        String before = System.getProperty(EquivalenceRun.Bookkeeping.SWITCH);
+        for (EquivalenceRun.Bookkeeping kind : EquivalenceRun.Bookkeeping.values()) {
+            DefaultPartitionManager manager = kind.construct(
+                    () -> new DefaultPartitionManager(URI.createFileURI(work.resolve(kind.name()).toString() + "/")));
+            java.lang.reflect.Field field = DefaultPartitionManager.class.getDeclaredField("bookkeeping");
+            field.setAccessible(true);
+            String expected = kind == EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING ? "EmfBookkeeping" : "MapBookkeeping";
+            assertEquals(expected, field.get(manager).getClass().getSimpleName());
+            assertEquals(before, System.getProperty(EquivalenceRun.Bookkeeping.SWITCH));
+        }
     }
 
     @AfterEach
