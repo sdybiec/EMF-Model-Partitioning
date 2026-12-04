@@ -172,6 +172,10 @@ ModelForge (`-Pcodegen`).
   - a generated package in the published jar;
   - a metamodel to version.
 - **How it would be accepted.** As section 7 of the design review asks of every redesign:
+  - **First, a seam, with no change in behaviour.** Done: the registry (L6), the containing-partition hints (L9) and
+    the queued deletes (L10) are read and written only through an internal `Bookkeeping` interface. Today's maps
+    (`MapBookkeeping`) are its only implementation; the prototype would be a second. A partition's own lifecycle
+    state stays on `DefaultPartition`, the facade this decision keeps.
   - **A prototype as a second Tessera arm** in the equivalence harness, beside the current one. It must pass the
     property and depth 3 in every cell, plain and EMF Transaction.
   - **Then measured, as the levers were:** the records and mechanisms it removes, and the lines of code. Also the

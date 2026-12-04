@@ -44,14 +44,14 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
 final class CrossReferenceScanner {
 
     private final ResourceSet resourceSet;
-    private final PartitionRegistry registry;
+    private final Bookkeeping bookkeeping;
     private final PartitionUriResolver resolver;
     private final ReverseReferenceIndex index;
 
-    CrossReferenceScanner(ResourceSet resourceSet, PartitionRegistry registry,
+    CrossReferenceScanner(ResourceSet resourceSet, Bookkeeping bookkeeping,
                           PartitionUriResolver resolver, ReverseReferenceIndex index) {
         this.resourceSet = resourceSet;
-        this.registry = registry;
+        this.bookkeeping = bookkeeping;
         this.resolver = resolver;
         this.index = index;
     }
@@ -106,7 +106,7 @@ final class CrossReferenceScanner {
         if (targetId == null) {
             return;
         }
-        DefaultPartition targetPartition = registry.byResource(target.eResource());
+        DefaultPartition targetPartition = bookkeeping.byResource(target.eResource());
         if (targetPartition != null) {
             newUris.put(targetId, resolver.proxyUri(targetPartition.id(), targetId));
         }
@@ -225,7 +225,7 @@ final class CrossReferenceScanner {
      * {@code null} for an index entry whose partition no longer exists.
      */
     private Resource referrerResource(String referrerId) {
-        DefaultPartition referrer = registry.byId(referrerId);
+        DefaultPartition referrer = bookkeeping.byId(referrerId);
         if (referrer != null) {
             Resource resource = referrer.resource();
             ensureLoaded(resource);

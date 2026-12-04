@@ -71,7 +71,7 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
 public final class PartitionInvariants {
 
     /** A manager's bookkeeping, as {@link DefaultPartitionManager#inspect} hands it over. */
-    record State(ResourceSet resourceSet, PartitionUriResolver resolver, PartitionRegistry registry,
+    record State(ResourceSet resourceSet, PartitionUriResolver resolver, Bookkeeping bookkeeping,
                  PartitionCatalog catalog, ReverseReferenceIndex index, LocationIndex locations,
                  java.util.function.UnaryOperator<URI> currentLocation, DefaultMaintenanceCore maintenance,
                  EvictionManager eviction, Map<String, String> containingPartition, boolean quiescent) {
@@ -84,7 +84,7 @@ public final class PartitionInvariants {
 
     private PartitionInvariants(State state, int limit) {
         this.state = state;
-        this.membership = new ModelMembership(state.registry(), state.maintenance().pendingRemovals(),
+        this.membership = new ModelMembership(state.bookkeeping(), state.maintenance().pendingRemovals(),
                 state.maintenance().pendingMovesIncludingEvicted());
         this.limit = limit;
     }
@@ -107,7 +107,7 @@ public final class PartitionInvariants {
         Set<Resource> registeredResources = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Resource> inResourceSet = Collections.newSetFromMap(new IdentityHashMap<>());
         inResourceSet.addAll(state.resourceSet().getResources());
-        for (DefaultPartition partition : state.registry().everyEntry()) {
+        for (DefaultPartition partition : state.bookkeeping().everyEntry()) {
             registeredResources.add(partition.resource());
             registry(partition, inResourceSet);
             lifecycle(partition);
@@ -156,10 +156,10 @@ public final class PartitionInvariants {
 
     private void registry(DefaultPartition partition, Set<Resource> inResourceSet) {
         String id = partition.id();
-        if (state.registry().byId(id) != partition) {
+        if (state.bookkeeping().byId(id) != partition) {
             add("R1 partition " + id + " is not found by its id");
         }
-        if (state.registry().byResource(partition.resource()) != partition) {
+        if (state.bookkeeping().byResource(partition.resource()) != partition) {
             add("R1 partition " + id + " is not found by its resource");
         }
         if (!inResourceSet.contains(partition.resource())) {
@@ -187,7 +187,7 @@ public final class PartitionInvariants {
         if (!id.equals(rootId)) {
             add("R2 partition " + id + "'s root carries the id " + rootId);
         }
-        if (state.registry().byRoot(root) != partition) {
+        if (state.bookkeeping().byRoot(root) != partition) {
             add("R2 partition " + id + " is not found by its root");
         }
         if (partition.root() != root) {
@@ -211,7 +211,7 @@ public final class PartitionInvariants {
         }
         InternalEObject container = ((InternalEObject) partition.root()).eInternalContainer();
         if (container != null && !container.eIsProxy()) {
-            DefaultPartition holder = state.registry().byResource(container.eResource());
+            DefaultPartition holder = state.bookkeeping().byResource(container.eResource());
             if (holder != null && !holder.modelId().equals(partition.modelId())) {
                 add("R4 partition " + partition.id() + " is in model " + partition.modelId()
                         + ", but its root is held in partition " + holder.id() + " of model " + holder.modelId());
@@ -245,7 +245,7 @@ public final class PartitionInvariants {
                 // Loaded by its URI (a referrer being re-homed, say), not through its parent, which links it when
                 // navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy.
                 String parentId = state.containingPartition().get(partition.id());
-                DefaultPartition parent = parentId == null ? null : state.registry().byId(parentId);
+                DefaultPartition parent = parentId == null ? null : state.bookkeeping().byId(parentId);
                 if (parent != null && parent.isLoaded() && !holdsProxyFor(parent, partition.id())) {
                     add("R5 partition " + partition.id() + " is detached from its model: its parent " + parentId
                             + " is loaded and holds neither it nor a proxy for it, and no removal is pending");
@@ -277,13 +277,13 @@ public final class PartitionInvariants {
         }
         Set<Partition> resident = Collections.newSetFromMap(new IdentityHashMap<>());
         resident.addAll(dem.residentPartitions());
-        for (DefaultPartition partition : state.registry().snapshot()) {
+        for (DefaultPartition partition : state.bookkeeping().snapshot()) {
             if (partition.isLoaded() && !resident.contains(partition)) {
                 add("R6 partition " + partition.id() + " is loaded but not counted against the budget");
             }
         }
         for (Partition partition : resident) {
-            if (state.registry().byId(partition.id()) != partition) {
+            if (state.bookkeeping().byId(partition.id()) != partition) {
                 add("R6 partition " + partition.id() + " is counted against the budget but not registered");
             } else if (!partition.isLoaded()) {
                 add("R6 partition " + partition.id() + " is counted against the budget but not loaded");
@@ -312,7 +312,7 @@ public final class PartitionInvariants {
             if (id == null || now == null || now.equals(id) || holderOf.containsKey(id)) {
                 continue;
             }
-            for (DefaultPartition partition : state.registry().snapshot()) {
+            for (DefaultPartition partition : state.bookkeeping().snapshot()) {
                 if (!partition.isLoaded() || partition.id().equals(now)) {
                     continue;
                 }
@@ -364,7 +364,7 @@ public final class PartitionInvariants {
         if (state.maintenance().hasPendingReconciliation()) {
             add("S1 maintenance is pending");
         }
-        for (DefaultPartition partition : state.registry().snapshot()) {
+        for (DefaultPartition partition : state.bookkeeping().snapshot()) {
             if (partition.isDirty()) {
                 add("S1 partition " + partition.id() + " is dirty");
             }
@@ -389,7 +389,7 @@ public final class PartitionInvariants {
             }
         }
         Map<String, DefaultPartition> holderOf = holders();
-        for (DefaultPartition partition : state.registry().snapshot()) {
+        for (DefaultPartition partition : state.bookkeeping().snapshot()) {
             if (partition.isLoaded()) {
                 referencesCurrent(partition, holderOf);
             }
@@ -399,7 +399,7 @@ public final class PartitionInvariants {
     /** Object id to the loaded partition that holds the object: by the resource it is in, not by ID maps. */
     private Map<String, DefaultPartition> holders() {
         Map<String, DefaultPartition> holderOf = new HashMap<>();
-        for (DefaultPartition partition : state.registry().snapshot()) {
+        for (DefaultPartition partition : state.bookkeeping().snapshot()) {
             if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
                 xml.getIDToEObjectMap().forEach((objectId, object) -> {
                     if (object.eResource() == xml) {
@@ -475,7 +475,7 @@ public final class PartitionInvariants {
 
     /** Whether this session knows partition {@code id}: registered, or recorded in the catalog. */
     private boolean known(String id) {
-        return state.registry().byId(id) != null || state.catalog().modelIdOf(id) != null;
+        return state.bookkeeping().byId(id) != null || state.catalog().modelIdOf(id) != null;
     }
 
     @SuppressWarnings("unchecked")
