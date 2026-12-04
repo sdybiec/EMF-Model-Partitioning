@@ -28,7 +28,8 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
  *       container: labelling it for the error throws a {@code NullPointerException}, which the validation reports as
  *       an exception.</li>
  * </ul>
- * Calling {@code EcoreUtil.resolveAll} first avoids both, by loading the whole model before the walk.
+ * Calling {@code EcoreUtil.resolveAll} first avoids both, by loading the whole model before the walk. Reported to EMF
+ * as <a href="https://github.com/eclipse-emf/org.eclipse.emf/issues/126">eclipse-emf/org.eclipse.emf#126</a>.
  *
  * <p>This diagnostician walks the same tree, in the same order and iteratively, but resolving as it goes: each
  * containment proxy is resolved, and replaced, before the walk takes it, so the walk visits only resolved objects. The

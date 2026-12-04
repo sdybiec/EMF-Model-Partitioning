@@ -42,7 +42,8 @@ regions), each library a partition, the same objects with the same IDs in every 
 **Rows 2, 3, 5 and 7 are plain EMF's behaviour on any model split across resources,** not
 Tessera's. Plain EMF on the same files does the same, and the monolith differs only because it
 has no proxies. An application moving from one file to partitions meets them whether the split
-is done by hand or by Tessera. Row 7's failure is EMF's own: `Diagnostician`'s default mode
+is done by hand or by Tessera. Row 7's failure is EMF's own, reported as
+[eclipse-emf/org.eclipse.emf#126](https://github.com/eclipse-emf/org.eclipse.emf/issues/126): `Diagnostician`'s default mode
 walks the model without resolving proxies while its checks resolve them. It reports a containment
 proxy it has not resolved as unresolved, and it throws on one that a check has just replaced, which
 no longer has a container. Tessera's `ResolvingDiagnostician` walks resolving and avoids both, in

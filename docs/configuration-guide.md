@@ -272,7 +272,8 @@ it; scopes nest, and eviction resumes when the last one closes.
 `resolveAll` comes first because EMF's default `Diagnostician` walks the model without resolving
 proxies while its own checks resolve them. On a model whose partitions are not all loaded it fails,
 with or without Tessera: it reports each containment proxy it has not resolved as unresolved, and
-where a check has just replaced one, it throws.
+where a check has just replaced one, it throws. It is reported to EMF as
+[eclipse-emf/org.eclipse.emf#126](https://github.com/eclipse-emf/org.eclipse.emf/issues/126).
 
 **For validation, call `manager.validate(root)` instead.** It validates with a
 `ResolvingDiagnostician`, which walks the model as EMF's default mode does but resolves as it goes,
