@@ -43,6 +43,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-03 | **Two sessions on one store** ([details](#workstream-5-equivalence-test), findings 37–39). On object-store cells with plain access, an `OTHER` operation has a second Tessera session commit a content-only edit; this session refreshes what it wrote, or, with unsaved changes in the same partition, must report a conflict without overwriting the commit, which ends the sequence. It found two Tessera bugs (fixed, each a separate change, [guardrail 1](#guardrails)) and one gap left open: a merge deletes the merged partition's stored copy before the save writes its content elsewhere (finding 39). |
 | 2026-12-03 | **The other session after a merge** ([details](#workstream-5-equivalence-test), findings 39–40). Finding 39 is fixed in Tessera: a merge leaves the merged partition's stored copy until the save, and the save conflicts rather than delete a copy another session changed. The property no longer holds the other session off after a merge; a partition this session deleted since its last save counts as an unsaved change. With merges left unsaved for longer it found one more Tessera bug, older than the fix (finding 40): a merge left its nested partitions naming the merged file as their parent. Each fix is a separate change ([guardrail 1](#guardrails)). 1,500 sequences on object-store cells with plain access pass. |
 | 2026-12-03 | **Exhaustive short sequences** ([details](#workstream-5-equivalence-test), [how to run it](README.md#exhaustive-short-sequences)). The property samples long random sequences, and its failing ones shrink to two to six operations. `ExhaustiveSequences` runs every sequence of up to a depth instead, on a tiny model (5 small branches), with the same arms and checks, and adds two things the property left to chance: every storage write and delete of each passing sequence is failed in turn, and after every operation the stored model is read cold and must be the model as last saved, which is what a crash there would leave. Depth 2 runs in every `mvn test`; the long run is the runner's `exhaustive` experiment, at depth 3 by default, a fork a cell of hub policy, budget and storage. The result files gain a last column, `variant`, for the cell dimensions that have none (storage and access strategy). A crash inside a save is not checked: a save is not atomic across partitions. Depth 3 in all 16 cells (seed 1): the 8 with plain access, 87,548 sequences and 71,105 replays with a failed write, found no divergence; under EMF Transaction the four B = 4 cells found two Tessera bugs in undo (findings 41–42), each fixed as its own change ([guardrail 1](#guardrails)), and with the fixes nothing diverges in those cells either. It is exhaustive over a small alphabet of operations, not over the model. |
+| 2026-12-04 | **Injected read failures** ([details](#workstream-5-equivalence-test), findings 48–55). A `FAULT_READ` operation fails Tessera's n-th storage read in the next operation; the exhaustive sequences fail every read in turn up to `exhaustive.readFaultDepth`. EMF hides a failed lazy load behind an unresolved proxy, and Tessera met the failure part way through its own changes. Tessera now reports it as a `PartitionReadException`, reads everything a change needs before it changes anything, and under EMF Transaction rolls the command back. Depth 2 with every read failed is clean in the four default cells, and depth 3 in all 16. |
 | 2026-12-04 | **An EMF Transaction arm for workstreams 1–4** ([how it runs](README.md#running-experiments)). The performance scenarios (cold start, cold random read, the partition-size sweep's read phase, eviction budget, read mix, update and save, heap breakdown) run each cell in both access modes of spec §12.4, side by side, in a new last column, `access_mode`. Under `emf_transaction` every mode works in an EMF Transaction editing domain over its resource set: the monolith and the hand-split in EMF Transaction's own, Tessera in its strategy's. Each read is a read transaction of its own, and each edit a command recording undo, as an application's are. So the comparison between modes holds within an access mode, and the arm adds the cost an EMF Transaction application pays in each. A full run refuses to start without EMF Transaction unless `EXPERIMENT_ACCESS=PLAIN`. The sweep's persist phase (the initial partitioning) and the JMH microbenchmarks stay plain. The heap breakdown counts EMF Transaction's own objects as `M_metadata.transaction`, in Tessera and the hand-split alike. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
@@ -755,6 +756,14 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   rest checked. The checks that assume a save completed wait for the next save that succeeds, and then hold
   in full. A failure that left storage inconsistent and then crashed is not covered: that needs an atomic
   multi-partition commit.
+- **Read failures.** `FAULT_READ n` fails Tessera's n-th storage read in the next operation, a partition's file or
+  object or a sidecar shard, whatever reads it: a lazy load through a proxy, a split, a save, the save that ends an
+  operation to evict. EMF hides a failed lazy load: it marks the resource loaded and empty, and its proxy resolution
+  gives back the unresolved proxy. Tessera must report the failure, as a `PartitionReadException`, and lose nothing,
+  and the operation must succeed when it is made again, as an application that is told to retry would. An edit
+  under EMF Transaction, a command, must roll back, and is made again; Tessera's own calls are judged as after a
+  failed write. Reads are not failed in plain edits: a plain edit is not atomic, and a read that fails part way
+  leaves what was made before it, as in plain EMF. Nor in `OTHER`, the other session's commit.
 - **Another session.** On object-store cells with plain access, `OTHER e` has a second Tessera session on the
   same store, as another host would open one, attach the model, make edit `e` and commit it; the monolith makes
   it too. The other session finds `e`'s objects in what is committed: one an unsaved change made leaves it
@@ -774,7 +783,8 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   type, on a few focus objects fixed at the start (two branches, a book in each, a loan), so that successive
   operations meet on the same objects; split or merge, whichever applies. A sequence that diverges is recorded once
   and nothing extending it is run. For each sequence that passes, each storage write and delete it made is failed
-  in turn, by a replay with a `FAULT` before the operation that made it. And after every operation the stored
+  in turn, by a replay with a `FAULT` before the operation that made it, and up to a depth set apart, each storage
+  read too, by a replay with a `FAULT_READ`. And after every operation the stored
   model, read cold by a manager of its own, must be the model at an operation boundary since the sequence's last
   save (Tessera may have saved since, to evict): what a crash there would leave. That is not checked while the
   store holds no consistent commit, or another session's. A crash *inside* a save is out of scope: the save is
@@ -1136,6 +1146,65 @@ its cap of 10 divergences, all one shape; the plain cells ran on.
 
 With 47 fixed, depth 4 has found nothing more in the eight cells
 ([design review, section 12](design-review.md#12-depth-4-with-the-refresh-operation-2026-12-04)).
+
+**Twelfth round, injected read failures (findings 48–55).** ADR 0015's step 5 asks how plans behave when a step
+fails part way. A plan's steps that can fail are mostly reads, and nothing failed a read, so `FAULT_READ` came first:
+every storage read of every sequence of up to two operations failed in turn, in the four default cells of the
+exhaustive sequences. Each fix below went in with the read failures, as one change.
+
+48. **A partition that could not be read was left loaded and empty, and nothing said so.** EMF marks a resource
+    whose input stream fails loaded, and empty, and its proxy resolution swallows the failure and gives back the
+    proxy. Navigation saw an unresolved proxy, no later access read the partition again, and an edit made through
+    the proxy was lost. *Fix:* the partition is put back to unloaded, as an evicted one is, so the next access reads
+    it again. The manager records a failure where EMF swallows it (a proxy's resolution, and a relocation) and
+    reports it as a `PartitionReadException` when the outermost operation closes, or as the next one opens.
+49. **A read that failed while a loaded partition was registered** left it loaded and unmanaged (R3), or registered
+    with part of its records (R6). *Fix:* registration reads the catalog and location records it needs first.
+50. **A save that failed reading a sidecar shard** left a partition written and marked saved, its sidecar entries
+    not updated, so the next save skipped it. *Fix:* before writing a partition, the save reads the entries its
+    write updates.
+51. **A plan that failed reading part way left the model half changed:** a merge or a refresh with some objects
+    re-homed and others not, or the maintenance it had drained lost. *Fix:* a plan reads everything first, and only
+    then changes anything. It reads the sidecar entries of the partitions involved, and the whole reverse-reference
+    and location indexes if it re-homes objects. It loads and holds the partitions that refer to what moves, and
+    reads a reload's bytes before unloading anything. A plan that stops before changing anything puts the
+    maintenance back.
+52. **Two caching bugs in the sharded sidecars,** each met when a shard read failed: one marked every shard read
+    before reading them all, the other kept a reverse map built from part of them. *Fix:* each publishes what it
+    read only once all of it is read.
+53. **Under EMF Transaction, a command whose read failed committed** what it had made through the unresolved
+    proxy. *Fix:* a pre-commit listener rolls back a transaction in which a read failed and is not yet reported.
+    The unload of the partition that failed waits for the transaction to end, as a rollback would undo it.
+54. **The rollback was not exact,** two ways:
+
+    - Tessera's change recorder records a replaced proxy as the loaded object it stands for, so that undo finds
+      it in place. An edit made through the proxy, its target loaded by other navigation but not resolved there,
+      had not changed the loaded object: the rollback added the book to its old author a second time. An
+      application can do the same without a failed read, by setting a reference whose old value is an unresolved
+      proxy, and undoing it. *Fix:* the loaded object is recorded only if its opposite end no
+      longer refers to the object edited.
+    - EMF's recorder copies a list, resolved, to record its old value. A proxy whose resolution failed there and
+      succeeded later in the same transaction left the list holding the object, and the rollback put the proxy
+      back in its place, clearing the object's opposite end. *Fix:* a proxy whose resolution failed stays
+      unresolved until the failure is reported.
+55. **The pass that ends an operation ran before its read failure was reported.** Its save, made to evict, was
+    rolled back by the listener of finding 53, and that skipped the failed partition's unload and the report. And
+    the report, thrown as a command's operation ended, replaced the command's `RollbackException`. *Fix:* the
+    outermost operation takes the failure, runs the pass, then throws it; the command stack adds the rollback to
+    the report as a suppressed exception.
+
+With 48 to 55 fixed, depth 2 with every read and write failed in turn is clean in the four default cells
+(seed 1, 66 objects, B = 4; a 4-vCPU cloud VM, 2026-12-04):
+
+| Cell | Sequences | Replays with a failed read or write | Diverged |
+|---|--:|--:|--:|
+| Files, `SHARDED` | 571 | 4,869 | 0 |
+| Object store, `ROOT` | 668 | 4,710 | 0 |
+| Object store, `ROOT`, EMF bookkeeping | 668 | 4,710 | 0 |
+| Files, `SHARDED`, EMF Transaction | 584 | 8,404 | 0 |
+
+Depth 3 in all 16 cells, plain and EMF Transaction, is clean with the fixes too: 208,122 sequences and 38,325
+replays with a failed write, none diverged.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 

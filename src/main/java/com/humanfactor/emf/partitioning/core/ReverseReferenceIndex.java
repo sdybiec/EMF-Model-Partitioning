@@ -104,15 +104,21 @@ final class ReverseReferenceIndex {
      */
     Set<String> referrers(String targetId) {
         if (referrersByTarget == null) {
-            referrersByTarget = new HashMap<>();
+            Map<String, Set<String>> built = new HashMap<>(); // kept only once whole: a shard read can fail
             sidecar.entries().forEach((partitionId, csv) -> {
                 for (String target : split(csv)) {
-                    referrersByTarget.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
+                    built.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
                 }
             });
+            referrersByTarget = built;
         }
         Set<String> referrers = referrersByTarget.get(targetId);
         return referrers == null ? Set.of() : new HashSet<>(referrers);
+    }
+
+    /** Read every shard not read yet: what a plan that re-homes may look up, read before it changes anything. */
+    void readAll() {
+        sidecar.readAll();
     }
 
     /** Writes the shards that changed, and nothing at all when none did. */

@@ -89,6 +89,48 @@ final class CrossReferenceScanner {
         rewriteLoadedProxies(newUris);
     }
 
+    /**
+     * Load, before a plan moves anything, what {@link #updateReferrers} will read for {@code moving}: the partitions
+     * the moving subtrees hold (walking them loads nested ones), and the stored partitions that refer to an object
+     * in them, as the reverse index names them. {@code hold} keeps each resident until the plan ends, so re-homing
+     * then reads nothing, and a read that fails stops the plan before it has changed anything.
+     */
+    void loadReferrersOf(Collection<EObject> moving, java.util.function.Consumer<DefaultPartition> hold) {
+        Set<String> ids = new java.util.LinkedHashSet<>();
+        for (EObject root : moving) {
+            holdPartitionOf(root, hold);
+            addId(root, ids);
+            for (var it = root.eAllContents(); it.hasNext(); ) {
+                EObject object = it.next();
+                holdPartitionOf(object, hold);
+                addId(object, ids);
+            }
+        }
+        for (String id : ids) {
+            for (String referrerId : index.referrers(id)) {
+                Resource resource = referrerResource(referrerId);
+                DefaultPartition referrer = resource == null ? null : bookkeeping.byResource(resource);
+                if (referrer != null) {
+                    hold.accept(referrer);
+                }
+            }
+        }
+    }
+
+    private void holdPartitionOf(EObject object, java.util.function.Consumer<DefaultPartition> hold) {
+        DefaultPartition partition = bookkeeping.byResource(object.eResource());
+        if (partition != null) {
+            hold.accept(partition);
+        }
+    }
+
+    private static void addId(EObject object, Set<String> ids) {
+        String id = idOf(object);
+        if (id != null) {
+            ids.add(id);
+        }
+    }
+
     private Map<String, URI> newLocations(Collection<EObject> moved) {
         Map<String, URI> newUris = new HashMap<>();
         for (EObject root : moved) {

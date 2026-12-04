@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -154,6 +155,80 @@ class TransactionUndoTest {
         coldDomain.getCommandStack().undo();
         assertEquals(List.of("B"), coldAccess.read(() -> mm.many(a, cites).stream().map(mm::getName).toList()),
                 "A cites B once again");
+    }
+
+    /**
+     * An edit made through an unresolved proxy whose target is loaded: A cites B, B's partition is loaded, and A's
+     * {@code cites} still holds B as a proxy. Removing the citation from A's side updates the proxy's
+     * {@code citedBy}, not loaded B's, so the undo must leave loaded B as it was. Tessera's recorder recorded the
+     * removed proxy as loaded B, and the undo added A to B's {@code citedBy} beside the proxy B already held for it:
+     * B was cited by A twice (docs/research/experiment-plan.md, finding 54).
+     */
+    @Test
+    void undoingAnEditMadeThroughAnUnresolvedProxyLeavesItsLoadedTargetAsItWas() {
+        command("cite", () -> mm.add(book(A), cites, book(B)));
+        session.save();
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        EmfTransactionModelAccessStrategy coldAccess = (EmfTransactionModelAccessStrategy) cold.accessStrategy();
+        TransactionalEditingDomain coldDomain = coldAccess.editingDomain();
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject a = coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(A), mm.shelves).get(0), mm.books).get(0));
+        EObject b = coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(B), mm.shelves).get(0), mm.books).get(0));
+        org.eclipse.emf.ecore.EReference citedBy = (org.eclipse.emf.ecore.EReference) mm.book.getEStructuralFeature("citedBy");
+        assertTrue(((org.eclipse.emf.ecore.util.InternalEList<?>) a.eGet(cites, false)).basicGet(0)
+                instanceof EObject proxy && proxy.eIsProxy(), "A holds B, loaded, as a proxy");
+
+        execute(coldDomain, "uncite", () -> ((List<?>) a.eGet(cites, false)).remove(0));
+        assertEquals(1, ((org.eclipse.emf.ecore.util.InternalEList<?>) b.eGet(citedBy, false)).basicList().size(),
+                "the removal went through the proxy: loaded B still holds A");
+
+        coldDomain.getCommandStack().undo();
+        assertEquals(List.of("B"), coldAccess.read(() -> mm.many(a, cites).stream().map(mm::getName).toList()),
+                "A cites B once again");
+        assertEquals(List.of("A"), coldAccess.read(() -> mm.many(b, citedBy).stream().map(mm::getName).toList()),
+                "and B is cited by A once");
+    }
+
+    /**
+     * A command whose read fails: it navigates to a branch whose partition cannot be read, and renames a book. EMF
+     * gives back an unresolved proxy, and the command would commit what it made without the branch. It rolls back,
+     * and the application is told, by a {@link PartitionReadException} with the {@code RollbackException} beside it,
+     * and makes the command again (docs/research/experiment-plan.md, findings 53 and 55).
+     */
+    @Test
+    void aCommandWhoseReadFailsRollsBackAndSaysSo() {
+        DefaultPartitionManager cold = LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        java.util.concurrent.atomic.AtomicBoolean failNextPartitionRead = new java.util.concurrent.atomic.AtomicBoolean();
+        cold.resourceSet().getURIConverter().getURIHandlers().add(0, new org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl() {
+            @Override
+            public java.io.InputStream createInputStream(URI uri, Map<?, ?> options) throws java.io.IOException {
+                if (uri.lastSegment().endsWith(".xmi") && failNextPartitionRead.getAndSet(false)) {
+                    throw new java.io.IOException("injected: the read of " + uri.lastSegment() + " failed");
+                }
+                return super.createInputStream(uri, options);
+            }
+        });
+        EmfTransactionModelAccessStrategy coldAccess = (EmfTransactionModelAccessStrategy) cold.accessStrategy();
+        TransactionalEditingDomain coldDomain = coldAccess.editingDomain();
+        EObject coldRoot = cold.attachModel(rootId).root();
+        EObject a = coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(A), mm.shelves).get(0), mm.books).get(0));
+        Runnable edit = () -> {
+            mm.setName(a, "renamed");
+            mm.many(coldRoot, mm.branches).get(C); // C's partition: its read fails, and EMF hides it
+        };
+
+        failNextPartitionRead.set(true);
+        PartitionReadException reported = assertThrows(PartitionReadException.class,
+                () -> execute(coldDomain, "rename", edit));
+        assertTrue(java.util.Arrays.stream(reported.getSuppressed())
+                        .anyMatch(e -> e instanceof org.eclipse.emf.transaction.RollbackException),
+                "the command rolled back, and the report says so");
+        assertEquals("A", coldAccess.read(() -> mm.getName(a)), "nothing of the command is left");
+
+        execute(coldDomain, "rename", edit);
+        assertEquals("renamed", coldAccess.read(() -> mm.getName(a)), "made again, it succeeds");
+        assertEquals(List.of("C"), coldAccess.read(() -> mm.many(mm.many(mm.many(coldRoot, mm.branches).get(C),
+                mm.shelves).get(0), mm.books).stream().map(mm::getName).toList()));
     }
 
     /**

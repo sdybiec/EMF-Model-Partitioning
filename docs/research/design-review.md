@@ -1035,3 +1035,38 @@ Each is a change to the framework's behaviour, to be made and reviewed on its ow
 - **The largest bookkeeping write per load is the location index's re-registration** of every object of the loaded
   partition. It is worth a look of its own: the stored copy just read changes nothing a save has not already
   recorded, unless another session wrote it.
+
+## 15. Failed reads (2026-12-04)
+
+Until now the harness failed writes and deletes, never reads. Failing every read in turn, a partition's bytes or a
+sidecar shard, in every sequence of up to two operations, found eight Tessera bugs
+([findings 48–55](experiment-plan.md#findings)). They share one cause: **EMF hides a failed read.** A resource whose
+input stream fails is marked loaded, and empty. Proxy resolution swallows the exception and gives back the proxy, so
+navigation goes on through it, and an edit made there is lost. Tessera's own code then met the failure part way
+through a change, with half of it made.
+
+The design that came out of it:
+
+- **A failed read is reported, and the operation can be made again.** It is a `PartitionReadException`, an
+  `UncheckedIOException` naming the partition. Where EMF swallows it, the manager records it, and the outermost
+  operation reports it as it closes. The partition goes back to unloaded, as an evicted one does, so the next access
+  reads it again.
+- **Read first, then change.** Registration, the save and plans read every record they need before they change any.
+  A plan also loads and holds the partitions that refer to what it moves, and reads a reload's bytes before
+  unloading anything. A failed read then leaves nothing half made.
+- **Under EMF Transaction, the command rolls back.** A pre-commit listener vetoes a transaction in which a read
+  failed. For the rollback to be exact, a proxy whose resolution failed stays unresolved until the failure is
+  reported, and the change recorder records a replaced proxy as its loaded object only if the edit reached that
+  object.
+- **Not under plain access.** A plain edit is not atomic. A read that fails part way leaves what was made before
+  it, as in plain EMF: the application sees the report, but no rollback.
+
+What it costs:
+
+- a plan that re-homes objects reads the whole reverse-reference and location indexes once per session;
+- the referrers a plan holds can take the load past the budget while it runs;
+- a stack walk on each failed proxy resolution, to tell EMF's resolution from other callers. It runs only when a
+  read fails.
+
+The rule that came out of it applies beyond reads. **A change made in steps should do everything that can fail first,
+and only then change anything.** Writes and deletes already ran last; now reads run first.

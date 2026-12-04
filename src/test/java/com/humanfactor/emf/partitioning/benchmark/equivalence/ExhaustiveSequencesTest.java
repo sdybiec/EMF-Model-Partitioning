@@ -37,6 +37,8 @@ class ExhaustiveSequencesTest {
 
     private static final int DEPTH = Integer.getInteger("exhaustive.depth", 2);
     private static final int FAULT_DEPTH = Integer.getInteger("exhaustive.faultDepth", 2);
+    /** How long a sequence may be for each of its reads to be failed in turn too ({@code FAULT_READ}); none by default. */
+    private static final int READ_FAULT_DEPTH = Integer.getInteger("exhaustive.readFaultDepth", 0);
     /** {@code k/n}: only shard k of n of each cell's sequences ({@link ExhaustiveSequences#explore}); all by default. */
     private static final String SHARD = System.getProperty("exhaustive.shard", "0/1");
     /** Tiny: 5 branches of 9 objects, the 20 shared writers and the root. */
@@ -57,11 +59,13 @@ class ExhaustiveSequencesTest {
             int shard = Integer.parseInt(SHARD.split("/")[0].strip());
             int shards = Integer.parseInt(SHARD.split("/")[1].strip());
             ExhaustiveSequences.Result result =
-                    ExhaustiveSequences.explore(cell, DEPTH, FAULT_DEPTH, tmp, 10, shard, shards);
+                    ExhaustiveSequences.explore(cell, DEPTH, FAULT_DEPTH, READ_FAULT_DEPTH, tmp, 10, shard, shards);
             System.out.println("exhaustive: " + cell + (shards == 1 ? "" : ", shard " + SHARD) + ": depth " + DEPTH
                     + ", " + result.alphabet()
                     + " operations at the first step, " + result.sequences() + " sequences, " + result.faultRuns()
-                    + " with a failed write (depth " + FAULT_DEPTH + "), " + result.failures().size() + " diverged, "
+                    + " with a failed write (depth " + FAULT_DEPTH + ")"
+                    + (READ_FAULT_DEPTH > 0 ? " or read (depth " + READ_FAULT_DEPTH + ")" : "") + ", "
+                    + result.failures().size() + " diverged, "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
             if (DEPTH >= 2 && FAULT_DEPTH >= 2 && shards == 1) {
                 assertTrue(result.faultRuns() > 0, "an edit and a save write: there are writes to fail");
@@ -119,7 +123,7 @@ class ExhaustiveSequencesTest {
             for (Op.Type type : Op.Type.values()) {
                 boolean offered = switch (type) {
                     case UNDO, REDO -> false; // not a transactional cell
-                    case FAULT -> false;      // every failure point is enumerated instead
+                    case FAULT, FAULT_READ -> false; // every failure point is enumerated instead
                     default -> true;
                 };
                 assertEquals(offered, types.contains(type), type + " in " + candidates);

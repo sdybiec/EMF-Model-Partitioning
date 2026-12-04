@@ -79,6 +79,23 @@ final class PartitionResource extends XMIResourceImpl {
 
     @Override
     public void load(Map<?, ?> options) throws IOException {
+        loadAndRegister(() -> super.load(options));
+    }
+
+    /**
+     * Load this partition from {@code stored}, its stored copy's bytes as read beforehand: a plan that reloads it
+     * reads them before it changes anything, so a read that fails stops the plan with nothing changed
+     * ({@link Repartitioner#apply}).
+     */
+    void loadFrom(byte[] stored) throws IOException {
+        loadAndRegister(() -> super.load(new java.io.ByteArrayInputStream(stored), Map.of()));
+    }
+
+    private interface Load {
+        void run() throws IOException;
+    }
+
+    private void loadAndRegister(Load load) throws IOException {
         // Deserializing the graph (and any eviction the register-on-load triggers)
         // fires ADD/SET/REMOVE notifications that are framework churn, not user edits.
         // Keep them out of the maintenance delta stream (§6.1) — otherwise every lazy
@@ -88,8 +105,20 @@ final class PartitionResource extends XMIResourceImpl {
             changeSource.suspend();
         }
         try {
-            super.load(options);
-            manager.onPartitionLoaded(this); // register-on-load (§10.5)
+            try {
+                load.run();
+                manager.onPartitionLoaded(this); // register-on-load (§10.5), which reads the sidecars
+            } catch (IOException | RuntimeException failed) {
+                // EMF marks a resource it could not read loaded, and empty, and a lazy load's proxy resolution hides
+                // the failure: navigation would see an unresolved proxy, and no later access would read it again.
+                // A sidecar read that fails while registering it leaves it loaded and unmanaged, or registered with
+                // part of its records. Put it back to unloaded, as an evicted partition is, so the next access reads
+                // it again.
+                if (isLoaded()) {
+                    manager.unloadAfterFailedRead(this);
+                }
+                throw failed; // to the caller; one that swallows it reports it (DefaultPartitionManager.readFailed)
+            }
         } finally {
             if (changeSource != null) {
                 changeSource.resume();

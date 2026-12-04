@@ -115,9 +115,11 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         AutoCloseable operation = operation();
         try {
             super.execute(command, options);
-        } finally {
-            end(operation);
+        } catch (InterruptedException | RollbackException | RuntimeException | Error failed) {
+            endAfter(operation, failed);
+            throw failed;
         }
+        end(operation);
     }
 
     @Override
@@ -236,9 +238,11 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         try {
             super.undo();
             releaseDeparted();
-        } finally {
-            end(operation);
+        } catch (RuntimeException | Error failed) {
+            endAfter(operation, failed);
+            throw failed;
         }
+        end(operation);
     }
 
     /** Redo as an operation, as {@link #execute(Command, Map)} runs a command. */
@@ -248,14 +252,30 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         try {
             super.redo();
             releaseDeparted();
-        } finally {
-            end(operation);
+        } catch (RuntimeException | Error failed) {
+            endAfter(operation, failed);
+            throw failed;
         }
+        end(operation);
     }
 
     /** An operation of the partition manager this stack is bound to, if any. */
     private AutoCloseable operation() {
         return holds == null ? () -> { } : holds.operation();
+    }
+
+    /**
+     * End {@code operation} after what it ran threw {@code failed}. If ending it throws too, that is thrown, with
+     * {@code failed} suppressed in it: a read that failed in a command is reported as the operation ends, and the
+     * {@link RollbackException} beside it says the command rolled back.
+     */
+    private static void endAfter(AutoCloseable operation, Throwable failed) {
+        try {
+            end(operation);
+        } catch (RuntimeException ending) {
+            ending.addSuppressed(failed);
+            throw ending;
+        }
     }
 
     private static void end(AutoCloseable operation) {

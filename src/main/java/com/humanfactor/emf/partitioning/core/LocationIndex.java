@@ -107,6 +107,11 @@ final class LocationIndex {
         return partitionByObject.get(objectId);
     }
 
+    /** Read every shard not read yet: what a plan that re-homes may look up, read before it changes anything. */
+    void readAll() {
+        sidecar.readAll();
+    }
+
     /** Writes the shards that changed, and nothing at all when none did. */
     void save() {
         sidecar.save();

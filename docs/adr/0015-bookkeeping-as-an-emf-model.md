@@ -197,6 +197,24 @@ ModelForge (`-Pcodegen`).
       harness's cells (`MAP_BOOKKEEPING`, `EMF_BOOKKEEPING`), which the property draws in every run, and the
       exhaustive sequences have a cell on the EMF model. Depth 3 passed in all 16 cells under it, with the same
       sequences and failed writes as the maps.
+    - **How a plan fails part way, measured before the next step.** The decision makes a plan all-or-nothing for
+      the bookkeeping by recording its changes and reversing them. Before building that, the harness was given
+      failed reads (`FAULT_READ`), since the steps of a plan that can fail part way are mostly reads: sidecar
+      shards, and the partitions that refer to what moves. Plans that failed reading left the model, not only the
+      bookkeeping, half changed ([finding 51](../research/experiment-plan.md#findings)), which no recorder over
+      the bookkeeping would have undone. So a plan now reads everything it needs first, and only then changes
+      anything:
+
+        - the sidecar entries of the partitions involved, and the whole reverse-reference and location indexes
+          if it re-homes objects (read once: the sidecars keep the shards they have read);
+        - the partitions that refer to what moves, loaded and held, which can take the load past the budget
+          while the plan runs;
+        - a reload's bytes, read before anything is unloaded.
+
+      A plan that stops before changing anything changes nothing, and puts back the maintenance it took. Its
+      writes and deletes already ran last. With every read failed in turn, depth 2 is clean in the four default
+      cells of the exhaustive sequences, the EMF model's among them. What the recorder would still undo is a
+      failure in the plan's own code, not in storage.
     - **Then measured, as the levers were:** the records and mechanisms it removes, and the lines of code. Also the
       time and heap it adds in the cold-start and update-save scenarios, plain and EMF Transaction. These are reported,
       not assumed.
