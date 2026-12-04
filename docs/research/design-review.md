@@ -375,7 +375,8 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
     `manager.walk(root)` visits what `eAllContents()` visits, holds the partitions it is inside, resolves nothing
     ahead, and lets each partition go when it leaves it. Its own loads skip the heuristics. On a model of
     partitions nested two deep it peaked at 3 partitions at B = 2, where `eAllContents()` peaked at 5. The walk
-    heuristics stay, for applications that walk with EMF's iterators; retiring them would be breaking.
+    heuristics stay, for applications that walk with EMF's iterators; retiring them would be breaking. Section 13
+    measures what it would break.
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes
@@ -765,3 +766,92 @@ diverged.**
 The sequences are the same as on `748f559`. The runs with a failed write are a third more, 450,251 against 335,173.
 The likeliest reason, not measured on its own, is lever 2's location index: a sidecar written at the saves, each of
 whose writes is another point to fail.
+
+## 13. Retiring the walk heuristics? (2026-12-04)
+
+Section 7, item 3 said the walk heuristics would go if Tessera had its own traversal. It does now
+([ADR 0014](../adr/0014-a-walk-that-evicts-behind-itself.md)). Its own loads already skip the heuristics, and they stay
+only for applications that walk with EMF's iterators. This section measures what retiring them would break.
+
+**Method.** `DefaultEvictionManager.onAdmission`, the pass that follows each load, was switched by a system property in
+two ways. The full suite was run with each, plain and under `-Pemf-transaction`, on `main` at `3dd4bb5`.
+
+| Variant | What a load's pass spares | Failures, plain | Failures, EMF Transaction |
+|---|---|--:|--:|
+| A: all off | the partition loaded, nothing else | 13 of 528 | 13 of 563 |
+| B: the guesses off | the partition loaded and the partitions containing it (with the `parent` hint for one not yet linked) | 7 of 528 | 7 of 563 |
+
+The same tests failed under both access strategies. None failed under EMF Transaction alone; `TransactionWalkTest`
+passes because it uses `walk()`.
+
+**Ancestor sparing is not a walk heuristic.** Variant A also evicts the partitions containing the one loaded, and that
+breaks ordinary navigation, not just walks:
+- **Navigation two partitions deep.** `PartitionInvariantsTest.aSessionUsedAsDocumentedKeepsEveryRule` navigates
+  `branch.getShelves().get(0)` at B = 2. Loading the shelf's partition evicted the branch's, and the shelf it read was
+  a dead copy. `partitionOf` then named the root's partition, and inlining it threw.
+- **A regression case returns.** `walk-evicts-its-own-parent`, a resolving in-memory comparison that read a dead tree
+  after a split, fails again.
+
+Variant B keeps ancestor sparing, and both pass. Ancestor sparing is structural: a load is how code reaches a child
+from its parent, so the parent is in use. It stays whatever is decided about the rest.
+
+**What variant B removes, and what then fails.** It retires the guesses:
+- the partition admitted before;
+- the last partition admitted at each nesting depth;
+- the pass put off for a partition not yet linked.
+
+Seven tests fail, the same under both access strategies:
+
+| Test | What it reads under a budget |
+|---|---|
+| `ContractCharacterizationTest.eAllContentsUnderABudget` (matrix row 4) | at B = 2, 377 of 466 objects as proxies |
+| `HandSplitModelTest.aWalkAtABudgetOfTwoVisitsNoEvictedObject` | 721 objects of evicted branches |
+| `LookAheadWalkTest`, three tests (`eAllContents()`, nested partitions, a resolving `getAllContents`) | 16, 18 and 16 proxies of evicted partitions |
+| `NestedPartitionWalkTest.eAllContentsAtABudgetOfTwoVisitsNoEvictedObject` | 15 proxies of evicted partitions |
+| `HandSplitModelTest.atABudgetOfOneTheReadPartitionStaysForItsReader` | at B = 1, the branch just read is not kept while a reference loads another |
+
+- **Six are whole-model walks** with EMF's iterators, each reading dead copies: stale values, and no error. That is
+  findings 4, 9 and 15 again, and row 4 as it was before #32 and #33.
+- **One is not a walk.** Sparing the partition admitted before also serves a reader that follows a reference into
+  another partition. At B = 1 without it, the first partition goes as the second loads, and an object the reader took
+  from the first is a dead copy.
+
+**What passed.** In variant B, everything else passed, under both access strategies:
+- the equivalence property and its regression cases;
+- exhaustive depth 2;
+- `walk()`'s own tests;
+- every test of Tessera's own operations.
+
+No failure came from Tessera's internal `eAllContents` users:
+- `CrossReferenceScanner`;
+- `Repartitioner`;
+- `DefaultGranularityController`;
+- `ResolvingDiagnostician` outside `validate()`.
+
+They were not audited one by one: the suite found nothing there.
+
+**What retiring them would mean.**
+- **Breaking, for applications.**
+  - Matrix row 4 would read "No under a budget".
+  - The documented answer for a whole-model pass would be `manager.walk(root)`, or lifting the budget for the pass
+    with a suspension scope.
+  - An `eAllContents()` walk left as it is would read stale values without an error.
+  - At B = 1, a read that follows a reference into another partition keeps one partition, not two.
+- **Code removed.** About 70 lines of `DefaultEvictionManager`, Javadoc included:
+  - `lastAdmitted` and `admissionPassDeferred`;
+  - the look-ahead per depth and `readAhead`;
+  - the deferral in `onAdmission`;
+  - `walkLoad()` and its counter, as every load would take the walk's path.
+- **Tests rewritten to the new contract:** the six walk tests and the B = 1 case.
+- **What stays:**
+  - ancestor sparing;
+  - the other guards of section 9: pins, holds, suspension, the gate, in-use roots, subclass protection, the save's
+    deferral.
+
+**Recommendation.** Keep the heuristics for now. Retiring them saves about 70 lines and no known correctness problem.
+In exchange, applications that walk with EMF's iterators under a budget would get silent stale reads, which is what
+three findings were. If they are retired, do it as a breaking change of its own, as
+[ADR 0011](../adr/0011-changed-partitions-leave-memory-between-operations.md) was:
+- keep ancestor sparing;
+- make `walk()` the bounded whole-model pass;
+- update matrix row 4 and the configuration guide.

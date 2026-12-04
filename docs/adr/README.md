@@ -13,7 +13,8 @@ names what breaks if the decision is reversed.
 
 Each record is short and follows the classic Nygard shape:
 
-- **Status** — Accepted / Superseded / Deprecated.
+- **Status** — Proposed / Accepted / Superseded / Deprecated. A Proposed record states a decision under
+  consideration and how it would be accepted; nothing is built until it is.
 - **Context** — the forces at play; why a decision was needed.
 - **Decision** — what we chose.
 - **Consequences** — what follows, good and bad, and what to *not* do.
@@ -39,6 +40,7 @@ one (and update the old record's Status).
 | [0012](0012-split-and-merge-save.md) | A split or a merge is a save (2.0) | §14.8 |
 | [0013](0013-one-thread-at-a-time.md) | One thread at a time per manager, in operations (2.0) | §10.4, §10.5 |
 | [0014](0014-a-walk-that-evicts-behind-itself.md) | A walk that evicts behind itself | §7.3 |
+| [0015](0015-bookkeeping-as-an-emf-model.md) | Tessera's partition bookkeeping as an EMF model (proposed) | §6.4, §7.3, §9.4 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as
