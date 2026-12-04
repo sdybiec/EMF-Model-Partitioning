@@ -104,7 +104,7 @@ final class Repartitioner {
      * A change to how the model is cut into partitions (spec §5, §6.3, §14), or to which of its partitions are in
      * memory and as what, which {@link #apply} makes to every record of where objects are, in one order
      * (docs/research/design-review.md, item 2, and section 9, lever 1). A split, a merge, the save's reconcile, a
-     * refresh and a release each build one.
+     * refresh, a release and a delete each build one.
      */
     static final class Repartition {
         /** Partitions whose queued deletes are undone (an unsaved merge or removal): their sidecar entries return. */
@@ -125,6 +125,15 @@ final class Repartitioner {
         final List<EObject> reparented = new ArrayList<>();
         /** Partitions to delete: removed from the model, or merged. */
         final Map<String, DefaultPartition> deletions = new LinkedHashMap<>();
+        /**
+         * The model whose stored copies a merge or a reconcile left for the save are deleted now (a delete of the
+         * model), or {@code null}.
+         */
+        String purgePendingOf;
+        /** Partitions deleted now, with their stored copies (a delete of the model): no save follows to do it. */
+        final List<DefaultPartition> purges = new ArrayList<>();
+        /** Partitions not registered, known from the catalog, whose stored copies are deleted now (a delete). */
+        final Set<String> purgeStored = new LinkedHashSet<>();
         /** For each merged partition's ID, the ID of the partition that took in its content. */
         final Map<String, String> mergedInto = new LinkedHashMap<>();
         /** Whether to hold the partitions made resident until the caller releases its operands. */
@@ -163,6 +172,20 @@ final class Repartitioner {
     }
 
     /**
+     * A delete of the model {@code modelId} (spec §10.5): every partition of it goes, from memory and from the store,
+     * those known only from the catalog among them, and the stored copies its merges left for the save; then the
+     * sidecars are written, as no save follows.
+     */
+    Repartition deletePlan(String modelId) {
+        Repartition plan = new Repartition();
+        plan.purgePendingOf = modelId;
+        plan.purges.addAll(m.membersOf(modelId));
+        plan.purgeStored.addAll(m.catalog.partitionsOf(modelId));
+        plan.purges.forEach(each -> plan.purgeStored.remove(each.id()));
+        return plan;
+    }
+
+    /**
      * Make {@code plan}'s change, in this order, whatever asked for it:
      * <ol>
      *   <li>undo queued deletes: their stored copies stay, their catalog and index entries return;</li>
@@ -180,6 +203,8 @@ final class Repartitioner {
      *       file about to go;</li>
      *   <li>re-point the reloaded copies: each proxy names its target where it is now;</li>
      *   <li>delete: files, registry, index and catalog entries;</li>
+     *   <li>delete a model now: the stored copies its merges left, its partitions and their stored copies, those
+     *       known only from the catalog, then write the sidecars;</li>
      *   <li>tell the access strategy which partitions' objects were replaced or let go of (finding 47).</li>
      * </ol>
      * Re-homing comes before deleting, so no href is ever left naming a deleted file (finding 18).
@@ -288,9 +313,32 @@ final class Repartitioner {
         for (DefaultPartition deleted : plan.deletions.values()) {
             m.deletePartition(deleted, plan.mergedInto.get(deleted.id()));
         }
+        if (plan.purgePendingOf != null || !plan.purges.isEmpty() || !plan.purgeStored.isEmpty()) {
+            purge(plan);
+        }
         if (!plan.reloaded.isEmpty()) {
             m.access.onReloaded(plan.reloaded); // what still refers to their old objects (an undo history) lets go
         }
+    }
+
+    /**
+     * {@link #apply}'s delete of a model, which no save follows: the stored copies its merges left for the save, its
+     * partitions with theirs, and those known only from the catalog; then the sidecars. A delete that fails stops it,
+     * as before the plan: a partition's that failed is left for the next save, and the rest stay as they were.
+     */
+    private void purge(Repartition plan) {
+        if (plan.purgePendingOf != null) {
+            m.persistence.deletePendingOf(plan.purgePendingOf);
+        }
+        for (DefaultPartition partition : plan.purges) {
+            m.persistence.deletePartitionNow(partition); // its file, registry, counters, index, catalog, locations
+        }
+        for (String id : plan.purgeStored) {
+            m.persistence.deleteUnregisteredPartition(id); // not loaded this session: known from the catalog
+        }
+        m.referenceIndex.save();
+        m.catalog.save();
+        m.locationIndex.save();
     }
 
     /**

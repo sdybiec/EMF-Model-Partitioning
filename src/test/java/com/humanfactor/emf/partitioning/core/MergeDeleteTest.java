@@ -130,6 +130,38 @@ class MergeDeleteTest {
     }
 
     /**
+     * A delete is one plan, made to every record, and to this model's only: two models share the store and its
+     * sidecars, and the one deleted has a partition of each kind a delete takes out: loaded (its root), merged and
+     * not yet saved (A, whose stored copy is left for the save), and known only from the catalog (B, never loaded).
+     */
+    @Test
+    void deletingAModelTakesOutEachKindOfItsPartitionsAndLeavesAnotherModelWhole() {
+        URI base = URI.createFileURI(tmp.toString());
+        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        String deletedRoot = persist(builder, base);
+        String keptRoot = persist(builder, base, "kept.xmi");
+        long keptFiles = partitionFiles(base) / 2;
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(deletedRoot).root();
+        String modelId = ((DefaultPartition) session.partitionById(deletedRoot)).modelId();
+        session.inlineUnsaved(session.partitionOf(book(root, 0)));
+        assertTrue(session.catalog.partitionsOf(modelId).size() > session.membersOf(modelId).size(),
+                "B is known only from the catalog");
+
+        session.deleteModel(session.partitionById(deletedRoot));
+        assertEquals(List.of(), session.membersOf(modelId), "none of its partitions is registered");
+        assertEquals(keptFiles, partitionFiles(base), "only the other model's partitions are stored");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 100));
+
+        DefaultPartitionManager fresh = LibraryManagers.branchFragmenting(base, mm);
+        assertTrue(fresh.catalog.partitionsOf(modelId).isEmpty(), "the stored catalog has none of its partitions");
+        EObject kept = fresh.attachModel(keptRoot).root();
+        assertEquals(List.of("A", "B"), List.of(mm.getName(book(kept, 0)), mm.getName(book(kept, 1))));
+        assertEquals(List.of(), PartitionInvariants.atRest(fresh, 100));
+    }
+
+    /**
      * Another session commits to the partition this session merged, which it can, as its stored copy is still there.
      * The save would delete that commit with the copy: it must conflict instead, as a write over it would, and write
      * and delete nothing.
@@ -190,7 +222,11 @@ class MergeDeleteTest {
     }
 
     private String persist(DefaultPartitionManager builder, URI base) {
-        Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        return persist(builder, base, "monolith.xmi");
+    }
+
+    private String persist(DefaultPartitionManager builder, URI base, String monolith) {
+        Resource mono = builder.resourceSet().createResource(base.appendSegment(monolith));
         EObject library = mm.create(mm.library);
         for (int i = 0; i < 2; i++) {
             EObject branch = mm.create(mm.branch);
