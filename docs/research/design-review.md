@@ -872,3 +872,129 @@ three findings were. If they are retired, do it as a breaking change of its own,
 - keep ancestor sparing;
 - make `walk()` the bounded whole-model pass;
 - update matrix row 4 and the configuration guide.
+
+## 14. Where the bookkeeping is hot (2026-12-04)
+
+[ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md) proposes modelling Tessera's bookkeeping in EMF. What
+matters for its performance is what changes often, on the paths an application waits for. This section counts, per
+use case, the reads and writes of each record, and profiles where the time goes.
+
+**Method.** [`BookkeepingHotPaths`](../../src/experiments/java/com/humanfactor/emf/partitioning/benchmark/BookkeepingHotPaths.java)
+runs one session over a model of 10⁵ objects: 1,107 branches, a partition each, hub policy `SHARDED`, a budget
+of 64 partitions. The phases:
+1. a cold open;
+2. 10,000 reads over a working set of half the budget;
+3. 10,000 reads over four times the budget;
+4. 1,000 attribute edits, 200 reference edits and 200 structural adds;
+5. a save;
+6. 20 rounds of 10 attribute edits and a save.
+
+The same session was run twice:
+- on a build with a counter on every read and write of each record, a scratch patch, not committed;
+- under Java Flight Recorder, sampling every millisecond, analysed by
+  [`bookkeeping_profile.py`](../../tools/research/bookkeeping_profile.py).
+
+The raw output, and the list of what was counted, are in
+[`results/raw/2026-12-04-3405d3b-hot-paths/`](results/raw/2026-12-04-3405d3b-hot-paths/README.md).
+
+### The use cases
+
+| Use case | Cost in the session | Bookkeeping it reads and writes |
+|---|--:|---|
+| Reading inside loaded partitions | — | **None:** plain EMF navigation |
+| **Loading a partition, and the eviction it triggers** | 0.65 ms a cycle | registry, lifecycle state, LRU, location index (in memory), containing-partition hints, eviction pass |
+| Editing an attribute | ~20 µs | **None:** EMF marks the resource modified |
+| Editing a reference or a containment | 2 to 7 µs | the maintenance queues: 1 to 3 entries an edit; cross-references are passed over |
+| **Saving** | 9.5 ms after 10 attribute edits; 372 ms after the reference and structural edits | per changed partition: catalog, reverse index, location index; sidecar shards, only where a value changed |
+| Splitting, merging, deleting, refreshing, releasing | — | all of it; rare, not in this session |
+
+How often a load happens depends on whether the working set fits the budget: 0.2 a read within it, 0.97 a read at
+four times it, where nearly every read loads a partition and evicts another.
+
+### What a load-and-evict cycle touches
+
+Per cycle, at four times the budget:
+
+| Record | Per cycle |
+|---|---|
+| Location index, in memory | 1 set, re-registering the partition's ~82 objects; 2 reads |
+| Registry | 2 lookups by ID, 2 by resource, 1 root rekey |
+| Lifecycle state | 2 transitions (`LOADED`, `EVICTED`), 3 reads |
+| LRU order | 1 touch, 1 removal |
+| Containing-partition hints | 1 get, 1 put, 1 walk of the partition's contents |
+| Eviction | 1 pass, 1 partition evicted |
+| Catalog | 0.05: a partition's first load in the session only |
+| Sidecar shard files | 0.01 reads: a shard once read is kept |
+
+There are also about 590 EMF notifications per cycle, from the load and the unload. The maintenance adapter
+receives them and passes over them at once.
+
+### What a save touches
+
+- **Per changed partition:**
+  - a catalog put;
+  - the reverse index's targets, computed by scanning the partition;
+  - the location index's objects, recomputed.
+- **The sidecar files are written only where a value changed.** The 20 saves after attribute edits wrote **no
+  shard**. The save after the reference and structural edits changed 32 partitions, and rewrote 27 shards of the
+  location index and 28 of the reverse index, each read, merged and written back.
+
+### Where the time goes
+
+**Reads**, with the loads and evictions they cause (2,441 samples):
+
+| Work | Share |
+|---|--:|
+| EMF: parsing loaded partitions | 45% |
+| EMF: unloading evicted partitions | 30% |
+| Tessera's after-load bookkeeping, without those unloads | 14% |
+| of which the registry's root rekey | 4.3% |
+| of which the location index | 5.4% |
+| The maintenance adapter's notifications | 9% |
+
+The rest of the after-load bookkeeping is the containing-partition hints, the catalog and sidecar shards, the
+lifecycle state and the LRU, each at 1.3% or less.
+
+**Saves** (240 samples, nearly all of them the save after the reference and structural edits):
+
+| Work | Share |
+|---|--:|
+| Scanning loaded partitions for references to added objects | 86% |
+| EMF: serializing partitions | 9% |
+| The location index, the reverse index's targets and the sidecar shards | under 4% together |
+
+### Two costs that grow with the model, on the paths an application waits for
+
+1. **Every reload scans the whole registry.** `PartitionRegistry.rekeyRoot` removes a partition's old root key
+   with `byRoot.values().removeIf(each -> each == partition)`, a pass over the weak map of every registered
+   partition. At 1,107 partitions that is 4.3% of read time. It grows with the partition count: at 45,458
+   partitions, a model of 10⁵ objects with a partition per book, it would be about 40 times as much a load.
+   Removing the old root's key directly makes it constant.
+2. **A save scans every loaded object once per added object.** Every containment add goes into the save plan's
+   reparented list, a brand-new object's too. `CrossReferenceScanner.markInboundReferencesDirty` then scans every
+   loaded partition for references into each one. The 200 new loans were 200 full scans, 86% of the save. Two
+   ways to make it smaller:
+   - one pass over the loaded partitions for all the added objects at once, about 200 times less here;
+   - no scan at all for a new object, which no stored partition can refer to. That needs checking against the
+     reason the scan exists: a reparent through a non-fragmenting reference, whose ID EMF reassigns.
+
+Each is a change to the framework's behaviour, to be made and reviewed on its own.
+
+### What this means for ADR 0015
+
+- **The hot records live in memory and change at load-and-evict frequency:**
+  - registry lookups and the root rekey;
+  - the lifecycle state;
+  - the LRU order;
+  - the containing-partition hints;
+  - the location index's in-memory map.
+
+  A cycle costs 0.65 ms, and the record writes in it number about a dozen, against which a generated EMF access,
+  at tens of nanoseconds, is small. The LRU order and the lookups by resource and by root are better kept as plain
+  Java indexes beside the model: the LRU order moves on every touch, and moving an element of an `EList` is linear
+  in the list.
+- **The persisted records are written only by a save, and only where structure or references changed.** The
+  catalog is nearly cold.
+- **The largest bookkeeping write per load is the location index's re-registration** of every object of the loaded
+  partition. It is worth a look of its own: the stored copy just read changes nothing a save has not already
+  recorded, unless another session wrote it.

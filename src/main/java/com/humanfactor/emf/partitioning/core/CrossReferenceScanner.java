@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -170,13 +171,29 @@ final class CrossReferenceScanner {
      * reference, whose id EMF reassigns — best-effort over loaded referrers only (spec §9.4).
      */
     void markInboundReferencesDirty(EObject moved) {
-        Set<EObject> subtree = new HashSet<>();
-        subtree.add(moved);
-        for (var it = moved.eAllContents(); it.hasNext(); ) {
-            subtree.add(it.next());
+        markInboundReferencesDirty(List.of(moved));
+    }
+
+    /**
+     * {@link #markInboundReferencesDirty(EObject)} for several reparented subtrees at once: one pass over the loaded
+     * resources for all of them, marking exactly the resources that a pass per subtree would. A save reparents every
+     * object added since the last one, so a pass per object scanned every loaded object once for each: 200 new
+     * objects were 200 full scans, 86% of the save (design review, section 14).
+     */
+    void markInboundReferencesDirty(Collection<EObject> moved) {
+        if (moved.isEmpty()) {
+            return;
+        }
+        Set<EObject> subtrees = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (EObject root : moved) {
+            if (subtrees.add(root)) { // not already inside another moved subtree
+                for (var it = root.eAllContents(); it.hasNext(); ) {
+                    subtrees.add(it.next());
+                }
+            }
         }
         for (Resource resource : new ArrayList<>(resourceSet.getResources())) {
-            if (resource.isLoaded() && referencesAny(resource, subtree)) {
+            if (resource.isLoaded() && referencesAny(resource, subtrees)) {
                 resource.setModified(true);
             }
         }

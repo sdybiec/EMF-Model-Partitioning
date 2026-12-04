@@ -2,8 +2,10 @@
 
 package com.humanfactor.emf.partitioning.core;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,25 +38,51 @@ final class PartitionRegistry {
      * the manager finds such a partition by the proxy's URI.
      */
     private final Map<EObject, DefaultPartition> byRoot = new WeakHashMap<>();
+    /**
+     * The root object each partition is keyed under in {@link #byRoot}: one at a time, as {@link #add} and
+     * {@link #rekeyRoot} are the only writers. Held weakly too, so that this index, like {@code byRoot}, never keeps
+     * an old root alive. Without it, finding a partition's key meant scanning {@code byRoot}, at every reload: 4.3%
+     * of a read workload's time at 1,107 partitions, and more with every partition (design review, section 14).
+     */
+    private final Map<DefaultPartition, WeakReference<EObject>> keyedRoot = new IdentityHashMap<>();
 
     /** Index {@code partition} under all three keys (resource, id, fragment root). */
     void add(DefaultPartition partition) {
         byResource.put(partition.resource(), partition);
         byId.put(partition.id(), partition);
-        byRoot.put(partition.root(), partition);
+        keyRoot(partition);
     }
 
     /** Remove {@code partition} from all three maps. */
     void remove(DefaultPartition partition) {
         byResource.remove(partition.resource());
         byId.remove(partition.id());
-        byRoot.values().removeIf(each -> each == partition); // under whichever root object it was keyed
+        unkeyRoot(partition);
     }
 
     /** Index {@code partition} under its current root, after a reload replaced the root object (§7.3). */
     void rekeyRoot(DefaultPartition partition) {
-        byRoot.values().removeIf(each -> each == partition);
-        byRoot.put(partition.root(), partition);
+        keyRoot(partition);
+    }
+
+    /** Key {@code partition} under its current root, and no longer under the root it was keyed under before. */
+    private void keyRoot(DefaultPartition partition) {
+        unkeyRoot(partition);
+        EObject root = partition.root();
+        byRoot.put(root, partition);
+        keyedRoot.put(partition, new WeakReference<>(root));
+    }
+
+    /**
+     * Drop {@code partition}'s root key. An old root that has been collected has left {@code byRoot} already; one
+     * that another partition was keyed under since keeps that key.
+     */
+    private void unkeyRoot(DefaultPartition partition) {
+        WeakReference<EObject> keyed = keyedRoot.remove(partition);
+        EObject old = keyed == null ? null : keyed.get();
+        if (old != null && byRoot.get(old) == partition) {
+            byRoot.remove(old);
+        }
     }
 
     DefaultPartition byId(String id) {

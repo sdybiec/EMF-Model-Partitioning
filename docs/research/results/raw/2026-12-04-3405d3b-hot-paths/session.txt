@@ -1,0 +1,10 @@
+[0.485s][info][jfr,startup] 
+100000 objects, 1107 branches, budget 64 partitions
+cold open: 1 operations, 108.0 ms, 108021.5 us an operation
+reads, working set half the budget: 10000 operations, 3019.0 ms, 301.9 us an operation
+reads, working set four times the budget: 10000 operations, 6527.0 ms, 652.7 us an operation
+attribute edits: 1000 operations, 21.6 ms, 21.6 us an operation
+reference edits: 200 operations, 1.4 ms, 6.9 us an operation
+structural adds: 200 operations, 0.5 ms, 2.3 us an operation
+save after those edits: 1 operations, 371.9 ms, 371858.2 us an operation
+10 attribute edits and a save: 20 operations, 190.9 ms, 9546.0 us an operation

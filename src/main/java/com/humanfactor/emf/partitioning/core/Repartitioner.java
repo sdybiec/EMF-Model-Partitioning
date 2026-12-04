@@ -277,9 +277,7 @@ final class Repartitioner {
             plan.rehome.add(root);
             plan.deletions.putIfAbsent(merged.id(), merged);
         }
-        for (EObject reparented : plan.reparented) {
-            m.crossReferences.markInboundReferencesDirty(reparented);
-        }
+        m.crossReferences.markInboundReferencesDirty(plan.reparented); // one pass over the loaded resources for all
         List<EObject> rehome = new ArrayList<>(plan.rehome);
         if (!plan.deletions.isEmpty()) {
             // An object moved out of a partition being deleted is re-homed at the save, and until then its

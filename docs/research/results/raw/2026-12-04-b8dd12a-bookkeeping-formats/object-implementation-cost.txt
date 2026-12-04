@@ -1,0 +1,12 @@
+round 0 dynamic     82.3 B/book  create+2 eSet 349.4 ns  2 eGet  49.0 ns  0
+round 0 generated   58.1 B/book  create+2 eSet 179.4 ns  2 eGet  36.0 ns  0
+round 1 dynamic     81.9 B/book  create+2 eSet 131.8 ns  2 eGet  20.3 ns  0
+round 1 generated   57.7 B/book  create+2 eSet 107.5 ns  2 eGet  17.1 ns  0
+round 2 dynamic     81.7 B/book  create+2 eSet 112.1 ns  2 eGet  26.3 ns  0
+round 2 generated   57.3 B/book  create+2 eSet 106.9 ns  2 eGet  18.4 ns  0
+round 3 dynamic     82.7 B/book  create+2 eSet 144.5 ns  2 eGet  24.9 ns  0
+round 3 generated   57.9 B/book  create+2 eSet 123.7 ns  2 eGet  12.2 ns  0
+round 4 dynamic     82.7 B/book  create+2 eSet 174.3 ns  2 eGet  31.9 ns  0
+round 4 generated   57.7 B/book  create+2 eSet 133.2 ns  2 eGet  17.3 ns  0
+round 5 dynamic     82.4 B/book  create+2 eSet 144.4 ns  2 eGet  28.9 ns  0
+round 5 generated   57.3 B/book  create+2 eSet 122.9 ns  2 eGet  10.9 ns  0

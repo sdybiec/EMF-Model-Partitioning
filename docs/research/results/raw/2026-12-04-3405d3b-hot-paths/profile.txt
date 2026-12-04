@@ -1,0 +1,21 @@
+Reads, with the loads and evictions they cause: 2441 samples
+  EMF: parsing loaded partitions (XMI)                                    45.4%
+  EMF: unloading evicted partitions                                       30.0%
+  Tessera's after-load bookkeeping, unloads it triggers included          44.0%
+    the eviction pass, with its unloads                                   33.2%
+    registry (root rekey and lookups)                                      4.6%
+    location index, in memory                                              5.4%
+    containing-partition hints                                             0.7%
+    catalog and sidecar shards                                             1.3%
+    lifecycle state                                                        0.2%
+    LRU touch                                                              0.1%
+  maintenance adapter: EMF notifications                                   9.3%
+  Tessera after-load bookkeeping without the unloads                      14.0%
+    of which PartitionRegistry.rekeyRoot scanning the registry             4.3%
+Saves: 240 samples
+  inbound-reference scan of added objects (markInboundReferencesDirty)    85.8%
+  EMF: serializing partitions (XMI)                                        8.8%
+  reverse-index targets (interPartitionTargets)                            1.2%
+  location index                                                           1.7%
+  sidecar shards: read, merge, write                                       0.8%
+  eviction pass after the save                                             0.0%
