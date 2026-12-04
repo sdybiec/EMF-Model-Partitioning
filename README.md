@@ -104,7 +104,9 @@ needs only the dependency, with no repository entry and no token:
   that changed them, and every older one, rather than undo them on dead copies.
 - **Removed API:** `DirtySaver` and `DefaultEvictionManager.setDirtySaver` (use
   `DefaultEvictionManager.setSaver(BooleanSupplier)`, which the manager sets to its `save()`), and
-  `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`.
+  `DefaultMaintenanceCore.hasPendingNewRootIn` and `pendingMovesIn`, and `PartitionHolds.relocated` (a proxy
+  keeps the URI it was made with: a save writes each `href` where its target is now, and resolution finds it
+  there).
 - **A split or a merge is a save.** `promoteToPartition` and `inlinePartition` save what is
   unsaved, change the cut, and save again: they return with the model saved, the new partition
   stored or the merged partition's file deleted, and they throw what `save()` throws

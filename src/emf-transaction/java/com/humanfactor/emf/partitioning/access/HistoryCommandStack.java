@@ -12,9 +12,7 @@ import java.util.Set;
 
 import org.eclipse.emf.common.command.Command;
 import org.eclipse.emf.common.notify.Notification;
-import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.change.ChangeDescription;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.util.InternalEList;
@@ -166,7 +164,6 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
         }
         for (Map.Entry<Command, Entry> each : entries.entrySet()) {
             Entry entry = each.getValue();
-            relocateProxies(entry.change());
             Set<String> ids = holds.partitionIdsOf(objectsOf(entry.notifiers(), entry.change()));
             if (!ids.equals(entry.partitionIds())) {
                 Runnable release = holds.hold(ids); // hold the new before releasing the old: none is let go between
@@ -284,30 +281,6 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     }
 
     /**
-     * Point the proxies in {@code change}, the values an undo or redo would put back, at where their targets are now.
-     * A merge or split moves objects to other partitions and rewrites the proxies in loaded partitions, but not
-     * these: an undo would put back a reference to a partition the merge deleted. Resolves nothing.
-     */
-    private void relocateProxies(ChangeDescription change) {
-        relocateProxies(change, Collections.newSetFromMap(new IdentityHashMap<>()));
-    }
-
-    private void relocateProxies(ChangeDescription change, Set<EObject> visited) {
-        if (change == null) {
-            return;
-        }
-        if (change instanceof CompositeChangeDescription composite) {
-            // A transaction's changes nest its children's; the composite's own maps are views over them that EMF
-            // cannot iterate (BasicEMap fails with an ArrayStoreException), so each child is walked instead.
-            for (ChangeDescription child : childrenOf(composite)) {
-                relocateProxies(child, visited);
-            }
-            return;
-        }
-        relocateWithin(change, visited); // feature and list changes, and the objects an undo puts back
-    }
-
-    /**
      * The objects whose partitions a command's undo and redo need loaded: the ones it changed, and the ones its
      * recorded changes refer to and put back by reference. A moved book is neither of the lists it moved between;
      * once a split makes it a partition of its own, that partition is none of theirs either. Evicted, the book the
@@ -326,7 +299,7 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
             return;
         }
         if (change instanceof CompositeChangeDescription composite) {
-            for (ChangeDescription child : childrenOf(composite)) { // its own maps cannot be iterated: see relocateProxies
+            for (ChangeDescription child : childrenOf(composite)) { // its own maps cannot be iterated: see childrenOf
                 referencedBy(child, into);
             }
             return;
@@ -344,39 +317,10 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     }
 
     /**
-     * Point the proxies {@code root}'s tree refers to at where their targets are now, and those of the detached
-     * objects it refers to: what a removal took out of the model, kept whole for the undo that puts it back, with
-     * its own references as they were. Resolves nothing.
+     * The changes a composite holds. A transaction's changes nest its children's, and the composite's own maps are
+     * views over them that EMF cannot iterate (BasicEMap fails with an ArrayStoreException), so each child is walked
+     * instead. EMF Transaction keeps them private; 1.10 names the field {@code changes}.
      */
-    private void relocateWithin(EObject root, Set<EObject> visited) {
-        for (var contents = EcoreUtil.getAllContents(java.util.List.of(root), false); contents.hasNext(); ) {
-            Object next = contents.next();
-            if (!(next instanceof EObject object) || object.eIsProxy() || !visited.add(object)) {
-                continue;
-            }
-            for (var values = ((InternalEList<?>) object.eCrossReferences()).basicIterator(); values.hasNext(); ) {
-                if (!(values.next() instanceof InternalEObject value)) {
-                    continue;
-                }
-                if (value.eIsProxy()) {
-                    URI now = value.eProxyURI() == null ? null : holds.relocated(value.eProxyURI());
-                    if (now != null && !now.equals(value.eProxyURI())) {
-                        value.eSetProxyURI(now);
-                    }
-                } else if (value.eResource() == null && !visited.contains(value)) {
-                    EObject top = value;
-                    while (top.eContainer() != null && !top.eContainer().eIsProxy()) {
-                        top = top.eContainer();
-                    }
-                    if (top.eResource() == null) {
-                        relocateWithin(top, visited); // detached: no merge or split rewrote it
-                    }
-                }
-            }
-        }
-    }
-
-    /** The changes a composite holds. EMF Transaction keeps them private; 1.10 names the field {@code changes}. */
     @SuppressWarnings("unchecked")
     private static List<ChangeDescription> childrenOf(CompositeChangeDescription composite) {
         try {
@@ -384,7 +328,7 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
             changes.setAccessible(true);
             return List.copyOf((List<ChangeDescription>) changes.get(composite));
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return List.of(); // another EMF Transaction: leave the proxies as recorded
+            return List.of(); // another EMF Transaction: no holds for what the composite refers to
         }
     }
 
