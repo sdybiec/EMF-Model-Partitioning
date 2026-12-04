@@ -105,7 +105,7 @@ public final class ReadMixScenario implements Scenario {
                 }
             }
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     @Override
@@ -121,10 +121,13 @@ public final class ReadMixScenario implements Scenario {
 
         ScenarioSupport.MemoryWindow window = ScenarioSupport.MemoryWindow.open();
         EObject root = cold.open();
-        long sink = 0;
-        for (int b : hot) { // priming: the hot set becomes resident, as far as the budget allows
-            sink += cold.mm().many(cold.branch(root, b), cold.mm().books).size();
-        }
+        long sink = cold.read(() -> {
+            long primed = 0;
+            for (int b : hot) { // priming: the hot set becomes resident, as far as the budget allows
+                primed += cold.mm().many(cold.branch(root, b), cold.mm().books).size();
+            }
+            return primed;
+        });
         LoadCounter counter = LoadCounter.attach(cold.resourceSet());
         long[] all = new long[ops];
         long[][] byType = {new long[ops], new long[ops], new long[ops]};
@@ -135,14 +138,21 @@ public final class ReadMixScenario implements Scenario {
         for (int i = 0; i < ops; i++) {
             int draw = random.nextInt(total);
             int type = draw < POINT_READ_WEIGHT ? 0 : draw < POINT_READ_WEIGHT + BROWSE_WEIGHT ? 1 : 2;
-            EObject branch = cold.branch(root, hot[random.nextInt(hot.length)]);
-            long t0 = System.nanoTime();
-            sink += switch (type) {
-                case 0 -> pointRead(cold.mm(), branch, random);
-                case 1 -> browse(cold.mm(), branch);
-                default -> query(cold.mm(), branch);
-            };
-            long elapsed = System.nanoTime() - t0;
+            long[] timed = new long[2]; // the op's result and its time
+            int b = hot[random.nextInt(hot.length)];
+            cold.read(() -> { // each op one read: under EMF Transaction, a read transaction of its own
+                EObject branch = cold.branch(root, b);
+                long t0 = System.nanoTime();
+                timed[0] = switch (type) {
+                    case 0 -> pointRead(cold.mm(), branch, random);
+                    case 1 -> browse(cold.mm(), branch);
+                    default -> query(cold.mm(), branch);
+                };
+                timed[1] = System.nanoTime() - t0;
+                return null;
+            });
+            sink += timed[0];
+            long elapsed = timed[1];
             all[i] = elapsed;
             byType[type][counts[type]++] = elapsed;
         }

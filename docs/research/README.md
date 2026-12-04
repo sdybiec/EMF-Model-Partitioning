@@ -23,8 +23,11 @@ built from, and never reaches the published jar. It adds no dependencies.
 # Smoke: tiny models, 1 fork, well under a minute. Writes under target/experiments/raw/.
 mvn -q -Pexperiments test-compile exec:exec
 
-# Full: the plan's sizes and fork counts. Writes under docs/research/results/raw/.
-mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full
+# Smoke in both access modes, plain and EMF Transaction:
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec
+
+# Full: the plan's sizes and fork counts, in both access modes. Writes under docs/research/results/raw/.
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full
 
 # Options go in experiment.args, for example a 32 GB host's large heap:
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
@@ -45,7 +48,29 @@ catches a broken runner or scenario:
   recorded in `failures.csv` as `OutOfMemoryError` with their heap, while the large-heap monolith
   completes.
 
-Together they take about two minutes and write only to a temporary directory.
+Together they take about two minutes and write only to a temporary directory. Under
+`-Pemf-transaction`, as CI runs them too, every scenario also runs in its EMF Transaction arm.
+
+**Access modes.** The performance scenarios (workstreams 1–4) run each cell twice, side by side, once
+per access mode, the `access_mode` column (spec §12.4):
+- `plain`: the workload reaches the model directly, as plain EMF code does.
+- `emf_transaction`: the workload runs in an EMF Transaction editing domain over the model's resource
+  set, in every mode. The monolith and the hand-split get EMF Transaction's own domain; Tessera gets
+  the domain of its `EmfTransactionModelAccessStrategy`. Each read runs in a read transaction of its
+  own (`runExclusive`): each of `cold-random-read`'s and `eviction-budget`'s reads, each `read-mix`
+  operation, cold start's first access, each branch `heap-breakdown` touches. Each edit is a
+  `RecordingCommand` on the domain's command stack, recording undo, as an application's edits are
+  (`update-save`). EMF Validation is off on commit in every mode, as the scenarios register no
+  constraints. The monolith and the hand-split open and save in a read transaction. Tessera opens with
+  `attachModel` and saves with `save()`, which run their own transactions.
+
+  The partition-size sweep's persist phase, the initial partitioning, runs with plain access only.
+  Both modes of a cell measure one prepared model.
+
+  Plain access needs nothing. EMF Transaction needs `-Pemf-transaction`. A **full** run measures
+  both, and refuses to start without EMF Transaction on the class path. Set `EXPERIMENT_ACCESS=PLAIN`
+  to leave it out on purpose, or `EXPERIMENT_ACCESS=EMF_TRANSACTION` to run that arm alone. Other
+  profiles run what is on the class path. The JMH microbenchmarks run with plain access only.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -434,7 +459,8 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
-| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment. The last column |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment |
+| `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten
 columns by position still works.
@@ -639,7 +665,7 @@ configuration's other columns appended, then:
 - `xmx_mb`: the fork's `-Xmx`, in MiB;
 - `error_class`: `OutOfMemoryError` if the log names one anywhere, `timeout`, else the simple name of the
   first exception or error the log names, or `exit`.
-- `variant`, last, as in `measurements.csv`.
+- `variant` and `access_mode`, last, as in `measurements.csv`.
 
 A monolith that runs out of the equal heap is a row here: mode, size, `heap_series` `equal`, `xmx_mb`
 and `OutOfMemoryError`. It holds only a header when nothing failed. `sha256.csv` holds the SHA-256 of the four other files.
@@ -794,6 +820,9 @@ analyser in `benchmark.heap`:
      proxy URIs of every stub pointing into that partition;
    - an unloaded resource, the resource set, or any Tessera or hand-split class → `M_metadata`, by
      class (`M_metadata.<Class>`, `M_metadata.unloaded-resource`, `M_metadata.resource-set`);
+   - under EMF Transaction, its editing domain, command stack, change recorder and recorded changes,
+     in Tessera (whose domain and stack subclass EMF Transaction's) and the hand-split alike →
+     `M_metadata.transaction`;
    - anything else → runtime (`dump_runtime`).
 
 The analyser's sizes match Eclipse MAT's exactly on the classes compared (shallow and retained), and

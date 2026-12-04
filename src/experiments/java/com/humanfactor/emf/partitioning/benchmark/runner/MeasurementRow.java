@@ -6,21 +6,23 @@ import java.util.List;
 
 /**
  * One row of {@code measurements.csv}: one metric from one measured iteration of one fork. The columns
- * after {@code unit} were added later, at the end, so the first ten keep their positions.
+ * after {@code unit} were added later, at the end, so the first ten keep their positions. A file written
+ * before {@code access_mode}, the last, still parses: its rows are {@link Configuration#PLAIN}.
  */
 public record MeasurementRow(String experiment, String mode, long modelSizeObjects, String granularity,
                              Integer evictionBudget, int fork, int iteration, String metric, double value,
                              String unit, String hubPolicy, Integer objectsPerPartition, String implementation,
                              String evictionBudgetUnit, Integer workingSet, String changeKind,
                              String accessDistribution, String locality, String heapSeries,
-                             Integer sessionHistory, Integer applicationHeld, String variant) {
+                             Integer sessionHistory, Integer applicationHeld, String variant,
+                             String accessMode) {
 
     /** The column order of {@code measurements.csv}. */
     public static final List<String> HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "fork", "iteration", "metric", "value", "unit", "hub_policy",
             "objects_per_partition", "implementation", "eviction_budget_unit", "working_set", "change_kind",
             "access_distribution", "locality", "heap_series", "session_history", "application_held",
-            "variant");
+            "variant", "access_mode");
 
     /** A row for {@code config}, as a microbenchmark adapter builds them. */
     public static MeasurementRow of(Configuration config, int fork, int iteration, String metric, double value,
@@ -30,7 +32,7 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 config.hubPolicy(), config.objectsPerPartition(), config.implementation(),
                 config.evictionBudgetUnit(), config.workingSet(), config.changeKind(), config.accessDistribution(),
                 config.locality(), config.heapSeries(), config.sessionHistory(), config.applicationHeld(),
-                config.variant());
+                config.variant(), config.accessMode());
     }
 
     static MeasurementRow of(Configuration config, int fork, Recorder.Measurement measurement) {
@@ -45,11 +47,11 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 Configuration.cell(evictionBudgetUnit), Configuration.cell(workingSet),
                 Configuration.cell(changeKind), Configuration.cell(accessDistribution),
                 Configuration.cell(locality), heapSeries, Configuration.cell(sessionHistory),
-                Configuration.cell(applicationHeld), Configuration.cell(variant));
+                Configuration.cell(applicationHeld), Configuration.cell(variant), accessMode);
     }
 
     static MeasurementRow parse(List<String> cells) {
-        if (cells.size() != HEADER.size()) {
+        if (cells.size() != HEADER.size() && cells.size() != HEADER.size() - 1) {
             throw new IllegalArgumentException("expected " + HEADER.size() + " columns, got " + cells);
         }
         return new MeasurementRow(cells.get(0), cells.get(1), Long.parseLong(cells.get(2)), cells.get(3),
@@ -59,6 +61,7 @@ public record MeasurementRow(String experiment, String mode, long modelSizeObjec
                 Configuration.emptyToNull(cells.get(13)), Configuration.optionalInt(cells.get(14)),
                 Configuration.emptyToNull(cells.get(15)), Configuration.emptyToNull(cells.get(16)),
                 Configuration.emptyToNull(cells.get(17)), cells.get(18), Configuration.optionalInt(cells.get(19)),
-                Configuration.optionalInt(cells.get(20)), Configuration.emptyToNull(cells.get(21)));
+                Configuration.optionalInt(cells.get(20)), Configuration.emptyToNull(cells.get(21)),
+                cells.size() > 22 ? cells.get(22) : Configuration.PLAIN);
     }
 }

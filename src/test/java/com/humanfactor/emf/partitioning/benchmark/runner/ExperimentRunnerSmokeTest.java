@@ -19,6 +19,8 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.humanfactor.emf.partitioning.benchmark.WorkloadAccess;
+
 /**
  * Runs the experiment runner's smoke profile end to end (forked prepare and measurement JVMs) and
  * checks the three outputs, so CI catches a broken runner. Writes only under a temp directory.
@@ -40,7 +42,8 @@ class ExperimentRunnerSmokeTest {
         assertEquals(String.join(",", MeasurementRow.HEADER), lines.get(0));
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,fork,iteration,metric,value,unit,"
                 + "hub_policy,objects_per_partition,implementation,eviction_budget_unit,working_set,change_kind,"
-                + "access_distribution,locality,heap_series,session_history,application_held,variant", lines.get(0));
+                + "access_distribution,locality,heap_series,session_history,application_held,variant,access_mode",
+                lines.get(0));
         List<MeasurementRow> rows = new ArrayList<>();
         for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
             rows.add(MeasurementRow.parse(cells));
@@ -48,6 +51,9 @@ class ExperimentRunnerSmokeTest {
         assertEquals(result.measurementRows(), rows.size());
         assertEquals(Set.of("monolith", "tessera", "hand-split"), rows.stream().map(MeasurementRow::mode).collect(Collectors.toSet()));
         assertEquals(Set.of("root", "sharded"), rows.stream().map(MeasurementRow::hubPolicy).collect(Collectors.toSet()));
+        // Plain access, and EMF Transaction too where it is on the class path (-Pemf-transaction).
+        assertEquals(Set.copyOf(WorkloadAccess.modes(Profile.SMOKE)),
+                rows.stream().map(MeasurementRow::accessMode).collect(Collectors.toSet()));
         // 5 branches of 89 objects; ROOT adds 20 shared writers to the root, SHARDED a region of 1 + 20.
         Map<String, Long> sizes = Map.of("root", 466L, "sharded", 467L);
         for (String mode : List.of("monolith", "tessera", "hand-split")) {
@@ -79,10 +85,10 @@ class ExperimentRunnerSmokeTest {
         List<String> summary = Files.readAllLines(run.resolve("summary.csv"), StandardCharsets.UTF_8);
         assertEquals("experiment,mode,model_size_objects,granularity,eviction_budget,metric,unit,count,median,"
                 + "p25,p75,min,max,ci95_low,ci95_high,hub_policy,objects_per_partition,implementation,eviction_budget_unit,"
-                + "working_set,change_kind,access_distribution,locality,heap_series,session_history,application_held,variant",
-                summary.get(0));
-        long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric() + "|" + r.heapSeries())
-                .distinct().count();
+                + "working_set,change_kind,access_distribution,locality,heap_series,session_history,application_held,variant,"
+                + "access_mode", summary.get(0));
+        long groups = rows.stream().map(r -> r.mode() + "|" + r.hubPolicy() + "|" + r.metric() + "|" + r.heapSeries()
+                + "|" + r.accessMode()).distinct().count();
         assertEquals(groups, summary.size() - 1);
         for (List<String> cells : Csv.read(run.resolve("summary.csv"))) {
             assertEquals("1", cells.get(7), "one fork, one iteration");
