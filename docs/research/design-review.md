@@ -680,11 +680,26 @@ partition; then an undo ([experiment plan, eleventh round](experiment-plan.md#fi
 four steps. Run again on `748f559`, those four shards are among the clean ones above. An earlier depth-4 run, from
 before the `REFRESH` operation existed, was clean too: 1,728,046 sequences.
 
-**What it does not cover.** `748f559` comes before everything since it:
+**On `main` too.** `748f559` comes before everything since it:
 - the thread contract (#76, #77);
 - lever 1 (#79, section 10);
 - shard merging (#80);
 - lever 2 (#81, section 11).
 
-Those changes ran the full suites. Lever 1 also ran depth 3 in the three default cells. Depth 4 on `main`
-(`fad5413`, with all of them) is running, with the same cells and shards; its results will be added here.
+So depth 4 was run again on `main` at `fad5413`, which has all of them, with the same cells and shards. **Nothing
+diverged.**
+
+| Cell | Sequences | Runs with a failed write | Diverged | Run time |
+|---|--:|--:|--:|--:|
+| `plain-root-files` | 244,840 | 49,581 | 0 | 2.2 h |
+| `plain-root-s3` | 342,010 | 56,982 | 0 | 1.7 h |
+| `plain-sharded-files` | 244,840 | 54,736 | 0 | 2.4 h |
+| `plain-sharded-s3` | 342,010 | 62,386 | 0 | 1.7 h |
+| `tx-root-files` | 269,783 | 54,169 | 0 | 2.4 h |
+| `tx-root-s3` | 269,783 | 54,169 | 0 | 1.6 h |
+| `tx-sharded-files` | 268,943 | 59,114 | 0 | 2.7 h |
+| `tx-sharded-s3` | 268,943 | 59,114 | 0 | 1.7 h |
+| **Total** | **2,251,152** | **450,251** | **0** | **16.3 h** |
+
+The sequences are the same as on `748f559`. The runs with a failed write are a third more, 450,251 against 335,173:
+lever 2's location index is a sidecar written at every save, and each of its writes is another point to fail.
