@@ -31,6 +31,7 @@ time. Neither says what an application holding an object across another thread's
 ## 2. What the code does
 
 **Takes the structural lock** (a re-entrant lock in `DefaultPartitionManager`):
+
 - `partition`, `promoteToPartition(s)`, `inlinePartition(s)`;
 - `save`, `refresh`, `releaseModel`, `attachModel`, `deleteModel`;
 - `resolve(URI)`, `partitionOf`, `partitions`, `statistics`;
@@ -38,6 +39,7 @@ time. Neither says what an application holding an object across another thread's
 - the eviction pass at the end of an operation.
 
 **Takes no manager lock:**
+
 - **Navigation.** Reading the model, and resolving a proxy by navigating (`book.getAuthor()`). EMF loads the
   target partition into the shared `ResourceSet` outside the lock; only its registration afterwards takes it.
 - **Content edits.** Plain access's `read` runs its action as it is; `write` runs it inside an operation, which
@@ -45,6 +47,7 @@ time. Neither says what an application holding an object across another thread's
 - **Holds** (`manager.hold`) take only the eviction manager's monitor.
 
 **Shared across threads:**
+
 - **Operation scopes are counted per manager, not per thread.** The pass between operations, which may save and
   evict changed partitions (ADR 0011), runs when the count returns to zero, whichever thread's operation that
   ends.
@@ -73,6 +76,7 @@ eviction, a save or navigation into unloaded partitions in parallel. Neither rea
 ## 4. Proposed contract
 
 **Plain access**
+
 1. **A manager is used by one thread at a time.** To share a manager, each thread runs its unit of work inside
    `manager.operation()`. An operation becomes exclusive: it takes the structural lock for its duration
    (re-entrantly, so the manager's own calls inside it work), and another thread's operation waits.
@@ -84,6 +88,7 @@ eviction, a save or navigation into unloaded partitions in parallel. Neither rea
    monitor, which costs nothing, but parallel editing is no longer promised.
 
 **EMF Transaction**
+
 5. **All model access runs in the editing domain's transactions**, as EMF Transaction requires, and Tessera's
    calls outside write transactions. The domain serializes them; Tessera promises nothing beyond that.
 
@@ -91,6 +96,7 @@ eviction, a save or navigation into unloaded partitions in parallel. Neither rea
 compare-and-set decides.
 
 **Why not keep the fine-grained promise?** It would need:
+
 - operation counts per thread;
 - a lock around every navigation that can load, which means wrapping EMF's generated getters, which Tessera
   cannot do for an application's model;
@@ -109,6 +115,7 @@ coordination already risks F1–F4.
 ## 5. Testing it
 
 **A concurrent equivalence property.**
+
 - N threads share one manager. Each owns a distinct model in it, as in a model server (§10.5), and runs a
   generated sequence of the property's operations on its model: edits, saves, splits, merges and refreshes.
 - Each model has its own monolith arm. Because the models are disjoint, the expected result for each is its
@@ -118,6 +125,7 @@ coordination already risks F1–F4.
 - Any exception on a thread is a failure.
 
 It runs in two modes:
+
 - **As promised today:** no operations around edits. This is where F1–F4 would show.
 - **As proposed:** each step runs inside `manager.operation()`. This is expected to pass once operations are
   exclusive.
@@ -129,6 +137,7 @@ eviction boundaries, enumerated like the exhaustive sequences) is the way to mak
 ## 6. First results (2026-12-03)
 
 `ConcurrentRun`, in the equivalence harness (`src/experiments`):
+
 - three threads (four in the longest run), each with a model of 66 objects;
 - one manager on local files with plain access, resident budget B = 4;
 - 30 operations per thread;
@@ -144,15 +153,16 @@ eviction boundaries, enumerated like the exhaustive sequences) is the way to mak
 | One operation at a time, in `manager.operation()` (the proposed contract, the lock in the harness) | 50 | 0 |
 
 **What failed:**
+
 - **Dead copies.** `StaleObjectException`, where a thread's write reached a dead copy of its own partition, unloaded
   by a pass another thread started. This fits F1 and F3.
 - **Lookups that found the model in a state no thread made.** An object not under its container, a list empty, a
   `ConcurrentModificationException`.
 - **A save that could not serialize.**
 - **Broken bookkeeping and lost data after the run.**
-  - A partition detached from its model (R5).
-  - A loaded partition the manager does not manage (R3).
-  - A reference lost after a cold reopen.
+    - A partition detached from its model (R5).
+    - A loaded partition the manager does not manage (R3).
+    - A reference lost after a cold reopen.
 
 **The edits-only row** has no eviction, and no save or repartitioning until the end, yet 6 of 10 runs fail. So the
 promise of spec §10.4 and the configuration guide, that concurrent content edits to distinct partitions are safe,
@@ -164,6 +174,7 @@ its edits touch only partitions already resident.
 root, as the contract's second rule asks.
 
 **Not yet done:**
+
 - **Attributing each failure to F1–F4.** Done in section 7.
 - **Implementing the contract in Tessera.** Done: [ADR 0013](../adr/0013-one-thread-at-a-time.md).
 - **Running the property under EMF Transaction.**
@@ -179,6 +190,7 @@ mvn test -Dtest='ConcurrentEquivalenceTest#explore' -Dconcurrent.runs=10 -Dconcu
 
 **What it does.** `Scheduler`, in the equivalence harness, runs the property's threads one at a time and switches
 only at yield points:
+
 - the start of each operation, and each step of a lookup;
 - before taking, and after releasing, the structural lock, which the scheduler replaces with its own: a thread
   that finds it taken hands over instead of blocking, and runs again once it is released;
@@ -218,6 +230,7 @@ Every failure replayed the same way three times out of three, and no run needed 
 choose. (The first row ran before the S tag existed.)
 
 **What it shows:**
+
 - **F3 is the fault under eviction pressure.** Six of the thirty need a single switch: a thread is part way
   through a lookup, another thread loads a partition of its own, and the pass that load starts unloads the first
   thread's partitions. In one case the next write was a reorder on the unloaded copy's emptied list, which fails

@@ -6,6 +6,7 @@
 [ADR 0012](../adr/0012-split-and-merge-save.md), and this page is kept as its background.
 
 **Decided:**
+
 - **4.1:** a split or a merge saves the edits that are unsaved when it is called.
 - **4.6:** both are refused inside an open EMF Transaction write transaction.
 

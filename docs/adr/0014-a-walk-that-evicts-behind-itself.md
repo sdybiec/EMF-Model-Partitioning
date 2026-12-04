@@ -6,6 +6,7 @@
 
 A whole-model pass under a resident budget walks the model with EMF's iterators: `eAllContents()`,
 `EcoreUtil.getAllContents(…, true)`. Those iterators give the eviction manager nothing to go on:
+
 - they resolve one element ahead at every level, so a partition is loaded before the walk reaches it;
 - they say nothing of where the walk is, so the manager cannot tell which partitions the walk is still inside.
 
@@ -19,6 +20,7 @@ these heuristics would not be needed if Tessera offered its own traversal, since
 
 **`DefaultPartitionManager.walk(root)` returns a `PartitionWalk`,** a `TreeIterator` over what `root.eAllContents()`
 visits, in the same order, that evicts behind itself:
+
 - **It resolves nothing ahead.** It reads each containment list itself and resolves an element only when it returns
   it. It does not use `eContents()`, whose `get` resolves the next element too.
 - **It holds what it is inside.** Its root's partition, and each partition whose root it has returned and not yet
@@ -41,14 +43,15 @@ or what it holds stays resident.
 - **Lower peaks for whole-model passes.** On a model whose books are partitions inside their branches' partitions
   (6 branches of 5 books, 37 partitions), the most partitions loaded at once:
 
-  | B | `walk` | `eAllContents()` |
-  |--:|--:|--:|
-  | 2 | 3 | 5 |
-  | 4 | 4 | 5 |
-  | 8 | 8 | 8 |
+    | B | `walk` | `eAllContents()` |
+    |--:|--:|--:|
+    | 2 | 3 | 5 |
+    | 4 | 4 | 5 |
+    | 8 | 8 | 8 |
 
-  At B = 2 the walk's 3 is its spine: the root's partition, a branch's and a book's. Nothing less is possible while
-  it reads a book.
+    At B = 2 the walk's 3 is its spine: the root's partition, a branch's and a book's. Nothing less is possible while
+    it reads a book.
+
 - **The heuristics stay, for now.** They serve applications that walk with EMF's iterators. Retiring them, the
   spared set and the look-ahead per depth, would make `walk` the only bounded whole-model pass: `eAllContents()` under
   a budget would then evict partitions the walk is still inside. That would be breaking, and a decision of its own.

@@ -28,6 +28,7 @@ Sections 1–6 are findings; sections 7 and 8 are recommendations.
 | `DefaultEvictionManager`, lines | 622 on `main` |
 
 The partition manager does six jobs:
+
 - the registry;
 - loading;
 - splitting and merging (`promoteToPartition`, `inlinePartition`);
@@ -70,12 +71,13 @@ Beside these, there's other state that decides **when** things may happen:
 - the maintenance core's three pending sets (new roots, removals, reference updates), drained at the save;
 - `evictionDeferred` and `decidedIds` in the manager;
 - in the eviction manager:
-  - the LRU set, pins, counted holds and structural holds;
-  - suspensions and the eviction gate;
-  - `lastAdmitted`, `admissionPassDeferred`, and the look-ahead per nesting depth;
+    - the LRU set, pins, counted holds and structural holds;
+    - suspensions and the eviction gate;
+    - `lastAdmitted`, `admissionPassDeferred`, and the look-ahead per nesting depth;
 - the undo history's holds (`HistoryCommandStack`).
 
 **Ten mechanisms keep a partition from eviction**, each added for one case:
+
 1. pins;
 2. counted holds;
 3. structural holds (`holdResident`);
@@ -102,6 +104,7 @@ Beside these, there's other state that decides **when** things may happen:
 ## 3. The lifecycle
 
 A partition's state is never stored as one value. It is implied by:
+
 - the registry;
 - `resource.isLoaded()` and `isModified()`;
 - the root's container;
@@ -157,11 +160,13 @@ changing anything. It ships in the library as a diagnostic: a long-lived server 
 | S3 cataloged | The catalog records every partition |
 
 The harness already checked the persisted state after each save and reopen (`PersistedState`):
+
 - every stored partition is in the model, and every partition in the model is stored;
 - the catalog lists exactly the stored partitions;
 - the index has every cross-partition reference.
 
 **Where the rules are checked:**
+
 - **Unit tests.** `PartitionInvariantsTest` breaks each rule behind the manager's back and expects it reported,
   and checks that a session used as documented keeps them all.
 - **The equivalence property.** It checks the rules after every operation, after every comparison, and after
@@ -212,6 +217,7 @@ but never stated:
   reverse case).
 
 **After the fixes, and items 1 and 2 of section 7:**
+
 - all 33 regression sequences pass with the rules checked;
 - the property passed 3,000 sequences with the profile on, across every dimension, including undo and redo on
   EMF Transaction cells.
@@ -233,6 +239,7 @@ application's own navigation, when EMF resolves a proxy. So the boundary has to 
   running when it closes.
 
 **Measured.** `SafePointProbe` runs the property's random sequences twice per cell:
+
 - once as Tessera is;
 - once with eviction suspended for each edit, and run when the edit ends.
 
@@ -240,6 +247,7 @@ It records, per edit, the most partitions loaded at once, counted from outside T
 unload notifications. Each sequence must still pass the comparisons and the invariants.
 
 Setup:
+
 - PLAIN access, files, the default eviction manager;
 - 30 sequences of 50 operations per cell;
 - B counts partitions, the root included.
@@ -280,14 +288,15 @@ reproduces this table and writes every edit's peak to a CSV.)
   Both run over B about as often, because the reactive pass leaves a few partitions over the budget between
   operations under either design.
 - **The tail is an order of magnitude worse.** Three edits make it:
-  - removing a book (up to 83 over B);
-  - removing a branch (96);
-  - changing a book's author (71).
+    - removing a book (up to 83 over B);
+    - removing a branch (96);
+    - changing a book's author (71).
 
-  Each updates the opposite references in every partition that refers to the object. With eviction between
-  operations, all of those stay loaded until the edit ends. On the ROOT model, one removal held 96 of 113
-  partitions over a budget of 16: 85% of the model. Today's design saves and evicts those referrers as it goes,
-  and stays within 7.
+    Each updates the opposite references in every partition that refers to the object. With eviction between
+    operations, all of those stay loaded until the edit ends. On the ROOT model, one removal held 96 of 113
+    partitions over a budget of 16: 85% of the model. Today's design saves and evicts those referrers as it goes,
+    and stays within 7.
+
 - **A whole-model walk in one operation** (the comparisons, an export, a validation) would hold the whole model
   between operations, by construction. Today the look-ahead sparing bounds it.
 - **Under EMF Transaction, writes already work between operations.** The gate (finding 17) puts off eviction
@@ -306,6 +315,7 @@ operation has changed or is about to change. Of the eight group A findings:
 | 4, 9, 15 | A walk's own partitions were unloaded under it | Yes: these need the walk's position (§7, item 3) |
 
 So the recommendation is:
+
 - **Changed partitions are evicted only between operations.** Under EMF Transaction, between transactions,
   which it already does for writes.
 - **Clean partitions may be evicted inside an operation**, sparing what the operation is walking.
@@ -314,6 +324,7 @@ The bound becomes **B, plus what the current operation has changed, plus its wal
 an atomic operation must hold anyway, and it is the same bound for plain access and EMF Transaction.
 
 **Built and measured.** Item 3 adds operation scopes:
+
 - `DefaultEvictionManager.operation()`;
 - `DefaultPartitionManager.operation()`;
 - `PlainModelAccessStrategy.write` runs as one;
@@ -333,6 +344,7 @@ is an operation. The same probe, rerun:
 | SHARDED | 64 | 1 | 22 | 1 |
 
 What this shows:
+
 - **Same typical cost.** At the 95th percentile all three designs are within a partition or two.
 - **A higher worst case, for a reason.** It rises by what an edit changes: the worst, a branch removal, changes
   every partition that refers to the branch, and those now stay until the edit ends.
@@ -344,39 +356,42 @@ What this shows:
 In order. Each item is its own reviewed change (guardrail 1), and the property must pass after each.
 
 **Progress:** all six items are done. The re-measurement section 7 asks for is [section 9](#9-re-measurement-after-the-six-items-2026-12-03).
+
 - **Item 1 is done:** `ModelMembership`, [#46](https://github.com/sdybiec/EMF-Model-Partitioning/pull/46).
 - **Item 2 is done:** `Repartition` and `apply`, [#47](https://github.com/sdybiec/EMF-Model-Partitioning/pull/47).
 - **Item 6 is done:** [#52](https://github.com/sdybiec/EMF-Model-Partitioning/pull/52). `DefaultPartitionManager` went from 1,892 lines to 1,196, with
   three package-private classes beside it:
-  - `PartitionResource`: a partition's resource on load and unload, and the dead-copy guard;
-  - `Repartitioner`: reconcile, the plan and `apply`;
-  - `PartitionPersistence`: the save, store writes, the eviction saver and deletion.
+    - `PartitionResource`: a partition's resource on load and unload, and the dead-copy guard;
+    - `Repartitioner`: reconcile, the plan and `apply`;
+    - `PartitionPersistence`: the save, store writes, the eviction saver and deletion.
 
-  No behaviour changed; the property found finding 31 while it was tested.
+    No behaviour changed; the property found finding 31 while it was tested.
+
 - **Item 5 is done:** [#50](https://github.com/sdybiec/EMF-Model-Partitioning/pull/50). A write to an attribute or a containment of a dead copy
   throws `StaleObjectException` instead of being lost; `StaleWritePolicy.IGNORE` restores the silent loss. Two
   changes EMF itself makes to dead copies pass:
-  - updating a two-way reference's far end;
-  - moving a live child off the dead container it still names, when `eContainer()` resolves it.
+    - updating a two-way reference's far end;
+    - moving a live child off the dead container it still names, when `eContainer()` resolves it.
 
-  The property found the second; it is now a regression case.
+    The property found the second; it is now a regression case.
+
 - **Item 4 is done:** `PartitionState`, [#49](https://github.com/sdybiec/EMF-Model-Partitioning/pull/49). Each partition's state is held as
   one value (new, loaded, evicted, deleted, released) and changed only through checked transitions. The
   invariants gain R10 (the state agrees with the resource) and S4 (after a save, nothing is new). Writing the
   transitions down found finding 30.
 - **Item 3 is done:** operation scopes, [#48](https://github.com/sdybiec/EMF-Model-Partitioning/pull/48).
-  - Unbracketed edits keep the old behaviour in 1.x.
-  - **Retired for 2.0** ([ADR 0011](../adr/0011-changed-partitions-leave-memory-between-operations.md)): only
-    the pass that ends an operation evicts a changed partition, through the manager's `save()`, and EMF
-    Transaction's commands are operations. The eviction saver and its refusals are gone. Deferral during the
-    save and the gate stay: a clean-only pass inside either can still unload what the save is rewriting, or
-    record an unload with a command.
-  - **Tessera's own traversal is built** ([ADR 0014](../adr/0014-a-walk-that-evicts-behind-itself.md)):
-    `manager.walk(root)` visits what `eAllContents()` visits, holds the partitions it is inside, resolves nothing
-    ahead, and lets each partition go when it leaves it. Its own loads skip the heuristics. On a model of
-    partitions nested two deep it peaked at 3 partitions at B = 2, where `eAllContents()` peaked at 5. The walk
-    heuristics stay, for applications that walk with EMF's iterators; retiring them would be breaking. Section 13
-    measures what it would break.
+    - Unbracketed edits keep the old behaviour in 1.x.
+    - **Retired for 2.0** ([ADR 0011](../adr/0011-changed-partitions-leave-memory-between-operations.md)): only
+      the pass that ends an operation evicts a changed partition, through the manager's `save()`, and EMF
+      Transaction's commands are operations. The eviction saver and its refusals are gone. Deferral during the
+      save and the gate stay: a clean-only pass inside either can still unload what the save is rewriting, or
+      record an unload with a command.
+    - **Tessera's own traversal is built** ([ADR 0014](../adr/0014-a-walk-that-evicts-behind-itself.md)):
+      `manager.walk(root)` visits what `eAllContents()` visits, holds the partitions it is inside, resolves nothing
+      ahead, and lets each partition go when it leaves it. Its own loads skip the heuristics. On a model of
+      partitions nested two deep it peaked at 3 partitions at B = 2, where `eAllContents()` peaked at 5. The walk
+      heuristics stay, for applications that walk with EMF's iterators; retiring them would be breaking. Section 13
+      measures what it would break.
 
 1. **One answer to "is this object in the model?"** A single function, used by the save, the eviction saver,
    the eviction manager and the invariants, that names the unlinked and dead-copy states (section 3). It closes
@@ -387,14 +402,15 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
    access-strategy SPI a single "repartitioned" event instead of a hook per fix.
 3. **Evict changed partitions only between operations**, as section 6 decides; mid-operation passes take clean
    partitions only. That removes:
-   - deferral during the save;
-   - the gate;
-   - the eviction saver's refusals;
-   - most of the saver itself.
+    - deferral during the save;
+    - the gate;
+    - the eviction saver's refusals;
+    - most of the saver itself.
 
-   Pins and holds stay: they are the application's own requests. The walk heuristics (the spared set and the
-   look-ahead per depth) would go too if Tessera offered its own traversal that evicts behind itself, since it
-   knows where it is in the tree. EMF's iterators make the eviction manager guess.
+    Pins and holds stay: they are the application's own requests. The walk heuristics (the spared set and the
+    look-ahead per depth) would go too if Tessera offered its own traversal that evicts behind itself, since it
+    knows where it is in the tree. EMF's iterators make the eviction manager guess.
+
 4. **An explicit lifecycle per partition.** Store the state of section 3 as one value with checked transitions,
    once 1–3 have shrunk the set of states.
 5. **Fail fast on dead copies.** Report a write to an object of an evicted partition, instead of losing it
@@ -406,8 +422,8 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 second Tessera arm in the equivalence harness, beside the current one, until it has passed the long run.
 Re-measure the size of the largest class, the number of location records, the eviction guards, and fix commits
 per month, so "less complex" is a number. The re-measurement covers the EMF Transaction module (`src/emf-transaction`,
-the `access` package) as well as `core` and `eviction`: its undo history keeps a location record (L11) and the gate is
-an eviction guard.
+the `access` package) as well as `core` and `eviction`: its undo history kept a location record (L11, retired since:
+section 11) and the gate is an eviction guard.
 
 ## 8. Not recommended
 
@@ -444,6 +460,7 @@ The split took the largest class from 1,712 lines to 1,196. Since then it has gr
 ### Location records
 
 Section 2 counted nine. There are now eleven:
+
 - **L10, queued deletes.** The stored copies of deleted partitions, deleted at the next save, with what each delete
   took out of the sidecars, and the URI handler that hides them from this session (#61, #63, #65, #70).
 - **L11, the undo history's references.** The proxies in its recorded changes and in the detached objects an undo
@@ -478,6 +495,7 @@ Which operations write each record, as the code stands (✓ writes it). The unlo
 ### Eviction guards
 
 Section 2 counted ten. Nine remain:
+
 - pins;
 - counted holds, which the undo history also uses;
 - structural holds;
@@ -494,6 +512,7 @@ only between operations, through a save, and one never saved is never discarded.
 ### Model membership
 
 Section 2 found five places deciding whether an object is in the model. Two remain:
+
 - `ModelMembership`, which the save's reconcile and the invariants use;
 - the eviction manager's walk to a partition's resident ancestors, which asks a different question, which
   partitions to spare.
@@ -526,21 +545,22 @@ recent fixes do not start with "fix".
   reconcile. The paths added since (`refresh`, `releaseModel`, queued deletes, the undo history) each write the
   records their own way, and those are where the drift has been.
 - **Two levers would reduce the records themselves:**
-  - **Route `refresh`, `releaseModel` and the undo of a merge through plans** (done: [section 10](#10-lever-1-refresh-and-release-through-plans-2026-12-03)). A refresh would compute the
-    difference between the reloaded copy and memory as a `Repartition`, and `apply` would make it. That moves
-    L4, L6, L7, L8 and L10's side writes into the plan.
-  - **Derive in-memory proxy locations instead of maintaining them** (in part: [section 11](#11-lever-2-derived-locations-as-far-as-they-go-2026-12-03)). A proxy would name its target by ID; a
-    lookup from object ID to its current partition would resolve it; and `href`s would be written from that at
-    the save. L4 would stop being a record, and the three repairs above would become the only way of resolving.
-    This needs a forward location index for unloaded objects, which is derived, not maintained.
+    - **Route `refresh`, `releaseModel` and the undo of a merge through plans** (done: [section 10](#10-lever-1-refresh-and-release-through-plans-2026-12-03)). A refresh would compute the
+      difference between the reloaded copy and memory as a `Repartition`, and `apply` would make it. That moves
+      L4, L6, L7, L8 and L10's side writes into the plan.
+    - **Derive in-memory proxy locations instead of maintaining them** (in part: [section 11](#11-lever-2-derived-locations-as-far-as-they-go-2026-12-03)). A proxy would name its target by ID; a
+      lookup from object ID to its current partition would resolve it; and `href`s would be written from that at
+      the save. L4 would stop being a record, and the three repairs above would become the only way of resolving.
+      This needs a forward location index for unloaded objects, which is derived, not maintained.
 
-  Each would run as a separate change, under the property, with this table measured again after it.
+    Each would run as a separate change, under the property, with this table measured again after it.
 
 ## 10. Lever 1: refresh and release through plans (2026-12-03)
 
 The first lever of section 9. `refresh` and `releaseModel` each build a `Repartition` plan (`refreshPlan`,
 `releasePlan`), and `Repartitioner.apply` makes it in the same fixed order as a split, a merge or the reconcile. New
 steps run ahead of theirs:
+
 1. undo queued deletes: their stored copies stay, and their catalog and index entries return;
 2. release: unload, out of the resource set and the registry;
 3. reload: unload, and load from the stored copy;
@@ -593,6 +613,7 @@ What changed is where the writes are. `refresh` was the one operation that wrote
 writes none.
 
 **Tests.** No behaviour changes, and none was intended:
+
 - the full suites pass, plain access (503 tests) and EMF Transaction (536 tests);
 - so do the regression sequences, including those of findings 43–47;
 - the exhaustive sequences to depth 3, with every storage write failed in turn to depth 3, in the default cells
@@ -606,6 +627,7 @@ name its target by ID, a lookup would say where the target is now, and the save 
 L4 would stop being a record.
 
 **What was built:**
+
 1. **A location index, L12.** A sidecar that names, for each partition, the objects its stored copy holds
    (`LocationIndex`). It is derived, not maintained: the save writes a partition's entry from what it writes, and a
    load from what it reads. A delete takes the entry out and an undone delete puts it back, as for the catalog. The
@@ -630,6 +652,7 @@ proxy that is out of date all the same resolves.
 
 **Why the undo needed current URIs (2026-12-04).** The dependency is in Tessera's own code, not in EMF. It was found
 by restoring step 3 on `main` and tracing the regression case through EMF's change recorder:
+
 1. After the merge, a writer's `books` list in the root's partition holds the merged branch's books as proxies that
    name the merged partition.
 2. The removal clears each book's `author`. EMF updates the opposite end by removing the book from the writer's
@@ -648,13 +671,14 @@ by restoring step 3 on `main` and tracing the regression case through EMF's chan
 **Retiring L4 is then within reach.** The guard should ask the resource set for the object without loading anything
 (`getEObject(uri, false)`), which derives where the object is now, as resolution does. With step 3 restored and that
 one change:
+
 - all 59 regression cases pass under EMF Transaction, this one included;
 - the full suites fail only two tests, plain (2 of 515) and under EMF Transaction (2 of 548). Both test L4 itself:
-  - `EvictionPersistenceTest.aMergeLeavesNoHrefToItsDeletedFileForAnObjectMovedOutOfIt` checks the proxy's URI in
-    memory. What it protects against is resolving that URI and creating an empty resource for the deleted file. That
-    would be checked directly instead.
-  - `PartitionInvariantsTest.s2AReferenceNamingThePartitionItsTargetLeft` plants a proxy naming the wrong partition,
-    which S2, judging by where a proxy resolves, no longer reports. It needs a proxy that resolves nowhere.
+    - `EvictionPersistenceTest.aMergeLeavesNoHrefToItsDeletedFileForAnObjectMovedOutOfIt` checks the proxy's URI in
+      memory. What it protects against is resolving that URI and creating an empty resource for the deleted file. That
+      would be checked directly instead.
+    - `PartitionInvariantsTest.s2AReferenceNamingThePartitionItsTargetLeft` plants a proxy naming the wrong partition,
+      which S2, judging by where a proxy resolves, no longer reports. It needs a proxy that resolves nowhere.
 
 That would be its own change, under the property and the exhaustive sequences: L4 would leave the location records,
 and with it the rewriting in `CrossReferenceScanner` and the repointing after a refresh.
@@ -665,6 +689,7 @@ partitions, on a move, a refresh or an undone merge, now marks those partitions 
 S2 and R8 judge a proxy by where it resolves, and the two tests that checked L4 itself are restated as what L4
 protected: a proxy that resolves nowhere is reported, and resolving a proxy to a merged partition creates no resource
 for its deleted file.
+
 - The regression cases pass, plain and under EMF Transaction.
 - The full suites pass: 521 tests plain, 555 under EMF Transaction.
 - The exhaustive sequences to depth 3, every storage write failed in turn to depth 3, in the default cells (sharded
@@ -675,6 +700,23 @@ for its deleted file.
 L4 is no longer a location record anyone writes: an unload still turns objects into proxies, which is EMF's doing,
 not a record of where they are. The code shrank a little: `CrossReferenceScanner` from 351 lines to 333, the `core`
 package from 5,013 to 4,998.
+
+**L11 retired too (2026-12-04).** The undo history pointed the proxies in its recorded changes, and in the detached
+objects an undo puts back, at where their targets were after each repartition (`HistoryCommandStack.relocateProxies`).
+With L4 retired it repairs a record nothing reads: the save writes each `href` where its target is, and a stale proxy
+resolves where its target is now. Tested with the relocation switched off, before removing it:
+
+- The full suite under EMF Transaction passed: 563 tests.
+- It still did work: a trip that failed any test where it would rewrite a proxy fired 52 times, in five tests. One
+  was `TransactionUndoTest`'s own case for it, an undo after a merge that puts back a reference to the merged
+  partition's deleted file. All five pass without it.
+- The exhaustive sequences to depth 3, every storage write failed in turn to depth 3, in six EMF Transaction cells
+  (`ROOT` and `SHARDED`; files and the object store at B = 4; files at B = 1): 74,880 sequences and 428,548 runs with a
+  failed write, none diverged. The 59 regression cases pass.
+
+`relocateProxies`, `relocateWithin` and `PartitionHolds.relocated` are gone, a 2.0 API removal: `HistoryCommandStack`
+went from 474 lines to 418. The undo history still holds the partitions its commands need, and
+`TransactionUndoTest`'s case stays, as a check that an undo after a merge leaves no reference to the deleted file.
 
 **A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
 whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
@@ -688,6 +730,7 @@ all the same: an entry that is missing costs a lookup that finds nothing, and th
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | L4 proxy URIs, in memory | ✓ (none since L4 was retired) | | | ✓ | | |
 | L5 `href`s, on disk | | ✓ (derived) | | | | |
+| L11 undo history's references | | | | | | (none since L11 was retired) |
 | L12 location index | ✓ (delete, undone delete) | ✓ (derived) | ✓ (derived) | | ✓ | |
 
 **Size**, against main with lever 1:
@@ -707,6 +750,7 @@ been rewritten.
 
 The exhaustive sequences ([how to run them](README.md#exhaustive-short-sequences)) were run to depth 4 in the
 eight B = 4 cells:
+
 - seed 1 and 66 objects;
 - hub policy `ROOT` or `SHARDED`;
 - files or the object store (`s3`);
@@ -743,6 +787,7 @@ four steps. Run again on `748f559`, those four shards are among the clean ones a
 before the `REFRESH` operation existed, was clean too: 1,728,046 sequences.
 
 **On `main` too.** `748f559` comes before everything since it:
+
 - the thread contract (#76, #77);
 - lever 1 (#79, section 10);
 - shard merging (#80);
@@ -786,6 +831,7 @@ passes because it uses `walk()`.
 
 **Ancestor sparing is not a walk heuristic.** Variant A also evicts the partitions containing the one loaded, and that
 breaks ordinary navigation, not just walks:
+
 - **Navigation two partitions deep.** `PartitionInvariantsTest.aSessionUsedAsDocumentedKeepsEveryRule` navigates
   `branch.getShelves().get(0)` at B = 2. Loading the shelf's partition evicted the branch's, and the shelf it read was
   a dead copy. `partitionOf` then named the root's partition, and inlining it threw.
@@ -796,6 +842,7 @@ Variant B keeps ancestor sparing, and both pass. Ancestor sparing is structural:
 from its parent, so the parent is in use. It stays whatever is decided about the rest.
 
 **What variant B removes, and what then fails.** It retires the guesses:
+
 - the partition admitted before;
 - the last partition admitted at each nesting depth;
 - the pass put off for a partition not yet linked.
@@ -817,12 +864,14 @@ Seven tests fail, the same under both access strategies:
   from the first is a dead copy.
 
 **What passed.** In variant B, everything else passed, under both access strategies:
+
 - the equivalence property and its regression cases;
 - exhaustive depth 2;
 - `walk()`'s own tests;
 - every test of Tessera's own operations.
 
 No failure came from Tessera's internal `eAllContents` users:
+
 - `CrossReferenceScanner`;
 - `Repartitioner`;
 - `DefaultGranularityController`;
@@ -831,27 +880,29 @@ No failure came from Tessera's internal `eAllContents` users:
 They were not audited one by one: the suite found nothing there.
 
 **What retiring them would mean.**
+
 - **Breaking, for applications.**
-  - Matrix row 4 would read "No under a budget".
-  - The documented answer for a whole-model pass would be `manager.walk(root)`, or lifting the budget for the pass
-    with a suspension scope.
-  - An `eAllContents()` walk left as it is would read stale values without an error.
-  - At B = 1, a read that follows a reference into another partition keeps one partition, not two.
+    - Matrix row 4 would read "No under a budget".
+    - The documented answer for a whole-model pass would be `manager.walk(root)`, or lifting the budget for the pass
+      with a suspension scope.
+    - An `eAllContents()` walk left as it is would read stale values without an error.
+    - At B = 1, a read that follows a reference into another partition keeps one partition, not two.
 - **Code removed.** About 70 lines of `DefaultEvictionManager`, Javadoc included:
-  - `lastAdmitted` and `admissionPassDeferred`;
-  - the look-ahead per depth and `readAhead`;
-  - the deferral in `onAdmission`;
-  - `walkLoad()` and its counter, as every load would take the walk's path.
+    - `lastAdmitted` and `admissionPassDeferred`;
+    - the look-ahead per depth and `readAhead`;
+    - the deferral in `onAdmission`;
+    - `walkLoad()` and its counter, as every load would take the walk's path.
 - **Tests rewritten to the new contract:** the six walk tests and the B = 1 case.
 - **What stays:**
-  - ancestor sparing;
-  - the other guards of section 9: pins, holds, suspension, the gate, in-use roots, subclass protection, the save's
-    deferral.
+    - ancestor sparing;
+    - the other guards of section 9: pins, holds, suspension, the gate, in-use roots, subclass protection, the save's
+      deferral.
 
 **Recommendation.** Keep the heuristics for now. Retiring them saves about 70 lines and no known correctness problem.
 In exchange, applications that walk with EMF's iterators under a budget would get silent stale reads, which is what
 three findings were. If they are retired, do it as a breaking change of its own, as
 [ADR 0011](../adr/0011-changed-partitions-leave-memory-between-operations.md) was:
+
 - keep ancestor sparing;
 - make `walk()` the bounded whole-model pass;
 - update matrix row 4 and the configuration guide.
@@ -865,6 +916,7 @@ use case, the reads and writes of each record, and profiles where the time goes.
 **Method.** [`BookkeepingHotPaths`](../../src/experiments/java/com/humanfactor/emf/partitioning/benchmark/BookkeepingHotPaths.java)
 runs one session over a model of 10⁵ objects: 1,107 branches, a partition each, hub policy `SHARDED`, a budget
 of 64 partitions. The phases:
+
 1. a cold open;
 2. 10,000 reads over a working set of half the budget;
 3. 10,000 reads over four times the budget;
@@ -873,6 +925,7 @@ of 64 partitions. The phases:
 6. 20 rounds of 10 attribute edits and a save.
 
 The same session was run twice:
+
 - on a build with a counter on every read and write of each record, a scratch patch, not committed;
 - under Java Flight Recorder, sampling every millisecond, analysed by
   [`bookkeeping_profile.py`](../../tools/research/bookkeeping_profile.py).
@@ -915,9 +968,9 @@ receives them and passes over them at once.
 ### What a save touches
 
 - **Per changed partition:**
-  - a catalog put;
-  - the reverse index's targets, computed by scanning the partition;
-  - the location index's objects, recomputed.
+    - a catalog put;
+    - the reverse index's targets, computed by scanning the partition;
+    - the location index's objects, recomputed.
 - **The sidecar files are written only where a value changed.** The 20 saves after attribute edits wrote **no
   shard**. The save after the reference and structural edits changed 32 partitions, and rewrote 27 shards of the
   location index and 28 of the reverse index, each read, merged and written back.
@@ -957,25 +1010,26 @@ lifecycle state and the LRU, each at 1.3% or less.
    reparented list, a brand-new object's too. `CrossReferenceScanner.markInboundReferencesDirty` then scans every
    loaded partition for references into each one. The 200 new loans were 200 full scans, 86% of the save. Two
    ways to make it smaller:
-   - one pass over the loaded partitions for all the added objects at once, about 200 times less here;
-   - no scan at all for a new object, which no stored partition can refer to. That needs checking against the
-     reason the scan exists: a reparent through a non-fragmenting reference, whose ID EMF reassigns.
+    - one pass over the loaded partitions for all the added objects at once, about 200 times less here;
+    - no scan at all for a new object, which no stored partition can refer to. That needs checking against the
+      reason the scan exists: a reparent through a non-fragmenting reference, whose ID EMF reassigns.
 
 Each is a change to the framework's behaviour, to be made and reviewed on its own.
 
 ### What this means for ADR 0015
 
 - **The hot records live in memory and change at load-and-evict frequency:**
-  - registry lookups and the root rekey;
-  - the lifecycle state;
-  - the LRU order;
-  - the containing-partition hints;
-  - the location index's in-memory map.
+    - registry lookups and the root rekey;
+    - the lifecycle state;
+    - the LRU order;
+    - the containing-partition hints;
+    - the location index's in-memory map.
 
-  A cycle costs 0.65 ms, and the record writes in it number about a dozen, against which a generated EMF access,
-  at tens of nanoseconds, is small. The LRU order and the lookups by resource and by root are better kept as plain
-  Java indexes beside the model: the LRU order moves on every touch, and moving an element of an `EList` is linear
-  in the list.
+    A cycle costs 0.65 ms, and the record writes in it number about a dozen, against which a generated EMF access,
+    at tens of nanoseconds, is small. The LRU order and the lookups by resource and by root are better kept as plain
+    Java indexes beside the model: the LRU order moves on every touch, and moving an element of an `EList` is linear
+    in the list.
+
 - **The persisted records are written only by a save, and only where structure or references changed.** The
   catalog is nearly cold.
 - **The largest bookkeeping write per load is the location index's re-registration** of every object of the loaded
