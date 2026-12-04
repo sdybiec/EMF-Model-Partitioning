@@ -96,8 +96,11 @@ class ScenarioSupportTest {
     /** The full sweep keeps the plan's cap: no level above 10⁵ partitions, so no per-book level at 10⁶. */
     @Test
     void fullPartitionSizeSweepRespectsTheCap() {
-        List<Configuration> full = new PartitionSizeSweepScenario().configurations(Profile.FULL);
-        for (Configuration config : full) {
+        List<Configuration> all = new PartitionSizeSweepScenario().configurations(Profile.FULL);
+        List<Configuration> full = all.stream().filter(c -> c.accessMode().equals(Configuration.PLAIN)).toList();
+        // A full run measures each read cell under EMF Transaction too; the persist phase is plain only.
+        assertEquals(full.stream().filter(c -> c.param("phase").equals("read")).count(), all.size() - full.size());
+        for (Configuration config : all) {
             if (config.objectsPerPartition() != null) {
                 assertTrue(config.modelSizeObjects() / config.objectsPerPartition() <= 1.1 * PartitionSizeSweepScenario.PARTITION_CAP,
                         config.label());
@@ -111,7 +114,7 @@ class ScenarioSupportTest {
             assertEquals(24 + 8, full.stream().filter(c -> Integer.valueOf(s).equals(c.objectsPerPartition())).count(), "s=" + s);
         }
         // H3: one byte budget for every Tessera level's read phase, none for the monolith or the persist phase.
-        for (Configuration config : full) {
+        for (Configuration config : all) {
             boolean budgeted = !config.mode().equals("monolith") && config.param("phase").equals("read");
             assertEquals(budgeted ? Integer.valueOf(512 * 1024) : null, config.evictionBudget(), config.label());
             assertEquals(budgeted ? "bytes" : null, config.evictionBudgetUnit(), config.label());

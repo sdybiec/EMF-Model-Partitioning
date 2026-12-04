@@ -106,7 +106,8 @@ public final class PartitionSizeSweepScenario implements Scenario {
                 addLevels(configs, profile, design, LOCALITY_SIZE, HubPolicy.SHARDED, locality);
             }
         }
-        return configs;
+        // The read phase in each access mode; the persist phase, the initial partitioning, with plain access.
+        return ScenarioSupport.inAccessModes(configs, profile, config -> config.param("phase").equals("read"));
     }
 
     private static void addLevels(List<Configuration> configs, Profile profile, Design design, long size, HubPolicy hub,

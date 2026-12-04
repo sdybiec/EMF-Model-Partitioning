@@ -81,7 +81,7 @@ public final class EvictionBudgetScenario implements Scenario {
                 }
             }
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     private static Configuration cell(Configuration config, Profile profile, ExtendedLibraryGenerator.Config model,

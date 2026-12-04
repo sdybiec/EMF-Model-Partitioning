@@ -49,6 +49,9 @@ import java.util.TreeMap;
  *                         breakdown), or {@code null}
  * @param heapSeries       which heap the fork runs at: {@link #HEAP_EQUAL}, the one heap every mode runs at,
  *                         or {@link #HEAP_LARGE}, the monolith series at a heap large enough to complete
+ * @param accessMode       how the workload reaches the model (spec §11, §12.4): {@link #PLAIN}, directly, or
+ *                         {@link #EMF_TRANSACTION}, in an EMF Transaction editing domain, its reads in read
+ *                         transactions and its edits as commands, in every mode
  * @param warmup           unrecorded iterations before the measured ones, inside each fork
  * @param iterations       recorded iterations inside each fork
  * @param params           scenario-specific parameters (sorted, so encoding is canonical)
@@ -57,7 +60,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                             Integer evictionBudget, String evictionBudgetUnit, String hubPolicy, Integer objectsPerPartition,
                             String implementation, Integer workingSet, String changeKind,
                             String accessDistribution, String locality, Integer sessionHistory,
-                            Integer applicationHeld, String heapSeries, int warmup,
+                            Integer applicationHeld, String heapSeries, String accessMode, int warmup,
                             int iterations,
                             Map<String, String> params) {
 
@@ -91,6 +94,15 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public static final String HEAP_LARGE = "large";
     public static final List<String> HEAP_SERIES = List.of(HEAP_EQUAL, HEAP_LARGE);
 
+    /** The workload reaches the model directly, as plain EMF code does. */
+    public static final String PLAIN = "plain";
+    /**
+     * The workload runs in an EMF Transaction editing domain over the model's resource set: reads in read
+     * transactions, edits as commands on the domain's command stack. Needs {@code -Pemf-transaction}.
+     */
+    public static final String EMF_TRANSACTION = "emf_transaction";
+    public static final List<String> ACCESS_MODES = List.of(PLAIN, EMF_TRANSACTION);
+
     /** A budget counting resident partitions. */
     public static final String PARTITIONS = "partitions";
     /** A budget counting the on-disk bytes of resident partitions. */
@@ -116,14 +128,17 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         if (locality != null && !LOCALITIES.contains(locality)) {
             throw new IllegalArgumentException("locality must be one of " + LOCALITIES + ": " + locality);
         }
+        if (!ACCESS_MODES.contains(accessMode)) {
+            throw new IllegalArgumentException("access mode must be one of " + ACCESS_MODES + ": " + accessMode);
+        }
         if (!HEAP_SERIES.contains(heapSeries)) {
             throw new IllegalArgumentException("heap series must be one of " + HEAP_SERIES + ": " + heapSeries);
         }
     }
 
     /**
-     * A configuration without an access distribution or locality, at the equal heap: the shape every
-     * configuration had before those columns existed.
+     * A configuration without an access distribution or locality, at the equal heap, with plain access: the
+     * shape every configuration had before those columns existed.
      */
     public Configuration(String experiment, String mode, long modelSizeObjects, String granularity,
                          Integer evictionBudget, String evictionBudgetUnit, String hubPolicy,
@@ -131,7 +146,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                          int warmup, int iterations, Map<String, String> params) {
         this(experiment, mode, modelSizeObjects, granularity, evictionBudget, evictionBudgetUnit, hubPolicy,
                 objectsPerPartition, implementation, workingSet, changeKind, null, null, null, null, HEAP_EQUAL,
-                warmup, iterations, params);
+                PLAIN, warmup, iterations, params);
     }
 
     public String param(String key) {
@@ -150,8 +165,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     public Configuration withIterations(Integer newWarmup, Integer newIterations) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, newWarmup == null ? warmup : newWarmup,
-                newIterations == null ? iterations : newIterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode,
+                newWarmup == null ? warmup : newWarmup, newIterations == null ? iterations : newIterations, params);
     }
 
     /** The same point with scenario parameter {@code key} set to {@code value}. */
@@ -160,56 +175,69 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         newParams.put(key, value);
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, newParams);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, newParams);
     }
 
     /** The same point with its model objects of {@code newImplementation}. */
     public Configuration withImplementation(String newImplementation) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, newImplementation, workingSet, changeKind,
-                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, params);
     }
 
     /** The same point with working set {@code w}. */
     public Configuration withWorkingSet(Integer w) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, w, changeKind,
-                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, params);
     }
 
     /** The same point with change kind {@code kind}. */
     public Configuration withChangeKind(String kind) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, kind,
-                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, params);
     }
 
     /** The same point with reads drawn from {@code distribution}. */
     public Configuration withAccessDistribution(String distribution) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                distribution, locality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+                distribution, locality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, params);
     }
 
     /** The same point on a model of reference locality {@code newLocality}. */
     public Configuration withLocality(String newLocality) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, newLocality, sessionHistory, applicationHeld, heapSeries, warmup, iterations, params);
+                accessDistribution, newLocality, sessionHistory, applicationHeld, heapSeries, accessMode, warmup, iterations, params);
     }
 
     /** The same point with session history {@code h} and {@code r} objects held by the application. */
     public Configuration withHistoryAndHeld(Integer h, Integer r) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, h, r, heapSeries, warmup, iterations, params);
+                accessDistribution, locality, h, r, heapSeries, accessMode, warmup, iterations, params);
+    }
+
+    /** The same point with the workload reaching the model by {@code mode} ({@link #ACCESS_MODES}). */
+    public Configuration withAccessMode(String mode) {
+        return new Configuration(experiment, this.mode, modelSizeObjects, granularity, evictionBudget,
+                evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
+                accessDistribution, locality, sessionHistory, applicationHeld, heapSeries, mode, warmup, iterations,
+                params);
+    }
+
+    /** Whether the workload runs in an EMF Transaction editing domain. */
+    public boolean transactional() {
+        return EMF_TRANSACTION.equals(accessMode);
     }
 
     /** The same point at heap series {@code series}. */
     public Configuration withHeapSeries(String series) {
         return new Configuration(experiment, mode, modelSizeObjects, granularity, evictionBudget,
                 evictionBudgetUnit, hubPolicy, objectsPerPartition, implementation, workingSet, changeKind,
-                accessDistribution, locality, sessionHistory, applicationHeld, series, warmup, iterations, params);
+                accessDistribution, locality, sessionHistory, applicationHeld, series, accessMode, warmup, iterations, params);
     }
 
     /**
@@ -235,13 +263,15 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 + (sessionHistory == null ? "" : "/H=" + sessionHistory)
                 + (applicationHeld == null ? "" : "/R=" + applicationHeld)
                 + (variant() == null ? "" : "/" + variant())
-                + "/hub=" + hubPolicy + "/" + implementation + (HEAP_LARGE.equals(heapSeries) ? "/large-heap" : "");
+                + "/hub=" + hubPolicy + "/" + implementation + (HEAP_LARGE.equals(heapSeries) ? "/large-heap" : "")
+                + (transactional() ? "/" + accessMode : "");
     }
 
     /**
      * Identifies the prepared model on disk: everything except how often and at which heap it is
-     * measured, how many forks measure it, and how its reads are drawn. So a monolith's two heap series,
-     * and a read workload's two access distributions, share one prepared model.
+     * measured, how many forks measure it, how its reads are drawn, and whether the workload runs in an
+     * EMF Transaction editing domain. So a monolith's two heap series, a read workload's two access
+     * distributions, and the two access modes share one prepared model.
      */
     public String cacheKey() {
         Map<String, String> fields = fields();
@@ -249,6 +279,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.remove("iterations");
         fields.remove("heap");
         fields.remove("access");
+        fields.remove("access_mode");
         fields.remove("p." + ExperimentRunner.FORKS_PARAM);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(join(fields).getBytes(StandardCharsets.UTF_8));
@@ -285,7 +316,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 optionalInt(fields.get("per_partition")), fields.get("implementation"), optionalInt(fields.get("w")),
                 emptyToNull(fields.get("change")), emptyToNull(fields.get("access")),
                 emptyToNull(fields.get("locality")), optionalInt(fields.get("h")), optionalInt(fields.get("r")),
-                fields.get("heap"),
+                fields.get("heap"), fields.getOrDefault("access_mode", PLAIN),
                 Integer.parseInt(fields.get("warmup")), Integer.parseInt(fields.get("iterations")), params);
     }
 
@@ -324,6 +355,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.put("h", cell(sessionHistory));
         fields.put("r", cell(applicationHeld));
         fields.put("heap", heapSeries);
+        fields.put("access_mode", accessMode);
         fields.put("warmup", Integer.toString(warmup));
         fields.put("iterations", Integer.toString(iterations));
         params.forEach((key, value) -> fields.put("p." + key, value));

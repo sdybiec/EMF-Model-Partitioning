@@ -64,7 +64,7 @@ public final class ColdStartScenario implements Scenario {
             addModes(configs, profile, ScenarioSupport.model(HubPolicy.SHARDED, ScenarioSupport.EXPLORATORY_SIZE),
                     ScenarioSupport.EXPLORATORY_FORKS);
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     private static void addModes(List<Configuration> configs, Profile profile, ExtendedLibraryGenerator.Config model,

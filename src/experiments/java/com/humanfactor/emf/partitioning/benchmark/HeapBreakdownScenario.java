@@ -162,7 +162,7 @@ public final class HeapBreakdownScenario implements Scenario {
                 }
             }
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     /** W partitions of {@code perPartition} objects holding about as many objects as {@code w} of today's. */
@@ -265,11 +265,14 @@ public final class HeapBreakdownScenario implements Scenario {
     /** Read every book's title in branch {@code b} (loading its partition), holding each book read. */
     private static void touch(ScenarioSupport.ColdModel cold, LibraryMetamodel mm, EObject root, int b,
                               ApplicationHolder application) {
-        for (EObject book : mm.many(cold.branch(root, b), mm.books)) {
-            if (book.eGet(mm.bookTitle) == null) {
-                throw new IllegalStateException("a generated book has a title");
+        cold.read(() -> { // under EMF Transaction, one read transaction per branch
+            for (EObject book : mm.many(cold.branch(root, b), mm.books)) {
+                if (book.eGet(mm.bookTitle) == null) {
+                    throw new IllegalStateException("a generated book has a title");
+                }
+                application.hold(book);
             }
-            application.hold(book);
-        }
+            return null;
+        });
     }
 }

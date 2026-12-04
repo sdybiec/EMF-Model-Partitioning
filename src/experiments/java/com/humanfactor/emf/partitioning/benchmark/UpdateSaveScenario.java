@@ -89,7 +89,7 @@ public final class UpdateSaveScenario implements Scenario {
                 }
             }
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     @Override
@@ -102,25 +102,30 @@ public final class UpdateSaveScenario implements Scenario {
         ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, directory);
         LibraryMetamodel mm = cold.mm();
         EObject root = cold.open();
-        EObject branch = cold.branch(root, BRANCH);
-        EObject book = mm.many(branch, mm.books).get(0);
-        EObject borrower = mm.many(branch, mm.borrowers).get(0);
+        EObject[] picked = cold.read(() -> {
+            EObject branch = cold.branch(root, BRANCH);
+            return new EObject[] {branch, mm.many(branch, mm.books).get(0), mm.many(branch, mm.borrowers).get(0)};
+        });
+        EObject branch = picked[0];
+        EObject book = picked[1];
+        EObject borrower = picked[2];
         IoCounter io = IoCounter.install(cold.resourceSet());
 
         long start = System.nanoTime();
-        EObject changedObject = book;
-        if (config.changeKind().equals("A")) {
-            mm.set(book, mm.bookTitle, book.eGet(mm.bookTitle) + " (revised)");
-        } else {
-            EObject loan = mm.create(mm.loan);
-            changedObject = loan;
-            mm.set(loan, mm.loanCheckoutDate, 1_800_000_000_000L);
-            mm.set(loan, mm.loanDueDate, 1_800_000_000_000L + 21L * 24 * 3600 * 1000);
-            mm.set(loan, mm.loanReturned, Boolean.FALSE);
-            mm.set(loan, mm.loanItem, book);
-            mm.set(loan, mm.loanBorrower, borrower);
-            mm.add(branch, mm.loans, loan);
-        }
+        EObject changedObject = config.changeKind().equals("A") ? book : mm.create(mm.loan);
+        cold.edit(() -> { // under EMF Transaction, one command, as an application's edit
+            if (config.changeKind().equals("A")) {
+                mm.set(book, mm.bookTitle, book.eGet(mm.bookTitle) + " (revised)");
+            } else {
+                EObject loan = changedObject;
+                mm.set(loan, mm.loanCheckoutDate, 1_800_000_000_000L);
+                mm.set(loan, mm.loanDueDate, 1_800_000_000_000L + 21L * 24 * 3600 * 1000);
+                mm.set(loan, mm.loanReturned, Boolean.FALSE);
+                mm.set(loan, mm.loanItem, book);
+                mm.set(loan, mm.loanBorrower, borrower);
+                mm.add(branch, mm.loans, loan);
+            }
+        });
         long changed = System.nanoTime();
         cold.save();
         long end = System.nanoTime();

@@ -68,6 +68,27 @@ final class ScenarioSupport {
     /** The modes that split the model: every scenario runs them side by side, with the monolith. */
     static final List<String> SPLIT_MODES = List.of(Configuration.TESSERA, Configuration.HAND_SPLIT);
 
+    /** Each of {@code configs} in each of the run's {@link WorkloadAccess#modes}, side by side. */
+    static List<Configuration> inAccessModes(List<Configuration> configs, Profile profile) {
+        return inAccessModes(configs, profile, config -> true);
+    }
+
+    /**
+     * Each of {@code configs} that {@code measuresAccess} accepts in each of the run's {@link WorkloadAccess#modes}, side by
+     * side; the others with plain access only.
+     */
+    static List<Configuration> inAccessModes(List<Configuration> configs, Profile profile,
+                                             java.util.function.Predicate<Configuration> measuresAccess) {
+        List<String> modes = WorkloadAccess.modes(profile);
+        List<Configuration> all = new java.util.ArrayList<>();
+        for (Configuration config : configs) {
+            for (String mode : measuresAccess.test(config) ? modes : List.of(Configuration.PLAIN)) {
+                all.add(config.withAccessMode(mode));
+            }
+        }
+        return all;
+    }
+
     /** Branches per writer region under {@link HubPolicy#SHARDED}. */
     static final int REGION_SIZE = 16;
 
@@ -183,9 +204,18 @@ final class ScenarioSupport {
         };
     }
 
-    /** A Tessera manager at {@code base} with the strategy for {@code granularity}. */
+    /** A Tessera manager at {@code base} with the strategy for {@code granularity}, with plain access. */
     static DefaultPartitionManager manager(URI base, LibraryMetamodel mm, String granularity) {
-        DefaultPartitionManager manager = new DefaultPartitionManager(base);
+        return manager(base, mm, granularity, null);
+    }
+
+    /**
+     * A Tessera manager at {@code base} with the strategy for {@code granularity}, with {@code config}'s access
+     * strategy ({@link WorkloadAccess#tesseraStrategy}; plain if {@code config} is {@code null}).
+     */
+    static DefaultPartitionManager manager(URI base, LibraryMetamodel mm, String granularity, Configuration config) {
+        DefaultPartitionManager manager = config == null ? new DefaultPartitionManager(base)
+                : new DefaultPartitionManager(base, WorkloadAccess.tesseraStrategy(config));
         mm.registerIn(manager.resourceSet());
         UuidXmi.useLoadOptions(manager.resourceSet()); // the same load options as the monolith
         PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
@@ -397,25 +427,39 @@ final class ScenarioSupport {
 
     /**
      * A model opened cold from disk: its resource set, the first resource to load, Tessera's manager or
-     * the hand-split model (both {@code null} for the monolith), and the root partition's ID.
+     * the hand-split model (both {@code null} for the monolith), the root partition's ID, and how the
+     * workload reaches the model ({@link WorkloadAccess}).
      */
     record ColdModel(LibraryMetamodel mm, BranchLayout layout, ResourceSet resourceSet, URI first,
-                     DefaultPartitionManager manager, HandSplitModel handSplit, String rootId, double intraShare) {
+                     DefaultPartitionManager manager, HandSplitModel handSplit, String rootId, double intraShare,
+                     WorkloadAccess access) {
+
+        /** Run {@code read} as the configuration's access mode reads: directly, or in a read transaction. */
+        <T> T read(Supplier<T> read) {
+            return access.read(read);
+        }
+
+        /** Run {@code edit} as the configuration's access mode edits: directly, or as a command. */
+        void edit(Runnable edit) {
+            access.edit(edit);
+        }
 
         /**
          * Load the first resource (monolith: everything; Tessera and hand-split: the root partition) and
          * return the root. Tessera opens with {@code attachModel}, the documented way to reopen a
          * persisted model (configuration guide, "re-open a model already partitioned"): it loads the root
          * and starts observing edits, so a save runs Tessera's maintenance as it would in an application.
+         * Under EMF Transaction it runs its own transactions; the monolith and the hand-split load in a read
+         * transaction, which EMF Transaction allows.
          */
         EObject open() {
             if (handSplit != null) {
-                return handSplit.open(first); // the hand-split pins its root resource
+                return read(() -> handSplit.open(first)); // the hand-split pins its root resource
             }
             if (manager != null) {
                 return manager.attachModel(rootId).root();
             }
-            return resourceSet.getResource(first, true).getContents().get(0);
+            return read(() -> resourceSet.getResource(first, true).getContents().get(0));
         }
 
         /** Whether the model is split into partitions (Tessera or hand-split). */
@@ -423,14 +467,24 @@ final class ScenarioSupport {
             return manager != null || handSplit != null;
         }
 
-        /** Save what changed, the way each mode does: the monolith's one file, or the modified partitions. */
+        /**
+         * Save what changed, the way each mode does: the monolith's one file, or the modified partitions. Under
+         * EMF Transaction, Tessera's save runs its own transactions; the monolith and the hand-split save in a
+         * read transaction, as EMF Transaction asks of a save.
+         */
         void save() {
             if (manager != null) {
                 manager.save();
             } else if (handSplit != null) {
-                handSplit.save();
+                read(() -> {
+                    handSplit.save();
+                    return null;
+                });
             } else {
-                saveMonolith(resourceSet.getResource(first, false));
+                read(() -> {
+                    saveMonolith(resourceSet.getResource(first, false));
+                    return null;
+                });
             }
         }
 
@@ -491,6 +545,11 @@ final class ScenarioSupport {
      *
      * <p>The hand-split gets the same budget in the same unit, counted the same way: the root resource
      * counts 1 in a partition budget and 0 in a byte budget, and is never unloaded.
+     *
+     * <p>Under {@link Configuration#EMF_TRANSACTION}, every mode gets an editing domain before anything loads:
+     * the monolith and the hand-split EMF Transaction's own over their resource sets, Tessera its
+     * {@code EmfTransactionModelAccessStrategy}'s, with the eviction manager installed before any edit, as the
+     * configuration guide asks (§4).
      */
     static ColdModel coldModel(Configuration config, Path directory) throws IOException {
         LibraryMetamodel mm = metamodel(config);
@@ -498,8 +557,9 @@ final class ScenarioSupport {
         Properties prepared = prepared(directory);
         double intraShare = Double.parseDouble(prepared.getProperty("intra_share", "NaN"));
         if (config.mode().equals(Configuration.MONOLITH)) {
-            return new ColdModel(mm, layout, UuidXmi.resourceSet(mm.pkg), monolithUri(directory), null, null, null,
-                    intraShare);
+            ResourceSet resourceSet = UuidXmi.resourceSet(mm.pkg);
+            return new ColdModel(mm, layout, resourceSet, monolithUri(directory), null, null, null, intraShare,
+                    WorkloadAccess.over(config, resourceSet));
         }
         String rootId = prepared.getProperty("root");
         if (config.mode().equals(Configuration.HAND_SPLIT)) {
@@ -509,9 +569,9 @@ final class ScenarioSupport {
                         ? HandSplitModel.BudgetUnit.BYTES : HandSplitModel.BudgetUnit.RESOURCES);
             }
             return new ColdModel(mm, layout, model.resourceSet(), model.resourceUri(rootId), null, model, rootId,
-                    intraShare);
+                    intraShare, WorkloadAccess.over(config, model.resourceSet()));
         }
-        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
+        DefaultPartitionManager manager = manager(base(directory), mm, config.granularity(), config);
         if (config.evictionBudget() != null) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(config.evictionBudget());
@@ -522,7 +582,8 @@ final class ScenarioSupport {
             manager.installEviction(eviction);
         }
         URI root = new DefaultPartitionUriResolver(base(directory)).partitionResourceUri(rootId);
-        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null, rootId, intraShare);
+        return new ColdModel(mm, layout, manager.resourceSet(), root, manager, null, rootId, intraShare,
+                WorkloadAccess.of(config, manager.accessStrategy()));
     }
 
     // --- the workloads -------------------------------------------------------------------------------
@@ -534,8 +595,10 @@ final class ScenarioSupport {
      * @return the title's length, so the read cannot be optimised away
      */
     static int firstAccess(ColdModel cold, EObject root) {
-        EObject book = cold.mm().many(cold.branch(root, 0), cold.mm().books).get(0);
-        return String.valueOf(book.eGet(cold.mm().bookTitle)).length();
+        return cold.read(() -> {
+            EObject book = cold.mm().many(cold.branch(root, 0), cold.mm().books).get(0);
+            return String.valueOf(book.eGet(cold.mm().bookTitle)).length();
+        });
     }
 
     /**
@@ -548,14 +611,15 @@ final class ScenarioSupport {
      * <p>The hot set keeps the working set the same at every model size. Under {@link Configuration#ZIPF}
      * the hot branches are ranked in their seeded order and drawn with probability proportional to
      * 1/rank ({@value #ZIPF_EXPONENT}). Following references is what makes the model's locality matter:
-     * the target may sit in another partition, which Tessera and the hand-split must then load.
+     * the target may sit in another partition, which Tessera and the hand-split must then load. Each read is
+     * one {@link ColdModel#read}: under EMF Transaction, a read transaction of its own, as an application
+     * reading in response to a request runs one, and its latency includes it.
      *
      * @param latencies receives each read's latency in ns, in order; {@code reads} long
      * @return a value derived from every value read, so the reads cannot be optimised away
      */
     static long hotReads(ColdModel cold, EObject root, int reads, int workingSet, String distribution, long seed,
                          long[] latencies) {
-        LibraryMetamodel mm = cold.mm();
         Random random = new Random(seed);
         int[] hot = hotSet(cold.layout().branches(), workingSet, new Random(seed ^ 0x5DEECE66DL));
         double[] cumulative = distribution.equals(Configuration.ZIPF) ? zipfCumulative(hot.length) : null;
@@ -563,24 +627,32 @@ final class ScenarioSupport {
         for (int i = 0; i < reads; i++) {
             long start = System.nanoTime();
             int rank = cumulative == null ? random.nextInt(hot.length) : draw(cumulative, random.nextDouble());
-            EObject branch = cold.branch(root, hot[rank]);
-            List<EObject> books = mm.many(branch, mm.books);
-            List<EObject> loans = mm.many(branch, mm.loans);
-            int pick = random.nextInt(books.size() + loans.size());
-            if (pick < books.size()) {
-                EObject book = books.get(pick);
-                sink += hash(book.eGet(mm.bookTitle));
-                EObject author = (EObject) book.eGet(mm.bookAuthor);
-                sink += author == null ? 0 : hash(author.eGet(mm.writerName));
-            } else {
-                EObject loan = loans.get(pick - books.size());
-                sink += hash(loan.eGet(mm.loanDueDate));
-                EObject item = (EObject) loan.eGet(mm.loanItem);
-                sink += item == null ? 0 : hash(item.eGet(mm.bookTitle));
-                EObject borrower = (EObject) loan.eGet(mm.loanBorrower);
-                sink += borrower == null ? 0 : hash(borrower.eGet(mm.personLastName));
-            }
+            sink += cold.read(() -> hotRead(cold, root, hot[rank], random));
             latencies[i] = System.nanoTime() - start;
+        }
+        return sink;
+    }
+
+    /** One read of {@link #hotReads}: a book or loan of branch {@code b}, and the references it follows. */
+    private static long hotRead(ColdModel cold, EObject root, int b, Random random) {
+        LibraryMetamodel mm = cold.mm();
+        EObject branch = cold.branch(root, b);
+        List<EObject> books = mm.many(branch, mm.books);
+        List<EObject> loans = mm.many(branch, mm.loans);
+        int pick = random.nextInt(books.size() + loans.size());
+        long sink = 0;
+        if (pick < books.size()) {
+            EObject book = books.get(pick);
+            sink += hash(book.eGet(mm.bookTitle));
+            EObject author = (EObject) book.eGet(mm.bookAuthor);
+            sink += author == null ? 0 : hash(author.eGet(mm.writerName));
+        } else {
+            EObject loan = loans.get(pick - books.size());
+            sink += hash(loan.eGet(mm.loanDueDate));
+            EObject item = (EObject) loan.eGet(mm.loanItem);
+            sink += item == null ? 0 : hash(item.eGet(mm.bookTitle));
+            EObject borrower = (EObject) loan.eGet(mm.loanBorrower);
+            sink += borrower == null ? 0 : hash(borrower.eGet(mm.personLastName));
         }
         return sink;
     }

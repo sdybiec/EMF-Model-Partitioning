@@ -22,7 +22,9 @@ import java.util.TreeMap;
  *       contents list and ID maps);</li>
  *   <li value="2"><b>Partitioning metadata</b>: an object of Tessera's or the hand-split's classes
  *       (registry, partitions, sidecar shards, eviction and maintenance state), an <em>unloaded</em>
- *       resource (the handle eviction leaves behind), or the resource set and what it alone holds;</li>
+ *       resource (the handle eviction leaves behind), or the resource set and what it alone holds. Under
+ *       EMF Transaction, also the editing domain, its command stack and change recorder, and the change
+ *       descriptions of its undo history, in Tessera and the hand-split alike: detail {@code transaction};</li>
  *   <li value="1"><b>Runtime</b>: everything else: classes, the metamodel, the EMF, JDK and harness
  *       runtime.</li>
  * </ol>
@@ -48,6 +50,15 @@ public final class HeapBreakdown {
     static final String RESOURCE = "org.eclipse.emf.ecore.resource.impl.ResourceImpl";
     static final String RESOURCE_SET = "org.eclipse.emf.ecore.resource.impl.ResourceSetImpl";
     static final String URI = "org.eclipse.emf.common.util.URI";
+    /** What EMF Transaction keeps, whoever subclasses it: the domain, its command stack, its change recorder. */
+    static final List<String> TRANSACTION_TYPES = List.of(
+            "org.eclipse.emf.transaction.impl.TransactionalEditingDomainImpl",
+            "org.eclipse.emf.common.command.BasicCommandStack",
+            "org.eclipse.emf.ecore.change.util.ChangeRecorder");
+    static final List<String> TRANSACTION_PACKAGES = List.of("org.eclipse.emf.transaction.",
+            "org.eclipse.emf.ecore.change.");
+    /** The detail of term 2 that EMF Transaction's objects take. */
+    static final String TRANSACTION = "transaction";
     static final List<String> INTERN_POOLS = List.of("org.eclipse.emf.common.util.URI$URIPool",
             "org.eclipse.emf.common.util.CommonUtil$StringPool");
     static final String DYNAMIC_OBJECT = "org.eclipse.emf.ecore.impl.DynamicEObjectImpl";
@@ -229,7 +240,8 @@ public final class HeapBreakdown {
     /** Which rule, if any, each class (and object) matches. */
     private final class RuleKinds {
         private final HeapGraph graph;
-        private final byte[] classKind; // per class: 0 none, 1 model, 2 resource, 3 resource set, 4 partitioning, 5 holder, 6 URI
+        // per class: 0 none, 1 model, 2 resource, 3 resource set, 4 partitioning, 5 holder, 6 URI, 7 EMF Transaction
+        private final byte[] classKind;
         private final String[] simpleName;
 
         RuleKinds(HeapGraph graph) {
@@ -247,6 +259,8 @@ public final class HeapBreakdown {
                     classKind[c] = 2;
                 } else if (graph.isSubclass(c, RESOURCE_SET)) {
                     classKind[c] = 3;
+                } else if (isTransaction(c, name)) {
+                    classKind[c] = 7;
                 } else if (name.startsWith(PARTITIONING_PACKAGE)
                         && (!name.startsWith(BENCHMARK_PACKAGE) || name.startsWith(HAND_SPLIT_PACKAGE))
                         && !name.startsWith("com.humanfactor.emf.partitioning.examples.")) {
@@ -257,6 +271,18 @@ public final class HeapBreakdown {
             }
         }
 
+        private boolean isTransaction(int c, String name) {
+            if (TRANSACTION_PACKAGES.stream().anyMatch(name::startsWith)) {
+                return true;
+            }
+            for (String type : TRANSACTION_TYPES) {
+                if (graph.isSubclass(c, type)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         int term(int node) {
             if (node >= graph.size()) {
                 return 1;
@@ -265,7 +291,7 @@ public final class HeapBreakdown {
                 case 5 -> 4;
                 case 1 -> 3;
                 case 2 -> graph.captured(IS_LOADED, node) == 1 ? 3 : 2;
-                case 3, 4 -> 2;
+                case 3, 4, 7 -> 2;
                 default -> 1;
             };
         }
@@ -277,6 +303,7 @@ public final class HeapBreakdown {
                 case 1 -> isProxy(node) ? PROXY : "model";
                 case 2 -> graph.captured(IS_LOADED, node) == 1 ? "loaded-resource" : "unloaded-resource";
                 case 3 -> "resource-set";
+                case 7 -> TRANSACTION;
                 case 4 -> simpleName[c].contains("$") ? simpleName[c].substring(0, simpleName[c].indexOf('$'))
                         : simpleName[c];
                 default -> "runtime";

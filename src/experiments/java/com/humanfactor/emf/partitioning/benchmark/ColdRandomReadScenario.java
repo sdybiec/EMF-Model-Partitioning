@@ -80,7 +80,7 @@ public final class ColdRandomReadScenario implements Scenario {
             addModes(configs, profile, design, ScenarioSupport.model(HubPolicy.SHARDED, ScenarioSupport.EXPLORATORY_SIZE),
                     Configuration.LOCALITY_MEDIUM, ScenarioSupport.EXPLORATORY_FORKS);
         }
-        return configs;
+        return ScenarioSupport.inAccessModes(configs, profile);
     }
 
     private static void addModes(List<Configuration> configs, Profile profile, Design design,

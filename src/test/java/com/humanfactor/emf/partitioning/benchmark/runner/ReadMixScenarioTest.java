@@ -71,13 +71,16 @@ class ReadMixScenarioTest {
     @Test
     void designsCoverTheGridWithinTheBranchCount() {
         List<Configuration> full = new ReadMixScenario().configurations(Profile.FULL);
-        // 5 sizes × 4 W × 2 hub policies × 3 modes, less W = 256 at 10⁴ (112 branches) in both hub policies and all modes
-        assertEquals(5 * 4 * 2 * 3 - 6, full.size());
+        // 5 sizes × 4 W × 2 hub policies × 3 modes, less W = 256 at 10⁴ (112 branches) in both hub policies and all
+        // modes; and each in both access modes, plain and EMF Transaction
+        assertEquals(2 * (5 * 4 * 2 * 3 - 6), full.size());
+        assertEquals(full.size() / 2, full.stream().filter(c -> c.accessMode().equals(Configuration.PLAIN)).count());
         assertTrue(full.stream().allMatch(c -> c.workingSet() != null && c.warmup() == 5 && c.iterations() == 20));
         assertTrue(full.stream().filter(c -> !c.mode().equals("monolith"))
                 .allMatch(c -> c.evictionBudget() == 64 && c.evictionBudgetUnit().equals("partitions")));
         assertFalse(full.stream().anyMatch(c -> c.workingSet() > Integer.parseInt(c.param("branches"))));
-        List<Configuration> pilot = new ReadMixScenario().configurations(Profile.PILOT);
+        List<Configuration> pilot = new ReadMixScenario().configurations(Profile.PILOT).stream()
+                .filter(c -> c.accessMode().equals(Configuration.PLAIN)).toList();
         assertEquals(2 * 2 * 3, pilot.size(), "N = 10⁴ and 10⁶, both hub policies, all three modes, W = 8");
         assertTrue(pilot.stream().allMatch(c -> c.workingSet() == 8));
     }
