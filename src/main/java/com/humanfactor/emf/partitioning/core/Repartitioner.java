@@ -54,10 +54,10 @@ final class Repartitioner {
                 // partition would give it a new id, which a redo putting it back would then keep.
                 continue;
             }
-            if (m.registry.containsRoot(newRoot)) {
+            if (m.bookkeeping.containsRoot(newRoot)) {
                 continue; // already its own partition
             }
-            DefaultPartition owner = m.registry.byResource(newRoot.eResource());
+            DefaultPartition owner = m.bookkeeping.byResource(newRoot.eResource());
             if (owner != null && owner.root() == newRoot) {
                 continue; // already the root of a managed partition
             }
@@ -233,7 +233,7 @@ final class Repartitioner {
         if (!plan.restores.isEmpty()) {
             restoreUnmerged(plan.restores);
             for (String id : plan.restores) {
-                DefaultPartition restored = m.registry.byId(id);
+                DefaultPartition restored = m.bookkeeping.byId(id);
                 if (restored != null && restored.isLoaded()) {
                     reloaded.add(restored); // loaded from its stored copy, which holds what was split out of it since
                 }
@@ -264,7 +264,7 @@ final class Repartitioner {
                 child.resource().setModified(true);
             }
             Resource parentResource = root.eContainer().eResource();
-            DefaultPartition parent = m.registry.byResource(parentResource);
+            DefaultPartition parent = m.bookkeeping.byResource(parentResource);
             Map<EObject, String> capturedIds = captureIds(root); // preserve ids across the move (§9.3)
             merged.resource().getContents().remove(root); // reverts to the parent's resource
             reapplyIds(root, capturedIds);
@@ -352,7 +352,7 @@ final class Repartitioner {
             if (!(holder.resource() instanceof XMLResource xml)) {
                 continue;
             }
-            for (DefaultPartition each : m.registry.snapshot()) {
+            for (DefaultPartition each : m.bookkeeping.snapshot()) {
                 EObject inline = reloaded.contains(each) ? null : xml.getIDToEObjectMap().get(each.id());
                 if (inline != null && !inline.eIsProxy() && inline.eResource() == xml) {
                     m.persistence.undoSplit(each, holder.id());
@@ -372,7 +372,7 @@ final class Repartitioner {
 
     private List<Resource> loadedPartitionResources() {
         List<Resource> loaded = new ArrayList<>();
-        for (DefaultPartition each : m.registry.snapshot()) {
+        for (DefaultPartition each : m.bookkeeping.snapshot()) {
             if (each.isLoaded()) {
                 loaded.add(each.resource());
             }
@@ -391,7 +391,7 @@ final class Repartitioner {
         if (objectId == null || named == null) {
             return proxyUri;
         }
-        for (DefaultPartition partition : m.registry.all()) {
+        for (DefaultPartition partition : m.bookkeeping.all()) {
             if (partition.isLoaded() && partition.resource() instanceof XMLResource xml) {
                 EObject target = xml.getIDToEObjectMap().get(objectId);
                 if (target != null && target.eResource() == xml) {
@@ -421,7 +421,7 @@ final class Repartitioner {
         // the refresh's unload turned into a proxy to the reloaded partition. Name where the object is now.
         Map<String, URI> moved = new HashMap<>();
         for (EObject root : roots) {
-            DefaultPartition restored = m.registry.byResource(root.eResource());
+            DefaultPartition restored = m.bookkeeping.byResource(root.eResource());
             for (var it = EcoreUtil.getAllContents(Collections.singleton(root), false); it.hasNext(); ) {
                 EObject object = (EObject) it.next();
                 String id = DefaultPartitionManager.idOf(object);
@@ -430,7 +430,7 @@ final class Repartitioner {
                 }
             }
         }
-        for (DefaultPartition each : m.registry.snapshot()) {
+        for (DefaultPartition each : m.bookkeeping.snapshot()) {
             InternalEObject container = each.isLoaded() ? ((InternalEObject) each.root()).eInternalContainer() : null;
             URI now = container != null && container.eIsProxy() ? moved.get(container.eProxyURI().fragment()) : null;
             if (now != null && !now.equals(container.eProxyURI())) {
@@ -447,7 +447,7 @@ final class Repartitioner {
      */
     DefaultPartition materializePartition(EObject root, Map<EObject, String> capturedIds, String modelId) {
         String id = idFor(root, capturedIds);
-        if (m.registry.containsId(id)) {
+        if (m.bookkeeping.containsId(id)) {
             // Two fragment roots sharing an id would map to the same partition file
             // (§9.2) and silently overwrite each other — fatal for many models in one
             // store. Fail fast instead (§9.3 requires globally unique ids).
@@ -506,7 +506,7 @@ final class Repartitioner {
                 if (m.strategy.isFragmenting(containment)) {
                     materializePartition(child, capturedIds, modelId); // same model, new partition
                     verifyCrossDocumentLink(object, containment, child);
-                } else if (m.registry.containsRoot(child)) {
+                } else if (m.bookkeeping.containsRoot(child)) {
                     // Already a partition of its own, promoted before this one was made (§14.1): its objects
                     // and their ids stay in its resource, so this partition's ID map must not name them.
                     continue;
@@ -561,10 +561,10 @@ final class Repartitioner {
      * does not hold (§7.3), so a proxy is looked up by its URI, and accepted only if it is that partition's root.
      */
     private DefaultPartition partitionRootedAt(EObject object) {
-        DefaultPartition partition = m.registry.byRoot(object);
+        DefaultPartition partition = m.bookkeeping.byRoot(object);
         if (partition == null && object.eIsProxy()) {
             String id = m.resolver.fragmentRootIdIfPartition(((InternalEObject) object).eProxyURI().trimFragment());
-            DefaultPartition candidate = id != null ? m.registry.byId(id) : null;
+            DefaultPartition candidate = id != null ? m.bookkeeping.byId(id) : null;
             if (candidate != null && candidate.root() == object) {
                 partition = candidate;
             }
@@ -599,7 +599,7 @@ final class Repartitioner {
                     proxies.add(object);
                 }
             } else if (object.eResource() != merged.resource()) {
-                DefaultPartition child = m.registry.byResource(object.eResource());
+                DefaultPartition child = m.bookkeeping.byResource(object.eResource());
                 if (child != null && child.root() == object) {
                     children.add(child);
                 }
@@ -610,7 +610,7 @@ final class Repartitioner {
             DefaultPartition child = partitionRootedAt(proxy);
             EObject live = linkInPlace(proxy);
             if (child == null && live != null && !live.eIsProxy()) {
-                child = m.registry.byResource(live.eResource());
+                child = m.bookkeeping.byResource(live.eResource());
             }
             if (child != null && child.isLoaded()) {
                 m.holdOperand(child); // it must stay loaded until the save writes it
@@ -648,7 +648,7 @@ final class Repartitioner {
                     }
                     // A partition this session knows may hold another root object than this proxy: its parent was
                     // evicted and reloaded while it stayed loaded, unsaved perhaps, with no file to load yet.
-                    if (m.registry.byId(id) == null && !m.resourceSet.getURIConverter().exists(uri, null)) {
+                    if (m.bookkeeping.byId(id) == null && !m.resourceSet.getURIConverter().exists(uri, null)) {
                         continue;
                     }
                     proxies.add(object);
@@ -663,7 +663,7 @@ final class Repartitioner {
                 // back whole, by an undo or the application adding it again. A proxy to a deleted file could not.
                 EObject live = linkInPlace(proxy);
                 String id = m.resolver.fragmentRootIdIfPartition(((InternalEObject) proxy).eProxyURI().trimFragment());
-                DefaultPartition partition = id == null ? null : m.registry.byId(id);
+                DefaultPartition partition = id == null ? null : m.bookkeeping.byId(id);
                 if (partition != null && partition.isLoaded()) {
                     nested.putIfAbsent(partition.id(), partition);
                     subtrees.push(live != null && !live.eIsProxy() ? live : partition.root()); // walk inside it too

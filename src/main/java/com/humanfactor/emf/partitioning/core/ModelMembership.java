@@ -55,7 +55,7 @@ final class ModelMembership {
         }
     }
 
-    private final PartitionRegistry registry;
+    private final Bookkeeping bookkeeping;
     private final Set<EObject> removals = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<String> removedIds = new HashSet<>();
 
@@ -63,8 +63,8 @@ final class ModelMembership {
      * Judging against {@code removals}, the objects removed from a container since the last save, of which
      * {@code moves} were added to another.
      */
-    ModelMembership(PartitionRegistry registry, Collection<EObject> removals, Collection<EObject> moves) {
-        this.registry = registry;
+    ModelMembership(Bookkeeping bookkeeping, Collection<EObject> removals, Collection<EObject> moves) {
+        this.bookkeeping = bookkeeping;
         this.removals.addAll(removals);
         Set<EObject> moved = Collections.newSetFromMap(new IdentityHashMap<>());
         moved.addAll(moves);
@@ -91,7 +91,7 @@ final class ModelMembership {
             top = container;
             removalOnTheWay |= removals.contains(top);
         }
-        DefaultPartition owner = registry.byRoot(top);
+        DefaultPartition owner = bookkeeping.byRoot(top);
         if (removals.contains(top) || owner != null && removedIds.contains(owner.id())) {
             return Standing.REMOVED;
         }

@@ -164,7 +164,7 @@ class ModelMembershipTest {
     }
 
     private Standing standing(EObject object) {
-        return session.inspect(state -> new ModelMembership(state.registry(), state.maintenance().pendingRemovals(),
+        return session.inspect(state -> new ModelMembership(state.bookkeeping(), state.maintenance().pendingRemovals(),
                 state.maintenance().pendingMovesIncludingEvicted()).of(object));
     }
 

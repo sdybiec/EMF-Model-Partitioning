@@ -97,7 +97,7 @@ class PartitionInvariantsTest {
         bookOf(3); // a partition registers once loaded
         Partition d = session.partitionById(branchIds[3]);
         session.inspect(state -> {
-            state.registry().add(new DefaultPartition("p-bogus", rootId, d.resource(), d.root()));
+            state.bookkeeping().add(new DefaultPartition("p-bogus", rootId, d.resource(), d.root()));
             return null;
         });
         assertReported("R1 partition " + branchIds[3] + " is not found by its resource", false);

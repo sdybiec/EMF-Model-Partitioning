@@ -94,15 +94,8 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     PartitioningStrategy strategy;
 
-    final PartitionRegistry registry = new PartitionRegistry();
-
-    /**
-     * Partition id to the id of the partition whose list holds its root as a proxy: recorded when that partition
-     * is loaded from disk, or when the child is evicted and leaves a proxy there. A hint for the eviction pass of
-     * the child's next load ({@link #containingPartitionOf}); an entry outlived by a restructure only spares a
-     * partition needlessly. Written on unload, which takes no manager lock.
-     */
-    private final Map<String, String> containingPartition = new ConcurrentHashMap<>();
+    /** The registry (L6), the containing-partition hints (L9) and the queued deletes (L10): see {@link Bookkeeping}. */
+    final Bookkeeping bookkeeping = new MapBookkeeping();
 
     final DefaultMaintenanceCore maintenanceCore;
     final ModelAccessStrategy access;
@@ -236,7 +229,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         this.referenceIndex = new ReverseReferenceIndex(resourceSet.getURIConverter(), baseUri);
         this.catalog = new PartitionCatalog(resourceSet.getURIConverter(), baseUri);
         this.locationIndex = new LocationIndex(resourceSet.getURIConverter(), baseUri);
-        this.crossReferences = new CrossReferenceScanner(resourceSet, registry, resolver, referenceIndex);
+        this.crossReferences = new CrossReferenceScanner(resourceSet, bookkeeping, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
         this.access.attach(new StrategyHolds());
@@ -268,7 +261,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** Remember that partition {@code childId}'s root is held by partition {@code parentId} (for its reload's pass). */
     void recordContainingPartition(String childId, String parentId) {
-        containingPartition.put(childId, parentId);
+        bookkeeping.recordContainingPartition(childId, parentId);
     }
 
     /** The transaction-support strategy in use (spec §11); plain-EMF by default. */
@@ -309,7 +302,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
             }
             if (evictionManager != null) {
-                for (DefaultPartition partition : registry.all()) {
+                for (DefaultPartition partition : bookkeeping.all()) {
                     if (partition.isLoaded()) {
                         evictionManager.touch(partition); // account for what is already resident
                     }
@@ -329,7 +322,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** Judges what is in the model against the removals and moves pending until the next save. */
     ModelMembership membership() {
-        return new ModelMembership(registry, maintenanceCore.pendingRemovals(),
+        return new ModelMembership(bookkeeping, maintenanceCore.pendingRemovals(),
                 maintenanceCore.pendingMovesIncludingEvicted());
     }
 
@@ -394,12 +387,12 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * The partition whose list holds {@code partition}'s root as a proxy, if it is resident: the partition a load of
      * {@code partition} was reached from. EMF links a partition loaded through a containment proxy to its container
-     * only once the load returns, so the eviction pass of the load cannot see the parent; {@link #containingPartition}
-     * remembers it. {@code null} if unknown or not resident.
+     * only once the load returns, so the eviction pass of the load cannot see the parent; the hints (L9) remember it.
+     * {@code null} if unknown or not resident.
      */
     private DefaultPartition containingPartitionOf(DefaultPartition partition) {
-        String parentId = containingPartition.get(partition.id());
-        DefaultPartition parent = parentId == null ? null : registry.byId(parentId);
+        String parentId = bookkeeping.containingPartitionId(partition.id());
+        DefaultPartition parent = parentId == null ? null : bookkeeping.byId(parentId);
         return parent != null && parent != partition && parent.isLoaded() ? parent : null;
     }
 
@@ -414,7 +407,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 it.prune();
                 String childId = object.eProxyURI() == null ? null : partitionIdFromUri(object.eProxyURI());
                 if (childId != null) {
-                    containingPartition.put(childId, partition.id());
+                    bookkeeping.recordContainingPartition(childId, partition.id());
                 }
             }
         }
@@ -501,7 +494,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /** The model a currently-managed {@code object} belongs to, or {@code null} if unmanaged. */
     String modelIdOf(EObject object) {
         Resource resource = object.eResource();
-        DefaultPartition partition = registry.byResource(resource);
+        DefaultPartition partition = bookkeeping.byResource(resource);
         return partition == null ? null : partition.modelId();
     }
 
@@ -520,7 +513,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     @Override
     public Partition partitionOf(EObject object) {
-        return locked(() -> registry.byResource(object.eResource()));
+        return locked(() -> bookkeeping.byResource(object.eResource()));
     }
 
     /**
@@ -714,8 +707,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         try (DefaultEvictionManager.Operation op = operation()) {
             return locked(() -> {
                 List<EObject> targets = resolveOperands(objects);
-                if (targets.stream().allMatch(target -> registry.byRoot(target) != null)) {
-                    return targets.stream().map(target -> (Partition) registry.byRoot(target)).toList(); // no change
+                if (targets.stream().allMatch(target -> bookkeeping.byRoot(target) != null)) {
+                    return targets.stream().map(target -> (Partition) bookkeeping.byRoot(target)).toList(); // no change
                 }
                 saveCut(); // what is unsaved, first: the cut changes on a saved model
                 // The save may have left an operand's partition unloaded (it reloads nothing) or made one a partition
@@ -725,7 +718,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 saveCut();
                 List<Partition> result = new ArrayList<>();
                 for (EObject target : targets) {
-                    result.add(made.containsKey(target) ? made.get(target) : registry.byRoot(target));
+                    result.add(made.containsKey(target) ? made.get(target) : bookkeeping.byRoot(target));
                 }
                 return result;
             });
@@ -740,7 +733,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         try (DefaultEvictionManager.Operation op = operation()) {
             return locked(() -> {
                 EObject target = resolveOperands(List.of(object)).get(0);
-                DefaultPartition existing = registry.byRoot(target);
+                DefaultPartition existing = bookkeeping.byRoot(target);
                 return existing != null ? existing : promote(List.of(target)).get(target);
             });
         }
@@ -767,14 +760,14 @@ public final class DefaultPartitionManager implements PartitionManager {
     private Map<EObject, Partition> promote(List<EObject> targets) {
         Repartitioner.Repartition plan = new Repartitioner.Repartition();
         for (EObject target : targets) {
-            if (registry.byRoot(target) != null || plan.newRoots.contains(target)) {
+            if (bookkeeping.byRoot(target) != null || plan.newRoots.contains(target)) {
                 continue; // already its own partition
             }
             EObject container = target.eContainer();
             Resource parentResource = container != null ? container.eResource() : target.eResource();
             // Hold the aggregate being re-cut resident: creating the new partition (and loading any referrers)
             // drives eviction, which must not unload our own operands mid-move (§14.5).
-            holdOperand(registry.byResource(parentResource));
+            holdOperand(bookkeeping.byResource(parentResource));
             plan.newRoots.add(target);
         }
         plan.holdOperands = true;
@@ -934,13 +927,13 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void inline(List<EObject> roots) {
         Repartitioner.Repartition plan = new Repartitioner.Repartition();
         for (EObject root : roots) {
-            DefaultPartition merged = registry.byRoot(root);
+            DefaultPartition merged = bookkeeping.byRoot(root);
             if (merged == null) {
                 continue; // inlined already, by an earlier entry or a save in between
             }
             // Hold the parent (the inline target) and the partition being merged resident so a mid-operation
             // eviction cannot unload our operands (§14.5).
-            holdOperand(registry.byResource(root.eContainer().eResource()));
+            holdOperand(bookkeeping.byResource(root.eContainer().eResource()));
             holdOperand(merged);
             plan.merges.add(merged);
         }
@@ -975,14 +968,14 @@ public final class DefaultPartitionManager implements PartitionManager {
         // Load into the shared ResourceSet under the structural lock — a lazy load
         // mutates EMF state, so concurrent resolves would otherwise race (§10.1).
         return locked(() -> {
-            DefaultPartition target = registry.byId(targetId);
+            DefaultPartition target = bookkeeping.byId(targetId);
             statResolves.increment();
             if (target == null || !target.resource().isLoaded()) {
                 statResolveMisses.increment(); // will trigger a load
             }
             statAccess.computeIfAbsent(targetId, k -> new LongAdder()).increment();
             EObject resolved = resourceSet.getEObject(proxyUri, true);
-            trackResident(registry.byId(targetId)); // update LRU for an already-resident hit
+            trackResident(bookkeeping.byId(targetId)); // update LRU for an already-resident hit
             enforceMemoryBudget();
             return resolved;
         });
@@ -1036,7 +1029,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         List<PartitionStat> rows = new ArrayList<>();
         int resident = 0;
         long totalBytes = 0;
-        for (DefaultPartition partition : registry.all()) {
+        for (DefaultPartition partition : bookkeeping.all()) {
             long bytes = fileBytesOf(partition);
             boolean loaded = partition.isLoaded();
             if (loaded) {
@@ -1093,12 +1086,12 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** The partition with the given fragment-root id, if known to this manager. */
     public Partition partitionById(String id) {
-        return locked(() -> registry.byId(id));
+        return locked(() -> bookkeeping.byId(id));
     }
 
     /** All partitions currently known to this manager (a snapshot). */
     public Collection<Partition> partitions() {
-        return locked(() -> List.copyOf(registry.all()));
+        return locked(() -> List.copyOf(bookkeeping.all()));
     }
 
     /**
@@ -1108,7 +1101,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public Collection<Partition> modelPartitions(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
-        return locked(() -> registry.all().stream()
+        return locked(() -> bookkeeping.all().stream()
                 .filter(p -> p.modelId().equals(modelId))
                 .map(Partition.class::cast)
                 .toList());
@@ -1140,7 +1133,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(() -> {
             Resource rootResource = resourceSet.getResource(resolver.partitionResourceUri(rootId), true);
             startMaintenance(); // observe edits to the re-attached model
-            return registry.byResource(rootResource);
+            return bookkeeping.byResource(rootResource);
         });
     }
 
@@ -1166,13 +1159,13 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     List<DefaultPartition> membersOf(String modelId) {
-        return registry.all().stream()
+        return bookkeeping.all().stream()
                 .filter(p -> p.modelId().equals(modelId))
                 .toList();
     }
 
     void unregister(DefaultPartition partition) {
-        registry.remove(partition);
+        bookkeeping.remove(partition);
         statAccess.remove(partition.id());
         concurrency.forget(partition); // release starts a fresh optimistic epoch on re-attach (§10.5)
         if (eviction != null) {
@@ -1232,7 +1225,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     DefaultPartition register(String id, String modelId, Resource resource, EObject root) {
         DefaultPartition partition = new DefaultPartition(id, modelId, resource, root, PartitionState.NEW);
-        registry.add(partition);
+        bookkeeping.add(partition);
         linkResource(partition);
         statCreated.increment();
         trackResident(partition); // account against the eviction budget (§7.3)
@@ -1251,7 +1244,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (store != null) {
             partition.setStoreToken(store.versionToken(resource.getURI())); // ETag we are editing against (§13.5)
         }
-        registry.add(partition);
+        bookkeeping.add(partition);
         linkResource(partition);
         trackResident(partition); // account against the eviction budget (§7.3)
         return partition;
@@ -1275,7 +1268,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 for (Object notifier : notifiers) {
                     Resource resource = notifier instanceof Resource r ? r
                             : notifier instanceof EObject object && !object.eIsProxy() ? object.eResource() : null;
-                    DefaultPartition partition = registry.byResource(resource);
+                    DefaultPartition partition = bookkeeping.byResource(resource);
                     if (partition != null) {
                         ids.add(partition.id());
                     }
@@ -1286,7 +1279,7 @@ public final class DefaultPartitionManager implements PartitionManager {
 
         @Override
         public Runnable hold(Set<String> partitionIds) {
-            List<Partition> partitions = locked(() -> partitionIds.stream().map(registry::byId)
+            List<Partition> partitions = locked(() -> partitionIds.stream().map(bookkeeping::byId)
                     .filter(Objects::nonNull).map(Partition.class::cast).toList());
             EvictionManager installed = locked(() -> eviction);
             if (partitions.isEmpty() || installed == null) {
@@ -1359,7 +1352,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             return proxyUri;
         }
         return locked(() -> {
-            DefaultPartition partition = registry.byId(named);
+            DefaultPartition partition = bookkeeping.byId(named);
             if (partition != null && partition.isLoaded()) {
                 if (partition.resource() instanceof XMLResource xml) {
                     EObject target = xml.getIDToEObjectMap().get(objectId);
@@ -1434,10 +1427,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         structuralLock.lock();
         try {
-            DefaultPartition partition = registry.byResource(resource);
+            DefaultPartition partition = bookkeeping.byResource(resource);
             if (partition != null) {
                 partition.moveTo(PartitionState.LOADED);
-                registry.rekeyRoot(partition); // the reload brought back a new root object
+                bookkeeping.rekeyRoot(partition); // the reload brought back a new root object
                 trackResident(partition); // reloaded after eviction — resident again
                 if (store != null) {
                     // We just read the store's current version, so that ETag is now our CAS
@@ -1451,7 +1444,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 String modelId = catalog.modelIdOf(id);
                 registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
             }
-            DefaultPartition loaded = registry.byResource(resource);
+            DefaultPartition loaded = bookkeeping.byResource(resource);
             if (loaded != null) {
                 // What the stored copy just read holds is where those objects are stored: the index learns it here as
                 // well as at the save, so this session's copy matches what it has read and written (lever 2).
@@ -1469,9 +1462,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      * {@link PartitionInvariants}. It must only read: it resolves, loads and changes nothing.
      */
     <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
-        return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
+        return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, bookkeeping, catalog,
                 referenceIndex, locationIndex, this::currentLocation, maintenanceCore, eviction,
-                Map.copyOf(containingPartition),
+                bookkeeping.containingPartitions(),
                 decidedIds.isEmpty() && !evictionDeferred)));
     }
 
