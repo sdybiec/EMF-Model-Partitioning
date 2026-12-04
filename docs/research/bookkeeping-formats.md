@@ -42,6 +42,7 @@ partition, with an `id` (the EMF ID attribute), a `model`, and the object and ta
 many-valued string attributes. The model is dynamic EMF, and XMI uses the load options Tessera's partitions use.
 
 For each it measures:
+
 - **write all** and **read all**, as a migration and a reverse lookup do, and the heap held once all is read;
 - **point read:** from nothing loaded, one partition's model and objects, as a partition's load asks;
 - **point write:** from nothing loaded, one more object for one partition, persisted as today's saves are: read
@@ -82,12 +83,13 @@ the raw CSV.
   removed by sharding.
 - **Sharding decides the order of magnitude, not the format.** Sharded, every EMF format is under 3 ms a point
   operation, against today's 0.1 to 0.5 ms:
-  - `xmi-csv-256` is 1.1 to 3.3 times today's;
-  - `binary-256` is 1.7 to 8 times. The 8 is its point read at 10⁶ objects, 0.87 ms against 0.11 ms, which reads
-    each of a shard's object IDs as a string of its own.
+    - `xmi-csv-256` is 1.1 to 3.3 times today's;
+    - `binary-256` is 1.7 to 8 times. The 8 is its point read at 10⁶ objects, 0.87 ms against 0.11 ms, which reads
+      each of a shard's object IDs as a string of its own.
 
-  Part of the gap is that a record shard holds all three sidecars' data, where today's point write rewrites one
-  sidecar's shard.
+    Part of the gap is that a record shard holds all three sidecars' data, where today's point write rewrites one
+    sidecar's shard.
+
 - **"Very large as XMI" holds for one modelling only.** With one element per object ID, XMI is 3.8 times today's
   bytes. EMF's binary format is the same size as today's properties, and XMI with the IDs as one string per
   partition is within 4%.

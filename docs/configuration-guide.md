@@ -50,25 +50,25 @@ runnable and tested in
 - **A — load an on-disk model (recommended).** Load the file *through the manager*, so its UUID XMI
   reader populates its id map from your `xmi:id`s — **identities are preserved** (each fragment
   keeps its original id):
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#from-file -->
-  ```java
-  Resource monolith = manager.resourceSet().getResource(file, true);
-  manager.partition(monolith);
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#from-file -->
+    ```java
+    Resource monolith = manager.resourceSet().getResource(file, true);
+    manager.partition(monolith);
+    ```
 - **B — adopt a model already loaded in another `ResourceSet`.** Move its root into a fresh resource
   in the manager's `ResourceSet`, then partition. Cross-references are preserved; ids are regenerated
   (EMF's id map is per-resource), which is fine unless you depend on specific ids:
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#adopt -->
-  ```java
-  Resource monolith = manager.resourceSet().createResource(base.appendSegment("adopted.xmi"));
-  monolith.getContents().add(existingRoot);   // detaches it from your old resource
-  Partition root = manager.partition(monolith);
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#adopt -->
+    ```java
+    Resource monolith = manager.resourceSet().createResource(base.appendSegment("adopted.xmi"));
+    monolith.getContents().add(existingRoot);   // detaches it from your old resource
+    Partition root = manager.partition(monolith);
+    ```
 - **C — re-open a model already partitioned on the store** (a previous run persisted it):
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#reattach -->
-  ```java
-  Partition root = reopened.attachModel(rootId);   // loads only the root; the rest stays lazy
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java#reattach -->
+    ```java
+    Partition root = reopened.attachModel(rootId);   // loads only the root; the rest stays lazy
+    ```
 
 From then on, work through `manager.resourceSet()`: navigate with ordinary getters, edit, and call
 `manager.save()`.
@@ -175,14 +175,14 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   `EContentAdapter` on the resource set attaches itself to the reloaded objects). Re-navigate from a
   resident root to get the live object, or hold the objects you keep, which keeps their partitions
   resident until the scope closes:
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#hold -->
-  ```java
-  Book book = root.getBranches().get(0).getBooks().get(0);
-  try (DefaultEvictionManager.Hold held = manager.hold(book)) { // its partition stays resident
-      readEveryBranch(root);   // … loads that evict other partitions …
-      book.setTitle("Second edition"); // book is still the live object, not a stale proxy
-  }
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#hold -->
+    ```java
+    Book book = root.getBranches().get(0).getBooks().get(0);
+    try (DefaultEvictionManager.Hold held = manager.hold(book)) { // its partition stays resident
+        readEveryBranch(root);   // … loads that evict other partitions …
+        book.setTitle("Second edition"); // book is still the live object, not a stale proxy
+    }
+    ```
   Holds are counted pins: each scope releases only its own, and closing one never unpins what you
   pinned. Held partitions count against the budget, as pins do. A hold does not stop a partition from
   being deleted, merged into another or refreshed from the store.
@@ -211,18 +211,18 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   same reason, unloading or refreshing one throws.
 - **What a reader is in the middle of is spared** — the eviction pass that follows a load never
   evicts:
-  - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the
-    budget;
-  - the partitions that contain it, which a reader navigating down from a parent is still iterating;
-  - what a walk has resolved but not yet received. EMF's content iterators (`eContents()`,
-    `eAllContents()`, a resolving `EcoreUtil.getAllContents`) resolve one element ahead at every level
-    of the tree, so the pass also spares the partition loaded just before, and the last one loaded at
-    each level of partition nesting.
+    - the partition just loaded, so a reader is never handed an empty proxy, even when pins fill the
+      budget;
+    - the partitions that contain it, which a reader navigating down from a parent is still iterating;
+    - what a walk has resolved but not yet received. EMF's content iterators (`eContents()`,
+      `eAllContents()`, a resolving `EcoreUtil.getAllContents`) resolve one element ahead at every level
+      of the tree, so the pass also spares the partition loaded just before, and the last one loaded at
+      each level of partition nesting.
 
-  Without this, a walk would carry on through an evicted tree, reading proxies with their last-loaded
-  values. Resident load can exceed the budget by these partitions until the next pass: the one just
-  loaded, the one before it, and one per level of nesting (§1.6). Code that keeps its own references
-  across loads, beyond what an iterator holds, must pin what it holds.
+    Without this, a walk would carry on through an evicted tree, reading proxies with their last-loaded
+    values. Resident load can exceed the budget by these partitions until the next pass: the one just
+    loaded, the one before it, and one per level of nesting (§1.6). Code that keeps its own references
+    across loads, beyond what an iterator holds, must pin what it holds.
 
 ### 1.6 Cap per-partition size for a true guarantee
 
@@ -319,13 +319,13 @@ Granularity is the primary performance and memory lever (§4, §12).
 
 - **Designate boundaries** by marking containment references as fragmenting — by annotation
   (`@partition fragments=true`, `PartitioningAnnotations`) or programmatically:
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#boundaries -->
-  ```java
-  manager.setStrategy(PartitioningStrategy.newBuilder()
-          .fragmentOn(pkg.getLibrary_Branches())
-          .fragmentOn(pkg.getLibrary_Books())
-          .build());
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#boundaries -->
+    ```java
+    manager.setStrategy(PartitioningStrategy.newBuilder()
+            .fragmentOn(pkg.getLibrary_Branches())
+            .fragmentOn(pkg.getLibrary_Books())
+            .build());
+    ```
 - **Generated models must enable cross-document containment.** A fragmenting containment holds its
   child in a separate file, so its list must support EMF *cross-document containment*. Dynamic
   models (loaded from `.ecore`) do this automatically. **Generated** models only do if the genmodel
@@ -420,33 +420,33 @@ To change the global scheme, rebuild the model offline.
 
 1. **Load the model whole.** Attach it and resolve every partition so the entire object graph is in
    memory:
-   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#load-whole -->
-   ```java
-   Library whole = (Library) loader.attachModel(rootId).root();
-   for (var it = whole.eAllContents(); it.hasNext(); ) {
-       it.next(); // touch every object → every partition loads
-   }
-   ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#load-whole -->
+    ```java
+    Library whole = (Library) loader.attachModel(rootId).root();
+    for (var it = whole.eAllContents(); it.hasNext(); ) {
+        it.next(); // touch every object → every partition loads
+    }
+    ```
 2. **Consolidate into one document.** A deep copy collapses the cross-document containment back into
    a single tree and fixes up internal cross-references:
-   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#consolidate -->
-   ```java
-   Library consolidated = EcoreUtil.copy(whole);
-   ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#consolidate -->
+    ```java
+    Library consolidated = EcoreUtil.copy(whole);
+    ```
 3. **Re-partition with the new strategy**, into a *fresh* location (build the new set beside the old,
    don't mutate it in place):
-   <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#rebuild -->
-   ```java
-   DefaultPartitionManager v2 = new DefaultPartitionManager(newBase);
-   v2.resourceSet().getPackageRegistry().put(pkg.getNsURI(), pkg);
-   v2.setStrategy(PartitioningStrategy.newBuilder()
-           .fragmentOn(pkg.getLibrary_Branches())
-           .fragmentOn(pkg.getLibrary_Books())     // the new, finer boundary
-           .build());
-   Resource rebuilt = v2.resourceSet().createResource(newBase.appendSegment("source.xmi"));
-   rebuilt.getContents().add(consolidated);
-   Partition newRoot = v2.partition(rebuilt);
-   ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/RepartitionWholeModel.java#rebuild -->
+    ```java
+    DefaultPartitionManager v2 = new DefaultPartitionManager(newBase);
+    v2.resourceSet().getPackageRegistry().put(pkg.getNsURI(), pkg);
+    v2.setStrategy(PartitioningStrategy.newBuilder()
+            .fragmentOn(pkg.getLibrary_Branches())
+            .fragmentOn(pkg.getLibrary_Books())     // the new, finer boundary
+            .build());
+    Resource rebuilt = v2.resourceSet().createResource(newBase.appendSegment("source.xmi"));
+    rebuilt.getContents().add(consolidated);
+    Partition newRoot = v2.partition(rebuilt);
+    ```
 4. **Swap.** Point the application (and peers) at `newBase`; retire the old partition set once nothing
    references it. Building beside the old set keeps the switch atomic and reversible.
 
@@ -543,21 +543,21 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
   `setUndoHistoryPartitionLimit`). Past the limit the oldest commands leave the history:
   `canUndo()` turns false sooner, and the undo is never silently lost. Held partitions count
   against the eviction budget, like any hold (§1.5), so keep the limit well under it.
-  - Create the editing domain with `EmfTransactionModelAccessStrategy.over(resourceSet)`, or
-    `newEditingDomain(resourceSet)` if the application builds the strategy itself: a domain with
-    another command stack does not hold the history's partitions, and undo is unsafe once one is
-    evicted.
-  - Install the eviction manager before editing: holds taken earlier go to no eviction manager.
-  - No eviction pass runs while a write transaction is open: an unload there would be recorded
-    with the application's command and replayed by its undo. The pass waits for the next load or
-    pass after the commit, so a long command that loads many partitions can exceed the budget
-    until it commits.
-  - **Turn undo off** with `setUndoEnabled(false)` when the application does not need it. EMF
-    Transaction then records nothing, no partition is held for the history, and editing a list
-    of cross-partition references no longer loads every partition they point to: with undo on,
-    EMF's change recorder reads a changed list resolved, to record its old value. A command run
-    without recording undo flushes the history, since nothing before it can be undone correctly
-    past its changes.
+    - Create the editing domain with `EmfTransactionModelAccessStrategy.over(resourceSet)`, or
+      `newEditingDomain(resourceSet)` if the application builds the strategy itself: a domain with
+      another command stack does not hold the history's partitions, and undo is unsafe once one is
+      evicted.
+    - Install the eviction manager before editing: holds taken earlier go to no eviction manager.
+    - No eviction pass runs while a write transaction is open: an unload there would be recorded
+      with the application's command and replayed by its undo. The pass waits for the next load or
+      pass after the commit, so a long command that loads many partitions can exceed the budget
+      until it commits.
+    - **Turn undo off** with `setUndoEnabled(false)` when the application does not need it. EMF
+      Transaction then records nothing, no partition is held for the history, and editing a list
+      of cross-partition references no longer loads every partition they point to: with undo on,
+      EMF's change recorder reads a changed list resolved, to record its old value. A command run
+      without recording undo flushes the history, since nothing before it can be undone correctly
+      past its changes.
 - **Per-partition locking (§10.1).** Writers on *distinct* partitions never contend
   (`concurrencyController().acquireWrite(partition)`); distinct partitions have independent
   locks.
@@ -702,15 +702,15 @@ partitions entirely from S3.
   reports it.
 - **Cross-host writes (pessimistic)** — when a partition is so contended that optimistic retries
   thrash, take a fleet-exclusive lease first (§13.5-2):
-  <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#lease -->
-  ```java
-  manager.installLockService(new ObjectStoreLeaseLockService(s3, "locks", hostId));
-  try (var lease = manager.lockPartition(partitionId, Duration.ofSeconds(30), Duration.ofSeconds(5))) {
-      // load, edit, save — no other host holds this partition; renew for long edits
-      branch.setName("Edited under lease");
-      manager.save();
-  }
-  ```
+    <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#lease -->
+    ```java
+    manager.installLockService(new ObjectStoreLeaseLockService(s3, "locks", hostId));
+    try (var lease = manager.lockPartition(partitionId, Duration.ofSeconds(30), Duration.ofSeconds(5))) {
+        // load, edit, save — no other host holds this partition; renew for long edits
+        branch.setName("Edited under lease");
+        manager.save();
+    }
+    ```
   The lock lives on the object store itself (conditional PUT), or use a coordination service; the
   TTL frees a crashed holder's lock.
 - **Request cost** — object stores are request-priced; the `RequestCostHarness` (experiment #10)

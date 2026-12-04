@@ -15,6 +15,7 @@ The recording (1.7 MB) is not kept, as heap dumps are not.
 
 **The counters** were a scratch patch to the library on `c68724f`, not committed. `main` changed nothing in
 the library between `c68724f` and `3405d3b`. Each count is one call of:
+
 - `PartitionRegistry`: `add`, `remove`, `rekeyRoot`, `byId`, `byResource`, `byRoot`, `all`;
 - `DefaultPartition`: `moveTo` (by the state moved to), `state`;
 - `PartitionCatalog`: `put`, `remove`, `modelIdOf` (as `get`), `partitionsOf`;

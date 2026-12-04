@@ -44,6 +44,7 @@ mvn -q -Pexperiments,jmh test-compile exec:exec \
 
 The smoke profile also runs as unit tests (`ExperimentRunnerSmokeTest`) in every `mvn test`, so CI
 catches a broken runner or scenario:
+
 - one test checks cold start's outputs in detail;
 - one runs the other five scenarios, and checks that each produced rows in all three modes, and the
   monolith at both heaps;
@@ -57,6 +58,7 @@ about doubles their time.
 
 **Access modes.** The performance scenarios (workstreams 1–4) run each cell twice, side by side, once
 per access mode, the `access_mode` column (spec §12.4):
+
 - `plain`: the workload reaches the model directly, as plain EMF code does.
 - `emf_transaction`: the workload runs in an EMF Transaction editing domain over the model's resource
   set, in every mode. The monolith and the hand-split get EMF Transaction's own domain; Tessera gets
@@ -68,14 +70,14 @@ per access mode, the `access_mode` column (spec §12.4):
   constraints. The monolith and the hand-split open and save in a read transaction. Tessera opens with
   `attachModel` and saves with `save()`, which run their own transactions.
 
-  The partition-size sweep's persist phase, the initial partitioning, runs with plain access only.
-  Both modes of a cell measure one prepared model.
+    The partition-size sweep's persist phase, the initial partitioning, runs with plain access only.
+    Both modes of a cell measure one prepared model.
 
-  Plain access needs nothing. EMF Transaction needs `-Pemf-transaction`. A **full** run measures
-  both, and the runner refuses to start it, before writing anything, without EMF Transaction on the
-  class path. Set `EXPERIMENT_ACCESS=PLAIN`
-  to leave it out on purpose, or `EXPERIMENT_ACCESS=EMF_TRANSACTION` to run that arm alone. Other
-  profiles run what is on the class path. The JMH microbenchmarks run with plain access only.
+    Plain access needs nothing. EMF Transaction needs `-Pemf-transaction`. A **full** run measures
+    both, and the runner refuses to start it, before writing anything, without EMF Transaction on the
+    class path. Set `EXPERIMENT_ACCESS=PLAIN`
+    to leave it out on purpose, or `EXPERIMENT_ACCESS=EMF_TRANSACTION` to run that arm alone. Other
+    profiles run what is on the class path. The JMH microbenchmarks run with plain access only.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -133,6 +135,7 @@ Forks get exactly the configured JVM flags. `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`
 depends on `System.gc()`.
 
 **Microbenchmarks** run under JMH and differ only in who forks:
+
 - **Host:** the runner starts one host JVM per microbenchmark configuration, with the same flags and
   cleaned environment as any fork.
 - **Forks:** JMH, inside that host, starts `--forks` measurement JVMs with exactly the host's flags.
@@ -178,6 +181,7 @@ Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)): 
 the logical model. `TesseraEquivalenceProperties`, a jqwik property, builds the same model with the
 same IDs as a monolith and in Tessera, applies the same random sequence of operations to both, and
 compares canonical dumps:
+
 - after every save, reopen, eviction pass, split and merge;
 - at the end, after saving and reopening both cold.
 
@@ -185,39 +189,41 @@ Every dump after a reopen resolves every reference, so a stale href shows up as 
 checks invariants: no dangling reference, every opposite paired.
 
 Beyond the logical model, it checks Tessera's own state:
+
 - **Right after a save:** no partition is dirty and no maintenance is pending; and once compared, an
   eviction pass brings residency down to the root, plus, for the fair and weighted managers, at most one
   partition per group.
 - **After every save and reopen, and at the end:** what Tessera persisted is consistent, read back
   with plain EMF (`PersistedState`):
-  - every partition reachable from the root is stored, and every stored partition is reachable;
-  - the catalog lists exactly the stored partitions;
-  - each partition's entry in the reverse-reference index names every target its hrefs point at.
+    - every partition reachable from the root is stored, and every stored partition is reachable;
+    - the catalog lists exactly the stored partitions;
+    - each partition's entry in the reverse-reference index names every target its hrefs point at.
 
 - **Operations.**
-  - Attribute edits; add or remove a book, a loan or a borrower.
-  - Move a book, within its partition or across partitions; change a book's author, across
-    partitions; point a loan at a book in another branch.
-  - Reorder a list; add or remove a branch.
-  - Split a book (or a branch merged earlier) into a partition of its own; merge one back.
-  - Save, evict now, reopen.
-  - Undo and redo, on an EMF Transaction cell: both arms make their edits as commands on an editing
-    domain, Tessera's with its undo history held up to B partitions, and undo or redo their last.
+    - Attribute edits; add or remove a book, a loan or a borrower.
+    - Move a book, within its partition or across partitions; change a book's author, across
+      partitions; point a loan at a book in another branch.
+    - Reorder a list; add or remove a branch.
+    - Split a book (or a branch merged earlier) into a partition of its own; merge one back.
+    - Save, evict now, reopen.
+    - Undo and redo, on an EMF Transaction cell: both arms make their edits as commands on an editing
+      domain, Tessera's with its undo history held up to B partitions, and undo or redo their last.
 
-  Objects are named by persistent ID and looked up afresh along their containment path.
+    Objects are named by persistent ID and looked up afresh along their containment path.
+
 - **Cells.** These vary across sequences:
-  - a data seed;
-  - the hub policy, `ROOT` or `SHARDED`;
-  - the budget, B = 4 (the root plus the three partitions the widest operation needs) or 64;
-  - where Tessera stores its partitions and sidecars: local files, or an object store
-    (`S3PartitionStore` over an in-memory S3, with ETag compare-and-set writes);
-  - the access strategy: plain EMF, or EMF Transaction, where the arm edits inside write
-    transactions and reads its dumps inside read transactions, as an application on a transactional
-    editing domain does. EMF Transaction is drawn only when `-Pemf-transaction` puts its strategy on
-    the class path;
-  - the eviction manager: the default (LRU), the fair one or the weighted one. The fair and weighted
-    managers divide partitions into three groups by a hash of their ID, so their floors and quotas
-    protect partitions the default manager would evict.
+    - a data seed;
+    - the hub policy, `ROOT` or `SHARDED`;
+    - the budget, B = 4 (the root plus the three partitions the widest operation needs) or 64;
+    - where Tessera stores its partitions and sidecars: local files, or an object store
+      (`S3PartitionStore` over an in-memory S3, with ETag compare-and-set writes);
+    - the access strategy: plain EMF, or EMF Transaction, where the arm edits inside write
+      transactions and reads its dumps inside read transactions, as an application on a transactional
+      editing domain does. EMF Transaction is drawn only when `-Pemf-transaction` puts its strategy on
+      the class path;
+    - the eviction manager: the default (LRU), the fair one or the weighted one. The fair and weighted
+      managers divide partitions into three groups by a hash of their ID, so their floors and quotas
+      protect partitions the default manager would evict.
 - **On a failure** the property shrinks the sequence by delta debugging over the recorded operations,
   prints it with the cell, and writes it to `target/equivalence-failures/minimal-*.seq`, in the format of
   the regression cases.
@@ -272,6 +278,7 @@ replays every one in every `mvn test`. All of them diverged before the fixes lis
 [plan](experiment-plan.md#findings).
 
 `EquivalenceHarnessTest` checks the harness itself:
+
 - the arms agree on an unedited model;
 - a planted fault is caught at the next checkpoint and shrunk to its one operation;
 - splits and merges change the partitions but not the model;
@@ -296,15 +303,16 @@ seeds the property draws.
 - **The operations at each step** are a fixed list drawn from the model's state then, about 25 to 27:
   every operation type, on a few *focus* objects fixed at the start (two branches, a book in each, a
   loan), so that successive operations meet on the same objects.
-  - A move takes a focus book to the other focus branch, and back once it is there.
-  - Split or merge is offered, whichever applies to the object.
-  - A refresh of the partition that holds each focus object, applied only while nothing has been edited
-    since the last save, so that it drops no edit: what it meets is a split or a merge since that save,
-    or a save that failed. Not after a failed write to a file, which is torn: nothing reloads it.
-  - Undo and redo are offered on an EMF Transaction cell, and the other session's commits on an
-    object-store cell with plain access.
+    - A move takes a focus book to the other focus branch, and back once it is there.
+    - Split or merge is offered, whichever applies to the object.
+    - A refresh of the partition that holds each focus object, applied only while nothing has been edited
+      since the last save, so that it drops no edit: what it meets is a split or a merge since that save,
+      or a save that failed. Not after a failed write to a file, which is torn: nothing reloads it.
+    - Undo and redo are offered on an EMF Transaction cell, and the other session's commits on an
+      object-store cell with plain access.
 
-  It is a small alphabet, not every operand: the count grows as its size to the depth.
+    It is a small alphabet, not every operand: the count grows as its size to the depth.
+
 - **Every sequence of 1 to *d* operations** is run from a fresh model, and ends saved and reopened cold.
   A sequence that diverges is recorded once, as a regression case, and nothing that extends it is run.
 - **Every failure point.** For each sequence that passes, every storage write and delete Tessera made in
@@ -416,6 +424,7 @@ Without `-Pjmh` they are simply absent, and asking for one by name says it needs
 | `reference-hop` | `crossReference` | `cross_reference_time` | Follow the first generated loan whose `item` is a book in another branch, and read the title. In the monolith this is a pointer; in Tessera and the hand-split the book's partition is unloaded before every operation (untimed), so each one pays a cold proxy resolve |
 
 **Benchmark settings.**
+
 - **Mode:** average time, so each row's unit is `ns/op` (JMH's mean over that iteration's operations).
 - **Model:** built once per fork and not timed, exactly as the scenarios build it: the extended
   generator's model under `SHARDED`, medium locality, data seed 1 (`ScenarioSupport.buildSession`).
@@ -525,17 +534,17 @@ configuration also runs at the large heap.
 - **Read mix.** H1's primary workload: `POINT_READ` (a random book's title), `BROWSE` (every book's
   title) and `QUERY` (the borrower of every unreturned loan), in `WorkloadDriver`'s 35 : 20 : 10 read
   proportions, each on a hot branch picked uniformly from W branches drawn once (seed 13).
-  - **No fan-out.** `WorkloadDriver`'s query follows a loan's item and its author, which can be in
-    another branch or a writer region. This one stays in the branch, so the workload touches exactly
-    W branch partitions at every N.
-  - **Steady state.** Each iteration opens the model and touches every hot branch once, both
-    untimed, then times the operations. Warmup iterations warm the JIT; each iteration reopens a
-    fresh copy.
-  - **Fixed seeds.** The hot set and the operation sequence (seed 17) are the same in every fork and
-    iteration, so fork-to-fork variance is measurement variance.
-  - **Cells left out:** W above the model's branch count (W = 256 at 10⁴, which has 112 branches).
-  - **The memory window** runs from just before the open to just after the operations, so
-    `heap_retained_delta` is what the model holds in steady state.
+    - **No fan-out.** `WorkloadDriver`'s query follows a loan's item and its author, which can be in
+      another branch or a writer region. This one stays in the branch, so the workload touches exactly
+      W branch partitions at every N.
+    - **Steady state.** Each iteration opens the model and touches every hot branch once, both
+      untimed, then times the operations. Warmup iterations warm the JIT; each iteration reopens a
+      fresh copy.
+    - **Fixed seeds.** The hot set and the operation sequence (seed 17) are the same in every fork and
+      iteration, so fork-to-fork variance is measurement variance.
+    - **Cells left out:** W above the model's branch count (W = 256 at 10⁴, which has 112 branches).
+    - **The memory window** runs from just before the open to just after the operations, so
+      `heap_retained_delta` is what the model holds in steady state.
 - **Update and save.** k = 1 changed partition in a cold-open session, so only what the change touches
   is loaded. `A` edits the title of branch 2's first book; `S` adds a loan of that book to the
   branch's first borrower, both in the branch, so one partition changes. Timed: `update_save_time`
@@ -558,31 +567,32 @@ configuration also runs at the large heap.
   Following references is what makes locality matter: under a budget, a reference into another
   partition loads it. The hot set keeps W the same at every model size.
 - **Partition-size sweep.** The model size is fixed and the partition size varies:
-  - at granularity `branch`, every branch is scaled to about 10 (the shelf-sized level: the extended
-    library has no shelves), 89 (today's branch) or 1,000 objects
-    (`withObjectsPerBranch`, today's mix of writers, books, borrowers and loans), with as many
-    branches as keep the model at the target size;
-  - at granularity `book`, branches are today's 89 objects and every book is a partition too;
-  - the monolith is today's branches in one file.
+    - at granularity `branch`, every branch is scaled to about 10 (the shelf-sized level: the extended
+      library has no shelves), 89 (today's branch) or 1,000 objects
+      (`withObjectsPerBranch`, today's mix of writers, books, borrowers and loans), with as many
+      branches as keep the model at the target size;
+    - at granularity `book`, branches are today's 89 objects and every book is a partition too;
+    - the monolith is today's branches in one file.
 
-  `objects_per_partition` records the level. A level is left out where it would need more than 10⁵
-  partitions (target size ÷ objects per partition), the plan's cap, so `book` runs at 10⁴ and 10⁵ only. The
-  persist and read phases share the configuration columns and are told apart by metric name.
+    `objects_per_partition` records the level. A level is left out where it would need more than 10⁵
+    partitions (target size ÷ objects per partition), the plan's cap, so `book` runs at 10⁴ and 10⁵ only. The
+    persist and read phases share the configuration columns and are told apart by metric name.
+
 - **The sweep's byte budget.** H3 compares partition sizes at equal resident bytes, so the read phase's
   budget is in bytes and the same at every level; a partition count would favour small partitions.
-  - It counts each resident partition's on-disk XMI bytes (`EvictionEstimators.fileBytes()`), the
-    same at every level, so no expansion factor is needed.
-  - **The root partition counts 0.** It stays resident whatever the budget, because the eviction
-    manager protects an in-use model's root. Its size depends on the level and the hub policy: it
-    holds a proxy per child partition and, under `ROOT`, the shared writers. At 10⁵ objects it ranges
-    from about 47 KB to 710 KB. Counting it would leave each level a different budget for the
-    partitions the reads touch.
-  - The budget holds a few of the largest partitions, so the largest level is evicting, not
-    thrashing on a budget smaller than one partition. On disk a branch is about 1.3 KB at 10
-    objects, 10 KB at 89 and 114 KB at 1,000, and a book about 0.3 KB. The full profile's
-    512 KiB is about four 1,000-object branches; the smoke profile's 32 KiB is three 89-object
-    branches, or about 25 of 10 objects.
-  - `resident_bytes` records what the budget counted at the end of the reads.
+    - It counts each resident partition's on-disk XMI bytes (`EvictionEstimators.fileBytes()`), the
+      same at every level, so no expansion factor is needed.
+    - **The root partition counts 0.** It stays resident whatever the budget, because the eviction
+      manager protects an in-use model's root. Its size depends on the level and the hub policy: it
+      holds a proxy per child partition and, under `ROOT`, the shared writers. At 10⁵ objects it ranges
+      from about 47 KB to 710 KB. Counting it would leave each level a different budget for the
+      partitions the reads touch.
+    - The budget holds a few of the largest partitions, so the largest level is evicting, not
+      thrashing on a budget smaller than one partition. On disk a branch is about 1.3 KB at 10
+      objects, 10 KB at 89 and 114 KB at 1,000, and a book about 0.3 KB. The full profile's
+      512 KiB is about four 1,000-object branches; the smoke profile's 32 KiB is three 89-object
+      branches, or about 25 of 10 objects.
+    - `resident_bytes` records what the budget counted at the end of the reads.
 - **Eviction budget:** at a fixed 10⁵ objects (1,123 branches), budgets from one partition to all of
   them (the root, every branch and, under `SHARDED`, every writer region). Its reads touch a book or
   loan and its references, where the harness only touched the branch. The monolith, with no budget, is
@@ -653,11 +663,12 @@ Written once per run. It records:
 - **`seeds`:** run, order, bootstrap and data.
 - **`jdk`:** vendor, version and VM.
 - **`jvm`:** per heap series (`equal` and `large`):
-  - the requested and the forks' actual flags, and whether every fork of the series had the same;
-  - `-Xms`, `-Xmx`, the GC chosen and the collectors, and the forks measured;
-  - maximum heap.
+    - the requested and the forks' actual flags, and whether every fork of the series had the same;
+    - `-Xms`, `-Xmx`, the GC chosen and the collectors, and the forks measured;
+    - maximum heap.
 
-  Also the series prepare forks ran at (`large`), and the environment variables removed.
+    Also the series prepare forks ran at (`large`), and the environment variables removed.
+
 - **`host`:** CPU model, logical processors, total RAM, OS, version and release.
 - **`storage`:** filesystem type of the work directory and of the results directory.
 - **`software`:** EMF bundle versions read from the jars on the class path, and the Tessera version.
@@ -671,6 +682,7 @@ It never contains a host name, a user name or an absolute path.
 `failures.csv` lists every prepare or measure fork that exited non-zero or timed out, with its
 configuration, phase, exit code (−1 for a timeout) and the last line of its output, with the
 configuration's other columns appended, then:
+
 - `xmx_mb`: the fork's `-Xmx`, in MiB;
 - `error_class`: `OutOfMemoryError` if the log names one anywhere, `timeout`, else the simple name of the
   first exception or error the log names, or `exit`.
@@ -700,6 +712,7 @@ deliberate omission. In brief:
 
 **B = 1 holds the root, the partition being read and the one read before it.** The root counts 1.
 Neither mode's eviction pass after a load evicts:
+
 - the partition just loaded, which is being read;
 - the one loaded before it. EMF's content iterators resolve one element ahead, so a walk's next load
   comes before the walk has received the partition loaded last.
@@ -710,6 +723,7 @@ Tessera also spares the partitions containing the one loaded, and the last one l
 partition nesting; the hand-split partitions one level only.
 
 History, from the [plan's findings](experiment-plan.md#findings):
+
 - until the first equivalence suite's fixes, both modes evicted a partition inside its own load, and
   the read got an empty proxy;
 - until #32, they evicted the partition loaded before it, and a walk at B = 2 read most of the model as
@@ -737,16 +751,17 @@ the defaults.
 | `LibraryMetamodel.dynamic()` / `.generated()` | | Dynamic EMF from `extlibrary.ecore`, or the generated `examples.extlib` classes from the same `.ecore`. They produce the same model, but memory per object differs |
 
 **What a generated model provides.**
+
 - **Branches and regions:** `GeneratedModel` lists the real `branches` and, separately, the writer
   `regions`. Both are children of the root's `branches` feature, so a workload should pick from
   `branches`.
 - **Size:** `Config.expectedObjects()` gives the total object count before generating.
 - **Deterministic IDs:** `ExtendedLibraryGenerator.assignIds(resource, seed)` gives every object an
   `xmi:id`, `o<seed in base 36>-<index in base 36>` in containment order.
-  - Call it after adding the root to an `XMLResource` and before partitioning.
-  - Tessera keeps existing IDs, so partitions are named after them and every mode and fork shares
-    them. The test checks this by partitioning, reopening cold, and finding a branch and a book by
-    their generated IDs.
+    - Call it after adding the root to an `XMLResource` and before partitioning.
+    - Tessera keeps existing IDs, so partitions are named after them and every mode and fork shares
+      them. The test checks this by partitioning, reopening cold, and finding a branch and a book by
+      their generated IDs.
 
 Every scenario and both JMH microbenchmarks use this generator (see
 [Scenarios and their metrics](#scenarios-and-their-metrics)); the deprecated harnesses in `src/main`
@@ -821,18 +836,18 @@ analyser in `benchmark.heap`:
    twice.
 3. **`HeapBreakdown`** walks the tree from the GC roots, giving each object the term of the first
    classified object on its dominator chain:
-   - the `ApplicationHolder` → `M_application`;
-   - a model object (`DynamicEObjectImpl`, or a generated `extlib` class) → `M_resident`, sub-term
-     `stubs` if it is a proxy, `evicted_subtree` if it is a proxy inside a proxified tree, else
-     `objects`; a loaded resource → `M_resident` (its ID maps);
-   - a `URI` no single object dominates → `M_resident.stubs`: a partition's base URI, shared by the
-     proxy URIs of every stub pointing into that partition;
-   - an unloaded resource, the resource set, or any Tessera or hand-split class → `M_metadata`, by
-     class (`M_metadata.<Class>`, `M_metadata.unloaded-resource`, `M_metadata.resource-set`);
-   - under EMF Transaction, its editing domain, command stack, change recorder and recorded changes,
-     in Tessera (whose domain and stack subclass EMF Transaction's) and the hand-split alike →
-     `M_metadata.transaction`;
-   - anything else → runtime (`dump_runtime`).
+    - the `ApplicationHolder` → `M_application`;
+    - a model object (`DynamicEObjectImpl`, or a generated `extlib` class) → `M_resident`, sub-term
+      `stubs` if it is a proxy, `evicted_subtree` if it is a proxy inside a proxified tree, else
+      `objects`; a loaded resource → `M_resident` (its ID maps);
+    - a `URI` no single object dominates → `M_resident.stubs`: a partition's base URI, shared by the
+      proxy URIs of every stub pointing into that partition;
+    - an unloaded resource, the resource set, or any Tessera or hand-split class → `M_metadata`, by
+      class (`M_metadata.<Class>`, `M_metadata.unloaded-resource`, `M_metadata.resource-set`);
+    - under EMF Transaction, its editing domain, command stack, change recorder and recorded changes,
+      in Tessera (whose domain and stack subclass EMF Transaction's) and the hand-split alike →
+      `M_metadata.transaction`;
+    - anything else → runtime (`dump_runtime`).
 
 The analyser's sizes match Eclipse MAT's exactly on the classes compared (shallow and retained), and
 `HeapBreakdownTest` checks exact retained sizes on dumps of known objects. Set
@@ -879,6 +894,7 @@ Then register the scenario in `runner.Scenarios`. A scenario that needs package-
 classes, like `ColdStartScenario`, lives in the `benchmark` package under `src/experiments/java`.
 
 **Adding a microbenchmark.**
+
 1. Write a JMH benchmark class in `src/jmh/java`. Its `@Param` fields `mode` and `branches` are set
    from the configuration.
 2. Add a `JmhMicrobenchmark` subclass naming it and mapping each `@Benchmark` method to a metric name.

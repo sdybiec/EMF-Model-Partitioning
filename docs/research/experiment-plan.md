@@ -145,33 +145,33 @@ hide them. Each is a place where H1 or H2 could partly fail, and each gets its o
 draws, and a test proves it. Its parameters:
 
 - **Deterministic IDs.**
-  - `assignIds` gives every object an `xmi:id` of the form `o<seed in base 36>-<index in base 36>`, in
-    containment order, before partitioning.
-  - `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes and every fork carry
-    identical IDs. A test checks this by partitioning, reopening cold, and finding branches and books by
-    their generated IDs.
+    - `assignIds` gives every object an `xmi:id` of the form `o<seed in base 36>-<index in base 36>`, in
+      containment order, before partitioning.
+    - `DefaultPartitionManager.captureIds` keeps an existing ID, so all three modes and every fork carry
+      identical IDs. A test checks this by partitioning, reopening cold, and finding branches and books by
+      their generated IDs.
 - **Hub policy.**
-  - `ROOT`: shared writers in the root, as today.
-  - `SHARDED`: every `regionSize` branches get a *writer region* of their own, a library under the
-    root's `branches` (so a partition), and their cross-partition authors come only from it. That bounds
-    every partition's fan-in independently of N. A test checks the bound, and that under `ROOT` the
-    root's fan-in grows with N.
-  - Both are run, so the root-aggregate term can be measured and then controlled for.
+    - `ROOT`: shared writers in the root, as today.
+    - `SHARDED`: every `regionSize` branches get a *writer region* of their own, a library under the
+      root's `branches` (so a partition), and their cross-partition authors come only from it. That bounds
+      every partition's fan-in independently of N. A test checks the bound, and that under `ROOT` the
+      root's fan-in grows with N.
+    - Both are run, so the root-aggregate term can be measured and then controlled for.
 - **Partition size.**
-  - `withObjectsPerBranch(s)` sets each branch to exactly s objects in today's mix. Writers, books and
-    borrowers each keep at least one, so the minimum is 4.
-  - `forObjects` / `withObjects` pick the branch count for a target N.
-  - Per-branch content stays fixed while N grows by adding branches, so k and W keep the same meaning
-    at every N.
+    - `withObjectsPerBranch(s)` sets each branch to exactly s objects in today's mix. Writers, books and
+      borrowers each keep at least one, so the minimum is 4.
+    - `forObjects` / `withObjects` pick the branch count for a target N.
+    - Per-branch content stays fixed while N grows by adding branches, so k and W keep the same meaning
+      at every N.
 - **Cross-partition density.** `crossPartitionProbability` ∈ {0, 0.2, 0.5}. With
   `CrossAuthorTarget.OTHER_BRANCHES`, cross-partition authors are local writers of earlier branches, so
   `Book.author ↔ Writer.books` references also run branch to branch, as loans' items already do.
 - **Object implementation.**
-  - `LibraryMetamodel.dynamic()` uses dynamic EMF (`DynamicEObjectImpl`, from `extlibrary.ecore`).
-  - `LibraryMetamodel.generated()` uses the generated `examples.extlib` classes, generated from the
-    same `.ecore` with `containmentProxies="true"`.
-  - Generated objects store features in fields and dynamic ones in a settings array, so their
-    per-object memory differs. A test checks that both produce the same model.
+    - `LibraryMetamodel.dynamic()` uses dynamic EMF (`DynamicEObjectImpl`, from `extlibrary.ecore`).
+    - `LibraryMetamodel.generated()` uses the generated `examples.extlib` classes, generated from the
+      same `.ecore` with `containmentProxies="true"`.
+    - Generated objects store features in fields and dynamic ones in a settings array, so their
+      per-object memory differs. A test checks that both produce the same model.
 
 With the current per-branch mix (1 branch, 8 writers, 40 books, 15 borrowers, 25 loans: 89 objects) and
 21 root objects, N = 21 + 89 × branches.
@@ -208,11 +208,11 @@ Any factor that cannot be held equal is listed under [Threats to validity](#thre
 - **Time.** `System.nanoTime()` around the operation in a forked JVM. Time to build data and write it
   to disk is a separate *prepare* step, never inside a measured region.
 - **Settled heap.** At each checkpoint:
-  - Call `System.gc()`, pause 50 ms, and read heap used from `MemoryMXBean`.
-  - Repeat until two consecutive readings each differ from the previous one by at most 1% or 256 KiB,
-    for at most 10 rounds. The rounds taken and whether it settled are recorded with every reading.
-  - The runner refuses `-XX:+DisableExplicitGC` and `-XX:+ExplicitGCInvokesConcurrent`, under which
-    `System.gc()` would not run a full collection.
+    - Call `System.gc()`, pause 50 ms, and read heap used from `MemoryMXBean`.
+    - Repeat until two consecutive readings each differ from the previous one by at most 1% or 256 KiB,
+      for at most 10 rounds. The rounds taken and whether it settled are recorded with every reading.
+    - The runner refuses `-XX:+DisableExplicitGC` and `-XX:+ExplicitGCInvokesConcurrent`, under which
+      `System.gc()` would not run a full collection.
 - **GC activity.** Collection counts and accumulated times from every `GarbageCollectorMXBean`, as
   deltas over the measured window. Pause collectors are reported separately from concurrent-cycle
   collectors (G1's `G1 Concurrent GC`).
@@ -221,13 +221,13 @@ Any factor that cannot be held equal is listed under [Threats to validity](#thre
   capture it.
 - **Limits of the memory method.** The README's [Memory method and its limits](README.md#memory-method-and-its-limits)
   covers them in full:
-  - `System.gc()` is a request;
-  - settled heap is the live set, not the peak;
-  - small differences are noise;
-  - the baseline includes the JVM and the runner;
-  - collector time is not pure pause time;
-  - RSS includes native memory and is Linux-only;
-  - the page cache is not controlled.
+    - `System.gc()` is a request;
+    - settled heap is the live set, not the peak;
+    - small differences are noise;
+    - the baseline includes the JVM and the runner;
+    - collector time is not pure pause time;
+    - RSS includes native memory and is Linux-only;
+    - the page cache is not controlled.
 - **Minimum heap.** The smallest `-Xmx` at which the workload completes, with GC time ≤ 25% of wall
   time. It is found by bisection from 32 MB to 16 GB, to a resolution of 8 MB or 5%, whichever is
   larger. This is the most reviewer-proof memory metric, because it needs no attribution or sampling.
@@ -250,9 +250,9 @@ Any factor that cannot be held equal is listed under [Threats to validity](#thre
 - **Outcomes.** Each hypothesis has one pre-registered **primary outcome**. Everything else is reported
   as **exploratory**, so the paper does not have to correct for dozens of comparisons.
 - **Manipulation checks.** Each experiment checks that it measured what it meant to:
-  - the monolith's memory slope is about 1, or the memory measurement is broken;
-  - the eviction count is above 0 when W > B;
-  - the equivalence test actually exercised unloads and reloads.
+    - the monolith's memory slope is about 1, or the memory measurement is broken;
+    - the eviction count is above 0 when W > B;
+    - the equivalence test actually exercised unloads and reloads.
 - **Pilot.** Before the main runs, a pilot of 30 forks at two cells (N = 10⁴ and N = 10⁶, W = 8)
   estimates variance. Fork counts are then raised above the floors given below if needed, to reach a
   CI half-width of 5% of the median for time and 2% for memory, up to a cap of 50 forks.
@@ -270,39 +270,39 @@ passes in what it needs: the fragmenting references and the XMI options.
 **Design.**
 
 - **Resources.**
-  - One `ResourceSet` with a UUID XMI resource factory; every resource has
-    `setTrackingModification(true)`.
-  - The initial split walks the model top-down. Each object held by a fragmenting containment reference
-    (`branches`; `branches` and `books` at granularity `book`), and the model's root, becomes the root of
-    its own resource. The object stays in its parent's list: EMF cross-document containment. Both
-    implementations resolve containment proxies: `extlibrary.ecore` leaves `resolveProxies` at its default
-    `true`, and the generated classes were generated with `containmentProxies="true"`. The constructor
-    refuses a fragmenting reference that does not.
-  - Moving an object between resources drops its `xmi:id`, and a UUID resource gives it a fresh one, so
-    the split captures every ID first and puts it back afterwards, as Tessera does.
-  - Opening the root resource and navigating loads the rest on demand, through EMF's own proxy
-    resolution.
+    - One `ResourceSet` with a UUID XMI resource factory; every resource has
+      `setTrackingModification(true)`.
+    - The initial split walks the model top-down. Each object held by a fragmenting containment reference
+      (`branches`; `branches` and `books` at granularity `book`), and the model's root, becomes the root of
+      its own resource. The object stays in its parent's list: EMF cross-document containment. Both
+      implementations resolve containment proxies: `extlibrary.ecore` leaves `resolveProxies` at its default
+      `true`, and the generated classes were generated with `containmentProxies="true"`. The constructor
+      refuses a fragmenting reference that does not.
+    - Moving an object between resources drops its `xmi:id`, and a UUID resource gives it a fresh one, so
+      the split captures every ID first and puts it back afterwards, as Tessera does.
+    - Opening the root resource and navigating loads the rest on demand, through EMF's own proxy
+      resolution.
 - **Layout parity.**
-  - Files go to `partitions/` under the names Tessera's `DefaultPartitionUriResolver` gives the same IDs.
-    The baseline re-implements that case-safe naming function, a threat noted below.
-  - **Gate (passes):** `HandSplitParityTest` splits the same model with both and finds the same set of
-    file names, every file **byte-identical**, at both granularities, under both hub policies, with
-    dynamic and generated objects. Tessera's sidecars are not compared.
+    - Files go to `partitions/` under the names Tessera's `DefaultPartitionUriResolver` gives the same IDs.
+      The baseline re-implements that case-safe naming function, a threat noted below.
+    - **Gate (passes):** `HandSplitParityTest` splits the same model with both and finds the same set of
+      file names, every file **byte-identical**, at both granularities, under both hub policies, with
+      dynamic and generated objects. Tessera's sidecars are not compared.
 - **Eviction.** A hand-written LRU of loaded resources, under the same budget in the same unit as
   Tessera's: resources (the root counts 1) or on-disk bytes (the root counts 0). The root is never
   unloaded.
-  - It runs on every load, from EMF's `isLoaded` notifications, as Tessera's `installEviction` does. On
-    each load it evicts the least recently loaded resources until within budget. Each victim is saved
-    first if modified (Tessera's default `SAVE_THEN_EVICT`), then unloaded.
-  - **Ordered by load, not by access.** Under plain EMF navigation Tessera's LRU is ordered by load too.
-    It reorders a partition only when it loads, or when application code calls `manager.resolve()`, and
-    navigating to a loaded partition reaches neither. The baseline mirrors that, so a difference in
-    results cannot come from the policy. `HandSplitModel.touch(EObject)` gives access order to
-    applications that call it on every navigation; the workloads do not.
-  - **No evicted tree left reachable.** EMF's `unload()` turns objects into proxies in place, and the
-    parent's containment list still holds the old fragment root with its whole tree. The baseline swaps
-    in a fresh, empty proxy, as Tessera does. Delivery is off on the parent and the proxy while they are
-    linked, or EMF's modification tracking would mark the parent's resource modified.
+    - It runs on every load, from EMF's `isLoaded` notifications, as Tessera's `installEviction` does. On
+      each load it evicts the least recently loaded resources until within budget. Each victim is saved
+      first if modified (Tessera's default `SAVE_THEN_EVICT`), then unloaded.
+    - **Ordered by load, not by access.** Under plain EMF navigation Tessera's LRU is ordered by load too.
+      It reorders a partition only when it loads, or when application code calls `manager.resolve()`, and
+      navigating to a loaded partition reaches neither. The baseline mirrors that, so a difference in
+      results cannot come from the policy. `HandSplitModel.touch(EObject)` gives access order to
+      applications that call it on every navigation; the workloads do not.
+    - **No evicted tree left reachable.** EMF's `unload()` turns objects into proxies in place, and the
+      parent's containment list still holds the old fragment root with its whole tree. The baseline swaps
+      in a fresh, empty proxy, as Tessera does. Delivery is off on the parent and the proxy while they are
+      linked, or EMF's modification tracking would mark the parent's resource modified.
 - **Save.** Save every loaded resource whose `isModified()` is true.
 - **XMI options.** One constant, `benchmark.XmiOptions`: `LOAD` (deferred IDREF resolution) and `SAVE`
   (empty, which Tessera's internal saves also use). Every mode uses it.
@@ -310,19 +310,20 @@ passes in what it needs: the fragmenting references and the XMI options.
   excluded: a rough measure of what Tessera saves a team for these workloads alone. Application code
   calls into it at **5 places**: construction, `split`, `open`, `setBudget` and `save`.
 - **What it deliberately lacks**, all work Tessera does (for Section 2 of the paper):
-  - new fragment roots after the split (a new branch stays in its parent's resource);
-  - moving objects between resources, and re-homing objects whose partition boundary moves;
-  - reference repair: dangling proxies after a delete or a move, and cross-partition opposites kept
-    consistent across unloaded resources;
-  - the partition catalog (finding a partition by ID without loading its parents) and the
-    reverse-reference index;
-  - concurrency control and optimistic locking, and multi-host coordination;
-  - crash-safe commits (manifests) and the storage abstraction (S3 and other object stores);
-  - statistics, and the fairness and quota policies of the eviction managers.
+    - new fragment roots after the split (a new branch stays in its parent's resource);
+    - moving objects between resources, and re-homing objects whose partition boundary moves;
+    - reference repair: dangling proxies after a delete or a move, and cross-partition opposites kept
+      consistent across unloaded resources;
+    - the partition catalog (finding a partition by ID without loading its parents) and the
+      reverse-reference index;
+    - concurrency control and optimistic locking, and multi-host coordination;
+    - crash-safe commits (manifests) and the storage abstraction (S3 and other object stores);
+    - statistics, and the fairness and quota policies of the eviction managers.
 
-  Workloads that need one of these, such as a move across partitions, are excluded from three-mode
-  comparisons or run with documented manual handling. Which one is a per-workload decision, recorded in
-  the design table.
+    Workloads that need one of these, such as a move across partitions, are excluded from three-mode
+    comparisons or run with documented manual handling. Which one is a per-workload decision, recorded in
+    the design table.
+
 - **The smallest budget, the same in both split modes.** With B = 1 the root fills the budget. Neither
   mode evicts the partition a load brings in during that load's own eviction pass, so a read keeps its
   partition, one over budget, until the next read loads another (`HandSplitModelTest`); likewise under
@@ -352,48 +353,49 @@ CSV outputs and both smoke tests. Usage and file formats are in [README.md](READ
 design tables, block randomization and the page-cache conditions, each marked below.
 
 - **Two tools.**
-  - **JMH** (built, in the test-scoped Maven profile `jmh`) for microbenchmarks that fit it.
-    - **Built:** small-update save (`small-update`), and containment hop versus cross-reference resolve
-      (`reference-hop`). Warm point reads are planned.
-    - **Run:** the runner starts one host JVM per configuration with its flags and cleaned
-      environment, and JMH forks `--forks` measurement JVMs from it with the same flags.
-    - **Measurement:** average time, configured warmup and measured iterations, and `@Param` for mode
-      and size.
-    - **Output:** every measured iteration of every fork becomes a `measurements.csv` row, in `ns/op`.
-  - **The scenario runner** (built: `ExperimentRunner`) for macro experiments that JMH does not fit:
-    size sweeps to 10⁶, cold opens, minimum heap and heap dumps. It launches one child `java` per
-    (configuration, fork), with exactly the configured flags. Variables in the environment that would
-    add flags (`JAVA_TOOL_OPTIONS` and the like) are removed, and named in `environment.json`.
+    - **JMH** (built, in the test-scoped Maven profile `jmh`) for microbenchmarks that fit it.
+        - **Built:** small-update save (`small-update`), and containment hop versus cross-reference resolve
+          (`reference-hop`). Warm point reads are planned.
+        - **Run:** the runner starts one host JVM per configuration with its flags and cleaned
+          environment, and JMH forks `--forks` measurement JVMs from it with the same flags.
+        - **Measurement:** average time, configured warmup and measured iterations, and `@Param` for mode
+          and size.
+        - **Output:** every measured iteration of every fork becomes a `measurements.csv` row, in `ns/op`.
+    - **The scenario runner** (built: `ExperimentRunner`) for macro experiments that JMH does not fit:
+      size sweeps to 10⁶, cold opens, minimum heap and heap dumps. It launches one child `java` per
+      (configuration, fork), with exactly the configured flags. Variables in the environment that would
+      add flags (`JAVA_TOOL_OPTIONS` and the like) are removed, and named in `environment.json`.
 - **The runner's job.**
-  - **Built:**
-    - It expands each scenario's configurations for the selected profile (`smoke` or `full`).
-    - It **shuffles the measurement forks** from a recorded seed.
-    - It enforces a per-fork timeout.
-    - It records every failed or timed-out fork in `failures.csv`, instead of dropping it.
-  - **Planned:** a `design.csv` input, and blocked rather than plain randomization.
+    - **Built:**
+        - It expands each scenario's configurations for the selected profile (`smoke` or `full`).
+        - It **shuffles the measurement forks** from a recorded seed.
+        - It enforces a per-fork timeout.
+        - It records every failed or timed-out fork in `failures.csv`, instead of dropping it.
+    - **Planned:** a `design.csv` input, and blocked rather than plain randomization.
 - **Prepare and measure are separate** (built).
-  - A *prepare* fork builds and writes each configuration's model once into a cache directory.
-  - *Measure* forks copy it to a fresh directory per iteration and open it cold. Build cost is
-    measured in its own cells.
-  - Inside a fork: warmup iterations (discarded), then measured iterations, each one recorded. Cold
-    scenarios default to 0 warmup and 1 measured iteration, so every sample is a JVM that has never
-    opened a model.
+    - A *prepare* fork builds and writes each configuration's model once into a cache directory.
+    - *Measure* forks copy it to a fresh directory per iteration and open it cold. Build cost is
+      measured in its own cells.
+    - Inside a fork: warmup iterations (discarded), then measured iterations, each one recorded. Cold
+      scenarios default to 0 warmup and 1 measured iteration, so every sample is a JVM that has never
+      opened a model.
 - **Page cache** (planned). Two conditions:
-  - *warm*: one untimed read of every file before the measured fork;
-  - *cold*: `drop_caches` before each fork.
+    - *warm*: one untimed read of every file before the measured fork;
+    - *cold*: `drop_caches` before each fork.
 
-  Cold needs root. Without it, only warm is reported, and that is stated.
+    Cold needs root. Without it, only warm is reported, and that is stated.
+
 - **Environment record** (built): one **`environment.json`** per run, beside the results.
-  - **Recorded:**
-    - JDK vendor and version, and the forks' actual JVM flags (`-Xms`, `-Xmx` and the GC chosen
-      included), checked to be identical across forks, plus the collector names;
-    - CPU model, logical processors, total RAM, OS, version and release;
-    - the filesystem type of the work and results directories;
-    - EMF bundle versions read from the jars' manifests, and the Tessera version;
-    - git commit, the dirty flag and dirty paths, every seed, and start and end time.
-  - **Planned:** CPU frequency governor and turbo state, transparent huge pages, VM or container
-    detection, mount options, and load average at start.
-  - **Never** a host name, a user name or an absolute path.
+    - **Recorded:**
+        - JDK vendor and version, and the forks' actual JVM flags (`-Xms`, `-Xmx` and the GC chosen
+          included), checked to be identical across forks, plus the collector names;
+        - CPU model, logical processors, total RAM, OS, version and release;
+        - the filesystem type of the work and results directories;
+        - EMF bundle versions read from the jars' manifests, and the Tessera version;
+        - git commit, the dirty flag and dirty paths, every seed, and start and end time.
+    - **Planned:** CPU frequency governor and turbo state, transparent huge pages, VM or container
+      detection, mount options, and load average at start.
+    - **Never** a host name, a user name or an absolute path.
 - **Dirty tree** (built). The **full** profile refuses to run from a dirty working tree (exit 2) unless
   `--allow-dirty` is given. An allowed run's directory ends in `-dirty`, and `environment.json`
   records the override and the dirty paths. Smoke runs and exploratory runs write to `target/`.
@@ -508,24 +510,26 @@ timings 10 × (5 + 20).
 [Open question 5](#open-questions)):
 
 - **H1.**
-  - The primary β's 95% CI lower bound is above 0.10, **or**
-  - Tessera's median live heap at N = 10⁶ exceeds 1.5× its value at N = 10⁴ (same W, B and hub policy).
+    - The primary β's 95% CI lower bound is above 0.10, **or**
+    - Tessera's median live heap at N = 10⁶ exceeds 1.5× its value at N = 10⁴ (same W, B and hub policy).
 
-  Under hub policy `ROOT` a positive slope is *predicted*, from the root aggregate. It does not count
-  against H1 if workstream 4 attributes it to the root aggregate and the paper scopes the claim
-  accordingly, and it must be reported either way.
+    Under hub policy `ROOT` a positive slope is *predicted*, from the root aggregate. It does not count
+    against H1 if workstream 4 attributes it to the root aggregate and the paper scopes the claim
+    accordingly, and it must be reported either way.
+
 - **H2.**
-  - The primary β's 95% CI lower bound is above 0.10, **or** bytes written per save grows with N at
-    fixed k.
+    - The primary β's 95% CI lower bound is above 0.10, **or** bytes written per save grows with N at
+      fixed k.
 
-  In build-sessions, a slope explained by the registry scan is reported with its per-partition cost
-  (ns per registered partition). It does not count against H2 only if that cost stays below 10% of the
-  save time at N = 10⁶.
+    In build-sessions, a slope explained by the registry scan is reported with its per-partition cost
+    (ns per registered partition). It does not count against H2 only if that cost stays below 10% of the
+    save time at N = 10⁶.
+
 - **H3.**
-  - No interior optimum: the smallest s allowed by the cap has the best p95 latency **and** the lowest
-    persist time at equal bytes, **or**
-  - aggregate sizes (s ≥ 100) are within measurement noise (CIs overlapping) of the finest level on
-    every primary metric.
+    - No interior optimum: the smallest s allowed by the cap has the best p95 latency **and** the lowest
+      persist time at equal bytes, **or**
+    - aggregate sizes (s ≥ 100) are within measurement noise (CIs overlapping) of the finest level on
+      every primary metric.
 - **Manipulation check:** the monolith's live-heap slope must have a 95% CI that includes 1 and
   excludes 0.5. If not, the memory instrument is not measuring the model, and no H1 conclusion is
   drawn.
@@ -672,32 +676,32 @@ gate the spec already requires before any performance comparison is trusted
 **Design.**
 
 - **Two arms.**
-  - A monolithic UUID XMI model and a Tessera model, generated from the same seed, with the same IDs.
-  - Optional third arm: the hand-split, for the operations it supports.
+    - A monolithic UUID XMI model and a Tessera model, generated from the same seed, with the same IDs.
+    - Optional third arm: the hand-split, for the operations it supports.
 - **Operations.** Weighted and seeded, in a stateful property-based test (jqwik `ActionSequence`, which
   shrinks a failing sequence to a minimal one), or a custom seeded generator with delta-debugging if
   jqwik is not used.
-  - Set an attribute: title, pages, copies, category, loan dates, returned.
-  - Add or remove a book; add or remove a loan; add a borrower.
-  - **Move a book between branches**, which crosses partitions and exercises Tessera's re-homing.
-  - **Change a book's author**: local or shared writer, across partitions, maintaining the opposite.
-  - Point a loan's item at a book in another branch.
-  - Reorder within a list.
-  - Add a branch, which is a new partition. Remove a branch, only after removing inbound references,
-    with the same semantics in both arms.
-  - Save.
-  - **Evict now**: Tessera with B = 1–2, so that partitions unload and reload constantly. A no-op for the
-    monolith.
-  - **Reopen**: both arms closed and reopened from disk in a fresh `ResourceSet` and a fresh manager.
+    - Set an attribute: title, pages, copies, category, loan dates, returned.
+    - Add or remove a book; add or remove a loan; add a borrower.
+    - **Move a book between branches**, which crosses partitions and exercises Tessera's re-homing.
+    - **Change a book's author**: local or shared writer, across partitions, maintaining the opposite.
+    - Point a loan's item at a book in another branch.
+    - Reorder within a list.
+    - Add a branch, which is a new partition. Remove a branch, only after removing inbound references,
+      with the same semantics in both arms.
+    - Save.
+    - **Evict now**: Tessera with B = 1–2, so that partitions unload and reload constantly. A no-op for the
+      monolith.
+    - **Reopen**: both arms closed and reopened from disk in a fresh `ResourceSet` and a fresh manager.
 - **Addressing.** Operations name objects by **persistent ID**. Before each operation both arms look the
   object up afresh, by walking the containment path of IDs from the root, using only the EMF API.
   No `EObject` handle is kept across operations in the default condition.
 - **Checkpoints.**
-  - Every 10 operations, both arms produce a **canonical dump**: one line per object, sorted by ID.
-    Each line holds the object's class; container ID, containment feature and index; every attribute as
-    a canonical string; and every reference as the ordered list of target IDs.
-  - Every 50 operations, both arms save, reopen cold from disk and dump again. This catches persistence
-    bugs that the in-memory comparison would miss.
+    - Every 10 operations, both arms produce a **canonical dump**: one line per object, sorted by ID.
+      Each line holds the object's class; container ID, containment feature and index; every attribute as
+      a canonical string; and every reference as the ordered list of target IDs.
+    - Every 50 operations, both arms save, reopen cold from disk and dump again. This catches persistence
+      bugs that the in-memory comparison would miss.
 - **Stale-handle condition**, reported separately. The test keeps `EObject` handles across operations,
   including across eviction, and compares the values read through them. This is plain EMF
   partial-loading behaviour (an unloaded object becomes a proxy), not necessarily a Tessera defect. The
@@ -806,50 +810,54 @@ replayed in `EquivalenceRegressionTest`, and each fix has a core-level test (`Re
    each element. So the scan loaded partitions, and each load evicted another partition while the
    scan was walking it.
 
-   *Fix:* read through `basicIterator()`, as the reference-index scan already did.
+    *Fix:* read through `basicIterator()`, as the reference-index scan already did.
+
 2. **A moved book's referrers kept naming its old partition.** Minimal sequence: move a book to
    another branch, then save (or remove it). After a reopen, its writer's `books` no longer resolved.
-   - The save only marked dirty the loaded referrers that held the book resolved. A referrer holding
-     a proxy re-saved the stale href; an unloaded referrer kept it on disk.
-   - The proxy rewrite that did exist skipped referrers not in the registry. After `attachModel` that
-     is every partition not loaded yet. It also skipped the book's new partition.
-   - Before the save, an opposite update could not find the book through the stale proxy.
+    - The save only marked dirty the loaded referrers that held the book resolved. A referrer holding
+      a proxy re-saved the stale href; an unloaded referrer kept it on disk.
+    - The proxy rewrite that did exist skipped referrers not in the registry. After `attachModel` that
+      is every partition not loaded yet. It also skipped the book's new partition.
+    - Before the save, an opposite update could not find the book through the stale proxy.
 
-   *Fix:* the save rewrites every referrer the reverse-reference index names, loading it if needed.
-   A partition asked for an ID it does not hold looks in the other loaded partitions; IDs are unique
-   in a model.
+    *Fix:* the save rewrites every referrer the reverse-reference index names, loading it if needed.
+    A partition asked for an ID it does not hold looks in the other loaded partitions; IDs are unique
+    in a model.
+
 3. **Eviction got ahead of the save's maintenance.** Found by rerunning the quick tier on fixes 1 and
-   2. Minimal sequences: move a book, then evict now; or add a branch, point a reference at one of its
-   books, then evict now.
-   - The partition holding the moved book, or the new branch, was saved and unloaded before `save()`
-     reconciled it. By then the object was a proxy, so its referrers were never rewritten, and the
-     branch was never made a partition.
-   - An eviction save did not update the reverse-reference index, so later moves missed referrers
-     that only an eviction had saved.
+    2. Minimal sequences: move a book, then evict now; or add a branch, point a reference at one of its
+       books, then evict now.
+    - The partition holding the moved book, or the new branch, was saved and unloaded before `save()`
+      reconciled it. By then the object was a proxy, so its referrers were never rewritten, and the
+      branch was never made a partition.
+    - An eviction save did not update the reverse-reference index, so later moves missed referrers
+      that only an eviction had saved.
 
-   *Fix:*
-   - Eviction keeps resident a partition holding a new fragment root, or a moved object the
-     reverse-reference index names referrers for, until `save()`. It already kept resident a partition
-     whose save lost a store CAS.
-   - Eviction saves update the index.
-   - `save()` defers eviction until it has reconciled and saved.
-   - Only moved objects have their referrers rewritten. EMF signals a move as a removal plus an add;
-     a new object has no referrers on disk, and looking it up would build the index's whole reverse
-     map on a save that only added objects.
+    *Fix:*
 
-   A resident set can therefore exceed its budget between saves, by the partitions that gained a moved
-   object or a new branch since the last save.
+    - Eviction keeps resident a partition holding a new fragment root, or a moved object the
+      reverse-reference index names referrers for, until `save()`. It already kept resident a partition
+      whose save lost a store CAS.
+    - Eviction saves update the index.
+    - `save()` defers eviction until it has reconciled and saved.
+    - Only moved objects have their referrers rewritten. EMF signals a move as a removal plus an add;
+      a new object has no referrers on disk, and looking it up would build the index's whole reverse
+      map on a save that only added objects.
+
+    A resident set can therefore exceed its budget between saves, by the partitions that gained a moved
+    object or a new branch since the last save.
+
 4. **A load could evict the partition it was loading.** A first version of fix 3 kept every partition
    with any added object resident. The next quick-tier run failed lookups after a few additions at B = 4:
    the root and three held partitions filled the budget, so the eviction pass after each load evicted
    the only candidate, the partition just loaded. Workstream 1 had seen the same thing at B = 1 and
    recorded it as a property of the budget; it is a bug.
 
-   *Fix:* the eviction pass a load triggers never evicts that partition
-   (`DefaultEvictionManager.onAdmission`), so resident load can exceed the budget by that one
-   partition, as the configuration guide already allows ("budget + partitions admitted since the last
-   eviction pass"). The hand-split baseline gets the same rule, so the two split modes keep matching
-   eviction semantics.
+    *Fix:* the eviction pass a load triggers never evicts that partition
+    (`DefaultEvictionManager.onAdmission`), so resident load can exceed the budget by that one
+    partition, as the configuration guide already allows ("budget + partitions admitted since the last
+    eviction pass"). The hand-split baseline gets the same rule, so the two split modes keep matching
+    eviction semantics.
 
 With all four fixes the first version's quick tier passed: 1,000 sequences, about 85,000 operations and 10,800
 checkpoints per fork, with no fresh-lookup divergence, every sequence deterministic across two forks,
@@ -1135,43 +1143,45 @@ The long run is still to do; it gates the confirmatory results ([guardrail 6](#g
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
    behaviour for the sake of a benchmark. If a measurement truly needs an accessor:
-   - propose a narrowly scoped, read-only, documented one, saying why dump-based measurement cannot
-     answer the question;
-   - land it as its own reviewed change before data collection;
-   - log it in the deviations file.
+    - propose a narrowly scoped, read-only, documented one, saying why dump-based measurement cannot
+      answer the question;
+    - land it as its own reviewed change before data collection;
+    - log it in the deviations file.
 
-   The only accessor candidate identified was the sidecar-shard count in workstream 4, and it is not
-   needed: the dump attributes the shards by class. Workstream 4 found one **behaviour** change that
-   was needed: eviction must release the evicted tree ([Built: heap breakdown](#built-heap-breakdown)).
-   It is a correctness fix, not a measurement aid, and went in as its own reviewed change.
+    The only accessor candidate identified was the sidecar-shard count in workstream 4, and it is not
+    needed: the dump attributes the shards by class. Workstream 4 found one **behaviour** change that
+    was needed: eviction must release the evicted tree ([Built: heap breakdown](#built-heap-breakdown)).
+    It is a correctness fix, not a measurement aid, and went in as its own reviewed change.
+
 2. **Benchmark-only code and dependencies stay out of the published artifact.** (Decided
    2026-11-30, replacing the earlier proposal of a standalone `experiments/` project.)
-   - Experiment code lives in **`src/experiments/java`**, added as a **test** source root. It compiles
-     only into `target/test-classes`, so it cannot reach the published jar, and it always measures the
-     commit it was built from.
-   - Benchmark-only dependencies (JMH, JOL, jqwik and the like) are **test-scoped and added only by a
-     Maven profile** (`jmh` for JMH), so the default build never resolves them. The runner itself needs
-     none.
-   - Code it needs from today's `benchmark`/`workload` packages is used in place, from the same
-     package, not exported from `src/main`.
-   - The extended generator lives in `src/experiments/java` too, with a test proving that at today's
-     default parameters it generates the same model as `LibraryDataGenerator`.
+    - Experiment code lives in **`src/experiments/java`**, added as a **test** source root. It compiles
+      only into `target/test-classes`, so it cannot reach the published jar, and it always measures the
+      commit it was built from.
+    - Benchmark-only dependencies (JMH, JOL, jqwik and the like) are **test-scoped and added only by a
+      Maven profile** (`jmh` for JMH), so the default build never resolves them. The runner itself needs
+      none.
+    - Code it needs from today's `benchmark`/`workload` packages is used in place, from the same
+      package, not exported from `src/main`.
+    - The extended generator lives in `src/experiments/java` too, with a test proving that at today's
+      default parameters it generates the same model as `LibraryDataGenerator`.
 
-   The existing `benchmark` and `workload` packages are already in the published jar. Moving them out
-   is out of scope for this plan; it is a candidate cleanup.
+    The existing `benchmark` and `workload` packages are already in the published jar. Moving them out
+    is out of scope for this plan; it is a candidate cleanup.
+
 3. **Parity across modes.** All three modes use the same metamodel, generator, seed, IDs, XMI resource
    implementation and save options, JVM flags and eviction budget (see
    [What is held equal](#what-is-held-equal-across-modes)). Any difference is listed under
    [Threats to validity](#threats-to-validity).
 4. **Raw results are immutable.**
-   - Raw results of full runs go under `docs/research/results/raw/<YYYY-MM-DD>-<short-commit>/`, as CSV
-     plus `environment.json`, written only by the runner and **never edited by hand**. Smoke runs write
-     under `target/` and are never committed.
-   - A `sha256.csv` beside them lists every file's checksum.
-   - Derived tables and figures go under `docs/research/results/derived/`, produced by checked-in
-     scripts from the raw files.
-   - Heap dumps are too large to commit. Their classified output (`memory-decomposition.csv`) is
-     committed, and the dumps are archived elsewhere ([Open question 6](#open-questions)).
+    - Raw results of full runs go under `docs/research/results/raw/<YYYY-MM-DD>-<short-commit>/`, as CSV
+      plus `environment.json`, written only by the runner and **never edited by hand**. Smoke runs write
+      under `target/` and are never committed.
+    - A `sha256.csv` beside them lists every file's checksum.
+    - Derived tables and figures go under `docs/research/results/derived/`, produced by checked-in
+      scripts from the raw files.
+    - Heap dumps are too large to commit. Their classified output (`memory-decomposition.csv`) is
+      committed, and the dumps are archived elsewhere ([Open question 6](#open-questions)).
 5. **Fine-grained partitions are capped** at 10⁵ partitions per model in confirmatory runs (see
    [Fine-grained partitions: cap](#fine-grained-partitions-cap)).
 6. **The equivalence gate comes first.** No performance result is published from a commit whose
@@ -1291,35 +1301,37 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
 1. **Which model generator should the experiments use?** `BenchmarkModel`, `LibraryDataGenerator`, or
    an extension of one?
 
-   **Answered 2026-11-30: extend `LibraryDataGenerator`**, as recommended. The extension lives in
-   `src/experiments/java` and is proven identical to today's generator at its default parameters. The
-   reasons for the recommendation:
+    **Answered 2026-11-30: extend `LibraryDataGenerator`**, as recommended. The extension lives in
+    `src/experiments/java` and is proven identical to today's generator at its default parameters. The
+    reasons for the recommendation:
 
-   - **It has cross-partition references, `BenchmarkModel` has none.** `BenchmarkModel` declares
-     `relatedBooks` but never sets it. Its model therefore has no cross-partition references, which are
-     what partitioning makes expensive, what H2's change kinds X and O need, and what H4's opposite
-     maintenance needs. `LibraryDataGenerator` has `Book.author ↔ Writer.books` (an opposite),
-     `Loan.item`, `Loan.borrower ↔ Borrower.loans`, and a tunable cross-partition probability.
-   - **It is already seeded and skewed**, and it has a correctness oracle (`LibraryVerifier`) and a
-     workload driver whose operations map onto the workloads above.
-   - **It has a generated-code twin.** Its metamodel, `extlibrary.ecore`, is the same file the
-     generated `examples.extlib` classes come from, so the dynamic-versus-generated threat can be
-     tested rather than only stated. `BenchmarkModel` is a four-class dynamic toy with one attribute.
-   - **The extensions are needed either way:**
-     - **Deterministic IDs**, which the equivalence test needs; neither generator has them.
-     - **A hub policy**, because today's shared writers make the root grow with N, and H1 cannot be
-       tested cleanly without controlling it.
-     - **A partition-size parameter**, for H3.
-     - **Branch-to-branch cross-references**: today every cross-partition author points into the root.
+    - **It has cross-partition references, `BenchmarkModel` has none.** `BenchmarkModel` declares
+      `relatedBooks` but never sets it. Its model therefore has no cross-partition references, which are
+      what partitioning makes expensive, what H2's change kinds X and O need, and what H4's opposite
+      maintenance needs. `LibraryDataGenerator` has `Book.author ↔ Writer.books` (an opposite),
+      `Loan.item`, `Loan.borrower ↔ Borrower.loans`, and a tunable cross-partition probability.
+    - **It is already seeded and skewed**, and it has a correctness oracle (`LibraryVerifier`) and a
+      workload driver whose operations map onto the workloads above.
+    - **It has a generated-code twin.** Its metamodel, `extlibrary.ecore`, is the same file the
+      generated `examples.extlib` classes come from, so the dynamic-versus-generated threat can be
+      tested rather than only stated. `BenchmarkModel` is a four-class dynamic toy with one attribute.
+    - **The extensions are needed either way:**
+        - **Deterministic IDs**, which the equivalence test needs; neither generator has them.
+        - **A hub policy**, because today's shared writers make the root grow with N, and H1 cannot be
+          tested cleanly without controlling it.
+        - **A partition-size parameter**, for H3.
+        - **Branch-to-branch cross-references**: today every cross-partition author points into the root.
 
-     `BenchmarkModel` would need all of these plus references and IDs. `LibraryDataGenerator` needs
-     only these.
-   - **What is lost.** `BenchmarkModel`'s shelf level, which gave the README its three granularities.
-     H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
-     `BenchmarkModel` through the new runner keeps continuity with the published README tables.
+        `BenchmarkModel` would need all of these plus references and IDs. `LibraryDataGenerator` needs
+        only these.
 
-   The scenarios and, since workstream 3 was built, the JMH microbenchmarks use the extension. Only
-   the deprecated harnesses in `src/main` keep `BenchmarkModel`.
+    - **What is lost.** `BenchmarkModel`'s shelf level, which gave the README its three granularities.
+      H3 replaces that with a partition-size parameter, a cleaner variable. One calibration run of
+      `BenchmarkModel` through the new runner keeps continuity with the published README tables.
+
+    The scenarios and, since workstream 3 was built, the JMH microbenchmarks use the extension. Only
+    the deprecated harnesses in `src/main` keep `BenchmarkModel`.
+
 2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
    with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
    today's generator behaviour, be the headline?
