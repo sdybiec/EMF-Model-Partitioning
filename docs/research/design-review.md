@@ -619,13 +619,42 @@ L4 would stop being a record.
 failed one regression case (`redo-of-a-removal-keeps-a-nested-partition`). A merge leaves proxies in the root's
 partition naming the merged partition; a removal clears references through them; and the undo puts back two books
 detached from the model, so the save after it finds a dangling `href`. Rewriting the proxies in loaded partitions
-alone mended it, and turning derived resolution off did not. So EMF Transaction's undo relies on the proxies it
-records carrying current URIs. How exactly is not yet known, and is the open question for anyone taking this lever
-further.
+alone mended it, and turning derived resolution off did not.
 
 So proxies in loaded partitions are rewritten on a move, as before, and S2 and R8 judge them strictly. What lever 2
 changed is that nothing stored depends on that bookkeeping: the save writes `href`s from where objects are, and a
 proxy that is out of date all the same resolves.
+
+**Why the undo needed current URIs (2026-12-04).** The dependency is in Tessera's own code, not in EMF. It was found
+by restoring step 3 on `main` and tracing the regression case through EMF's change recorder:
+1. After the merge, a writer's `books` list in the root's partition holds the merged branch's books as proxies that
+   name the merged partition.
+2. The removal clears each book's `author`. EMF updates the opposite end by removing the book from the writer's
+   list. It finds the book by resolving the proxies in the list, but removes the proxy itself, and its notification
+   carries the proxy.
+3. Recorded as it is, that proxy is what the undo puts back. The undo also restores `author`, whose opposite adds
+   the live book: the list holds the book twice. EMF Transaction's undo then fails with "The 'no duplicates'
+   constraint is violated", part-way. The branch is left detached, and its books are still referenced, which is the
+   dangling `href`.
+4. Tessera already guards against step 3: `EmfTransactionModelAccessStrategy`'s recorder
+   (`PartitionAwareRecorder`) records the loaded object a removed proxy stands for. But it finds that object by
+   reading the proxy's URI literally: the resource the URI names, then the object in it. A URI naming a merged
+   partition names no resource, so the guard records the proxy. With L4, every proxy names where its object is, and
+   the guard finds it.
+
+**Retiring L4 is then within reach.** The guard should ask the resource set for the object without loading anything
+(`getEObject(uri, false)`), which derives where the object is now, as resolution does. With step 3 restored and that
+one change:
+- all 59 regression cases pass under EMF Transaction, this one included;
+- the full suites fail only two tests, plain (2 of 515) and under EMF Transaction (2 of 548). Both test L4 itself:
+  - `EvictionPersistenceTest.aMergeLeavesNoHrefToItsDeletedFileForAnObjectMovedOutOfIt` checks the proxy's URI in
+    memory. What it protects against is resolving that URI and creating an empty resource for the deleted file. That
+    would be checked directly instead.
+  - `PartitionInvariantsTest.s2AReferenceNamingThePartitionItsTargetLeft` plants a proxy naming the wrong partition,
+    which S2, judging by where a proxy resolves, no longer reports. It needs a proxy that resolves nowhere.
+
+That would be its own change, under the property and the exhaustive sequences: L4 would leave the location records,
+and with it the rewriting in `CrossReferenceScanner` and the repointing after a refresh.
 
 **A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
 whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
