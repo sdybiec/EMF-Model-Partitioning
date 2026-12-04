@@ -95,7 +95,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     PartitioningStrategy strategy;
 
     /** The registry (L6), the containing-partition hints (L9) and the queued deletes (L10): see {@link Bookkeeping}. */
-    final Bookkeeping bookkeeping = new MapBookkeeping();
+    final Bookkeeping bookkeeping = Bookkeeping.create();
 
     final DefaultMaintenanceCore maintenanceCore;
     final ModelAccessStrategy access;

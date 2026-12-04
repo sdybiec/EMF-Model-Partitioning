@@ -69,7 +69,7 @@ final class PartitionPersistence {
                 // and must not bring the merged partition back beside it, though the save may yet fail.
                 for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
                     if (partition.id().equals(pending.mergedInto)) {
-                        pending.commit();
+                        m.bookkeeping.commitDelete(pending.uri);
                     }
                 }
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
@@ -80,7 +80,9 @@ final class PartitionPersistence {
             m.referenceIndex.save();
             m.catalog.save();
             m.locationIndex.save();
-            m.bookkeeping.queuedDeletes().forEach(QueuedDelete::commit); // nothing stored names them now
+            for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
+                m.bookkeeping.commitDelete(pending.uri); // nothing stored names them now
+            }
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
         } catch (IOException e) {

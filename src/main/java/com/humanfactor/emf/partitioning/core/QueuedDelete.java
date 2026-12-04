@@ -30,7 +30,7 @@ final class QueuedDelete {
     final Set<String> targets;
     /** Its location-index entry: the objects its stored copy holds. */
     final Set<String> objects;
-    private boolean committed;
+    private final boolean committed;
 
     QueuedDelete(URI uri, String id, String modelId, String token, boolean checked, String mergedInto,
             Set<String> targets, Set<String> objects, boolean committed) {
@@ -50,7 +50,9 @@ final class QueuedDelete {
         return committed;
     }
 
-    void commit() {
-        committed = true;
+    /** This delete, committed: what {@link Bookkeeping#commitDelete} keeps in its place. */
+    QueuedDelete committedCopy() {
+        return committed ? this
+                : new QueuedDelete(uri, id, modelId, token, checked, mergedInto, targets, objects, true);
     }
 }
