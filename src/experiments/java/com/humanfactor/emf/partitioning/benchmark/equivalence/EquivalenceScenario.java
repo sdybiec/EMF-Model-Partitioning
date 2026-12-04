@@ -73,6 +73,12 @@ public final class EquivalenceScenario implements Scenario {
     public static final String LENGTH_ENV = "EQUIVALENCE_LENGTH";
     /** Where divergences' minimal sequences are written. */
     public static final String FAILURES_ENV = "EQUIVALENCE_FAILURES";
+    /**
+     * The access strategies a run covers, comma-separated ({@code PLAIN}, {@code EMF_TRANSACTION}); both by default.
+     * Shared with {@link ExhaustiveScenario}.
+     */
+    public static final String ACCESS_ENV = "EQUIVALENCE_ACCESS";
+    static final String ACCESS = "access";
 
     private record Design(long objects, int sequences, int length) {
     }
@@ -95,18 +101,47 @@ public final class EquivalenceScenario implements Scenario {
         int sequences = positive(SEQUENCES_ENV, design.sequences());
         int length = positive(LENGTH_ENV, design.length());
         List<Configuration> configs = new ArrayList<>();
-        for (HubPolicy hub : List.of(HubPolicy.ROOT, HubPolicy.SHARDED)) {
-            for (int budget : List.of(4, 64)) {
-                EquivalenceRun.Cell cell = new EquivalenceRun.Cell(0, design.objects(), hub, budget);
-                Configuration config = new Configuration(NAME, Configuration.TESSERA, design.objects(), "branch",
-                        budget, Configuration.PARTITIONS, hub.name().toLowerCase(Locale.ROOT),
-                        cell.model().objectsPerBranch(), Configuration.DYNAMIC, null, null, 0, 1,
-                        Map.of(SEQUENCES, Integer.toString(sequences), LENGTH, Integer.toString(length)));
-                // One fork a cell: every fork draws fresh sequences, so more forks would only mean more sequences.
-                configs.add(profile == Profile.FULL ? config.withParam(ExperimentRunner.FORKS_PARAM, "1") : config);
+        for (EquivalenceRun.Access access : accesses(profile)) {
+            for (HubPolicy hub : List.of(HubPolicy.ROOT, HubPolicy.SHARDED)) {
+                for (int budget : List.of(4, 64)) {
+                    EquivalenceRun.Cell cell = new EquivalenceRun.Cell(0, design.objects(), hub, budget);
+                    Configuration config = new Configuration(NAME, Configuration.TESSERA, design.objects(), "branch",
+                            budget, Configuration.PARTITIONS, hub.name().toLowerCase(Locale.ROOT),
+                            cell.model().objectsPerBranch(), Configuration.DYNAMIC, null, null, 0, 1,
+                            Map.of(SEQUENCES, Integer.toString(sequences), LENGTH, Integer.toString(length),
+                                    ACCESS, access.name(),
+                                    // The result files have no column for it: the rows' variant names it.
+                                    Configuration.VARIANT_PARAM, access.name().toLowerCase(Locale.ROOT)));
+                    // One fork a cell: every fork draws fresh sequences, so more forks would only mean more sequences.
+                    configs.add(profile == Profile.FULL ? config.withParam(ExperimentRunner.FORKS_PARAM, "1") : config);
+                }
             }
         }
         return configs;
+    }
+
+    /**
+     * The access strategies a run covers: plain and EMF Transaction, unless {@link #ACCESS_ENV} names fewer. A full run
+     * is a confirmatory one, and must cover what it names: it refuses to start without EMF Transaction on the
+     * classpath ({@code -Pexperiments,emf-transaction}) rather than leave it out unnoticed. A smoke run covers what is
+     * there.
+     */
+    static List<EquivalenceRun.Access> accesses(Profile profile) {
+        String named = System.getenv(ACCESS_ENV);
+        List<EquivalenceRun.Access> wanted = named == null || named.isBlank()
+                ? List.of(EquivalenceRun.Access.values())
+                : java.util.Arrays.stream(named.split(",")).map(String::strip)
+                        .map(each -> EquivalenceRun.Access.valueOf(each.toUpperCase(Locale.ROOT))).toList();
+        List<EquivalenceRun.Access> covered = new ArrayList<>();
+        for (EquivalenceRun.Access access : wanted) {
+            if (access.available()) {
+                covered.add(access);
+            } else if (profile == Profile.FULL) {
+                throw new IllegalStateException("a full run covers " + access + ", which is not on the classpath: run"
+                        + " with -Pexperiments,emf-transaction, or set " + ACCESS_ENV + "=PLAIN to leave it out");
+            }
+        }
+        return covered;
     }
 
     /** Nothing to prepare: each sequence generates its own model from the cell's seed. */
@@ -125,6 +160,10 @@ public final class EquivalenceScenario implements Scenario {
         properties.put("equivalence.objects", Long.toString(config.modelSizeObjects()));
         properties.put("equivalence.hub", config.hubPolicy().toUpperCase(Locale.ROOT));
         properties.put("equivalence.budget", Integer.toString(config.evictionBudget()));
+        String access = config.params().get(ACCESS);
+        if (access != null) {
+            properties.put("equivalence.access", access);
+        }
         properties.put("equivalence.length", config.param(LENGTH));
         properties.put("equivalence.work", directory.resolve("work").toString());
         properties.put("equivalence.failures", failures.toString());

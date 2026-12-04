@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.benchmark.equivalence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -39,16 +40,31 @@ class EquivalenceScenarioTest {
         EquivalenceRun.faultForTesting = null;
     }
 
+    /**
+     * A full run covers plain access and EMF Transaction, each in every cell of hub policy and budget: without EMF
+     * Transaction on the classpath it refuses to start rather than leave it out. A smoke run covers what is there.
+     */
     @Test
-    void oneForkPerCellOfHubPolicyAndBudget() {
+    void oneForkPerCellOfHubPolicyBudgetAndAccess() {
+        assertTrue(scenario.configurations(Profile.PILOT).isEmpty(), "no variance to estimate");
+        if (!EquivalenceRun.Access.EMF_TRANSACTION.available()) {
+            IllegalStateException refused = assertThrows(IllegalStateException.class,
+                    () -> scenario.configurations(Profile.FULL));
+            assertTrue(refused.getMessage().contains("-Pexperiments,emf-transaction"), refused.getMessage());
+            List<Configuration> smoke = scenario.configurations(Profile.SMOKE);
+            assertEquals(4, smoke.size(), "plain access in each cell of hub policy and budget");
+            assertTrue(smoke.stream().allMatch(c -> "plain".equals(c.variant())));
+            return;
+        }
         List<Configuration> full = scenario.configurations(Profile.FULL);
-        assertEquals(4, full.size());
-        assertEquals(Map.of("root", 2L, "sharded", 2L),
-                full.stream().collect(Collectors.groupingBy(Configuration::hubPolicy, Collectors.counting())));
+        assertEquals(8, full.size());
+        assertEquals(Map.of("plain", 4L, "emf_transaction", 4L),
+                full.stream().collect(Collectors.groupingBy(Configuration::variant, Collectors.counting())));
+        assertEquals(full.size(), full.stream().map(c -> List.of(c.hubPolicy(), c.evictionBudget(), c.variant()))
+                .distinct().count(), "the result files' columns tell every cell apart");
         assertTrue(full.stream().allMatch(c -> c.param(ExperimentRunner.FORKS_PARAM).equals("1")
                 && c.mode().equals(Configuration.TESSERA) && List.of(4, 64).contains(c.evictionBudget())));
-        assertEquals(4, scenario.configurations(Profile.SMOKE).size());
-        assertTrue(scenario.configurations(Profile.PILOT).isEmpty(), "no variance to estimate");
+        assertEquals(8, scenario.configurations(Profile.SMOKE).size());
     }
 
     @Test
