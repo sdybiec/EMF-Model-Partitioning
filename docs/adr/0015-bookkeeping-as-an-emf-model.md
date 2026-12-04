@@ -1,6 +1,7 @@
 # 0015 — Tessera's partition bookkeeping as an EMF model
 
-**Status:** Proposed · **Spec:** §6.4, §7.3, §9.4
+**Status:** Proposed · **Spec:** §6.4, §7.3, §9.4 · **Revised** 2026-12-04 with measurements
+([bookkeeping formats](../research/bookkeeping-formats.md))
 
 ## Context
 
@@ -36,14 +37,49 @@ ModelForge (`-Pcodegen`).
    L12, but it does nothing for the partition-level records that cannot be derived.
 2. **An in-memory Ecore model of the partition-level state** (this proposal).
 3. **Persist that model in place of the sidecars**, as XMI or EMF's binary format. This gives one schema, versioned
-   by namespace URI. But it breaks the stored format of existing models. It would mean rebuilding the sidecars'
-   sharding, their merge-on-write and their conditional writes across sessions. And the per-object indexes would be
-   very large as XMI.
+   by namespace URI, and files EMF's tools can read. It breaks the stored format of existing models.
+
+   **Measured** ([bookkeeping formats](../research/bookkeeping-formats.md)): the three sidecars' records, as Tessera
+   wrote them for models of up to 10⁶ objects and 45,458 partitions, stored as an EMF model in each format.
+   - **One resource is out.** In either format, every lookup and every save costs the whole file: 0.2 to 0.6 s at
+     10⁶ objects. That is what [ADR 0009](0009-sharded-sidecars.md) removed by sharding.
+   - **Sharded by key as today, it is close to today's cost.** Every EMF format is under 3 ms a point read or point
+     write, against today's 0.1 to 0.5 ms. With the object IDs held as one string per partition, XMI is 1.1 to
+     3.3 times today's, the same size on disk within 4%, and the same heap.
+   - **The per-object indexes are large only as many-valued attributes.** Then XMI is 3.8 times today's bytes, and a
+     `String` per object ID holds up to five times today's heap once everything is read. EMF's binary format is
+     today's size on disk.
+
+   So it is feasible, sharded and one record per partition, with the IDs as strings or in binary. What it still
+   costs is a migration of the stored format, and today's merge on write redone by record ID. Conditional writes
+   are per file, and carry over.
 4. **Model the plan as an EMF change description.** A `Repartition` describes a change, and EMF has a model of that:
    `ChangeDescription`. But a plan's steps touch resources and files as well as objects, so only part of a plan
    fits.
-5. **Let Tessera partition its own bookkeeping.** This is circular: the bookkeeping would need itself in order to
-   load.
+5. **Let Tessera partition its own bookkeeping.** At first sight circular: the bookkeeping would need bookkeeping of
+   its own. But the recursion has a base case, as Ecore's does, which is described in Ecore and bootstrapped by its
+   generated `EcorePackage`. An inner manager, over a resource set of its own, can hold the bookkeeping model with no
+   records about itself, if:
+   - **records are placed by key and never move.** A partition's record goes to the shard its ID hashes to, as
+     today's sidecars shard. Where a record is can be computed, so the inner manager needs no location index, and
+     with nothing ever re-homed, no reverse index;
+   - **references between records stay EMF references** across shards. Proxy URIs are self-describing
+     ([ADR 0005](0005-self-describing-proxy-uris.md)): they name the shard and the record's ID, and resolve without a
+     catalog. Deleting a record leaves the few references to it (`mergedInto`, `containedIn`) findable from their
+     referrers' own fields;
+   - **every shard belongs to one model**, so the inner manager's catalog is a constant.
+
+   What it would gain is memory bounded by the working set. Today a sidecar keeps every shard it has read, which is
+   why Tessera's metadata grows with the model once warm (workstream 4). Loaded and evicted under a budget, the
+   bookkeeping would be held only as far as it is used. The bookkeeping would also be stored as the partitions are:
+   the same store, the same conditional writes, and the same manifest commit ([ADR 0007](0007-manifest-single-cas-commit.md)).
+   The measurements of option 3 are the costs of the inner manager's shards. What it needs worked out:
+   - the inner manager's loads must not re-enter the outer manager;
+   - the inner manager has a budget of its own;
+   - the order of the two managers' writes in one commit;
+   - merge on write by record ID.
+
+   It builds on option 2, and is worth its own prototype once that is built.
 6. **An embedded transactional store** (SQLite, H2) for the records. It offers atomic updates and queries, but adds a
    dependency, a second stored format beside the model, and a second consistency model to reconcile with the
    partition files.
@@ -63,8 +99,9 @@ ModelForge (`-Pcodegen`).
       hint map L9.
   - `QueuedDelete` has the partition's `id`, its `model`, the stored copy's `token`, and `mergedInto`, a reference
     to the partition that took in its content.
-  - `Residency`, one per eviction manager, has the LRU order as an ordered reference list, and the pins and holds
-    as references and counts on each partition.
+  - Pins and holds are references and counts on each `Partition`. The LRU order is not in the model: eviction
+    touches it on every access, and moving an element of an `EList` is linear in the list. It stays a transient
+    Java structure, as today.
 - **It replaces the Java state; it does not mirror it.** A mirror would add a thirteenth record. `Partition`, the
   public interface, stays. `DefaultPartition` becomes a facade over the model object, or the generated class
   implements the interface.
@@ -86,7 +123,28 @@ ModelForge (`-Pcodegen`).
   bookkeeping is settled. A failure in one of them is reported as it is today.
 - **The stored format does not change.** The sidecars stay as they are. If the model is ever loaded from and saved to
   them, that is done through a custom `Resource` that reads and writes today's sharded `.properties` files (option 3's
-  middle way), as a decision of its own.
+  middle way), as a decision of its own. If it is ever persisted in an EMF format instead, the measurements of
+  option 3 say how: sharded by key, one record per partition, with the per-object IDs as strings or in binary.
+- **Generating the model:**
+  - **Generated, not dynamic, once the metamodel settles.** On the tutorial's metamodel, a dynamic object took 43%
+    more heap than a generated one (82 against 58 bytes a `Book`), and reads through `eGet` took about 1.5 times as
+    long ([measured](../research/bookkeeping-formats.md#dynamic-emf-against-generated-classes)). Generated typed
+    getters skip the reflective call. A prototype can start dynamic while the metamodel changes.
+  - **How values are modelled matters more than either.** In option 3's measurements, a `String` per object ID cost
+    up to five times the heap of one string per partition. The bookkeeping holds no per-object values, but a list
+    with thousands of elements is modelled with the same care.
+  - **Lookups by ID** use `Resource.getEObject(id)`, which scans the resource unless its intrinsic-ID map is on. It
+    is on.
+  - **Large lists are non-unique** where the code ensures uniqueness. A unique list checks every add against all its
+    elements. Containment lists are exempt: their check is the container.
+  - **Notifications stay on.** The `ChangeRecorder` that makes a plan all-or-nothing depends on them, so the
+    genmodel's notification suppression is not used. Without an adapter, a notification costs a flag check.
+    Opposite ends are kept by the generated inverse handling, not by notifications.
+  - **The generated code is internal:** an internal package, interfaces suppressed, left out of the published
+    Javadoc. Its package registers itself in EMF's global package registry on first use. That is harmless, and
+    visible to applications.
+  - **No drift.** A test regenerates the code from the `.ecore` and compares it with what is checked in, so the two
+    cannot drift.
 - **Out of scope:**
   - the per-object indexes (L3, L7, L12), which stay compact maps;
   - the undo history;
@@ -109,7 +167,8 @@ ModelForge (`-Pcodegen`).
   manager at a time, so the model needs no locking of its own. The unload's write of L9 runs without the manager's
   lock today. It must keep running on the thread that holds the operation, or it must stay outside the model.
 - **Costs:**
-  - EMF's reflection and notification overhead on every bookkeeping write, at thousands of objects, not millions;
+  - EMF's overhead on every bookkeeping read and write, at thousands of objects, not millions: with generated code,
+    reads and writes through typed accessors, and notifications that cost a flag check unless a plan is recording;
   - a generated package in the published jar;
   - a metamodel to version.
 - **How it would be accepted.** As section 7 of the design review asks of every redesign:
