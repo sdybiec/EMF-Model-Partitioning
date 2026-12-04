@@ -563,6 +563,14 @@ split in two: the plan names which (`undoableMergesInto`, `undoableOf`), and `ap
 Outside the plan, only the save, loads and unloads, `deleteModel` and the undo history write a record. `deleteModel`
 takes a whole model out of the store at once and was not part of the lever.
 
+**`deleteModel` through the plan, since (2026-12-04).** It builds a plan too (`deletePlan`), and `apply` makes it
+in a step after the deletes: the stored copies the model's merges left for the save, then its partitions with
+their stored copies, then those known only from the catalog, then the sidecars, as no save follows. That is what
+it did before, in the same order, so a delete that fails stops where it did. Its column in the table above is now
+part of the plan's: outside the plan, only the save, loads and unloads, and the undo history write a record. No
+behaviour changed; the full suites pass, and a new test deletes a model with a partition of each kind beside
+another model the delete must leave whole.
+
 **Size**, against the finding-47 fix it builds on:
 
 | | Before | After |

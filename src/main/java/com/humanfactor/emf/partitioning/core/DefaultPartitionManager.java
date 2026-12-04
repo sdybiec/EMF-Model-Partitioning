@@ -1120,18 +1120,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public void deleteModel(Partition member) {
         String modelId = ((DefaultPartition) member).modelId();
-        locked(() -> {
-            persistence.deletePendingOf(modelId); // copies its merges left for the save
-            for (DefaultPartition partition : membersOf(modelId)) {
-                persistence.deletePartitionNow(partition); // deletes file + prunes maps, counters, index, catalog
-            }
-            for (String id : catalog.partitionsOf(modelId)) {
-                persistence.deleteUnregisteredPartition(id); // unloaded partitions, from the persisted catalog
-            }
-            referenceIndex.save();
-            catalog.save();
-            locationIndex.save();
-        });
+        locked(() -> repartitioner.apply(repartitioner.deletePlan(modelId)));
     }
 
     /**
