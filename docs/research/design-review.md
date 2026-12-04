@@ -643,6 +643,23 @@ one change:
 That would be its own change, under the property and the exhaustive sequences: L4 would leave the location records,
 and with it the rewriting in `CrossReferenceScanner` and the repointing after a refresh.
 
+**L4 retired, since (2026-12-04).** A proxy keeps the URI it was made with. What rewrote the proxies in loaded
+partitions, on a move, a refresh or an undone merge, now marks those partitions for saving. The save writes each
+`href` where its target is, and resolution finds the target there. The recorder asks the resource set, as above.
+S2 and R8 judge a proxy by where it resolves, and the two tests that checked L4 itself are restated as what L4
+protected: a proxy that resolves nowhere is reported, and resolving a proxy to a merged partition creates no resource
+for its deleted file.
+- The regression cases pass, plain and under EMF Transaction.
+- The full suites pass: 521 tests plain, 555 under EMF Transaction.
+- The exhaustive sequences to depth 3, every storage write failed in turn to depth 3, in the default cells (sharded
+  files, root on the object store, sharded files under EMF Transaction): 39,915 sequences and 170,849 runs with a
+  failed write, none diverged. Section 10's run of the same cells had 127,509 such runs; lever 2's location index has
+  added its sidecar's writes since, each a failure point.
+
+L4 is no longer a location record anyone writes: an unload still turns objects into proxies, which is EMF's doing,
+not a record of where they are. The code shrank a little: `CrossReferenceScanner` from 351 lines to 333, the `core`
+package from 5,013 to 4,998.
+
 **A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
 whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
 harness, whose other session only narrows the reverse index; the location index grows with every new object, and
@@ -653,7 +670,7 @@ all the same: an entry that is missing costs a lookup that finds nothing, and th
 
 | Record | Plan (`apply`) | Save | Load | Unload | `deleteModel` | Undo history |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
-| L4 proxy URIs, in memory | ✓ | | | ✓ | | |
+| L4 proxy URIs, in memory | ✓ (none since L4 was retired) | | | ✓ | | |
 | L5 `href`s, on disk | | ✓ (derived) | | | | |
 | L12 location index | ✓ (delete, undone delete) | ✓ (derived) | ✓ (derived) | | ✓ | |
 
