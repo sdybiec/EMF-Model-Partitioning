@@ -207,9 +207,8 @@ public final class DefaultPartitionManager implements PartitionManager {
                                            PartitionUriProvider> providerFactory) {
         this.resourceSet = new ResourceSetImpl() {
             /**
-             * A proxy names an object where it was when it was made. A move rewrites the proxies in loaded partitions,
-             * and the save writes every href where its target is now; a proxy that is out of date all the same (one
-             * the undo history put back, say) resolves where the object is now (design review, section 9, lever 2).
+             * A proxy names an object where it was when the proxy was made; nothing rewrites it when the object moves
+             * (design review, section 9, lever 2). Resolve it where the object is now.
              */
             @Override
             public EObject getEObject(URI uri, boolean loadOnDemand) {
@@ -1476,7 +1475,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     <T> T inspect(Function<PartitionInvariants.State, T> inspection) {
         return locked(() -> inspection.apply(new PartitionInvariants.State(resourceSet, resolver, registry, catalog,
-                referenceIndex, locationIndex, maintenanceCore, eviction, Map.copyOf(containingPartition),
+                referenceIndex, locationIndex, this::currentLocation, maintenanceCore, eviction,
+                Map.copyOf(containingPartition),
                 decidedIds.isEmpty() && !evictionDeferred)));
     }
 

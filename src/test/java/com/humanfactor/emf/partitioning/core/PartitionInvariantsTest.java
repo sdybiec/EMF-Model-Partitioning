@@ -208,8 +208,12 @@ class PartitionInvariantsTest {
         assertReported("S1 partition " + branchIds[0] + " is dirty", true);
     }
 
+    /**
+     * A proxy keeps the URI it was made with when its target moves (design review, section 11): one naming the
+     * partition its target left is current if it resolves where the target is now, and S2 does not report it.
+     */
     @Test
-    void s2AReferenceNamingThePartitionItsTargetLeft() {
+    void s2AReferenceNamingThePartitionItsTargetLeftIsCurrentIfItResolvesThere() {
         EObject a = bookOf(0);
         String bookC = ((XMLResource) bookOf(2).eResource()).getID(bookOf(2));
         EObject stale = EcoreUtil.create(mm.book);
@@ -219,8 +223,23 @@ class PartitionInvariantsTest {
         InternalEList<EObject> related = (InternalEList<EObject>) a.eGet(mm.relatedBooks, false);
         related.addUnique(stale);
         session.save();
-        assertReported("S2 partition " + branchIds[0] + " references " + bookC + " in partition " + branchIds[3]
-                + ", but it is in partition " + branchIds[2], true);
+        assertTrue(PartitionInvariants.saved(session, LIMIT).stream().noneMatch(each -> each.startsWith("S2")),
+                () -> "it resolves to C's book where it is: " + PartitionInvariants.saved(session, LIMIT));
+        assertEquals(bookOf(2), EcoreUtil.resolve(stale, a), "and resolving it finds that book");
+    }
+
+    @Test
+    void s2AReferenceThatResolvesNowhere() {
+        EObject a = bookOf(0);
+        EObject lost = EcoreUtil.create(mm.book);
+        ((InternalEObject) lost).eSetProxyURI(
+                new DefaultPartitionUriResolver(base).proxyUri("p-gone", "p-nothing")); // no such object or partition
+        @SuppressWarnings("unchecked")
+        InternalEList<EObject> related = (InternalEList<EObject>) a.eGet(mm.relatedBooks, false);
+        related.addUnique(lost);
+        session.save();
+        assertReported("S2 partition " + branchIds[0] + " references p-nothing in partition p-gone, which this model"
+                + " does not have", true);
     }
 
     @Test

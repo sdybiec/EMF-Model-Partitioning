@@ -141,19 +141,19 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
                     notification.getNewValue(), notification.getPosition(), notification.wasSet());
         }
 
-        /** The loaded object {@code value} stands for if it is a proxy whose target is loaded; else {@code value}. */
+        /**
+         * The loaded object {@code value} stands for if it is a proxy whose target is loaded, wherever the proxy's URI
+         * says it is; else {@code value}.
+         */
         private static Object loadedFor(Object value, InternalEObject context) {
             if (!(value instanceof InternalEObject proxy) || !proxy.eIsProxy() || context.eResource() == null
                     || context.eResource().getResourceSet() == null) {
                 return value;
             }
-            org.eclipse.emf.common.util.URI uri = proxy.eProxyURI();
-            org.eclipse.emf.ecore.resource.Resource target =
-                    context.eResource().getResourceSet().getResource(uri.trimFragment(), false);
-            if (target == null || !target.isLoaded()) {
-                return value; // resolving would load a partition; a proxy to an unloaded one is undone as a proxy
-            }
-            EObject live = target.getEObject(uri.fragment());
+            // Asked of the resource set, not read off the URI: a proxy keeps the URI it was made with when its object
+            // moves, and the partitioning resource set finds the object where it is now (design review, section 11).
+            // Without loading anything: a proxy to an unloaded partition is undone as a proxy.
+            EObject live = context.eResource().getResourceSet().getEObject(proxy.eProxyURI(), false);
             return live == null || live.eIsProxy() ? value : live;
         }
     }
