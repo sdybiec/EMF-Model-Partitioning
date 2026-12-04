@@ -33,7 +33,7 @@ regions), each library a partition, the same objects with the same IDs in every 
 | 4 | `eAllContents()` visits every object, live | 466 objects | 466 | 466, none a proxy; peak 7 resident | 466, none a proxy, at B = 4 and B = 2; peak 4 and 3 resident | Nothing. Before #32 and #33, a walk at B = 2 read 377 of 466 objects as proxies |
 | 5 | A non-resolving traversal visits the model | 467 (with the root) | **No:** 7, the root and a proxy per partition below it | The same: 7 | The same | Use a resolving traversal: `eAllContents()`, or `EcoreUtil.getAllContents(…, true)` |
 | 6 | Navigating twice returns `==` objects | Yes | Yes (nothing unloads) | Yes | **Only while resident.** After an eviction the old reference is a proxy; `EcoreUtil.resolve` on it returns the new object, with the same ID | Compare by ID, re-navigate, or hold the object |
-| 7 | `Diagnostician.INSTANCE.validate(root)` validates the model | No problems | **No:** with partitions not yet loaded, it throws inside EMF and reports that as an error. After `EcoreUtil.resolveAll`, no problems | The same, and the same after `resolveAll` | **No:** even validating recursively reports 168 problems that are not there (160 "unresolved proxy", 5 "unpaired opposite", 3 exceptions). In a suspension scope, no problems | `resolveAll` first; under a budget, validate in a suspension scope ([§1.7](../configuration-guide.md#17-run-whole-model-passes-in-a-suspension-scope)) |
+| 7 | `Diagnostician.INSTANCE.validate(root)` validates the model | No problems | **No:** with partitions not yet loaded, it throws inside EMF and reports that as an error. After `EcoreUtil.resolveAll`, no problems | The same, and the same after `resolveAll` | **No:** even validating recursively reports 168 problems that are not there (160 "unresolved proxy", 5 "unpaired opposite", 3 exceptions). In a suspension scope, no problems | `manager.validate(root)`, which walks resolving and suspends eviction for the pass; or, with EMF's `Diagnostician`, `resolveAll` first and, under a budget, a suspension scope ([§1.7](../configuration-guide.md#17-run-whole-model-passes-in-a-suspension-scope)) |
 | 8 | A move across partitions keeps opposites paired | Yes: after the move, after an eviction pass, and after a save and a cold reopen, the author is the same and lists the book once, as the same object | Not run: a move across files is Tessera's re-homing, which plain EMF does not have | The same as the monolith | The same as the monolith | Nothing |
 | 9 | A reference kept across operations stays live | Yes: a write through it is saved | Yes (nothing unloads) | Yes, unless evicted | **No.** After an eviction it is a proxy: it reads its last-loaded values, and a write through it throws `StaleObjectException` (with `StaleWritePolicy.IGNORE`, it is lost, neither seen by navigation nor saved) | Hold what you keep, or re-navigate before use |
 
@@ -42,9 +42,11 @@ regions), each library a partition, the same objects with the same IDs in every 
 **Rows 2, 3, 5 and 7 are plain EMF's behaviour on any model split across resources,** not
 Tessera's. Plain EMF on the same files does the same, and the monolith differs only because it
 has no proxies. An application moving from one file to partitions meets them whether the split
-is done by hand or by Tessera. Row 7's exception is EMF's own: `Diagnostician`'s default mode
-walks the model without resolving proxies while its checks resolve them, and it reaches a
-containment proxy that a check has just replaced.
+is done by hand or by Tessera. Row 7's failure is EMF's own: `Diagnostician`'s default mode
+walks the model without resolving proxies while its checks resolve them. It reports a containment
+proxy it has not resolved as unresolved, and it throws on one that a check has just replaced, which
+no longer has a container. Tessera's `ResolvingDiagnostician` walks resolving and avoids both, in
+plain EMF as in Tessera; `DefaultPartitionManager.validate` runs it with eviction suspended.
 
 **Rows 1, 6 and 9 come from eviction,** and only from it. Eviction unloads a partition with EMF's
 `unload()`, which turns its objects into proxies in place, and any Java reference to them sees a

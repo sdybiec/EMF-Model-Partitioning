@@ -271,7 +271,16 @@ it; scopes nest, and eviction resumes when the last one closes.
 
 `resolveAll` comes first because EMF's default `Diagnostician` walks the model without resolving
 proxies while its own checks resolve them. On a model whose partitions are not all loaded it fails,
-with or without Tessera: it reaches a containment proxy that a check has just replaced, and throws.
+with or without Tessera: it reports each containment proxy it has not resolved as unresolved, and
+where a check has just replaced one, it throws.
+
+**For validation, call `manager.validate(root)` instead.** It validates with a
+`ResolvingDiagnostician`, which walks the model as EMF's default mode does but resolves as it goes,
+so it needs no `resolveAll` first; and it runs the pass as one operation, with eviction suspended,
+as above. It returns the diagnostic `Diagnostician.validate` would on the same model held in one
+resource. To validate with your own validator registry or checks, pass a `ResolvingDiagnostician`, or
+a subclass of one: `manager.validate(root, diagnostician)`. `ResolvingDiagnostician` works on plain
+EMF too, on any model whose containment crosses resources.
 
 ---
 
