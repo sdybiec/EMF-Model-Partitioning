@@ -665,9 +665,9 @@ of finding 47, before the changes listed at the end of this section.
 | `plain-sharded-s3` | 342,010 | 46,769 | 0 | 1.2 h |
 | `tx-root-files` | 269,783 | 39,977 | 0 | 2.1 h |
 | `tx-root-s3` | 269,783 | 39,977 | 0 | 1.2 h |
-| `tx-sharded-files` (shards 1 and 2; shard 0 running) | 177,061 | 29,575 | 0 | 1.3 h |
+| `tx-sharded-files` | 268,943 | 44,481 | 0 | 2.1 h |
 | `tx-sharded-s3` | 268,943 | 44,481 | 0 | 1.5 h |
-| **Total** | **2,159,270** | **320,267** | **0** | **13.2 h** |
+| **Total** | **2,251,152** | **335,173** | **0** | **14.0 h** |
 
 - A plain cell on the object store starts from 27 operations, not 25. The other cells have 25.
 - Run time is the sum of a cell's three shards. Three or four shards shared the 4 cores at a time, so the
