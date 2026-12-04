@@ -1269,11 +1269,6 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
 
         @Override
-        public URI relocated(URI proxyUri) {
-            return locked(() -> repartitioner.whereNow(proxyUri));
-        }
-
-        @Override
         public Set<String> partitionIdsOf(Collection<?> notifiers) {
             return locked(() -> {
                 Set<String> ids = new LinkedHashSet<>();
