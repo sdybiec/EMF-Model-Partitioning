@@ -263,7 +263,7 @@ class ExperimentRunnerSmokeTest {
         long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.modelSizeObjects() + "|"
                 + r.granularity() + "|" + r.evictionBudget() + "|" + r.hubPolicy() + "|" + r.objectsPerPartition()
                 + "|" + r.workingSet() + "|" + r.changeKind() + "|" + r.accessDistribution() + "|" + r.locality()
-                + "|" + r.heapSeries() + "|" + r.metric()).distinct().count();
+                + "|" + r.heapSeries() + "|" + r.accessMode() + "|" + r.metric()).distinct().count();
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 
@@ -290,9 +290,11 @@ class ExperimentRunnerSmokeTest {
         assertEquals(Set.of("large"), rows.stream().map(MeasurementRow::heapSeries).collect(Collectors.toSet()));
 
         Map<String, List<MeasurementRow>> forks = rows.stream().collect(Collectors.groupingBy(r -> r.mode() + "|"
-                + r.hubPolicy() + "|" + r.applicationHeld() + "|" + r.objectsPerPartition() + "|" + r.fork()));
-        assertEquals(2 * 2 * 2 + 2 * 2, forks.size(), "two modes and two hub policies at 89 objects a partition with"
-                + " R = 0 and 50, and at 10 objects a partition with R = 0: " + forks.keySet());
+                + r.hubPolicy() + "|" + r.applicationHeld() + "|" + r.objectsPerPartition() + "|" + r.accessMode()
+                + "|" + r.fork()));
+        assertEquals((2 * 2 * 2 + 2 * 2) * WorkloadAccess.modes(Profile.SMOKE).size(), forks.size(), "two modes and two"
+                + " hub policies at 89 objects a partition with R = 0 and 50, and at 10 objects a partition with R = 0,"
+                + " in each access mode: " + forks.keySet());
         // The partition-size factor holds the working set in objects: 18 partitions of 10 against 2 of 89.
         assertEquals(Set.of(2, 18), rows.stream().map(MeasurementRow::workingSet).collect(Collectors.toSet()));
         assertTrue(rows.stream().filter(r -> r.objectsPerPartition() == 10).allMatch(r -> r.workingSet() == 18

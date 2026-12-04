@@ -49,7 +49,8 @@ catches a broken runner or scenario:
   completes.
 
 Together they take about two minutes and write only to a temporary directory. Under
-`-Pemf-transaction`, as CI runs them too, every scenario also runs in its EMF Transaction arm.
+`-Pemf-transaction`, as CI runs them too, every scenario also runs in its EMF Transaction arm, which
+about doubles their time.
 
 **Access modes.** The performance scenarios (workstreams 1–4) run each cell twice, side by side, once
 per access mode, the `access_mode` column (spec §12.4):
@@ -68,7 +69,8 @@ per access mode, the `access_mode` column (spec §12.4):
   Both modes of a cell measure one prepared model.
 
   Plain access needs nothing. EMF Transaction needs `-Pemf-transaction`. A **full** run measures
-  both, and refuses to start without EMF Transaction on the class path. Set `EXPERIMENT_ACCESS=PLAIN`
+  both, and the runner refuses to start it, before writing anything, without EMF Transaction on the
+  class path. Set `EXPERIMENT_ACCESS=PLAIN`
   to leave it out on purpose, or `EXPERIMENT_ACCESS=EMF_TRANSACTION` to run that arm alone. Other
   profiles run what is on the class path. The JMH microbenchmarks run with plain access only.
 

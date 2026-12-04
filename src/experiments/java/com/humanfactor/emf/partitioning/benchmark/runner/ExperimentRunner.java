@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.humanfactor.emf.partitioning.benchmark.WorkloadAccess;
+
 /**
  * The experiment runner (workstream 2 of docs/research/experiment-plan.md): runs every configuration
  * of the selected scenario benchmarks in forked JVMs and writes one run directory:
@@ -233,6 +235,18 @@ public final class ExperimentRunner {
         }
     }
 
+    /**
+     * Refuse {@code configs} if any measures EMF Transaction and it is not on the class path. A full run measures
+     * both access modes (spec §12.4) unless {@code EXPERIMENT_ACCESS=PLAIN} leaves EMF Transaction out.
+     */
+    static void requireAccessModes(List<Configuration> configs) {
+        if (configs.stream().anyMatch(Configuration::transactional) && !WorkloadAccess.transactionAvailable()) {
+            throw new IllegalStateException("this run measures EMF Transaction (spec §12.4), which is not on the class"
+                    + " path: run with -Pexperiments,emf-transaction, or set " + WorkloadAccess.ACCESS_ENV
+                    + "=PLAIN to leave it out on purpose");
+        }
+    }
+
     public static Result run(Options options) throws IOException, InterruptedException {
         Instant start = Instant.now();
         Profile profile = options.profile();
@@ -255,6 +269,13 @@ public final class ExperimentRunner {
                 }
             }
         }
+        List<String> requested = options.experiments().isEmpty() ? allExperimentNames() : options.experiments();
+        for (String name : requested) { // before anything is written: every EMF Transaction fork would fail
+            Optional<Scenario> scenario = Scenarios.all().stream().filter(s -> s.name().equals(name)).findFirst();
+            if (scenario.isPresent()) {
+                requireAccessModes(scenario.get().configurations(profile));
+            }
+        }
         Path outBase = (options.out() != null ? options.out() : repository.resolve(profile.defaultOutput()))
                 .toAbsolutePath();
         Path workBase = (options.work() != null ? options.work() : repository.resolve("target/experiments/work"))
@@ -271,7 +292,6 @@ public final class ExperimentRunner {
         // Scenarios and microbenchmarks share one name space; microbenchmarks exist only with -Pjmh.
         List<String> experimentNames = new ArrayList<>();
         List<Planned> plan = new ArrayList<>();
-        List<String> requested = options.experiments().isEmpty() ? allExperimentNames() : options.experiments();
         for (String name : requested) {
             Optional<Scenario> scenario = Scenarios.all().stream().filter(s -> s.name().equals(name)).findFirst();
             Microbenchmark micro = scenario.isPresent() ? null : Microbenchmarks.byName(name);

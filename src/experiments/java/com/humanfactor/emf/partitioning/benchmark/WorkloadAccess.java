@@ -63,8 +63,9 @@ public interface WorkloadAccess {
 
     /**
      * The access modes a run measures (spec §12.4): plain, and EMF Transaction where it is on the class path
-     * ({@code -Pemf-transaction}). A full run covers both, and refuses to start without EMF Transaction unless
-     * {@value #ACCESS_ENV}{@code =PLAIN} leaves it out on purpose; other profiles cover what is there.
+     * ({@code -Pemf-transaction}). A full run covers both whatever is on the class path, so the runner refuses to
+     * start one without EMF Transaction, unless {@value #ACCESS_ENV}{@code =PLAIN} leaves it out on purpose. Other
+     * profiles cover what is there.
      */
     static List<String> modes(Profile profile) {
         String only = System.getenv(ACCESS_ENV);
@@ -74,20 +75,10 @@ public interface WorkloadAccess {
                 throw new IllegalArgumentException(ACCESS_ENV + " must be one of " + Configuration.ACCESS_MODES
                         + " (any case): " + only);
             }
-            if (mode.equals(Configuration.EMF_TRANSACTION) && !WorkloadAccess.transactionAvailable()) {
-                throw new IllegalStateException(ACCESS_ENV + "=" + only + " needs -Pemf-transaction");
-            }
             return List.of(mode);
         }
-        if (WorkloadAccess.transactionAvailable()) {
-            return Configuration.ACCESS_MODES;
-        }
-        if (profile == Profile.FULL) {
-            throw new IllegalStateException("a full run measures plain access and EMF Transaction (spec §12.4): run"
-                    + " with -Pexperiments,emf-transaction, or set " + ACCESS_ENV + "=PLAIN to leave EMF Transaction"
-                    + " out on purpose");
-        }
-        return List.of(Configuration.PLAIN);
+        return profile == Profile.FULL || transactionAvailable() ? Configuration.ACCESS_MODES
+                : List.of(Configuration.PLAIN);
     }
 
     /** Whether EMF Transaction, and so the {@link Configuration#EMF_TRANSACTION} arm, is on the class path. */

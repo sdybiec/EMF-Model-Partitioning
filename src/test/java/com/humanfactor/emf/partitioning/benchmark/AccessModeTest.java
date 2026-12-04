@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.List;
@@ -77,13 +76,11 @@ class AccessModeTest {
     }
 
     @Test
-    void aFullRunRefusesToLeaveEmfTransactionOut() {
-        assumeFalse(WorkloadAccess.transactionAvailable(), "with -Pemf-transaction a full run has both");
-        assumeTrue(System.getenv(WorkloadAccess.ACCESS_ENV) == null, "unless told to leave it out");
-        IllegalStateException refusal = assertThrows(IllegalStateException.class,
-                () -> WorkloadAccess.modes(Profile.FULL));
-        assertTrue(refusal.getMessage().contains("-Pexperiments,emf-transaction"), refusal.getMessage());
-        assertEquals(List.of(Configuration.PLAIN), WorkloadAccess.modes(Profile.SMOKE), "a smoke run has what is there");
+    void aFullRunMeasuresBothAndOtherRunsWhatIsThere() {
+        assumeTrue(System.getenv(WorkloadAccess.ACCESS_ENV) == null, "unless told to leave one out");
+        assertEquals(Configuration.ACCESS_MODES, WorkloadAccess.modes(Profile.FULL), "whatever is on the class path");
+        assertEquals(WorkloadAccess.transactionAvailable() ? Configuration.ACCESS_MODES : List.of(Configuration.PLAIN),
+                WorkloadAccess.modes(Profile.SMOKE));
     }
 
     @Test

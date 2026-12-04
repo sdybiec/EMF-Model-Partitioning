@@ -9,6 +9,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -20,6 +21,9 @@ import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 import org.eclipse.emf.transaction.RecordingCommand;
+import org.eclipse.emf.transaction.RollbackException;
+import org.eclipse.emf.transaction.Transaction;
+import org.eclipse.emf.transaction.TransactionalCommandStack;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -63,14 +67,18 @@ class TransactionHeapBreakdownTest {
             mm.many(library, mm.books).add(book);
         }
         TransactionalEditingDomain domain = TransactionalEditingDomain.Factory.INSTANCE.createEditingDomain(set);
-        domain.getCommandStack().execute(new RecordingCommand(domain, "rename") {
-            @Override
-            protected void doExecute() {
-                for (EObject book : mm.many(library, mm.books)) {
-                    book.eSet(mm.bookTitle, book.eGet(mm.bookTitle) + " (revised)");
+        try { // without validation on commit, as the scenarios' edits: EMF Validation is not on the class path
+            ((TransactionalCommandStack) domain.getCommandStack()).execute(new RecordingCommand(domain, "rename") {
+                @Override
+                protected void doExecute() {
+                    for (EObject book : mm.many(library, mm.books)) {
+                        book.eSet(mm.bookTitle, book.eGet(mm.bookTitle) + " (revised)");
+                    }
                 }
-            }
-        });
+            }, Map.of(Transaction.OPTION_NO_VALIDATION, Boolean.TRUE));
+        } catch (InterruptedException | RollbackException e) {
+            throw new IllegalStateException(e);
+        }
         KEEP.add(domain);
         KEEP.add(set);
     }
