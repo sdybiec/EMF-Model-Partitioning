@@ -122,6 +122,64 @@ class ReparentTest {
         assertEquals("X", mm.getName(reBookX));
     }
 
+    /**
+     * Several objects reparented in one save, each referenced from another loaded partition: the save scans the loaded
+     * partitions once for all of them (design review, section 14), and marks exactly the referrers a scan per object
+     * would, so every reference still resolves after a reopen.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void severalReparentsInOneSaveKeepEveryReferenceResolvable() {
+        setUp();
+        Resource mono = mgr.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        EObject[] branches = new EObject[5]; // A holds the books, B receives them, C and D refer to them, E to none
+        EObject[] shelves = new EObject[5];
+        for (int i = 0; i < 5; i++) {
+            branches[i] = mm.create(mm.branch);
+            shelves[i] = mm.create(mm.shelf);
+            mm.add(library, mm.branches, branches[i]);
+            mm.add(branches[i], mm.shelves, shelves[i]);
+        }
+        EObject bookX = mm.create(mm.book);
+        EObject bookY = mm.create(mm.book);
+        mm.setName(bookX, "X");
+        mm.setName(bookY, "Y");
+        mm.add(shelves[0], mm.books, bookX);
+        mm.add(shelves[0], mm.books, bookY);
+        EObject bookC = mm.create(mm.book);
+        EObject bookD = mm.create(mm.book);
+        EObject bookE = mm.create(mm.book);
+        mm.add(shelves[2], mm.books, bookC);
+        mm.add(shelves[3], mm.books, bookD);
+        mm.add(shelves[4], mm.books, bookE);
+        mm.add(bookC, mm.relatedBooks, bookX);
+        mm.add(bookD, mm.relatedBooks, bookY);
+        mono.getContents().add(library);
+        mgr.partition(mono);
+        String idC = mgr.partitionOf(branches[2]).id();
+        String idD = mgr.partitionOf(branches[3]).id();
+
+        // Both books move to branch B in one save; C refers to X, D to Y, E to neither.
+        ((List<EObject>) shelves[1].eGet(mm.books)).add(bookX);
+        ((List<EObject>) shelves[1].eGet(mm.books)).add(bookY);
+        mgr.crossReferences.markInboundReferencesDirty(List.of(bookX, bookY));
+        assertTrue(mgr.partitionOf(branches[2]).resource().isModified(), "C refers to X: marked");
+        assertTrue(mgr.partitionOf(branches[3]).resource().isModified(), "D refers to Y: marked");
+        assertFalse(mgr.partitionOf(branches[4]).resource().isModified(), "E refers to neither: not marked");
+        mgr.save();
+
+        PartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
+        DefaultPartitionManager reloaded = freshManager();
+        for (String[] referrer : new String[][] {{idC, "X"}, {idD, "Y"}}) {
+            EObject reBranch = reloaded.resourceSet()
+                    .getResource(resolver.partitionResourceUri(referrer[0]), true).getContents().get(0);
+            EObject referred = ((List<EObject>) booksOfFirstShelf(reBranch).get(0).eGet(mm.relatedBooks)).get(0);
+            assertFalse(referred.eIsProxy(), referrer[1] + " still resolves (§9.4)");
+            assertEquals(referrer[1], mm.getName(referred));
+        }
+    }
+
     // --- helpers ------------------------------------------------------------
 
     private void setUp() {
