@@ -406,8 +406,8 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 second Tessera arm in the equivalence harness, beside the current one, until it has passed the long run.
 Re-measure the size of the largest class, the number of location records, the eviction guards, and fix commits
 per month, so "less complex" is a number. The re-measurement covers the EMF Transaction module (`src/emf-transaction`,
-the `access` package) as well as `core` and `eviction`: its undo history keeps a location record (L11) and the gate is
-an eviction guard.
+the `access` package) as well as `core` and `eviction`: its undo history kept a location record (L11, retired since:
+section 11) and the gate is an eviction guard.
 
 ## 8. Not recommended
 
@@ -676,6 +676,22 @@ L4 is no longer a location record anyone writes: an unload still turns objects i
 not a record of where they are. The code shrank a little: `CrossReferenceScanner` from 351 lines to 333, the `core`
 package from 5,013 to 4,998.
 
+**L11 retired too (2026-12-04).** The undo history pointed the proxies in its recorded changes, and in the detached
+objects an undo puts back, at where their targets were after each repartition (`HistoryCommandStack.relocateProxies`).
+With L4 retired it repairs a record nothing reads: the save writes each `href` where its target is, and a stale proxy
+resolves where its target is now. Tested with the relocation switched off, before removing it:
+- The full suite under EMF Transaction passed: 563 tests.
+- It still did work: a trip that failed any test where it would rewrite a proxy fired 52 times, in five tests. One
+  was `TransactionUndoTest`'s own case for it, an undo after a merge that puts back a reference to the merged
+  partition's deleted file. All five pass without it.
+- The exhaustive sequences to depth 3, every storage write failed in turn to depth 3, in six EMF Transaction cells
+  (`ROOT` and `SHARDED`; files and the object store at B = 4; files at B = 1): 74,880 sequences and 428,548 runs with a
+  failed write, none diverged. The 59 regression cases pass.
+
+`relocateProxies`, `relocateWithin` and `PartitionHolds.relocated` are gone, a 2.0 API removal: `HistoryCommandStack`
+went from 474 lines to 418. The undo history still holds the partitions its commands need, and
+`TransactionUndoTest`'s case stays, as a check that an undo after a merge leaves no reference to the deleted file.
+
 **A gap it exposed, fixed on its own** (#80): sidecar shards were written whole, so two sessions saving partitions
 whose entries share a shard could each drop the other's. The existing sidecars got away with it in the two-session
 harness, whose other session only narrows the reverse index; the location index grows with every new object, and
@@ -688,6 +704,7 @@ all the same: an entry that is missing costs a lookup that finds nothing, and th
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | L4 proxy URIs, in memory | ✓ (none since L4 was retired) | | | ✓ | | |
 | L5 `href`s, on disk | | ✓ (derived) | | | | |
+| L11 undo history's references | | | | | | (none since L11 was retired) |
 | L12 location index | ✓ (delete, undone delete) | ✓ (derived) | ✓ (derived) | | ✓ | |
 
 **Size**, against main with lever 1:
