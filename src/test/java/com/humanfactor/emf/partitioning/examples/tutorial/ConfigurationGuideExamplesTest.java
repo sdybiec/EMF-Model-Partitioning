@@ -34,6 +34,15 @@ class ConfigurationGuideExamplesTest {
     }
 
     @Test
+    void aBoundedWalkVisitsEverythingLiveAndLetsEachPartitionGo() {
+        ConfigurationGuideExamples.BoundedWalk r = ConfigurationGuideExamples.boundedWalk(tmp);
+        assertEquals(r.expected(), r.objects(), "every object, as eAllContents() with no budget");
+        assertEquals(0, r.proxies(), "none of them a proxy");
+        assertTrue(r.peakResident() <= 3, "the budget of 2 and the branch the walk is in: " + r.peakResident());
+        assertTrue(r.residentAfter() <= 2, "back within the budget");
+    }
+
+    @Test
     void aWholeModelPassRunsWithEvictionSuspended() {
         ConfigurationGuideExamples.WholeModelPass r = ConfigurationGuideExamples.wholeModelPass(tmp);
         assertEquals(r.partitions(), r.residentDuring(), "the pass holds the whole model while the scope is open");

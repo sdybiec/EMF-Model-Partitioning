@@ -84,6 +84,8 @@ public class DefaultEvictionManager implements EvictionManager {
      * {@code lock}.
      */
     private final TreeMap<Integer, Partition> lookAhead = new TreeMap<>();
+    /** Open {@link #walkLoad} scopes: a walk's own load is under way. */
+    private int walkLoads;
     /** {@link #addWithAncestors}'s answer for a partition not yet linked to its container. */
     private static final int UNLINKED = -1;
 
@@ -461,6 +463,14 @@ public class DefaultEvictionManager implements EvictionManager {
      * @param parent the partition {@code admitted} was reached from, or {@code null} if unknown
      */
     public void onAdmission(Partition admitted, Partition parent) {
+        if (walkLoads > 0) {
+            // A walk that knows where it is loads this (PartitionWalk): what it is inside, it holds, and it resolves
+            // nothing ahead. Nothing but the partition being loaded needs sparing, and the pass need not wait.
+            lastAdmitted = admitted;
+            admissionPassDeferred = false;
+            evictToTarget(new LinkedHashSet<>(Set.of(admitted)), false);
+            return;
+        }
         Set<Partition> spared = new LinkedHashSet<>();
         synchronized (lock) {
             for (Partition ahead : List.copyOf(lookAhead.values())) {
@@ -490,6 +500,23 @@ public class DefaultEvictionManager implements EvictionManager {
         }
         admissionPassDeferred = false;
         evictToTarget(spared, false);
+    }
+
+    /**
+     * Until the returned scope is closed, the partitions loaded are loaded by a walk that holds what it is inside and
+     * resolves nothing ahead ({@code com.humanfactor.emf.partitioning.core.PartitionWalk}): their passes spare only
+     * the partition loaded, and none is put off. For the walk's own loads only; an application's loads keep the
+     * heuristics {@link #onAdmission(Partition)} describes.
+     */
+    public Hold walkLoad() {
+        synchronized (lock) {
+            walkLoads++;
+        }
+        return new Hold(() -> {
+            synchronized (lock) {
+                walkLoads--;
+            }
+        });
     }
 
     /** Record {@code partition} as the last admitted at {@code depth}, dropping the deeper entries. */

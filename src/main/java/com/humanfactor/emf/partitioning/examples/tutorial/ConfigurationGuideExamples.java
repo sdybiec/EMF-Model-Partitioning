@@ -20,6 +20,7 @@ import com.humanfactor.emf.partitioning.coordination.LockUnavailableException;
 import com.humanfactor.emf.partitioning.coordination.ObjectStoreLeaseLockService;
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.Partition;
+import com.humanfactor.emf.partitioning.core.PartitionWalk;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 import com.humanfactor.emf.partitioning.eviction.DirtyPolicy;
 import com.humanfactor.emf.partitioning.eviction.EvictionEstimators;
@@ -126,6 +127,57 @@ public final class ConfigurationGuideExamples {
         // snippet:end whole-model-pass
         return new WholeModelPass(manager.partitions().size(), residentDuring, resident(manager),
                 diagnostic.getChildren().size(), problemsUnbounded);
+    }
+
+    // --- §1.8 Walk the model with the manager's walk ----------------------------------------------
+
+    /**
+     * @param partitions     partitions in the model
+     * @param objects        objects the walk visited
+     * @param expected       objects {@code eAllContents()} visits with no budget at all
+     * @param proxies        objects visited that were proxies of an evicted partition
+     * @param peakResident   the most partitions resident at once during the walk
+     * @param residentAfter  partitions resident once the walk is done
+     */
+    public record BoundedWalk(int partitions, int objects, int expected, int proxies, long peakResident,
+                              long residentAfter) {
+    }
+
+    /** Walk a model whose budget is smaller than the model, letting each partition go behind the walk. */
+    public static BoundedWalk boundedWalk(Path dir) {
+        URI base = URI.createFileURI(dir.toString());
+        DefaultPartitionManager builder = new DefaultPartitionManager(base);
+        register(builder);
+        String modelId = builder.partition(monolith(builder, base, "library.xmi", 6, 4)).id();
+        builder.save();
+
+        DefaultPartitionManager unbounded = new DefaultPartitionManager(base);
+        register(unbounded);
+        int expected = 0;
+        for (var all = unbounded.attachModel(modelId).root().eAllContents(); all.hasNext(); all.next()) {
+            expected++;
+        }
+
+        DefaultPartitionManager manager = new DefaultPartitionManager(base);
+        register(manager);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2); // the root and one branch, of 7 partitions
+        manager.installEviction(eviction);
+        EObject root = manager.attachModel(modelId).root();
+        int proxies = 0;
+        long peak = 0;
+        // snippet:start bounded-walk
+        int objects = 0;
+        try (PartitionWalk walk = manager.walk(root)) {
+            while (walk.hasNext()) {
+                EObject object = walk.next(); // loaded when the walk reaches it, let go when it leaves
+                objects++;
+                proxies += object.eIsProxy() ? 1 : 0; // snippet:hide
+                peak = Math.max(peak, resident(manager)); // snippet:hide
+            }
+        }
+        // snippet:end bounded-walk
+        return new BoundedWalk(manager.partitions().size(), objects, expected, proxies, peak, resident(manager));
     }
 
     // --- §1.5 Holds: references kept across evictions ---------------------------------------------
