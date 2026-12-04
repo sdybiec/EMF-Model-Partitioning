@@ -193,7 +193,10 @@ ModelForge (`-Pcodegen`).
       the model (the lifecycle state, the eviction counts, the catalog), and the registry's own consistency is R1,
       checked through the seam. It comes with the first of those records to move in.
     - **A prototype as a second Tessera arm** in the equivalence harness, beside the current one. It must pass the
-      property and depth 3 in every cell, plain and EMF Transaction.
+      property and depth 3 in every cell, plain and EMF Transaction. Done: the bookkeeping is a dimension of the
+      harness's cells (`MAP_BOOKKEEPING`, `EMF_BOOKKEEPING`), which the property draws in every run, and the
+      exhaustive sequences have a cell on the EMF model. Depth 3 passed in all 16 cells under it, with the same
+      sequences and failed writes as the maps.
     - **Then measured, as the levers were:** the records and mechanisms it removes, and the lines of code. Also the
       time and heap it adds in the cold-start and update-save scenarios, plain and EMF Transaction. These are reported,
       not assumed.
