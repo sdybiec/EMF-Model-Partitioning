@@ -58,7 +58,12 @@ class EquivalenceScenarioTest {
         assertEquals(0, recorded.get("divergences"));
         assertEquals(0, recorded.get("mismatches"));
         assertEquals(2 * 15, recorded.get("operations"), "every sequence ran to its length");
-        assertTrue(recorded.get("checkpoints") >= 2, "the closing comparisons at least");
+        // Each sequence ends with a comparison, unless a conflict with the other session ended it first: nothing can
+        // be compared after one (EquivalenceRun.applyOther). The sequences are drawn afresh at each launch, so either
+        // can draw one.
+        double closed = recorded.get("sequences") - recorded.get("conflicts");
+        assertTrue(recorded.get("checkpoints") >= closed,
+                "a closing comparison for each sequence no conflict ended: " + recorded);
         assertTrue(recorded.containsKey("wall_time"));
         assertNull(System.getProperty("equivalence.hub"), "the cell's system properties are cleared afterwards");
     }
