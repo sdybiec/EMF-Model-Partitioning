@@ -701,5 +701,6 @@ diverged.**
 | `tx-sharded-s3` | 268,943 | 59,114 | 0 | 1.7 h |
 | **Total** | **2,251,152** | **450,251** | **0** | **16.3 h** |
 
-The sequences are the same as on `748f559`. The runs with a failed write are a third more, 450,251 against 335,173:
-lever 2's location index is a sidecar written at every save, and each of its writes is another point to fail.
+The sequences are the same as on `748f559`. The runs with a failed write are a third more, 450,251 against 335,173.
+The likeliest reason, not measured on its own, is lever 2's location index: a sidecar written at the saves, each of
+whose writes is another point to fail.
