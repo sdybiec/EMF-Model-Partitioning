@@ -1,8 +1,10 @@
 name: Docs
 
-# Builds the docs site (mkdocs.yml) on every push and pull request. The build is strict, so a broken
-# link, anchor or source reference anywhere in the docs fails the check, and the built site is
-# uploaded as the `docs-site` artifact to download and browse.
+# Builds the docs site (mkdocs.yml) on every pull request and every push to main, whatever it changes:
+# the API reference is the code's Javadoc, and the guide's snippets are synced from tested code. Not
+# on pushes to other branches, so a branch with a pull request builds each commit once. The build
+# is strict, so a broken link, anchor or source reference anywhere in the docs fails the check, and
+# the built site is uploaded as the `docs-site` artifact to download and browse.
 #
 # Builds of the default branch publish the site to GitHub Pages (Settings → Pages → Source:
 # "GitHub Actions"), at the site_url in mkdocs.yml. Pages on a private repository publishes the
@@ -10,7 +12,7 @@ name: Docs
 # DOCS_PAGES = false (Settings → Secrets and variables → Actions → Variables).
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
