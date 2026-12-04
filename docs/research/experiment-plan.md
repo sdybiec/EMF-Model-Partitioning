@@ -1124,6 +1124,9 @@ its cap of 10 divergences, all one shape; the plain cells ran on.
     reloaded, or a release let go. The undo history then drops every command that touched one of them, and every
     older command, as undo goes newest first. It also drops the redo commands if any touched one.
 
+With 47 fixed, depth 4 has found nothing more in the eight cells
+([design review, section 12](design-review.md#12-depth-4-with-the-refresh-operation-2026-12-04)).
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails

@@ -640,3 +640,51 @@ Lever 2 added code rather than removing it: the record it was to retire stays, a
 are new. What it buys is robustness, not size: the stored model no longer depends on every proxy in memory having
 been rewritten.
 
+
+## 12. Depth 4 with the refresh operation (2026-12-04)
+
+The exhaustive sequences ([how to run them](README.md#exhaustive-short-sequences)) were run to depth 4 in the
+eight B = 4 cells:
+- seed 1 and 66 objects;
+- hub policy `ROOT` or `SHARDED`;
+- files or the object store (`s3`);
+- plain access or EMF Transaction (`tx`).
+
+Every storage write was failed in turn in the sequences of up to 3 operations. The sequences include the
+`REFRESH` operation, and a split or a merge saves ([ADR 0012](../adr/0012-split-and-merge-save.md)). Each cell
+ran as three shards, three or four at a time on the 4 cores of the same VM, on `748f559`. That is #75, the fix
+of finding 47, before the changes listed at the end of this section.
+
+**Nothing diverged.**
+
+| Cell | Sequences | Runs with a failed write | Diverged | Run time |
+|---|--:|--:|--:|--:|
+| `plain-root-files` | 244,840 | 36,460 | 0 | 1.8 h |
+| `plain-root-s3` | 342,010 | 41,968 | 0 | 1.2 h |
+| `plain-sharded-files` | 244,840 | 41,060 | 0 | 2.9 h |
+| `plain-sharded-s3` | 342,010 | 46,769 | 0 | 1.2 h |
+| `tx-root-files` | 269,783 | 39,977 | 0 | 2.1 h |
+| `tx-root-s3` | 269,783 | 39,977 | 0 | 1.2 h |
+| `tx-sharded-files` (shards 1 and 2; shard 0 running) | 177,061 | 29,575 | 0 | 1.3 h |
+| `tx-sharded-s3` | 268,943 | 44,481 | 0 | 1.5 h |
+| **Total** | **2,159,270** | **320,267** | **0** | **13.2 h** |
+
+- A plain cell on the object store starts from 27 operations, not 25. The other cells have 25.
+- Run time is the sum of a cell's three shards. Three or four shards shared the 4 cores at a time, so the
+  times are not comparable between cells.
+
+**Finding 47 came from this run.** The first runs of four EMF Transaction file shards were on `main` before #75
+(`da4f715`): `tx-root-files` shards 0, 1 and 2, and `tx-sharded-files` shard 0. Each stopped at its cap of 10
+divergences. All 40 had finding 47's shape: an edit; then a save, a split or a merge; then a refresh of a
+partition; then an undo ([experiment plan, eleventh round](experiment-plan.md#findings)). Depth 3 cannot hold all
+four steps. Run again on `748f559`, those four shards are among the clean ones above. An earlier depth-4 run, from
+before the `REFRESH` operation existed, was clean too: 1,728,046 sequences.
+
+**What it does not cover.** `748f559` comes before everything since it:
+- the thread contract (#76, #77);
+- lever 1 (#79, section 10);
+- shard merging (#80);
+- lever 2 (#81, section 11).
+
+Those changes ran the full suites. Lever 1 also ran depth 3 in the three default cells. Depth 4 on `main`
+(`fad5413`, with all of them) is running, with the same cells and shards; its results will be added here.
