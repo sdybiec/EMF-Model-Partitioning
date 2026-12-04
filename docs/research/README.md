@@ -9,6 +9,9 @@ tracks the working set, not the model's size.
   workstreams, guardrails and threats to validity, and serves as the pre-registration.
 - [`design-review.md`](design-review.md): why fixes to partitions, proxies and eviction keep adding code,
   the state and rules behind them, and the redesigns recommended.
+- [`bookkeeping-formats.md`](bookkeeping-formats.md): what persisting Tessera's bookkeeping in EMF's own
+  formats would cost, and dynamic EMF against generated classes, for
+  [ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md).
 - `results/raw/<date>-<short-commit>/`: raw output of full runs, written by the runner and never edited
   by hand.
 
