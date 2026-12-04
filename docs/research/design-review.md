@@ -404,7 +404,9 @@ In order. Each item is its own reviewed change (guardrail 1), and the property m
 **Keep the safety net in front.** The invariants stay on in the property. A redesigned component runs as a
 second Tessera arm in the equivalence harness, beside the current one, until it has passed the long run.
 Re-measure the size of the largest class, the number of location records, the eviction guards, and fix commits
-per month, so "less complex" is a number.
+per month, so "less complex" is a number. The re-measurement covers the EMF Transaction module (`src/emf-transaction`,
+the `access` package) as well as `core` and `eviction`: its undo history keeps a location record (L11) and the gate is
+an eviction guard.
 
 ## 8. Not recommended
 

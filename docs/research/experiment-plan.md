@@ -721,7 +721,8 @@ found the bugs in [Findings](#findings) 1–4). Package `benchmark.equivalence` 
   500 objects, about 20 seconds. The long run goes through the experiment runner
   (`--experiment equivalence`; [README](README.md#equivalence-property)): in the full profile, 2,500
   sequences of 100 operations a cell, on 2,000 objects, one fork per cell of hub policy (`ROOT`,
-  `SHARDED`) × budget (4, 64), with its totals recorded as measurement rows.
+  `SHARDED`) × budget (4, 64) × access strategy (plain, EMF Transaction), with its totals recorded as
+  measurement rows. EMF Transaction is part of it: a full run refuses to start without it.
 - **Checkpoints are operations.** Both arms are compared after every save, reopen, eviction pass, split
   and merge, which the generator draws among the edits, and at the end, saved and reopened cold. Every
   comparison after a reopen resolves every reference, and the end also checks invariants: no dangling
@@ -1174,7 +1175,8 @@ The long run is still to do; it gates the confirmatory results ([guardrail 6](#g
 5. **Fine-grained partitions are capped** at 10⁵ partitions per model in confirmatory runs (see
    [Fine-grained partitions: cap](#fine-grained-partitions-cap)).
 6. **The equivalence gate comes first.** No performance result is published from a commit whose
-   workstream 5 long run (`--experiment equivalence`, full profile) has an unexplained divergence.
+   workstream 5 long run (`--experiment equivalence`, full profile) has an unexplained divergence. The
+   gate covers EMF Transaction as well as plain access: the full run has a cell of each.
 7. **The README's indicative numbers stay** until confirmatory results replace them, and are then
    replaced from derived tables, not retyped.
 

@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.benchmark.equivalence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -40,9 +41,22 @@ class ExhaustiveScenarioTest {
     }
 
     @Test
-    void oneForkPerCellOfHubPolicyBudgetStorageAndAvailableAccess() {
+    void aFullRunRefusesToLeaveEmfTransactionOut() {
+        if (EquivalenceRun.Access.EMF_TRANSACTION.available()) {
+            return; // there to cover: the test below covers it
+        }
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> scenario.configurations(Profile.FULL));
+        assertTrue(refused.getMessage().contains("-Pexperiments,emf-transaction"), refused.getMessage());
+        assertEquals(8, scenario.configurations(Profile.SMOKE).size(), "a smoke run covers what is there");
+    }
+
+    @Test
+    void oneForkPerCellOfHubPolicyBudgetStorageAndAccess() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(EquivalenceRun.Access.EMF_TRANSACTION.available(),
+                "a full run needs EMF Transaction: -Pemf-transaction");
         List<Configuration> full = scenario.configurations(Profile.FULL);
-        long strategies = Stream.of(EquivalenceRun.Access.values()).filter(EquivalenceRun.Access::available).count();
+        long strategies = EquivalenceRun.Access.values().length;
         assertEquals(8 * strategies, full.size());
         assertEquals(full.size(), full.stream().distinct().count(), "every cell its own configuration");
         assertEquals(Map.of("FILE", 4 * strategies, "S3", 4 * strategies), full.stream()
