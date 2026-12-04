@@ -35,17 +35,18 @@ has 112 branches, so 48). Full tables: `heap-breakdown-report.txt`; every median
   `ROOT` (the root's writers hold proxies into the branches). The per-partition cost does not change
   with N:
 
-  | Per branch partition, at `cold` (10⁶ and 3·10⁶ agree within 1%) | `SHARDED` | `ROOT` |
-  |---|---|---|
-  | Stubs (proxy objects and the partition URIs they share) | 477–486 B | 1,928–1,938 B |
-  | Root partition's own objects and ID-map entries | 152–154 B | 183–189 B |
-  | EMF's URI and string intern pools | 107–109 B | 103–105 B |
-  | **Total** | **≈ 740 B** | **≈ 2,220 B** |
+    | Per branch partition, at `cold` (10⁶ and 3·10⁶ agree within 1%) | `SHARDED` | `ROOT` |
+    |---|---|---|
+    | Stubs (proxy objects and the partition URIs they share) | 477–486 B | 1,928–1,938 B |
+    | Root partition's own objects and ID-map entries | 152–154 B | 183–189 B |
+    | EMF's URI and string intern pools | 107–109 B | 103–105 B |
+    | **Total** | **≈ 740 B** | **≈ 2,220 B** |
 
-  This accounts for the early signal against H1 in the second pilot, which measured 753 B per
-  partition under `SHARDED` and 2,273 B under `ROOT`. **The hand-split pays the same**, within 2%: it is
-  the cost of EMF's proxy-based cross-resource references, not of Tessera's own structures. At 3·10⁶
-  objects under `SHARDED` it is 25 MiB, against about 2.2 MiB for the 64 hot branches.
+    This accounts for the early signal against H1 in the second pilot, which measured 753 B per
+    partition under `SHARDED` and 2,273 B under `ROOT`. **The hand-split pays the same**, within 2%: it is
+    the cost of EMF's proxy-based cross-resource references, not of Tessera's own structures. At 3·10⁶
+    objects under `SHARDED` it is 25 MiB, against about 2.2 MiB for the 64 hot branches.
+
 - **Tessera's metadata.** The reverse-reference index and the catalog are each split into 256 fixed
   shards by key hash (`ShardedSidecar.SHARD_COUNT`), each holding about P / 256 partitions' entries.
   Touching W partitions loads up to W distinct shards per sidecar, so the resident metadata is about

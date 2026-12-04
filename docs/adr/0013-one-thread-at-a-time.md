@@ -22,6 +22,7 @@ operation at a time, it passed every run. The full case and the results are in t
 
 **Under plain access, an operation is a thread's exclusive use of the manager.** `manager.operation()` takes the
 structural lock and holds it until the scope closes:
+
 - another thread's operation waits for it;
 - the manager's own calls on other threads wait for it too: save, split, merge, refresh, and the registration of
   what loads.
@@ -42,9 +43,9 @@ says yes.
 - **Breaking.** An application that calls one manager from several threads without operations, relying on the
   structural lock alone, must run each unit of work in an operation. Those that edited from several threads at once
   already risked:
-  - writes to dead copies;
-  - models left in states no thread made;
-  - lost references after a reopen.
+    - writes to dead copies;
+    - models left in states no thread made;
+    - lost references after a reopen.
 - **Throughput.** One manager serves one operation at a time. Parallelism comes from more managers or hosts over a
   shared store, as the workload harness already does with a lock per host.
 - **Read-only calls block.** `statistics()`, `partitions()` and `partitionById()` take the structural lock, so they
