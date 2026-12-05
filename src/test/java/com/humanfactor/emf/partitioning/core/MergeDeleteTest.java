@@ -258,12 +258,23 @@ class MergeDeleteTest {
         return Path.of(partition.resource().getURI().toFileString());
     }
 
+    /** The partition files under {@code base}, matched by path element, so that it holds with any separator. */
     private static long partitionFiles(URI base) {
-        try (var files = Files.walk(Path.of(base.toFileString()))) {
-            return files.filter(path -> path.toString().contains("/partitions/") && path.toString().endsWith(".xmi"))
-                    .count();
+        Path root = Path.of(base.toFileString());
+        try (var files = Files.walk(root)) {
+            return files.filter(path -> path.getFileName().toString().endsWith(".xmi")
+                    && inPartitionsDirectory(root.relativize(path))).count();
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    private static boolean inPartitionsDirectory(Path relative) {
+        for (Path element : relative) {
+            if (element.toString().equals("partitions")) {
+                return true;
+            }
+        }
+        return false;
     }
 }
