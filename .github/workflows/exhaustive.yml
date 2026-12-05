@@ -1,0 +1,123 @@
+name: Exhaustive sequences
+
+# The deep equivalence testing of CONTRIBUTING.md ("How much of the equivalence testing to run"), on
+# GitHub's runners instead of a workstation: tier 2 before a pull request that changes the save, eviction,
+# undo, transactions, the bookkeeping or failure handling, and tier 3 for every cell.
+#
+# When it runs: by hand only (Actions, "Exhaustive sequences", "Run workflow", on the branch to test). A
+# deep run takes tens of runner-hours, so it never starts on a push or a pull request.
+#
+# How: tools/exhaustive.py splits each cell into shards. Each job of the matrix runs one slice of them,
+# as many at once as the runner has cores, and uploads its results. The report job then adds them up and
+# writes the table to the run's summary. A sequence that diverges is a regression case in the
+# exhaustive-slice-* artifacts, and fails the run.
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Cells: 2 (two), 2-bookkeeping (three, for a bookkeeping change) or 3 (all 32)'
+        type: choice
+        options: ['2', '2-bookkeeping', '3']
+        default: '2'
+      depth:
+        description: 'Longest sequence (blank: 3)'
+        type: string
+        default: ''
+      only:
+        description: 'Only the cells containing this text, e.g. "B = 4" (blank: every cell of the tier)'
+        type: string
+        default: ''
+      slices:
+        description: 'Runners to spread the shards over (blank: 1 for tier 2, 8 for tier 3)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      slices: ${{ steps.plan.outputs.slices }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - id: plan
+        env:
+          TIER: ${{ inputs.tier }}
+          SLICES: ${{ inputs.slices }}
+          DEPTH: ${{ inputs.depth }}
+        run: |
+          n="$SLICES"
+          if [ -z "$n" ]; then
+            if [ "$TIER" = 3 ]; then n=8; else n=1; fi
+          fi
+          case "$n" in ''|*[!0-9]*|0) echo "::error::slices must be a number of at least 1, not '$n'"; exit 1;; esac
+          case "$DEPTH" in ''|[1-9]) ;; *) echo "::error::depth must be a digit from 1 to 9, not '$DEPTH'"; exit 1;; esac
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          echo "slices=[$(seq -s, 0 $((n - 1)))]" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: slice ${{ matrix.slice }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: ${{ fromJSON(needs.plan.outputs.slices) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      # Once, so that the shards' builds, several at once, run offline and never download into the same
+      # local repository together.
+      - name: Fetch the build's dependencies
+        run: >-
+          mvn -B -ntp -Pemf-transaction test -Djacoco.skip=true
+          -Dtest='ExhaustiveSequencesTest#aTinyCellHasMoreBranchPartitionsThanTheSmallestBudgetKeeps'
+          -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Run slice ${{ matrix.slice }} of ${{ needs.plan.outputs.count }}
+        env:
+          TIER: ${{ inputs.tier }}
+          DEPTH: ${{ inputs.depth }}
+          ONLY: ${{ inputs.only }}
+          SLICE: ${{ matrix.slice }}
+          COUNT: ${{ needs.plan.outputs.count }}
+        run: |
+          args=(run --tier "$TIER" --slice "$SLICE/$COUNT" --jobs "$(nproc)" --offline
+                --state-dir "$RUNNER_TEMP/exhaustive")
+          if [ -n "$DEPTH" ]; then args+=(--depth "$DEPTH"); fi
+          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          python3 tools/exhaustive.py "${args[@]}"
+
+      - name: Upload the slice's results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: exhaustive-slice-${{ matrix.slice }}
+          path: ${{ runner.temp }}/exhaustive/runs
+          if-no-files-found: ignore
+
+  report:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download every slice's results
+        uses: actions/download-artifact@v7
+        with:
+          pattern: exhaustive-slice-*
+          path: slices
+
+      - name: Add them up
+        run: python3 tools/exhaustive.py report slices
