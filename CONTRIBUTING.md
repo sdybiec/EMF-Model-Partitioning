@@ -62,8 +62,9 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `observability` | §12 | `PartitioningStatistics`, `PartitionStat`, `StatisticsReport` (load-safe snapshot + advisory report) |
 | `benchmark` | §12 | `BenchmarkHarness` (monolith vs. partitioned) + `*Harness` experiments |
 | `workload` | §12 | extended-library metamodel (`ExtendedLibraryMetamodel` ← `extlibrary.ecore`), `LibraryDataGenerator` (seeded, skewed), `WorkloadDriver` (concurrent multi-host op-mix), `LibraryVerifier` (correctness oracle), `WorkloadHarness` |
-| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen generate-sources` (ModelForge; see *Regenerating the tutorial model*). |
+| `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen generate-sources` (ModelForge; see *Regenerating the generated models*). |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
+| `internal.bookkeeping` | [ADR 0015](docs/adr/0015-bookkeeping-as-an-emf-model.md) | the bookkeeping model behind `-Dtessera.bookkeeping=emf`, generated from `tessera-bookkeeping.ecore`/`.genmodel` and never hand-edited; not public API, and left out of the Javadoc. Regenerate with `mvn -Pcodegen generate-sources`. |
 
 `DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,
 wires the plain maintenance path, and coordinates eviction, concurrency, and granularity.
@@ -135,15 +136,19 @@ above a code block names the region(s) it shows, and is invisible on GitHub:
 After changing a marked region, regenerate the blocks with `python3 tools/mkdocs/snippets.py`
 (standard library only). The **Docs** workflow fails when a block is out of date with its source.
 
-## Regenerating the tutorial model
+## Regenerating the generated models
 
-The typed model in `examples.extlib` (and the sample's `com.example.tracker`) is generated from its
-`.genmodel` and checked in. After editing the `.ecore`, regenerate with the `codegen` profile:
+The typed model in `examples.extlib`, the bookkeeping model in `internal.bookkeeping` and the
+sample's `com.example.tracker` are generated from their `.genmodel` and checked in. After editing an
+`.ecore`, regenerate with the `codegen` profile:
 
 ```bash
-mvn -q -Pcodegen generate-sources                                 # examples.extlib
+mvn -q -Pcodegen generate-sources                                 # examples.extlib, internal.bookkeeping
 (cd samples/project-tracker && mvn -q -Pcodegen generate-sources)  # the sample's model
 ```
+
+The bookkeeping model is generated as it is and never edited: `BookkeepingGenerationTest` generates
+it again in every `mvn test` and fails if the checked-in code differs.
 
 The profile runs [ModelForge](https://github.com/sdybiec/ModelForge)'s `modelforge:generate`. It
 merges into `src/main/java` with JMerge, so `@generated NOT` edits survive. It then deletes the
@@ -240,8 +245,9 @@ Tessera is [EPL-2.0](LICENSE). Every Java file carries an SPDX identifier on its
 
 - **Hand-written** files start with `// SPDX-License-Identifier: EPL-2.0` and a blank line, above
   the `package` line (and above the Javadoc, in a `package-info.java`).
-- **Generated** files get the header from EMF itself: `extlibrary.genmodel` and the sample's
-  `tracker.genmodel` set `copyrightText="SPDX-License-Identifier: EPL-2.0"`, which the generator
+- **Generated** files get the header from EMF itself: `extlibrary.genmodel`,
+  `tessera-bookkeeping.genmodel` and the sample's `tracker.genmodel` set
+  `copyrightText="SPDX-License-Identifier: EPL-2.0"`, which the generator
   writes as the file comment. Don't hand-edit it. Note that JMerge **keeps an existing file's
   header** when regenerating, so changing `copyrightText` later only reaches files the generator
   creates fresh; to restamp existing ones, delete the generated files and rerun `-Pcodegen`.
