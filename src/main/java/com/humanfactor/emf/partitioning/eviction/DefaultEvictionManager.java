@@ -5,10 +5,8 @@ package com.humanfactor.emf.partitioning.eviction;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
@@ -54,18 +52,15 @@ public class DefaultEvictionManager implements EvictionManager {
 
     /** Access-ordered set: iteration head is least-recently-used, tail most-recent. */
     private final LinkedHashSet<Partition> resident = new LinkedHashSet<>();
-    private final Set<Partition> pinned = new LinkedHashSet<>();
-    /** Operands held resident for the duration of a structural move (§14.5); see {@link #holdResident}. */
-    private final Set<Partition> heldForOperation = new LinkedHashSet<>();
+    /**
+     * The pins; the open {@link Hold}s per partition, a held partition never evicted; the operands held resident for
+     * the duration of a structural move (§14.5, {@link #holdResident}); and the open {@link Operation}s and
+     * {@link Suspension}s, no eviction pass running while there is a suspension. Guarded by {@code lock}.
+     */
+    private EvictionMarks marks = EvictionMarks.inMemory();
     private final Object lock = new Object();
-    /** Open {@link Suspension}s; no eviction pass runs while there is one. Guarded by {@code lock}. */
-    private int suspensions;
-    /** Open {@link Operation}s. Guarded by {@code lock}. */
-    private int operations;
     /** Whether the {@link #setSaver saver} is running: the passes its own operation ends run do not call it again. */
     private boolean saving;
-    /** Open {@link Hold}s per partition; a held partition is never evicted. Guarded by {@code lock}. */
-    private final Map<Partition, Integer> holds = new HashMap<>();
 
     private volatile long residentBudget = Long.MAX_VALUE;
     private volatile long lowWaterMark = Long.MAX_VALUE; // unset → free only down to the budget
@@ -158,6 +153,22 @@ public class DefaultEvictionManager implements EvictionManager {
         this.saver = Objects.requireNonNull(saver, "saver");
     }
 
+    /**
+     * Keep the pins, holds and open scopes in {@code next} from now on, with every mark made so far: the partition
+     * manager this is installed in sets it, to keep them in its own bookkeeping (ADR 0015). Not for applications.
+     *
+     * @since 2.1
+     */
+    public void setMarks(EvictionMarks next) {
+        Objects.requireNonNull(next, "next");
+        synchronized (lock) {
+            if (next != marks) {
+                next.copyFrom(marks);
+                marks = next;
+            }
+        }
+    }
+
     @Override
     public void touch(Partition partition) {
         synchronized (lock) {
@@ -169,14 +180,14 @@ public class DefaultEvictionManager implements EvictionManager {
     @Override
     public void pin(Partition partition) {
         synchronized (lock) {
-            pinned.add(partition);
+            marks.pin(partition);
         }
     }
 
     @Override
     public void unpin(Partition partition) {
         synchronized (lock) {
-            pinned.remove(partition);
+            marks.unpin(partition);
         }
     }
 
@@ -184,9 +195,7 @@ public class DefaultEvictionManager implements EvictionManager {
     public void forget(Partition partition) {
         synchronized (lock) {
             resident.remove(partition);
-            pinned.remove(partition);
-            heldForOperation.remove(partition);
-            holds.remove(partition);
+            marks.forget(partition);
             if (lastAdmitted == partition) {
                 lastAdmitted = null;
             }
@@ -219,13 +228,13 @@ public class DefaultEvictionManager implements EvictionManager {
         List<Partition> held = List.of(partitions);
         synchronized (lock) {
             for (Partition partition : held) {
-                holds.merge(partition, 1, Integer::sum);
+                marks.hold(partition);
             }
         }
         return new Hold(() -> {
             synchronized (lock) {
                 for (Partition partition : held) {
-                    holds.computeIfPresent(partition, (p, count) -> count == 1 ? null : count - 1);
+                    marks.release(partition);
                 }
             }
         });
@@ -234,7 +243,7 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Whether an open {@link Hold} holds {@code partition}. */
     public boolean isHeld(Partition partition) {
         synchronized (lock) {
-            return holds.containsKey(partition);
+            return marks.isHeld(partition);
         }
     }
 
@@ -270,14 +279,14 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     public void holdResident(Partition partition) {
         synchronized (lock) {
-            heldForOperation.add(partition);
+            marks.holdForOperation(partition);
         }
     }
 
     /** Release every partition held by {@link #holdResident} once the structural move completes. */
     public void releaseHeld() {
         synchronized (lock) {
-            heldForOperation.clear();
+            marks.releaseForOperation();
         }
     }
 
@@ -305,7 +314,7 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     public Suspension suspend() {
         synchronized (lock) {
-            suspensions++;
+            marks.setSuspensions(marks.suspensions() + 1);
         }
         return new Suspension();
     }
@@ -313,7 +322,7 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Whether a {@link Suspension} is open. */
     public boolean isSuspended() {
         synchronized (lock) {
-            return suspensions > 0;
+            return marks.suspensions() > 0;
         }
     }
 
@@ -334,8 +343,8 @@ public class DefaultEvictionManager implements EvictionManager {
                     return;
                 }
                 closed = true;
-                suspensions--;
-                resumed = suspensions == 0;
+                marks.setSuspensions(marks.suspensions() - 1);
+                resumed = marks.suspensions() == 0;
             }
             if (resumed) {
                 onMemoryPressure(); // back within budget
@@ -364,7 +373,7 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     public Operation operation() {
         synchronized (lock) {
-            operations++;
+            marks.setOperations(marks.operations() + 1);
         }
         return new Operation(this::endOperation);
     }
@@ -372,8 +381,8 @@ public class DefaultEvictionManager implements EvictionManager {
     private void endOperation() {
         boolean ended;
         synchronized (lock) {
-            operations--;
-            ended = operations == 0;
+            marks.setOperations(marks.operations() - 1);
+            ended = marks.operations() == 0;
         }
         if (ended) {
             admissionPassDeferred = false;
@@ -384,7 +393,7 @@ public class DefaultEvictionManager implements EvictionManager {
     /** Whether an {@link Operation} is open. */
     public boolean isInOperation() {
         synchronized (lock) {
-            return operations > 0;
+            return marks.operations() > 0;
         }
     }
 
@@ -602,7 +611,7 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     private void evictToTarget(Set<Partition> spared, boolean betweenOperations) {
         synchronized (lock) {
-            if (suspensions > 0 || !evictionGate.getAsBoolean()) {
+            if (marks.suspensions() > 0 || !evictionGate.getAsBoolean()) {
                 return; // a whole-model pass is running (suspend()), or not now (setEvictionGate)
             }
             if (!evictDownToTarget(spared, betweenOperations) || !betweenOperations
@@ -693,7 +702,7 @@ public class DefaultEvictionManager implements EvictionManager {
 
     /** Whether {@code partition} may be evicted at all, its changes aside. */
     private boolean isEvictable(Partition partition) {
-        if (pinned.contains(partition) || heldForOperation.contains(partition) || holds.containsKey(partition)) {
+        if (marks.isPinned(partition) || marks.isHeldForOperation(partition) || marks.isHeld(partition)) {
             return false;
         }
         if (protectRoots && isInUseModelRoot(partition)) {
@@ -753,7 +762,7 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     public boolean holdsOperands() {
         synchronized (lock) {
-            return !heldForOperation.isEmpty();
+            return marks.anyHeldForOperation();
         }
     }
 

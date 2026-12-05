@@ -2,7 +2,9 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 <!--
   Tessera's partition-level bookkeeping as an EMF model (ADR 0015): what EmfBookkeeping holds, as dynamic EMF.
-  Internal: never registered in EMF's global package registry, and never saved.
+  Internal: never registered in EMF's global package registry, and never saved. Three resources hold it, each with
+  an ID map of its own: the partition records (Bookkeeping), the models (Models), whose IDs are their root
+  partitions' IDs, and the queued deletes (DeleteQueue), by URI.
 -->
 <ecore:EPackage xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" name="bookkeeping"
@@ -12,6 +14,30 @@
         eType="#//PartitionRecord" containment="true"/>
     <eStructuralFeatures xsi:type="ecore:EReference" name="registered" upperBound="-1"
         eType="#//PartitionRecord" unique="false"/>
+    <eStructuralFeatures xsi:type="ecore:EReference" name="heldForOperation" upperBound="-1"
+        eType="#//PartitionRecord"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="operations"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EInt"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="suspensions"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EInt"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EClass" name="Models">
+    <eStructuralFeatures xsi:type="ecore:EReference" name="models" upperBound="-1"
+        eType="#//Model" containment="true"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EClass" name="Model">
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="id" lowerBound="1"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EString" iD="true"/>
+    <eStructuralFeatures xsi:type="ecore:EReference" name="root" eType="#//PartitionRecord"/>
+    <eStructuralFeatures xsi:type="ecore:EReference" name="partitions" upperBound="-1"
+        eType="#//PartitionRecord" unique="false" eOpposite="#//PartitionRecord/model"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EEnum" name="PartitionState">
+    <eLiterals name="NEW"/>
+    <eLiterals name="LOADED" value="1"/>
+    <eLiterals name="EVICTED" value="2"/>
+    <eLiterals name="DELETED" value="3"/>
+    <eLiterals name="RELEASED" value="4"/>
   </eClassifiers>
   <eClassifiers xsi:type="ecore:EClass" name="PartitionRecord">
     <eStructuralFeatures xsi:type="ecore:EAttribute" name="id" lowerBound="1"
@@ -20,6 +46,20 @@
         eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EJavaObject"/>
     <eStructuralFeatures xsi:type="ecore:EAttribute" name="keyedRoot" transient="true"
         eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EJavaObject"/>
+    <eStructuralFeatures xsi:type="ecore:EReference" name="model" eType="#//Model"
+        eOpposite="#//Model/partitions"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="state" eType="#//PartitionState"
+        unsettable="true"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="root" transient="true"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EJavaObject"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="storeToken"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EString"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="version"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//ELong"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="pinned"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EBoolean"/>
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="holds"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EInt"/>
     <eStructuralFeatures xsi:type="ecore:EReference" name="containedIn" eType="#//PartitionRecord"
         eOpposite="#//PartitionRecord/contains"/>
     <eStructuralFeatures xsi:type="ecore:EReference" name="contains" upperBound="-1"
