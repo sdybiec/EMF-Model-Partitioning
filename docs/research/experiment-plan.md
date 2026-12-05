@@ -1207,6 +1207,17 @@ With 48 to 55 fixed, depth 2 with every read and write failed in turn is clean i
 Depth 3 in all 16 cells, plain and EMF Transaction, is clean with the fixes too: 208,122 sequences and 38,325
 replays with a failed write, none diverged.
 
+56. **Under EMF Transaction, a command whose only change went through an unresolved proxy still committed.** Found
+    on 2026-12-05, the first time depth 3 ran with every read failed up to depth 2 in all 16 cells: in the
+    object-store cell with `SHARDED`, B = 4 and EMF Transaction, removing a branch and then adding a book to
+    another, whose first read failed, lost the book. The book went to the unresolved proxy EMF gave back, which no
+    resource holds, and the store's failed read left the partition's resource as it was: the transaction recorded a
+    touch alone. EMF Transaction asks a pre-commit listener only about a transaction that recorded a change its
+    filter lets through, so the veto of finding 53 never ran. The command committed, the report said nothing of a
+    rollback, and the application had no reason to make its change again. *Fix:* the command stack aborts a
+    command's transaction in which a read failed, which rolls it back as it commits, whatever it recorded, and
+    throws the `RollbackException` the veto would.
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
