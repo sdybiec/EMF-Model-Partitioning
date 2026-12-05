@@ -92,6 +92,15 @@ public final class EquivalenceScenario implements Scenario {
         return NAME;
     }
 
+    /**
+     * It checks behaviour and counts what it ran: its wall time is a note for planning runs, not a result, so its
+     * forks can run at once ({@code --parallel}).
+     */
+    @Override
+    public boolean timed() {
+        return false;
+    }
+
     @Override
     public List<Configuration> configurations(Profile profile) {
         Design design = DESIGN.get(profile);

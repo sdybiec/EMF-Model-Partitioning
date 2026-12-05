@@ -29,4 +29,13 @@ public interface Scenario {
      * {@link Recorder#record record} its metrics. Called once per warmup or measured iteration.
      */
     void measure(Configuration config, Path directory, Recorder recorder) throws Exception;
+
+    /**
+     * Whether this scenario measures time or memory, so that its forks must run one at a time, on an otherwise
+     * idle machine. Only a scenario that checks behaviour and records counts says no, and only such scenarios run
+     * with {@code --parallel}.
+     */
+    default boolean timed() {
+        return true;
+    }
 }

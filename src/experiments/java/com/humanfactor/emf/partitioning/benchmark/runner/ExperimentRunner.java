@@ -23,7 +23,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Random;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -76,6 +81,8 @@ public final class ExperimentRunner {
               --bookkeeping map|emf
                                   run each Tessera scenario cell under this bookkeeping (repeatable; default
                                   map); emf cells carry the variant emf_bookkeeping (ADR 0015)
+              --parallel N        run up to N forks at once (default 1); only for experiments that time
+                                  nothing: equivalence and exhaustive
             """;
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
@@ -102,7 +109,7 @@ public final class ExperimentRunner {
     public record Options(Profile profile, List<String> experiments, Integer forks, Integer warmup,
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
                           List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
-                          String implementation, List<String> modes, List<String> bookkeepings) {
+                          String implementation, List<String> modes, List<String> bookkeepings, int parallel) {
 
         public Options {
             if (implementation != null && !Configuration.IMPLEMENTATIONS.contains(implementation)) {
@@ -117,36 +124,45 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException("--bookkeeping must be one of "
                         + String.join(", ", Configuration.BOOKKEEPINGS));
             }
+            if (parallel < 1) {
+                throw new IllegalArgumentException("--parallel must be at least 1");
+            }
         }
 
         public static Options of(Profile profile) {
             return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
-                    false, null, List.of(), List.of());
+                    false, null, List.of(), List.of(), 1);
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings);
+                    bookkeepings, parallel);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings);
+                    bookkeepings, parallel);
         }
 
         /** These flags for the equal-heap series (every mode), in place of the profile's. */
         public Options withJvmArgs(List<String> flags) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
                     largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings);
+                    bookkeepings, parallel);
+        }
+
+        /** Up to {@code lanes} forks at once. */
+        public Options withParallel(int lanes) {
+            return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, jvmArgs,
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes, bookkeepings, lanes);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings);
+                    bookkeepings, parallel);
         }
 
         public static Options parse(String[] args) {
@@ -166,6 +182,7 @@ public final class ExperimentRunner {
             String implementation = null;
             List<String> modes = new ArrayList<>();
             List<String> bookkeepings = new ArrayList<>();
+            int parallel = 1;
             List<String> tokens = new ArrayList<>();
             for (String arg : args) {
                 if (arg != null && !arg.isBlank()) {
@@ -191,6 +208,7 @@ public final class ExperimentRunner {
                     case "--implementation" -> implementation = value(tokens, ++i, token);
                     case "--mode" -> modes.add(value(tokens, ++i, token));
                     case "--bookkeeping" -> bookkeepings.add(value(tokens, ++i, token));
+                    case "--parallel" -> parallel = positive(value(tokens, ++i, token), token, 1);
                     default -> throw new IllegalArgumentException("unknown option " + token);
                 }
             }
@@ -199,7 +217,7 @@ public final class ExperimentRunner {
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
                     List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, implementation,
-                    List.copyOf(modes), List.copyOf(bookkeepings));
+                    List.copyOf(modes), List.copyOf(bookkeepings), parallel);
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -321,6 +339,11 @@ public final class ExperimentRunner {
             if (scenario.isPresent()) {
                 requireAccessModes(scenario.get().configurations(profile));
             }
+            if (options.parallel() > 1 && (scenario.isEmpty() || scenario.get().timed())) {
+                // Forks at once share the machine, and one's time would be another's load.
+                throw new IllegalArgumentException("--parallel runs only experiments that time nothing (equivalence"
+                        + " and exhaustive): " + name + " is timed");
+            }
         }
         Path outBase = (options.out() != null ? options.out() : repository.resolve(profile.defaultOutput()))
                 .toAbsolutePath();
@@ -414,41 +437,71 @@ public final class ExperimentRunner {
         Map<Task, List<MeasurementRow>> collected = new HashMap<>();
         Map<String, List<Properties>> metas = new HashMap<>();
         Path rowsDir = Files.createDirectories(workDir.resolve("rows"));
-        int done = 0;
-        int forksSucceeded = 0;
+        AtomicInteger done = new AtomicInteger();
+        AtomicInteger forksSucceeded = new AtomicInteger();
+        Object results = new Object(); // guards collected, metas and failures while forks run at once
+        ExecutorService lanes = Executors.newFixedThreadPool(options.parallel());
+        List<Future<?>> running = new ArrayList<>();
         for (Task task : tasks) {
-            Configuration config = configs.get(task.config());
-            boolean micro = plan.get(task.config()).micro();
-            int forks = forksOf[task.config()];
-            String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
-            Path rowsFile = rowsDir.resolve(name + ".csv");
-            Path metaFile = rowsDir.resolve(name + ".properties");
-            ForkLauncher.Outcome outcome;
-            List<String> flags = seriesFlags.get(config.heapSeries());
-            if (micro) {
-                System.out.printf("[%d/%d] measure %s (%d forks)%n", ++done, tasks.size(), config.label(), forks);
-                outcome = launcher.run("measure-" + name, flags, List.of("jmh", config.encode(), Integer.toString(forks),
-                        rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
-                        timeout.multipliedBy(forks));
-            } else {
-                System.out.printf("[%d/%d] measure %s fork %d%n", ++done, tasks.size(), config.label(), task.fork());
-                Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
-                outcome = launcher.run("measure-" + name, flags, List.of("measure", config.encode(),
-                        prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
-                        rowsFile.toString(), metaFile.toString()), timeout);
-                FileTrees.delete(scratch);
-            }
-            if (outcome.succeeded()) {
-                List<MeasurementRow> rows = new ArrayList<>();
-                for (List<String> cells : Csv.read(rowsFile)) {
-                    rows.add(MeasurementRow.parse(cells));
+            running.add(lanes.submit(() -> {
+                Configuration config = configs.get(task.config());
+                boolean micro = plan.get(task.config()).micro();
+                int forks = forksOf[task.config()];
+                String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
+                Path rowsFile = rowsDir.resolve(name + ".csv");
+                Path metaFile = rowsDir.resolve(name + ".properties");
+                ForkLauncher.Outcome outcome;
+                List<String> flags = seriesFlags.get(config.heapSeries());
+                if (micro) {
+                    System.out.printf("[%d/%d] measure %s (%d forks)%n", done.incrementAndGet(), tasks.size(), config.label(), forks);
+                    outcome = launcher.run("measure-" + name, flags, List.of("jmh", config.encode(), Integer.toString(forks),
+                            rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
+                            timeout.multipliedBy(forks));
+                } else {
+                    System.out.printf("[%d/%d] measure %s fork %d%n", done.incrementAndGet(), tasks.size(), config.label(), task.fork());
+                    Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
+                    outcome = launcher.run("measure-" + name, flags, List.of("measure", config.encode(),
+                            prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
+                            rowsFile.toString(), metaFile.toString()), timeout);
+                    FileTrees.delete(scratch);
                 }
-                collected.put(task, rows);
-                metas.computeIfAbsent(config.heapSeries(), k -> new ArrayList<>()).add(loadProperties(metaFile));
-                forksSucceeded += micro ? forks : 1;
-            } else {
-                failures.add(failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome, flags));
+                if (outcome.succeeded()) {
+                    List<MeasurementRow> rows = new ArrayList<>();
+                    for (List<String> cells : Csv.read(rowsFile)) {
+                        rows.add(MeasurementRow.parse(cells));
+                    }
+                    Properties meta = loadProperties(metaFile);
+                    synchronized (results) {
+                        collected.put(task, rows);
+                        metas.computeIfAbsent(config.heapSeries(), k -> new ArrayList<>()).add(meta);
+                    }
+                    forksSucceeded.addAndGet(micro ? forks : 1);
+                } else {
+                    List<String> failure = failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome, flags);
+                    synchronized (results) {
+                        failures.add(failure);
+                    }
+                }
+                return null;
+            }));
+        }
+        lanes.shutdown();
+        try {
+            for (Future<?> fork : running) {
+                fork.get();
             }
+        } catch (ExecutionException e) {
+            lanes.shutdownNow();
+            if (e.getCause() instanceof IOException io) {
+                throw io;
+            }
+            if (e.getCause() instanceof InterruptedException interrupted) {
+                throw interrupted;
+            }
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IllegalStateException(e.getCause());
         }
 
         List<MeasurementRow> measurements = new ArrayList<>();
@@ -500,7 +553,8 @@ public final class ExperimentRunner {
         runner.put("forks_per_configuration", options.forks() != null ? options.forks()
                 : java.util.Arrays.stream(forksOf).boxed().distinct().sorted().toList());
         runner.put("fork_timeout_seconds", timeout.toSeconds());
-        runner.put("measurement_forks_succeeded", forksSucceeded);
+        runner.put("measurement_forks_succeeded", forksSucceeded.get());
+        runner.put("parallel_forks", options.parallel());
         runner.put("failures", failures.size());
         runner.put("measurement_rows", measurements.size());
         environment.put("runner", runner);
