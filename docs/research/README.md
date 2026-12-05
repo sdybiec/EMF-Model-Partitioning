@@ -177,6 +177,37 @@ every cell at 10⁶ has an interquartile range within 10.3% of its median. It me
 before the hand-split, the first equivalence suite's Tessera fixes and workstream 3, at a 4 GiB heap.
 It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
 
+## Bookkeeping cost
+
+```bash
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment cold-start --mode tessera --bookkeeping map --bookkeeping emf"
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment update-save --mode tessera --bookkeeping map --bookkeeping emf --forks 5"
+python3 tools/research/bookkeeping_cost.py docs/research/results/raw/<run-id>
+```
+
+These runs measure what [ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)'s EMF bookkeeping adds to Tessera.
+Each Tessera cell runs twice in one run, under today's maps and under the EMF model. The two share one prepared
+model, and their forks are shuffled together. The monolith and the hand-split are left out, since their cells do not
+change.
+
+`tools/research/bookkeeping_cost.py` writes `docs/research/results/derived/<run-id>/bookkeeping-cost.md` and
+`bookkeeping-cost.csv`. For each cell and metric it gives:
+
+- each side's median over forks, a fork's value being the median of its measured iterations;
+- the ratio EMF over maps, with a 95% percentile-bootstrap interval that resamples each side's forks (10,000
+  resamples, seeded per cell);
+- for memory, the difference as well.
+
+It then pools each metric over the cells of an access mode: the geometric mean of their ratios, with a bootstrap
+interval that resamples every cell's forks at once (2,000 resamples).
+
+The first runs, on commit `bfc9b5d`, are
+[`2026-12-05-bfc9b5d`](results/derived/2026-12-05-bfc9b5d/bookkeeping-cost.md) (cold start) and
+[`2026-12-05-bfc9b5d-2`](results/derived/2026-12-05-bfc9b5d-2/bookkeeping-cost.md) (update and save). The
+[design review](design-review.md#16-what-the-emf-bookkeeping-costs-2026-12-05) reads them.
+
 ## Equivalence property
 
 Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)): Tessera never changes
