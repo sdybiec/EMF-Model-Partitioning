@@ -96,6 +96,7 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--keep-work` | Keep the scratch directory and fork logs | off |
 | `--mode NAME` | Run only this mode's configurations: `monolith`, `tessera` or `hand-split`; repeatable | all |
 | `--bookkeeping map\|emf` | Run each Tessera cell of the performance scenarios under this bookkeeping ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)): today's Java maps, or the EMF model (`-Dtessera.bookkeeping=emf` in the fork). Repeatable: both run side by side, in one run, and share one prepared model. A cell under the EMF model has the variant `emf_bookkeeping` | `map` |
+| `--parallel N` | Run up to N forks at once; only for the experiments that time nothing, `equivalence` and `exhaustive`, and refused for any other | 1 |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -283,25 +284,38 @@ mvn test -Pemf-transaction -Dtest=TesseraEquivalenceProperties -Dequivalence.acc
 
 jqwik reruns a failing seed first. Delete `target/jqwik-database` to start from fresh seeds.
 
-**The long run** goes through the runner, which records its totals:
+**The long run** goes through the runner, which records its totals with the run. It is the deepest tier of
+equivalence testing in [CONTRIBUTING's testing conventions](../../CONTRIBUTING.md#testing-conventions):
+every cell at depth 3, then the B = 4 cells at depth 4.
 
 ```bash
 mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
-    -Dexperiment.args="--experiment equivalence --timeout 10800"
+    -Dexperiment.args="--experiment exhaustive --parallel 4 --timeout 10800"
+EXHAUSTIVE_DEPTH=4 EXHAUSTIVE_BUDGETS=4 \
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+    -Dexperiment.args="--experiment exhaustive --parallel 4 --timeout 172800"
 ```
 
-- **Size:** 2,500 sequences of 100 operations a cell, on 2,000 objects, in eight cells: hub policy ×
-  budget × access strategy (plain and EMF Transaction), one fork each. That is about half an hour a
-  cell on a 4-core machine; the timeout above allows three hours a fork.
-- **EMF Transaction is part of it.** A full run refuses to start without it on the classpath, hence
-  `emf-transaction` in the profiles above. `EQUIVALENCE_ACCESS=PLAIN` leaves it out on purpose. The
-  access strategy is in each row's `variant` column, as `plain` or `emf_transaction`.
-- **Overrides:** `EQUIVALENCE_SEQUENCES` and `EQUIVALENCE_LENGTH` set other sizes. The smoke profile
-  runs 3 sequences of 15 per cell.
-- **Totals**, as measurement rows of experiment `equivalence`: `sequences`, `divergences`, `operations`,
-  `operations_applied`, `checkpoints`, `mismatches`, `unloads`, `splits`, `merges`,
-  `moves_within_partition`, `moves_across_partitions`, `faults_injected` (storage failures that fired),
-  `other_session_commits`, `conflicts` (each the end of its sequence) and `wall_time`. Shrinking's replays are not counted.
+- **Cells:** hub policy × budget (B = 4 and 64) × storage (files and the object store) × access
+  strategy (plain and EMF Transaction) × bookkeeping (the maps and ADR 0015's EMF model), one fork
+  each: 32 cells. As for `equivalence`, a full run refuses to start without EMF Transaction, and
+  `EQUIVALENCE_ACCESS=PLAIN` leaves it out. `EXHAUSTIVE_BOOKKEEPING` (`map`, `emf`, or both separated by
+  a comma) and `EXHAUSTIVE_BUDGETS` (`4`, `64`, or both) run fewer. The model comes from the run's seed
+  (`--seed`). Storage, access strategy and bookkeeping are in each row's `variant` column, as
+  `s3/plain` under the maps and `s3/plain/emf` under the EMF model.
+- **Depth:** the full profile runs every sequence of up to 3 operations, fails every write of each,
+  and fails every read of each sequence of up to 2; the smoke profile, of 1. `EXHAUSTIVE_DEPTH`,
+  `EXHAUSTIVE_FAULT_DEPTH` and `EXHAUSTIVE_READ_FAULT_DEPTH` (0 fails no read) set others. A step more
+  multiplies the run by the operations a step offers, about 25. A cell at depth 3 takes about half an
+  hour of one core; at depth 4, many hours.
+- **Forks at once:** `--parallel N` runs N cells at a time, one core each. The runner allows it only for
+  experiments that time nothing, `equivalence` and `exhaustive`: the cells' `wall_time` is then a note
+  for planning, not a result. `environment.json` records it as `parallel_forks`. Set N to the cores you
+  can spare, and `--timeout` to cover the slowest cell.
+- **Totals**, as measurement rows of experiment `exhaustive`: `sequences` (run without a fault),
+  `fault_runs` (replayed with a failed write or read), `alphabet` (the operations offered at the first
+  step), `divergences`, the harness's totals as for `equivalence` (`read_faults_injected` among them),
+  and `wall_time`.
 - **A divergence** is a finding, not a failed fork. The fork records it, writes the minimal sequence
   to `EQUIVALENCE_FAILURES` (default `target/equivalence-failures`), and goes on to its sequence
   count, up to 10 divergences. **The run passes when `divergences` is 0 in every cell.**
@@ -535,7 +549,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
-| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`; empty otherwise |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`, with `/emf` after them under the EMF bookkeeping; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`; empty otherwise |
 | `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten

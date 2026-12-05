@@ -211,6 +211,11 @@ public final class EquivalenceRun implements AutoCloseable {
             this.value = value;
         }
 
+        /** The switch's value for this bookkeeping: {@code map} or {@code emf}. */
+        public String value() {
+            return value;
+        }
+
         /**
          * A manager {@code make} makes, keeping this bookkeeping. The switch is a system property, so it is set and
          * put back under a lock; a manager another thread makes meanwhile, outside this method, would see it too.

@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.benchmark.runner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -354,6 +355,43 @@ class ExperimentRunnerSmokeTest {
         }
         assertTrue(rows.stream().anyMatch(r -> r.mode().equals("monolith") && r.heapSeries().equals("large")),
                 "the large-heap series completes");
+    }
+
+    /**
+     * {@code --parallel} runs the forks of an experiment that times nothing several at once, and records every
+     * fork's rows as a run of one at a time would: here the exhaustive sequences, every cell at depth 1.
+     */
+    @Test
+    void parallelForksOfTheExhaustiveSequencesRecordEveryCell(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("exhaustive")).withParallel(4)
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        assertEquals(0, result.failures(), "failed forks: " + Files.readString(result.runDirectory().resolve("failures.csv")));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(result.runDirectory().resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        List<MeasurementRow> divergences = rows.stream().filter(r -> r.metric().equals("divergences")).toList();
+        assertEquals(new com.humanfactor.emf.partitioning.benchmark.equivalence.ExhaustiveScenario()
+                .configurations(Profile.SMOKE).size(), divergences.size(), "one row a cell");
+        assertTrue(divergences.stream().allMatch(r -> r.value() == 0), divergences.toString());
+        assertTrue(rows.stream().anyMatch(r -> r.variant().endsWith("/emf")), "the EMF bookkeeping's cells");
+        assertTrue(Files.readString(result.runDirectory().resolve("environment.json")).contains("\"parallel_forks\": 4"),
+                "the run records how many forks ran at once");
+    }
+
+    /** A timed experiment's forks would load one another: {@code --parallel} refuses it before writing anything. */
+    @Test
+    void parallelRefusesATimedExperiment(@TempDir Path temp) {
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> ExperimentRunner.run(
+                ExperimentRunner.Options.of(Profile.SMOKE).withExperiments(List.of("cold-start")).withParallel(2)
+                        .withOut(temp.resolve("raw")).withWork(temp.resolve("work"))));
+        assertTrue(refused.getMessage().contains("cold-start is timed"), refused.getMessage());
+        assertFalse(Files.exists(temp.resolve("raw")), "nothing written");
+        assertEquals(3, ExperimentRunner.Options.parse(new String[] {"--profile", "smoke", "--parallel", "3"}).parallel());
+        assertEquals(1, ExperimentRunner.Options.parse(new String[] {"--profile", "smoke"}).parallel());
+        assertThrows(IllegalArgumentException.class,
+                () -> ExperimentRunner.Options.parse(new String[] {"--profile", "smoke", "--parallel", "0"}));
     }
 
     @Test
