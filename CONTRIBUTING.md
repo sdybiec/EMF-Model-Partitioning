@@ -231,6 +231,46 @@ Two properties that are easy to break and worth guarding:
   navigation/resolution across partition boundaries. Follow this for any persistence change.
 - Every new behavior gets a test; `mvn test` must stay green.
 
+### How much of the equivalence testing to run
+
+The exhaustive short sequences ([how they work](docs/research/README.md#exhaustive-short-sequences)) can
+take many hours in every cell. Development runs three tiers of them:
+
+1. **Every change.** `mvn test` and `mvn -Pemf-transaction test`. They run the equivalence property, every
+   regression case in `src/test/resources/equivalence/regressions`, and the exhaustive sequences at depth 2
+   in the default cells. CI runs the same.
+2. **Before a pull request that changes the save, eviction, undo, transactions, the bookkeeping, or how a
+   failed read or write is handled.** Depth 3, with every write failed up to depth 3 and every read up to
+   depth 2, in two cells: `SHARDED` at B = 4 on files with plain access, and `SHARDED` at B = 4 on the
+   object store under EMF Transaction. When the change touches the bookkeeping, add the second cell under
+   the EMF bookkeeping too. Run it with `tools/exhaustive.py`, which splits the cells into shards of a few
+   minutes, runs one on each core, and resumes where it stopped if it is interrupted. On four cores it
+   takes about 20 minutes:
+
+    ```bash
+    python3 tools/exhaustive.py run --tier 2                # or --tier 2-bookkeeping, for the third cell
+    ```
+
+    Or run the **Exhaustive sequences** workflow from the Actions tab, on the branch to test. The run ends
+    with a table of the cells; a sequence that diverges is written as a regression case, and the exit code
+    is not 0. [How the script works](docs/research/README.md#exhaustive-short-sequences).
+3. **For the research results, once the design settles.** Every cell under both bookkeepings at depth 3,
+   and the B = 4 cells at depth 4. The runner's `exhaustive` experiment runs them and records the totals
+   with the run ([the long run](docs/research/README.md#exhaustive-short-sequences)). These take many
+   hours: `--parallel` runs one cell on each core you give it.
+
+Tier 2 follows where the exhaustive sequences have found bugs. They saved twelve regression cases, 11 at
+B = 4 and 10 under `SHARDED`. Eight came from tier 2's two cells: five from the cell on files, three from
+the EMF Transaction cell on the object store. The other four came from cells tier 2 leaves out:
+
+- `SHARDED`, B = 4 on the object store, plain access;
+- `SHARDED`, B = 64 on files (a torn file);
+- `ROOT`, B = 4 on the object store, EMF Transaction;
+- `ROOT`, B = 4 on files, EMF Transaction, at depth 4 (finding 47).
+
+A bug saved from one cell may also show in others, but the runs do not record that. Tier 2 can miss what
+only those cells, or only depth 4, reach, so tier 3 is still the final check.
+
 ## Adding or implementing a component
 
 1. Put the contract in a public interface in the right package, citing the spec section.
