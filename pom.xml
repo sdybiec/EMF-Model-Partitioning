@@ -135,6 +135,16 @@
       <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
+    <!--
+      BookkeepingGenerationTest generates ADR 0015's bookkeeping model again and compares it with the
+      checked-in code, so the two cannot drift. The same engine as -Pcodegen's plugin, at its version.
+    -->
+    <dependency>
+      <groupId>com.humanfactor.modelforge</groupId>
+      <artifactId>modelforge-core</artifactId>
+      <version>1.0.5</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -188,6 +198,8 @@
             <quiet>true</quiet>
             <!-- Report broken references and bad HTML, not every undocumented member. -->
             <doclint>all,-missing</doclint>
+            <!-- Internal: ADR 0015's generated bookkeeping model, which applications do not use. -->
+            <excludePackageNames>com.humanfactor.emf.partitioning.internal.*</excludePackageNames>
             <!-- EMF's markers in the generated example model; JMerge reads them, readers need not. -->
             <tags>
               <tag><name>generated</name><placement>X</placement></tag>
@@ -438,16 +450,22 @@
     </profile>
 
     <!--
-      Tutorial code generation (docs/tutorial.md). The tutorial's typed EMF model
-      (src/main/java/.../examples/extlib) is generated from src/main/resources/extlibrary.ecore
-      via extlibrary.genmodel and CHECKED IN, so the default build just compiles it. Activate
-      this profile only to regenerate after editing the metamodel:
+      Code generation. Two EMF models are generated and CHECKED IN, so the default build just
+      compiles them:
+        - the tutorial's typed model (src/main/java/.../examples/extlib, docs/tutorial.md), from
+          src/main/resources/extlibrary.ecore via extlibrary.genmodel;
+        - ADR 0015's bookkeeping model (src/main/java/.../internal/bookkeeping), from
+          tessera-bookkeeping.ecore via tessera-bookkeeping.genmodel, beside it under
+          src/main/resources/.../core. Never hand-edited: BookkeepingGenerationTest generates it
+          again and fails if the checked-in code differs.
+      Activate this profile only to regenerate after editing a metamodel:
 
         mvn -q -Pcodegen generate-sources
 
       Generation runs through ModelForge (https://github.com/sdybiec/ModelForge), the headless EMF
       code generator packaged as a Maven plugin; the plugin carries the EMF codegen dependencies
-      itself, so this project declares none. It resolves from Maven Central like any other plugin.
+      itself. It resolves from Maven Central like any other plugin. BookkeepingGenerationTest uses
+      its engine, modelforge-core, at test scope.
     -->
     <profile>
       <id>codegen</id>
@@ -469,6 +487,20 @@
                   <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
                   <addCompileSourceRoot>false</addCompileSourceRoot>
                   <!-- An explicit regeneration always runs, whatever the timestamps after a checkout. -->
+                  <checkStaleness>false</checkStaleness>
+                </configuration>
+              </execution>
+              <execution>
+                <!-- ADR 0015's bookkeeping model: internal, generated as it is and never edited, and checked
+                     against a fresh generation by BookkeepingGenerationTest. -->
+                <id>generate-bookkeeping</id>
+                <goals>
+                  <goal>generate</goal>
+                </goals>
+                <configuration>
+                  <genmodel>${project.basedir}/src/main/resources/com/humanfactor/emf/partitioning/core/tessera-bookkeeping.genmodel</genmodel>
+                  <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
+                  <addCompileSourceRoot>false</addCompileSourceRoot>
                   <checkStaleness>false</checkStaleness>
                 </configuration>
               </execution>

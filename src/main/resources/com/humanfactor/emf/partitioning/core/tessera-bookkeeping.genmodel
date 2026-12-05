@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="ASCII"?>
+<genmodel:GenModel xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" xmlns:genmodel="http://www.eclipse.org/emf/2002/GenModel" copyrightText="SPDX-License-Identifier: EPL-2.0" modelDirectory="/tessera/src/main/java" modelPluginID="tessera" modelName="Bookkeeping" updateClasspath="false" rootExtendsClass="org.eclipse.emf.ecore.impl.MinimalEObjectImpl$Container" suppressInterfaces="true" importerID="org.eclipse.emf.importer.ecore" bundleManifest="false" complianceLevel="17.0" copyrightFields="false" operationReflection="true">
+  <foreignModel>tessera-bookkeeping.ecore</foreignModel>
+  <genPackages prefix="Bookkeeping" basePackage="com.humanfactor.emf.partitioning.internal" adapterFactory="false">
+    <ecorePackage href="tessera-bookkeeping.ecore#/"/>
+    <genEnums typeSafeEnumCompatible="false">
+      <ecoreEnum href="tessera-bookkeeping.ecore#//PartitionState"/>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="tessera-bookkeeping.ecore#//PartitionState/NEW"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="tessera-bookkeeping.ecore#//PartitionState/LOADED"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="tessera-bookkeeping.ecore#//PartitionState/EVICTED"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="tessera-bookkeeping.ecore#//PartitionState/DELETED"/>
+      </genEnumLiterals>
+      <genEnumLiterals>
+        <ecoreEnumLiteral href="tessera-bookkeeping.ecore#//PartitionState/RELEASED"/>
+      </genEnumLiterals>
+    </genEnums>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//Bookkeeping"/>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Bookkeeping/records"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Bookkeeping/registered"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Bookkeeping/heldForOperation"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//Bookkeeping/operations"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//Bookkeeping/suspensions"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//Models"/>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Models/models"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//Model"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//Model/id"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Model/root"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//Model/partitions"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//PartitionRecord"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/id"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/partition"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/keyedRoot"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//PartitionRecord/model"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/state"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/root"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/storeToken"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/version"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/pinned"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//PartitionRecord/holds"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//PartitionRecord/containedIn"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//PartitionRecord/contains"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//DeleteQueue"/>
+      <genFeatures property="None" children="true" createChild="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//DeleteQueue/deletes"/>
+      </genFeatures>
+    </genClasses>
+    <genClasses>
+      <ecoreClass href="tessera-bookkeeping.ecore#//QueuedDelete"/>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/uri"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/partitionId"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/modelId"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/token"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/checked"/>
+      </genFeatures>
+      <genFeatures notify="false" createChild="false" propertySortChoices="true">
+        <ecoreFeature xsi:type="ecore:EReference" href="tessera-bookkeeping.ecore#//QueuedDelete/mergedInto"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/targets"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/objects"/>
+      </genFeatures>
+      <genFeatures createChild="false">
+        <ecoreFeature xsi:type="ecore:EAttribute" href="tessera-bookkeeping.ecore#//QueuedDelete/committed"/>
+      </genFeatures>
+    </genClasses>
+  </genPackages>
+</genmodel:GenModel>
