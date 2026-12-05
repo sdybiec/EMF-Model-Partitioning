@@ -1134,3 +1134,134 @@ What it does not show:
 - **The reads.** Cold random reads, the read mix and eviction under a budget touch the registry and hints on
   every access ([section 14](#14-where-the-bookkeeping-is-hot-2026-12-04): 0.4–0.9 registry lookups per read).
   The runner's `--bookkeeping` applies to them too, but they were not run here.
+
+## 17. Persisting the bookkeeping in an EMF format (2026-12-05)
+
+With the partition-level state in an EMF model ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)), the
+question its option 3 left open comes back: should what Tessera stores beside the partitions be stored as EMF too?
+This section describes what is stored today, the alternatives, and what any of them must keep. It builds on the
+measurements in [bookkeeping formats](bookkeeping-formats.md).
+
+### What is stored today, and what is not
+
+**Stored: three sidecars beside the partition files**, each a map keyed by partition ID:
+
+| Sidecar | Value |
+|---|---|
+| Catalog (L8) | the partition's model |
+| Reverse-reference index (L7) | the IDs of the objects it refers to in other partitions, comma-separated |
+| Location index (L12) | the IDs of the objects it holds, comma-separated |
+
+- **Sharded** 256 ways by the low byte of the key's `String.hashCode()`, as `.properties` files
+  ([ADR 0009](../adr/0009-sharded-sidecars.md)). A lookup reads one shard; a save writes only the shards that
+  changed, none when nothing did.
+- **Merged on write:** a save reads each changed shard as the store holds it, applies its changes by key, and writes
+  it back with a conditional write, so two sessions do not lose each other's entries.
+- **Two lookups go the other way**, partitions by model and referrers by target, and read all 256 shards. They run
+  when a model is deleted or an object re-homed, not on a save.
+- **Not committed with the partitions.** A save writes the partition files and the sidecar shards as conditional
+  writes of their own. The manifest commit of [ADR 0007](../adr/0007-manifest-single-cas-commit.md) is in the store
+  layer, but the save does not route the sidecars through it.
+
+**Not stored: the rest of the bookkeeping**, which ADR 0015's EMF model now holds under
+`-Dtessera.bookkeeping=emf`:
+
+- the registry, with each partition's state, root, store token and version, and the models;
+- the containing-partition hints;
+- the queued deletes;
+- the eviction manager's pins, holds and open scopes.
+
+Each session rebuilds it as partitions load, from the partition files, the catalog and the store's tokens, or it is
+the session's own. It should stay that way:
+
+- **Pins, holds and open scopes** belong to the session that made them. Carried over a restart, they would only be
+  stale.
+- **A hint is a hint.** It is recomputed when a partition loads.
+- **A queued delete lives until the save that commits it.** Storing it would only matter for recovering an
+  uncommitted delete after a crash, which the design does not attempt.
+
+So the question is about the three sidecars. Persisting the bookkeeping in an EMF format means storing them as EMF.
+
+### What the formats cost
+
+Measured on the same records ([bookkeeping formats](bookkeeping-formats.md)), at 10⁶ objects and a partition per
+branch (11,767 partitions):
+
+| Format | On disk | Point read | Point write | Heap, all read |
+|---|--:|--:|--:|--:|
+| Today's `.properties`, 256 shards | 10.0 MB | 0.11 ms | 0.46 ms | 14 MB |
+| XMI, one resource | 38.3 MB | 376 ms | 618 ms | 69 MB |
+| EMF binary, one resource | 9.9 MB | 217 ms | 405 ms | 67 MB |
+| XMI, 256 shards | 38.3 MB | 1.6 ms | 2.8 ms | 69 MB |
+| EMF binary, 256 shards | 10.0 MB | 0.87 ms | 1.9 ms | 67 MB |
+| XMI, 256 shards, a partition's object IDs as one string | 10.4 MB | 0.18 ms | 0.51 ms | 13 MB |
+
+**Sharding decides the order of magnitude, and modelling decides the size.** Sharded, every EMF format is within a
+few milliseconds a point operation. A `String` per object ID costs up to five times the heap, and in XMI 3.8 times
+the bytes; one string per partition costs what today's values do.
+
+### The alternatives
+
+1. **Keep the `.properties` sidecars.** The baseline: the fastest point operations, no migration. The model in
+   memory and the files on disk are two schemas, and the stored one is a hand-written format with no version of its
+   own.
+2. **A `Resource` of Tessera's own over today's files** (ADR 0015's "middle way"). Loading a shard reads today's
+   `.properties` and gives a resource of records; saving it writes the same bytes.
+    - **No migration:** nothing on disk changes.
+    - **One record for one fact.** The catalog is the stored form of a model's membership, which the EMF model now
+      also holds as `Model.partitions`: two records of one fact, kept in step by hand. With the catalog's shards as
+      resources of records, the model in memory can be built from them, and the pair is one.
+    - **Costs:** a serializer of Tessera's own, and merge on write redone by record ID in the resource's save.
+    - **Any later format is a change of resource factory**, not of the code that uses the records.
+3. **Sharded EMF resources, as XMI or EMF's binary format.** The stored format becomes EMF's. The choices within it:
+    - **One resource per sidecar per shard**, not one record per partition holding all three. A combined record means
+      a point write rewrites all three sidecars' data in its shard; today, an edit that only moves objects writes the
+      location index alone.
+    - **XMI or binary.** XMI with one string per partition is today's size, 1.1 to 3.3 times today's point
+      operations, and readable and comparable in EMF's tools. Binary is as compact, 1.7 to 8 times today's point
+      operations, and not readable.
+    - **A partition's object IDs as one string**, as today's values are, not as a many-valued attribute.
+    - **The shard of a key stays `String.hashCode() & 255`**, which the Java Language Specification fixes, so a
+      store stays readable by another JVM and a later release.
+
+    It costs a migration of the stored format, merge on write by record ID, and a version boundary: a store written
+    in the new format cannot be opened by 2.0. Conditional writes are per file, and carry over.
+4. **One resource for all of it.** Out: 0.2 to 0.6 s a point operation at 10⁶ objects, the cost ADR 0009 removed.
+5. **Tessera partitions its own bookkeeping** (ADR 0015's option 5). An inner manager holds the record shards as
+   partitions: records placed by key and never moved, so it needs no location or reverse index of its own, with
+   references between records as self-describing proxy URIs ([ADR 0005](../adr/0005-self-describing-proxy-uris.md)).
+    - **What it would gain:** memory bounded by the working set (today a sidecar keeps every shard it has read, which
+      is why Tessera's metadata grows with the model once warm, workstream 4); the same store and conditional writes
+      as the partitions; and a way to commit sidecars and partitions together.
+    - **What it needs worked out:** the inner manager's loads must not re-enter the outer manager; a budget of its
+      own; the order of the two managers' writes in one commit; and merge by record ID.
+
+    It builds on 3, and is worth a prototype of its own.
+
+### What any of them must keep
+
+- **Per-record dirtiness.** Today an edit that leaves a partition's cross-references as they were writes no shard:
+  the reverse index returns early on unchanged targets (ADR 0009). An EMF resource must not mark its shard changed on
+  any touch.
+- **The one large row.** The root partition's reverse-index entry names every target: 586,271 characters in ADR
+  0009's model. No format makes it smaller; only splitting the row would.
+- **Reverse lookups stay whole reads,** unless the inverse is stored too, which doubles the writes on the common path
+  to speed up the rare one.
+- **IDs, not references, in the stored form.** A stored record names its model by ID. References between records
+  belong in memory, where EMF keeps the opposites; across shards on disk they would be proxies, resolved on read.
+- **The commit does not change with the format.** In 1 to 4, partition files and sidecar shards are written apart,
+  and a crash between them is seen as it is today. Only 5, or routing the sidecar shards through the manifest commit,
+  changes that.
+- **Validation can move to the read.** Stored as EMF records, a shard can be checked as it is read by the
+  bookkeeping's `EValidator`, so the catalog's side of R4 is checked where the data comes in, not only at rest.
+- **Generated code.** Whichever alternative, the generated classes ADR 0015 plans for are what would hold the
+  records: 58 bytes against dynamic EMF's 82 for the same object in an earlier measurement.
+
+### Recommendation
+
+1. **Next, if any: 2.** It makes the catalog and the models in memory one record, at no migration, and makes a later
+   change of format a change of resource factory.
+2. **Then 3 only with a reason of its own:** a versioned schema, tooling over the stored records, or as the ground
+   for 5. As one resource per sidecar per shard, with a partition's object IDs as one string; XMI to read them,
+   binary to keep them small.
+3. **5 as a separate prototype**, if the bookkeeping's warm memory turns out to matter.

@@ -54,7 +54,8 @@ ModelForge (`-Pcodegen`).
 
     So it is feasible, sharded and one record per partition, with the IDs as strings or in binary. What it still
     costs is a migration of the stored format, and today's merge on write redone by record ID. Conditional writes
-    are per file, and carry over.
+    are per file, and carry over. The alternatives for storing it, with this option's measurements, are weighed in
+    [section 17 of the design review](../research/design-review.md#17-persisting-the-bookkeeping-in-an-emf-format-2026-12-05).
 
 4. **Model the plan as an EMF change description.** A `Repartition` describes a change, and EMF has a model of that:
    `ChangeDescription`. But a plan's steps touch resources and files as well as objects, so only part of a plan
