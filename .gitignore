@@ -36,3 +36,6 @@ bin/
 # OS
 .DS_Store
 Thumbs.db
+
+# tools/exhaustive.py: its runs and worktrees
+.exhaustive/
