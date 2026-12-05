@@ -1070,3 +1070,67 @@ What it costs:
 
 The rule that came out of it applies beyond reads. **A change made in steps should do everything that can fail first,
 and only then change anything.** Writes and deletes already ran last; now reads run first.
+
+## 16. What the EMF bookkeeping costs (2026-12-05)
+
+[ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md) asks for the time and heap its EMF bookkeeping adds before
+more state moves into it. This section measures them in the cold-start and update-save scenarios, plain and under
+EMF Transaction. The prototype is the slower form: dynamic EMF. It holds part of the state: the registry (L6), the
+containing-partition hints (L9) and the queued deletes (L10).
+
+**Method.** The runner's `--bookkeeping map --bookkeeping emf` runs each Tessera cell twice in one run, once under
+today's maps and once under the EMF model. The two share one prepared model, and their forks are shuffled together.
+[`bookkeeping_cost.py`](../../tools/research/bookkeeping_cost.py) pairs them. A fork's value is the median of its
+iterations, and each side's value is the median over its forks. The ratio is EMF over maps, with a 95% bootstrap
+interval. Pooled over cells, it is the geometric mean of the cells' ratios. Both runs are on commit `bfc9b5d`, at the
+equal heap of 1 GiB, on the 4-vCPU cloud VM. That VM failed the plan's timing gate in the
+[first pilot](README.md#pilot), so the time ratios are less certain than the heap ones.
+
+| Run | Cells | Forks a side | Took |
+|---|---|---|---|
+| [cold start](results/derived/2026-12-05-bfc9b5d/bookkeeping-cost.md) | 22: both hub policies, 10⁴ to 10⁶ objects (3·10⁶ sharded), both access modes | 20 (5 at 3·10⁶) | 31 min, 820 forks |
+| [update and save](results/derived/2026-12-05-bfc9b5d-2/bookkeeping-cost.md) | 40: both hub policies, 10⁴ to 10⁶ objects, changes A and S, both access modes | 5, of 20 iterations each | 2 h 42 min, 400 forks |
+
+Pooled over cells:
+
+| Scenario | Metric | Plain | EMF Transaction |
+|---|---|--:|--:|
+| cold start | heap retained | 1.072 (1.069–1.074) | 1.071 (1.070–1.073) |
+| cold start | open and first access | 1.002 (0.978–1.033) | 1.021 (0.995–1.044) |
+| update and save | update and save | 0.996 (0.964–1.040) | 1.001 (0.968–1.042) |
+| update and save | save | 0.997 (0.965–1.043) | 1.003 (0.967–1.041) |
+
+What it shows:
+
+- **The cost is heap: 120–130 bytes per partition.** After a cold open, the EMF model retains 7% more than
+  the maps do, with very tight intervals. The difference grows with the number of partitions, of 89 objects each
+  here: +1.3 MiB at 10⁶ objects (about 11,200 partitions) with the root hub, +1.4 MiB sharded, and +4.3 MiB at
+  3·10⁶ sharded. At 10⁶ objects that is 5% with the root hub and 14% with the sharded one, because Tessera retains less
+  in total there. It is the same plain and under EMF Transaction.
+- **Opening takes at most a few microseconds per partition longer.** Pooled, the difference is within ±4%. Up to
+  10⁵ objects no cell takes longer. Five of the 22 cells take significantly longer, all at 3·10⁵ objects or more:
+    - sharded at 10⁶ objects: +29 ms (+11%) plain, +24 ms (+8%) under EMF Transaction, about 2–3 µs per
+      partition;
+    - sharded at 3·10⁶ under EMF Transaction: +102 ms (+19%), on 5 forks;
+    - root at 3·10⁵ objects: about +28 ms (+8–9%) in both modes.
+
+  With the root hub, 10⁶ objects does not differ, and one small cell is faster under the EMF model. So the cost
+  shows only in the largest models, and not in all of them; it is not a steady rate.
+- **The update and the save do not see it.** Pooled, both are within ±4% of the maps. Per metric, one or two of
+  the 40 cells differ either way, as chance gives at 95%. Each cell's own interval is wide on 5 forks, ±10–25%. The
+  bytes and files written and deleted, partitions and sidecar alike, are identical in all 240 pairs. This fits
+  [section 14](#14-where-the-bookkeeping-is-hot-2026-12-04): what a save touches per changed partition is the
+  catalog and the sidecar indexes, none of which the prototype holds.
+
+What it does not show:
+
+- **The rest of the state.** The lifecycle state, the eviction counts and the LRU, and the catalog (L8) are still
+  outside the model. Moving them in adds records of their own. The LRU and the eviction counts change on reads,
+  which neither scenario here exercises much.
+- **Generated classes.** A generated object holds its features in fields, not in a settings array beside them:
+  58 bytes against 82 for the same object, and faster reads
+  ([measured](bookkeeping-formats.md#dynamic-emf-against-generated-classes)). The heap per record would be lower.
+  That is not measured here.
+- **The reads.** Cold random reads, the read mix and eviction under a budget touch the registry and hints on
+  every access ([section 14](#14-where-the-bookkeeping-is-hot-2026-12-04): 0.4–0.9 registry lookups per read).
+  The runner's `--bookkeeping` applies to them too, but they were not run here.

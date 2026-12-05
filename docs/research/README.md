@@ -94,6 +94,8 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--work DIR` | Scratch space for prepared models and fork logs | `target/experiments/work` |
 | `--allow-dirty` | Run the full profile from a dirty working tree | off |
 | `--keep-work` | Keep the scratch directory and fork logs | off |
+| `--mode NAME` | Run only this mode's configurations: `monolith`, `tessera` or `hand-split`; repeatable | all |
+| `--bookkeeping map\|emf` | Run each Tessera cell of the performance scenarios under this bookkeeping ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)): today's Java maps, or the EMF model (`-Dtessera.bookkeeping=emf` in the fork). Repeatable: both run side by side, in one run, and share one prepared model. A cell under the EMF model has the variant `emf_bookkeeping` | `map` |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -174,6 +176,37 @@ plus `read-mix` on a dedicated workstation (4-core i5-4670K, 23 GiB, JDK 21) and
 every cell at 10⁶ has an interquartile range within 10.3% of its median. It measured commit `d2a04d8`,
 before the hand-split, the first equivalence suite's Tessera fixes and workstream 3, at a 4 GiB heap.
 It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
+
+## Bookkeeping cost
+
+```bash
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment cold-start --mode tessera --bookkeeping map --bookkeeping emf"
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment update-save --mode tessera --bookkeeping map --bookkeeping emf --forks 5"
+python3 tools/research/bookkeeping_cost.py docs/research/results/raw/<run-id>
+```
+
+These runs measure what [ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)'s EMF bookkeeping adds to Tessera.
+Each Tessera cell runs twice in one run, under today's maps and under the EMF model. The two share one prepared
+model, and their forks are shuffled together. The monolith and the hand-split are left out, since their cells do not
+change.
+
+`tools/research/bookkeeping_cost.py` writes `docs/research/results/derived/<run-id>/bookkeeping-cost.md` and
+`bookkeeping-cost.csv`. For each cell and metric it gives:
+
+- each side's median over forks, a fork's value being the median of its measured iterations;
+- the ratio EMF over maps, with a 95% percentile-bootstrap interval that resamples each side's forks (10,000
+  resamples, seeded per cell);
+- for memory, the difference as well.
+
+It then pools each metric over the cells of an access mode: the geometric mean of their ratios, with a bootstrap
+interval that resamples every cell's forks at once (2,000 resamples).
+
+The first runs, on commit `bfc9b5d`, are
+[`2026-12-05-bfc9b5d`](results/derived/2026-12-05-bfc9b5d/bookkeeping-cost.md) (cold start) and
+[`2026-12-05-bfc9b5d-2`](results/derived/2026-12-05-bfc9b5d-2/bookkeeping-cost.md) (update and save). The
+[design review](design-review.md#16-what-the-emf-bookkeeping-costs-2026-12-05) reads them.
 
 ## Equivalence property
 
@@ -484,7 +517,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
-| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`; empty otherwise |
 | `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten

@@ -217,5 +217,15 @@ ModelForge (`-Pcodegen`).
       failure in the plan's own code, not in storage.
     - **Then measured, as the levers were:** the records and mechanisms it removes, and the lines of code. Also the
       time and heap it adds in the cold-start and update-save scenarios, plain and EMF Transaction. These are reported,
-      not assumed.
+      not assumed. The time and heap of the prototype as it stands are measured
+      ([design review, section 16](../research/design-review.md#16-what-the-emf-bookkeeping-costs-2026-12-05)):
+
+        - after a cold open, 120–130 bytes more heap per partition: 7% of what Tessera retains, 5% with the root
+          hub and 14% with the sharded one at 10⁶ objects;
+        - opening, within ±4% pooled, but up to 2–3 µs per partition longer in some of the largest models;
+        - the update and the save, no difference, within ±4% pooled;
+        - the same plain and under EMF Transaction.
+
+      That is dynamic EMF, holding the registry, the hints and the queued deletes only. The records and mechanisms
+      removed, and the lines of code, wait for the rest of the state to move in.
     - **If accepted**, a new record that replaces this proposal states the decision as built, with its numbers.
