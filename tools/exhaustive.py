@@ -220,13 +220,20 @@ def plan(args):
     if not cells:
         raise SystemExit("no cell to run: check --tier, --cells and --only")
     settings["cells"] = cells
-    # Shard-major order, so that a slice, or the first jobs to start, spread over the cells.
-    tasks = [(c, k) for k in range(settings["shards"]) for c in cells]
+    shards = settings["shards"]
     if args.slice:
         index, count = (int(part) for part in args.slice.split("/"))
         if not 0 <= index < count:
             raise SystemExit(f"--slice {args.slice}: want i/n with 0 <= i < n")
-        tasks = tasks[index::count]
+        # A slice takes every n-th shard counted cell by cell: each holds as many shards as any other, give or
+        # take one, and a cell's shards go to different slices. (Counted shard by shard instead, a number of
+        # cells divisible by n would give each slice whole cells: some all heavy, some all light.)
+        chosen = {(c, k) for position, (c, k) in enumerate((c, k) for c in cells for k in range(shards))
+                  if position % count == index}
+    else:
+        chosen = None
+    # Shard-major order, so that the first jobs to start spread over the cells.
+    tasks = [(c, k) for k in range(shards) for c in cells if chosen is None or (c, k) in chosen]
     return settings, tasks
 
 
