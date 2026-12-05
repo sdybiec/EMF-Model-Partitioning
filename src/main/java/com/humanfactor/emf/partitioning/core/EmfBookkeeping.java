@@ -10,7 +10,9 @@ import java.util.AbstractCollection;
 import java.util.AbstractSet;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,23 +20,35 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
+import org.eclipse.emf.common.util.BasicDiagnostic;
+import org.eclipse.emf.common.util.Diagnostic;
+import org.eclipse.emf.common.util.DiagnosticChain;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
+import org.eclipse.emf.ecore.EEnum;
+import org.eclipse.emf.ecore.EEnumLiteral;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EValidator;
 import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.impl.DynamicEObjectImpl;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.impl.EValidatorRegistryImpl;
+import org.eclipse.emf.ecore.util.Diagnostician;
+import org.eclipse.emf.ecore.util.EObjectValidator;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl;
 
+import com.humanfactor.emf.partitioning.eviction.EvictionMarks;
+
 /**
- * {@link Bookkeeping} as an EMF model (ADR 0015, step 3): the metamodel in {@code tessera-bookkeeping.ecore}, held
+ * {@link Bookkeeping} as an EMF model (ADR 0015): the metamodel in {@code tessera-bookkeeping.ecore}, held
  * as dynamic EMF in a resource set of its own, never the managed one, so that no adapter, maintenance or undo
  * history of the application's sees it. Chosen in place of {@link MapBookkeeping} by
  * {@code -Dtessera.bookkeeping=emf} ({@link Bookkeeping#create}), to run every test under it.
@@ -44,36 +58,62 @@ import org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl;
  *   <li>a {@code PartitionRecord} for each partition ID the bookkeeping knows of: one registered, or one a hint or a
  *       queued delete names. The ID is the record's EMF ID. A registered record holds its {@link DefaultPartition}
  *       in a transient attribute, and {@code Bookkeeping.registered} lists the registered records in the order
- *       registered;</li>
+ *       registered. A registered record is also its partition's {@link PartitionCell}: the partition's state, root,
+ *       store token and version are held there, and nowhere else;</li>
+ *   <li>a {@code Model} for each model with a registered partition, with its partitions (opposite
+ *       {@code PartitionRecord.model}) and its root partition;</li>
  *   <li>the hints (L9) as the reference {@code containedIn}, whose opposite {@code contains} EMF keeps;</li>
+ *   <li>the eviction manager's marks ({@link #evictionMarks()}): each partition's pin and holds on its record, and the
+ *       partitions a structural move holds, with the open operations and suspensions, on the bookkeeping;</li>
  *   <li>the queued deletes (L10), in order, each with {@code mergedInto} a reference to the record of the partition
  *       that took in its content. The objects and targets a delete keeps are per-object data, held as they are.</li>
  * </ul>
  *
  * <p>The lookups by resource and by root stay Java indexes beside the model, as ADR 0015 says. A record no longer
- * registered, named by no hint and no queued delete, is removed.
+ * registered, named by no hint and no queued delete, is removed; its partition keeps it as its cell. The rules about
+ * the bookkeeping alone are EMF constraints, checked by {@link #validate}.
  *
  * <p><b>Lookup by ID.</b> EMF keeps a resource's intrinsic-ID map current as objects are attached and detached, but
  * a lookup that misses it then scans the whole resource. The bookkeeping misses often (a partition not registered,
  * a URI not queued, which the delete guard asks of every load), so {@link IndexedResource} answers from the map
  * alone.
  *
- * <p><b>Threading.</b> Every method is synchronized: an unload records a hint without the manager's lock, and an
- * EMF model, unlike the concurrent map it replaces, is not safe to change from two threads.
+ * <p><b>Threading.</b> Every method is synchronized: an unload records a hint and moves a partition's state without
+ * the manager's lock, and an EMF model, unlike the concurrent map it replaces, is not safe to change from two threads.
+ * The locks are taken in one order: the eviction manager's, then a partition's, then this bookkeeping's.
  */
 final class EmfBookkeeping implements Bookkeeping {
 
     /** The metamodel's classes and features, loaded once. */
     private static final class Metamodel {
+        final EPackage pkg;
         final EClass bookkeeping;
         final EReference records;
         final EReference registered;
+        final EReference heldForOperation;
+        final EAttribute operations;
+        final EAttribute suspensions;
+        final EAttribute pinned;
+        final EAttribute holds;
         final EClass record;
         final EAttribute recordId;
         final EAttribute partition;
         final EAttribute keyedRoot;
         final EReference containedIn;
         final EReference contains;
+        final EReference model;
+        final EAttribute state;
+        final EAttribute root;
+        final EAttribute storeToken;
+        final EAttribute version;
+        /** The literal of each {@link PartitionState}, by its ordinal. */
+        final EEnumLiteral[] states;
+        final EClass models;
+        final EReference modelList;
+        final EClass modelClass;
+        final EAttribute modelKey;
+        final EReference modelRoot;
+        final EReference modelPartitions;
         final EClass deleteQueue;
         final EReference deletes;
         final EClass queuedDelete;
@@ -88,15 +128,40 @@ final class EmfBookkeeping implements Bookkeeping {
         final EAttribute committed;
 
         private Metamodel(EPackage pkg) {
+            this.pkg = pkg;
             bookkeeping = eClass(pkg, "Bookkeeping");
             records = (EReference) feature(bookkeeping, "records");
             registered = (EReference) feature(bookkeeping, "registered");
+            heldForOperation = (EReference) feature(bookkeeping, "heldForOperation");
+            operations = (EAttribute) feature(bookkeeping, "operations");
+            suspensions = (EAttribute) feature(bookkeeping, "suspensions");
             record = eClass(pkg, "PartitionRecord");
             recordId = (EAttribute) feature(record, "id");
             partition = (EAttribute) feature(record, "partition");
             keyedRoot = (EAttribute) feature(record, "keyedRoot");
             containedIn = (EReference) feature(record, "containedIn");
             contains = (EReference) feature(record, "contains");
+            model = (EReference) feature(record, "model");
+            state = (EAttribute) feature(record, "state");
+            root = (EAttribute) feature(record, "root");
+            storeToken = (EAttribute) feature(record, "storeToken");
+            version = (EAttribute) feature(record, "version");
+            pinned = (EAttribute) feature(record, "pinned");
+            holds = (EAttribute) feature(record, "holds");
+            EEnum stateEnum = (EEnum) state.getEType();
+            states = new EEnumLiteral[PartitionState.values().length];
+            for (PartitionState each : PartitionState.values()) {
+                states[each.ordinal()] = stateEnum.getEEnumLiteral(each.name());
+                if (states[each.ordinal()] == null) {
+                    throw new IllegalStateException("PartitionState in tessera-bookkeeping.ecore has no " + each);
+                }
+            }
+            models = eClass(pkg, "Models");
+            modelList = (EReference) feature(models, "models");
+            modelClass = eClass(pkg, "Model");
+            modelKey = (EAttribute) feature(modelClass, "id");
+            modelRoot = (EReference) feature(modelClass, "root");
+            modelPartitions = (EReference) feature(modelClass, "partitions");
             deleteQueue = eClass(pkg, "DeleteQueue");
             deletes = (EReference) feature(deleteQueue, "deletes");
             queuedDelete = eClass(pkg, "QueuedDelete");
@@ -168,9 +233,94 @@ final class EmfBookkeeping implements Bookkeeping {
         }
     }
 
+    /**
+     * A partition record: a dynamic EMF object of class {@code PartitionRecord} that is also the
+     * {@link PartitionCell} of the partition it registers. Its accessors take the bookkeeping's lock, as every
+     * other method here does: the state is read and written on unload, without the manager's lock.
+     */
+    private static final class Record extends DynamicEObjectImpl implements PartitionCell {
+        private static final PartitionState[] STATES = PartitionState.values();
+
+        private final EmfBookkeeping owner;
+
+        Record(EmfBookkeeping owner, String id) {
+            super(MM.record);
+            this.owner = owner;
+            eSet(MM.recordId, id); // before it is attached: attaching indexes it by its ID
+        }
+
+        @Override
+        public PartitionState state() {
+            synchronized (owner) {
+                if (!eIsSet(MM.state)) {
+                    return null;
+                }
+                return STATES[((EEnumLiteral) eGet(MM.state)).getValue()];
+            }
+        }
+
+        @Override
+        public void setState(PartitionState state) {
+            synchronized (owner) {
+                if (state == null) {
+                    eUnset(MM.state);
+                } else {
+                    eSet(MM.state, MM.states[state.ordinal()]);
+                }
+            }
+        }
+
+        @Override
+        public EObject root() {
+            synchronized (owner) {
+                return (EObject) eGet(MM.root);
+            }
+        }
+
+        @Override
+        public void setRoot(EObject root) {
+            synchronized (owner) {
+                eSet(MM.root, root);
+            }
+        }
+
+        @Override
+        public String storeToken() {
+            synchronized (owner) {
+                return (String) eGet(MM.storeToken);
+            }
+        }
+
+        @Override
+        public void setStoreToken(String token) {
+            synchronized (owner) {
+                eSet(MM.storeToken, token);
+            }
+        }
+
+        @Override
+        public long version() {
+            synchronized (owner) {
+                return (Long) eGet(MM.version);
+            }
+        }
+
+        @Override
+        public void setVersion(long version) {
+            synchronized (owner) {
+                eSet(MM.version, version);
+            }
+        }
+    }
+
     private final IndexedResource recordResource = new IndexedResource(URI.createURI("tessera:/bookkeeping/records"));
     private final IndexedResource deleteResource = new IndexedResource(URI.createURI("tessera:/bookkeeping/deletes"));
+    private final IndexedResource modelResource = new IndexedResource(URI.createURI("tessera:/bookkeeping/models"));
+    private final EObject root;
     private final EList<EObject> records;
+    private final EList<EObject> models;
+    private final EList<EObject> heldForOperation;
+    private final EvictionMarks marks = new Marks();
     private final EList<EObject> registered;
     private final EList<EObject> deletes;
 
@@ -232,13 +382,18 @@ final class EmfBookkeeping implements Bookkeeping {
         ResourceSet resourceSet = new ResourceSetImpl();
         resourceSet.getResources().add(recordResource);
         resourceSet.getResources().add(deleteResource);
-        EObject bookkeeping = EcoreUtil.create(MM.bookkeeping);
-        recordResource.getContents().add(bookkeeping);
-        records = (EList<EObject>) bookkeeping.eGet(MM.records);
-        registered = (EList<EObject>) bookkeeping.eGet(MM.registered);
+        resourceSet.getResources().add(modelResource);
+        root = EcoreUtil.create(MM.bookkeeping);
+        recordResource.getContents().add(root);
+        records = (EList<EObject>) root.eGet(MM.records);
+        registered = (EList<EObject>) root.eGet(MM.registered);
+        heldForOperation = (EList<EObject>) root.eGet(MM.heldForOperation);
         EObject queue = EcoreUtil.create(MM.deleteQueue);
         deleteResource.getContents().add(queue);
         deletes = (EList<EObject>) queue.eGet(MM.deletes);
+        EObject modelsRoot = EcoreUtil.create(MM.models);
+        modelResource.getContents().add(modelsRoot);
+        models = (EList<EObject>) modelsRoot.eGet(MM.modelList);
     }
 
     // Records
@@ -251,8 +406,7 @@ final class EmfBookkeeping implements Bookkeeping {
     private EObject recordFor(String id) {
         EObject record = record(id);
         if (record == null) {
-            record = EcoreUtil.create(MM.record);
-            record.eSet(MM.recordId, id); // before it is attached: attaching indexes it by its ID
+            record = new Record(this, id);
             records.add(record);
         }
         return record;
@@ -280,26 +434,431 @@ final class EmfBookkeeping implements Bookkeeping {
         records.remove(record);
     }
 
+    // The rules (ADR 0015): the bookkeeping's own, as EMF constraints
+
+    /** The context key for the {@link PartitionCatalog} the R4 constraint reads. */
+    static final String CATALOG = "tessera.catalog";
+    /** The context key for the partitions the eviction manager counts as resident, which R6 compares; optional. */
+    static final String RESIDENT = "tessera.resident";
+
+    /**
+     * The violations of the bookkeeping's own rules, as {@link PartitionInvariants} words them, checked by EMF's
+     * {@link Diagnostician} through {@link Validator}: R10 (lifecycle), R4 (the catalog's side, and the partition's
+     * model), R6 (eviction accounting, if {@code context} has {@link #RESIDENT}) and R7 (nothing left over), with
+     * EMF's own constraints on the model, such as paired opposites. Reads only.
+     */
+    synchronized List<String> validate(Map<Object, Object> context) {
+        Map<Object, Object> withRoot = new HashMap<>(context);
+        BasicDiagnostic diagnostics = new BasicDiagnostic();
+        DIAGNOSTICIAN.validate(root, diagnostics, withRoot);
+        DIAGNOSTICIAN.validate(modelResource.getContents().get(0), diagnostics, withRoot);
+        List<String> violations = new ArrayList<>();
+        for (Diagnostic each : diagnostics.getChildren()) {
+            if (each.getSeverity() >= Diagnostic.WARNING) {
+                violations.add(each.getSource().equals(Validator.SOURCE)
+                        ? each.getMessage() : "bookkeeping model: " + each.getMessage());
+            }
+        }
+        return violations;
+    }
+
+    private static final Diagnostician DIAGNOSTICIAN;
+
+    static {
+        EValidator.Registry registry = new EValidatorRegistryImpl(); // this package only: none registered globally
+        registry.put(MM.pkg, new Validator());
+        DIAGNOSTICIAN = new Diagnostician(registry);
+    }
+
+    /**
+     * The bookkeeping's rules as an {@link EValidator}: EMF's own constraints on every object ({@link EObjectValidator}),
+     * and Tessera's. A state transition is checked where it is made ({@link DefaultPartition#moveTo}); at rest, a
+     * registered partition's state must be one a registered partition can have.
+     */
+    private static final class Validator extends EObjectValidator {
+        static final String SOURCE = "com.humanfactor.emf.partitioning.bookkeeping";
+
+        @Override
+        protected EPackage getEPackage() {
+            return MM.pkg;
+        }
+
+        @Override
+        public boolean validate(EClass eClass, EObject object, DiagnosticChain diagnostics, Map<Object, Object> context) {
+            boolean valid = super.validate(eClass, object, diagnostics, context);
+            List<String> found = new ArrayList<>();
+            if (eClass == MM.record && partitionOf(object) != null) {
+                record(object, partitionOf(object), context, found);
+            } else if (eClass == MM.bookkeeping) {
+                bookkeeping(object, context, found);
+            }
+            for (String violation : found) {
+                diagnostics.add(new BasicDiagnostic(Diagnostic.ERROR, SOURCE, 0, violation, new Object[] {object}));
+            }
+            return valid && found.isEmpty();
+        }
+
+        /** R10, and R4: the catalog's side, and the model the record is in. */
+        private static void record(EObject record, DefaultPartition partition, Map<Object, Object> context,
+                                   List<String> found) {
+            PartitionState state = partition.state();
+            boolean loaded = partition.resource().isLoaded();
+            if (state == PartitionState.DELETED || state == PartitionState.RELEASED) {
+                found.add("R10 partition " + partition.id() + " is registered but " + state);
+            } else if (loaded != (state != PartitionState.EVICTED)) {
+                found.add("R10 partition " + partition.id() + " is " + state + " but "
+                        + (loaded ? "loaded" : "not loaded"));
+            }
+            if (context.get(CATALOG) instanceof PartitionCatalog catalog) {
+                String recorded = catalog.modelIdOf(partition.id());
+                if (recorded != null && !recorded.equals(partition.modelId())) {
+                    found.add("R4 partition " + partition.id() + " is in model " + partition.modelId()
+                            + ", the catalog says " + recorded);
+                }
+            }
+            EObject model = (EObject) record.eGet(MM.model);
+            String modelId = model == null ? null : (String) model.eGet(MM.modelKey);
+            if (!partition.modelId().equals(modelId)) {
+                found.add("R4 partition " + partition.id() + " is in model " + partition.modelId()
+                        + ", but its record is in model " + modelId);
+            } else if (partition.id().equals(modelId) != (model.eGet(MM.modelRoot) == record)) {
+                found.add("R4 partition " + partition.id() + (partition.id().equals(modelId)
+                        ? " roots model " + modelId + " but the model does not name it its root"
+                        : " is named the root of model " + modelId));
+            }
+        }
+
+        /** R6, if the context has the resident partitions, and R7: what the eviction manager's marks leave over. */
+        @SuppressWarnings("unchecked")
+        private static void bookkeeping(EObject root, Map<Object, Object> context, List<String> found) {
+            if (context.get(RESIDENT) instanceof Collection<?> counted) {
+                Set<Object> resident = Collections.newSetFromMap(new IdentityHashMap<>());
+                resident.addAll(counted);
+                List<EObject> registered = (List<EObject>) root.eGet(MM.registered);
+                Map<String, DefaultPartition> byId = new HashMap<>();
+                for (EObject record : registered) {
+                    DefaultPartition partition = partitionOf(record);
+                    byId.put(partition.id(), partition);
+                    if (partition.isLoaded() && !resident.contains(partition)) {
+                        found.add("R6 partition " + partition.id() + " is loaded but not counted against the budget");
+                    }
+                }
+                for (Object each : counted) {
+                    Partition partition = (Partition) each;
+                    if (byId.get(partition.id()) != partition) {
+                        found.add("R6 partition " + partition.id()
+                                + " is counted against the budget but not registered");
+                    } else if (!partition.isLoaded()) {
+                        found.add("R6 partition " + partition.id() + " is counted against the budget but not loaded");
+                    }
+                }
+            }
+            if (!((List<EObject>) root.eGet(MM.heldForOperation)).isEmpty()) {
+                found.add("R7 a structural move still holds partitions resident");
+            }
+            if ((Integer) root.eGet(MM.operations) > 0) {
+                found.add("R7 an operation is still open");
+            }
+        }
+    }
+
+    // The eviction manager's marks
+
+    @Override
+    public EvictionMarks evictionMarks() {
+        return marks;
+    }
+
+    /** The record of {@code partition} if it is a partition of this bookkeeping, or {@code null}. */
+    private Record recordOf(Partition partition) {
+        return partition instanceof DefaultPartition dp && dp.cell() instanceof Record record && record.owner == this
+                ? record : null;
+    }
+
+    private Record requireRecord(Partition partition) {
+        Record record = recordOf(partition);
+        if (record == null) {
+            throw new IllegalArgumentException("not a partition of this manager: " + partition);
+        }
+        return record;
+    }
+
+    /**
+     * {@link EvictionMarks} in the model: a partition's pin and holds on its record, which it keeps registered or
+     * not, and the rest on the bookkeeping. Under this bookkeeping's lock, which the eviction manager's lock comes
+     * before.
+     */
+    private final class Marks implements EvictionMarks {
+
+        @Override
+        public void pin(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                requireRecord(partition).eSet(MM.pinned, true);
+            }
+        }
+
+        @Override
+        public void unpin(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                if (record != null) {
+                    record.eSet(MM.pinned, false);
+                }
+            }
+        }
+
+        @Override
+        public boolean isPinned(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                return record != null && (Boolean) record.eGet(MM.pinned);
+            }
+        }
+
+        @Override
+        public void hold(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = requireRecord(partition);
+                record.eSet(MM.holds, (Integer) record.eGet(MM.holds) + 1);
+            }
+        }
+
+        @Override
+        public void release(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                int holds = record == null ? 0 : (Integer) record.eGet(MM.holds);
+                if (holds > 0) {
+                    record.eSet(MM.holds, holds - 1);
+                }
+            }
+        }
+
+        @Override
+        public boolean isHeld(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                return record != null && (Integer) record.eGet(MM.holds) > 0;
+            }
+        }
+
+        @Override
+        public void holdForOperation(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = requireRecord(partition);
+                if (!heldForOperation.contains(record)) {
+                    heldForOperation.add(record);
+                }
+            }
+        }
+
+        @Override
+        public void releaseForOperation() {
+            synchronized (EmfBookkeeping.this) {
+                heldForOperation.clear();
+            }
+        }
+
+        @Override
+        public boolean isHeldForOperation(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                return record != null && heldForOperation.contains(record);
+            }
+        }
+
+        @Override
+        public boolean anyHeldForOperation() {
+            synchronized (EmfBookkeeping.this) {
+                return !heldForOperation.isEmpty();
+            }
+        }
+
+        @Override
+        public void forget(Partition partition) {
+            synchronized (EmfBookkeeping.this) {
+                Record record = recordOf(partition);
+                if (record != null) {
+                    record.eSet(MM.pinned, false);
+                    record.eSet(MM.holds, 0);
+                    heldForOperation.remove(record);
+                }
+            }
+        }
+
+        @Override
+        public int operations() {
+            synchronized (EmfBookkeeping.this) {
+                return (Integer) root.eGet(MM.operations);
+            }
+        }
+
+        @Override
+        public void setOperations(int operations) {
+            synchronized (EmfBookkeeping.this) {
+                root.eSet(MM.operations, operations);
+            }
+        }
+
+        @Override
+        public int suspensions() {
+            synchronized (EmfBookkeeping.this) {
+                return (Integer) root.eGet(MM.suspensions);
+            }
+        }
+
+        @Override
+        public void setSuspensions(int suspensions) {
+            synchronized (EmfBookkeeping.this) {
+                root.eSet(MM.suspensions, suspensions);
+            }
+        }
+
+        @Override
+        public List<Partition> pinned() {
+            synchronized (EmfBookkeeping.this) {
+                List<Partition> pinned = new ArrayList<>();
+                for (EObject record : registered) {
+                    if ((Boolean) record.eGet(MM.pinned)) {
+                        pinned.add(partitionOf(record));
+                    }
+                }
+                return pinned;
+            }
+        }
+
+        @Override
+        public Map<Partition, Integer> holds() {
+            synchronized (EmfBookkeeping.this) {
+                Map<Partition, Integer> holds = new HashMap<>();
+                for (EObject record : registered) {
+                    int count = (Integer) record.eGet(MM.holds);
+                    if (count > 0) {
+                        holds.put(partitionOf(record), count);
+                    }
+                }
+                return holds;
+            }
+        }
+
+        @Override
+        public List<Partition> heldForOperation() {
+            synchronized (EmfBookkeeping.this) {
+                List<Partition> held = new ArrayList<>();
+                for (EObject record : heldForOperation) {
+                    held.add(partitionOf(record));
+                }
+                return held;
+            }
+        }
+    }
+
     /** How many records the model holds, for tests. */
     synchronized int recordCount() {
         return records.size();
     }
 
+    /** The IDs of the partitions registered in model {@code modelId}, in the order registered; for tests. */
+    @SuppressWarnings("unchecked")
+    synchronized List<String> partitionsOfModel(String modelId) {
+        EObject model = modelResource.byId(modelId);
+        List<String> ids = new ArrayList<>();
+        if (model != null) {
+            for (EObject record : (List<EObject>) model.eGet(MM.modelPartitions)) {
+                ids.add(idOf(record));
+            }
+        }
+        return ids;
+    }
+
+    /** The ID of model {@code modelId}'s root partition, while it is registered; for tests. */
+    synchronized String rootOfModel(String modelId) {
+        EObject model = modelResource.byId(modelId);
+        return model == null ? null : idOf((EObject) model.eGet(MM.modelRoot));
+    }
+
+    /** How many models the bookkeeping holds, for tests. */
+    synchronized int modelCount() {
+        return models.size();
+    }
+
     // The registry (L6)
 
+    /**
+     * Register {@code partition}, with its record as its cell. The partition keeps a record of this bookkeeping once
+     * it has one, registered or not: so its state, read after it is removed, is its own. A record another partition
+     * of the same ID left, or one a hint or a queued delete made, is replaced by this one, which takes over the hints
+     * and merges that name it.
+     */
     @Override
-    public synchronized void add(DefaultPartition partition) {
-        EObject record = recordFor(partition.id());
-        DefaultPartition previous = partitionOf(record);
-        if (previous != partition) {
+    public void add(DefaultPartition partition) {
+        Record mine = cellFor(partition);
+        partition.moveCellTo(mine); // outside this lock: the partition's lock is always taken first
+        synchronized (this) {
+            register(partition, mine);
+        }
+    }
+
+    private synchronized Record cellFor(DefaultPartition partition) {
+        return partition.cell() instanceof Record record && record.owner == this
+                ? record : new Record(this, partition.id());
+    }
+
+    private void register(DefaultPartition partition, Record mine) {
+        EObject existing = record(partition.id());
+        if (existing != null && existing != mine) {
+            DefaultPartition previous = partitionOf(existing);
             if (previous != null) {
-                unregister(record, previous);
+                unregister(existing, previous);
             }
-            record.eSet(MM.partition, partition);
-            registered.add(record);
+            takeOver(existing, mine);
+            records.remove(existing);
+        }
+        if (mine.eResource() == null) {
+            records.add(mine); // attaching indexes it by its ID
+        }
+        if (partitionOf(mine) != partition) {
+            mine.eSet(MM.partition, partition);
+            registered.add(mine);
+            EObject model = modelFor(partition.modelId());
+            mine.eSet(MM.model, model); // EMF adds it to the model's partitions
+            if (partition.id().equals(partition.modelId())) {
+                model.eSet(MM.modelRoot, mine);
+            }
         }
         byResource.put(partition.resource(), partition);
-        keyRoot(record, partition);
+        keyRoot(mine, partition);
+    }
+
+    /** Move the hints and merges that name {@code from} to {@code to}. */
+    @SuppressWarnings("unchecked")
+    private void takeOver(EObject from, EObject to) {
+        EObject parent = (EObject) from.eGet(MM.containedIn);
+        if (parent != null) {
+            from.eSet(MM.containedIn, null);
+            if (to.eGet(MM.containedIn) == null) {
+                to.eSet(MM.containedIn, parent == from ? to : parent);
+            }
+        }
+        for (EObject child : new ArrayList<>((List<EObject>) from.eGet(MM.contains))) {
+            child.eSet(MM.containedIn, to);
+        }
+        for (EObject delete : deletes) {
+            if (delete.eGet(MM.mergedInto) == from) {
+                delete.eSet(MM.mergedInto, to);
+            }
+        }
+    }
+
+    /** The model {@code id}, made if there is none. */
+    private EObject modelFor(String id) {
+        EObject model = modelResource.byId(id);
+        if (model == null) {
+            model = EcoreUtil.create(MM.modelClass);
+            model.eSet(MM.modelKey, id); // before it is attached: attaching indexes it by its ID
+            models.add(model);
+        }
+        return model;
     }
 
     @Override
@@ -312,11 +871,22 @@ final class EmfBookkeeping implements Bookkeeping {
         }
     }
 
+    @SuppressWarnings("unchecked")
     private void unregister(EObject record, DefaultPartition partition) {
         unkeyRoot(record, partition);
         byResource.remove(partition.resource(), partition);
         registered.remove(record);
         record.eSet(MM.partition, null);
+        EObject model = (EObject) record.eGet(MM.model);
+        if (model != null) {
+            record.eSet(MM.model, null); // EMF removes it from the model's partitions
+            if (model.eGet(MM.modelRoot) == record) {
+                model.eSet(MM.modelRoot, null);
+            }
+            if (((List<EObject>) model.eGet(MM.modelPartitions)).isEmpty()) {
+                models.remove(model);
+            }
+        }
     }
 
     @Override

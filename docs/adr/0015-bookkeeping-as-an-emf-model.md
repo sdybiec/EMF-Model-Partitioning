@@ -1,7 +1,7 @@
 # 0015 — Tessera's partition bookkeeping as an EMF model
 
 **Status:** Proposed · **Spec:** §6.4, §7.3, §9.4 · **Revised** 2026-12-04 with measurements
-([bookkeeping formats](../research/bookkeeping-formats.md))
+([bookkeeping formats](../research/bookkeeping-formats.md)), and 2026-12-05 as the prototype builds it
 
 ## Context
 
@@ -54,7 +54,8 @@ ModelForge (`-Pcodegen`).
 
     So it is feasible, sharded and one record per partition, with the IDs as strings or in binary. What it still
     costs is a migration of the stored format, and today's merge on write redone by record ID. Conditional writes
-    are per file, and carry over.
+    are per file, and carry over. The alternatives for storing it, with this option's measurements, are weighed in
+    [section 17 of the design review](../research/design-review.md#17-persisting-the-bookkeeping-in-an-emf-format-2026-12-05).
 
 4. **Model the plan as an EMF change description.** A `Repartition` describes a change, and EMF has a model of that:
    `ChangeDescription`. But a plan's steps touch resources and files as well as objects, so only part of a plan
@@ -94,39 +95,58 @@ ModelForge (`-Pcodegen`).
 **Model the partition-level state in Ecore, held in memory, in place of the Java maps that hold it today.**
 
 - **The metamodel** is a small Ecore package in the library: `tessera-bookkeeping.ecore`, with its genmodel. The code
-  is generated with ModelForge, as the tutorial's model is, and checked in. A sketch:
-    - `Bookkeeping`, one per manager, contains its `Model`s and the `QueuedDelete`s.
-    - `Model` has an `id`, a `root` partition, and contains its `Partition`s (opposite `Partition.model`).
-    - `Partition` has:
+  is generated with ModelForge, as the tutorial's model is, and checked in. As the prototype builds it:
+    - `Bookkeeping`, one per manager, contains a `PartitionRecord` for each partition ID it knows of: one registered,
+      or one a hint or a queued delete names. It lists the registered ones in the order registered. It also holds the
+      eviction manager's open operations and suspensions, and the partitions a structural move holds.
+    - `Model` has an `id`, its `partitions` (opposite `PartitionRecord.model`) and its `root` partition. It goes with
+      its last partition. The first sketch had a model contain its partitions; but a record also exists for an ID
+      that only a hint or a queued delete names, whose model is not known, so the bookkeeping contains the records.
+      Models are in a resource of their own, since a model's ID is its root partition's.
+    - `PartitionRecord` has:
         - an `id`, the EMF ID attribute, so finding a partition by ID is EMF's ID lookup;
-        - its `state`, as an `EEnum` of today's `PartitionState`, with the transitions as a constraint;
+        - its `state`, as an `EEnum` of today's `PartitionState`, its store token and its version;
+        - its `root` object, a transient attribute: the root while loaded, and once unloaded the small proxy that
+          stands for it, never the unloaded tree;
         - `containedIn`, the partition that holds a proxy for its root, with opposite `contains`. This replaces the
-          hint map L9.
+          hint map L9;
+        - its pin, and its count of holds.
     - `QueuedDelete` has the partition's `id`, its `model`, the stored copy's `token`, and `mergedInto`, a reference
       to the partition that took in its content.
-    - Pins and holds are references and counts on each `Partition`. The LRU order is not in the model: eviction
-      touches it on every access, and moving an element of an `EList` is linear in the list. It stays a transient
-      Java structure, as today.
+    - The LRU order is not in the model: eviction touches it on every access, and moving an element of an `EList` is
+      linear in the list. It stays a transient Java structure, as today.
 - **It replaces the Java state; it does not mirror it.** A mirror would add a thirteenth record. `Partition`, the
-  public interface, stays. `DefaultPartition` becomes a facade over the model object, or the generated class
-  implements the interface.
+  public interface, stays. `DefaultPartition` is a facade. Its identity, its ID, model ID and resource, is its own
+  and never changes. What changes is in its cell (`PartitionCell`): plain fields under the maps, its record under
+  the EMF model. Registering a partition moves its values into its record, which from then on alone holds them.
+- **The eviction manager's marks go through a seam of its own.** The pins, holds and open scopes are kept by
+  `DefaultEvictionManager`, the default implementation of the public `EvictionManager` SPI, which the fair and
+  weighted managers extend. It reads and writes them only through `EvictionMarks`, in the eviction package. It keeps
+  them in memory unless the partition manager it is installed in gives it the bookkeeping's, as it gives it its saver
+  and eviction gate. So the SPI does not depend on core's bookkeeping.
 - **It lives in a resource set of its own, never the managed one.** Tessera's adapters and maintenance would
   otherwise see its changes. Under EMF Transaction, the editing domain's recorder would see them too, and bookkeeping
   would land in the user's undo history. It is outside every editing domain.
 - **The rules become constraints.** The rules about the bookkeeping alone become EMF constraints, checked by EMF's
-  `Diagnostician` through an `EValidator` registered for the package:
-    - the lifecycle transitions;
+  `Diagnostician` through an `EValidator` for the package, in a registry of its own rather than EMF's global one. It
+  extends EMF's `EObjectValidator`, so EMF's own constraints, such as paired opposites, are checked too:
+    - the lifecycle: a registered partition is new, loaded or evicted, and loaded exactly when its state says so
+      (R10). A transition is checked where it is made, as today;
     - the eviction accounting (R6);
     - that nothing is left over (R7);
     - the catalog side of R4.
 
     Rules that also read the managed model, such as R1–R3, R5 and S2, stay in `PartitionInvariants`, which then reads
-    the bookkeeping from the model.
+    the bookkeeping from the model. R6 compares the model with the eviction manager's resident set, which the check is
+    given in its context.
 
-- **A plan is all-or-nothing for the bookkeeping.** `Repartitioner.apply` records the bookkeeping's changes with an
-  EMF `ChangeRecorder`. If a step fails, the recorded changes are applied in reverse, and the bookkeeping is as it
-  was before the plan. A plan's irreversible steps, its file deletes and store writes, run last, after the
-  bookkeeping is settled. A failure in one of them is reported as it is today.
+- **A plan reads first, and changes last** (revised 2026-12-05). This proposal first made a plan all-or-nothing for
+  the bookkeeping: `Repartitioner.apply` would record the bookkeeping's changes with an EMF `ChangeRecorder`, and
+  apply them in reverse if a step failed. Failed reads then showed that a plan failing part way left the model half
+  changed, not only the bookkeeping ([finding 51](../research/experiment-plan.md#findings)), which no recorder over
+  the bookkeeping would undo. A plan now reads everything it needs before it changes anything, and its file deletes
+  and store writes run last. So no recorder is built: what it would still undo is a failure in the plan's own code.
+  It stays an option if one shows that it is needed.
 - **The stored format does not change.** The sidecars stay as they are. If the model is ever loaded from and saved to
   them, that is done through a custom `Resource` that reads and writes today's sharded `.properties` files (option 3's
   middle way), as a decision of its own. If it is ever persisted in an EMF format instead, the measurements of
@@ -145,8 +165,8 @@ ModelForge (`-Pcodegen`).
       asks of every load. So the resource answers from the map alone.
     - **Large lists are non-unique** where the code ensures uniqueness. A unique list checks every add against all its
       elements. Containment lists are exempt: their check is the container.
-    - **Notifications stay on.** The `ChangeRecorder` that makes a plan all-or-nothing depends on them, so the
-      genmodel's notification suppression is not used. Without an adapter, a notification costs a flag check.
+    - **Notifications stay on.** A `ChangeRecorder`, if one is ever needed, depends on them, so the genmodel's
+      notification suppression is not used. Without an adapter, a notification costs a flag check.
       Opposite ends are kept by the generated inverse handling, not by notifications.
     - **The generated code is internal:** an internal package, interfaces suppressed, left out of the published
       Javadoc. Its package registers itself in EMF's global package registry on first use. That is harmless, and
@@ -160,13 +180,12 @@ ModelForge (`-Pcodegen`).
 
 ## Consequences
 
-- **Fewer hand-kept pairs.** EMF keeps opposite ends consistent and containment ties lifetimes together. Removing a
-  model takes its partitions with it, and a partition that is deleted leaves no dangling `mergedInto` or `containedIn`
-  that the code must clear.
+- **Fewer hand-kept pairs.** EMF keeps opposite ends consistent: a partition and its model, a hint's two ends. A
+  model goes with its last partition, and a record that nothing names any more is removed with its references.
 - **The registry becomes lookups over one structure.** By id, through EMF's ID lookup. By resource and by root,
-  through small indexes kept current by an adapter on the bookkeeping model, in one place.
-- **Bookkeeping a failed plan leaves behind is undone.** This is new: today a plan that fails part way leaves the
-  records it already changed.
+  through small Java indexes the bookkeeping keeps beside the model, in one place.
+- **A failed plan leaves nothing half changed**, because it reads first and changes last, not because a recorder
+  undoes it.
 - **Care is needed with references to managed objects.** Today the registry holds a partition's root object weakly,
   because an unloaded root still holds its whole unloaded tree. A model reference to the managed root or resource
   would hold it strongly. These references must be transient, cleared on unload, or kept as URIs and IDs instead of
@@ -174,10 +193,11 @@ ModelForge (`-Pcodegen`).
 - **Threading is unchanged.** Under the thread contract ([ADR 0013](0013-one-thread-at-a-time.md)), one thread uses a
   manager at a time. But the unload's write of L9 runs without the manager's lock, and an EMF model, unlike the
   concurrent map it replaces, is not safe to change from two threads. The prototype synchronizes each bookkeeping
-  call; an uncontended lock costs little beside a call's work.
+  call; an uncontended lock costs little beside a call's work. A partition's cell takes the bookkeeping's lock too,
+  always after the partition's own, and the eviction manager's lock comes before both.
 - **Costs:**
     - EMF's overhead on every bookkeeping read and write, at thousands of objects, not millions: with generated code,
-      reads and writes through typed accessors, and notifications that cost a flag check unless a plan is recording;
+      reads and writes through typed accessors, and notifications that cost a flag check, since nothing listens;
     - a generated package in the published jar;
     - a metamodel to version.
 - **How it would be accepted.** As section 7 of the design review asks of every redesign:
@@ -226,6 +246,17 @@ ModelForge (`-Pcodegen`).
         - the update and the save, no difference, within ±4% pooled;
         - the same plain and under EMF Transaction.
 
-      That is dynamic EMF, holding the registry, the hints and the queued deletes only. The records and mechanisms
-      removed, and the lines of code, wait for the rest of the state to move in.
+      That is dynamic EMF, holding the registry, the hints and the queued deletes only. It was measured before the
+      rest of the state moved in, and is measured again with it.
+    - **Then the rest of the state.** Done (2026-12-05), after the cost above was judged acceptable:
+        - each partition's state, root, store token and version, in its record, which is its `DefaultPartition`'s
+          cell;
+        - `Model`, with its partitions and root;
+        - the eviction manager's pins, holds and open scopes, through `EvictionMarks`;
+        - the `EValidator`, with R10, R6, R7 and the catalog's side of R4, which `PartitionInvariants` uses under
+          the EMF model.
+
+      Outside it are only the LRU order, the lookups by resource and by root, the catalog (a sidecar), and the
+      per-object indexes. The records and
+      mechanisms removed, and the lines of code, are measured with the time and heap.
     - **If accepted**, a new record that replaces this proposal states the decision as built, with its numbers.

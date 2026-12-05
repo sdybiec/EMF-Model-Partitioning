@@ -319,6 +319,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                 // An unload inside an open write transaction of a recording access strategy would be recorded with
                 // the application's command, and undone with it: put the pass off until the transaction closes.
                 dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
+                if (bookkeeping.evictionMarks() != null) {
+                    dem.setMarks(bookkeeping.evictionMarks()); // its pins, holds and scopes in the bookkeeping
+                }
             }
             if (evictionManager != null) {
                 for (DefaultPartition partition : bookkeeping.all()) {

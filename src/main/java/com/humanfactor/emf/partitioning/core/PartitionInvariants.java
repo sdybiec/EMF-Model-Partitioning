@@ -56,6 +56,10 @@ import com.humanfactor.emf.partitioning.uri.PartitionUriResolver;
  *       loaded exactly when its state says so.</li>
  * </ul>
  *
+ * <p>Under ADR 0015's EMF bookkeeping, the rules about the bookkeeping alone (R10, R6, R7's open scopes and the
+ * catalog's side of R4) are EMF constraints on the bookkeeping model, checked by EMF's {@code Diagnostician}
+ * ({@link EmfBookkeeping#validate}); the rules that also read the managed model are checked here.
+ *
  * <p><b>Saved</b>, right after {@link DefaultPartitionManager#save()}, also:
  * <ul>
  *   <li><b>S1 nothing pending</b>: no partition is dirty and no maintenance is pending;</li>
@@ -104,18 +108,21 @@ public final class PartitionInvariants {
     }
 
     private PartitionInvariants checkAtRest() {
+        EmfBookkeeping modelled = state.bookkeeping() instanceof EmfBookkeeping emf ? emf : null;
         Set<Resource> registeredResources = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Resource> inResourceSet = Collections.newSetFromMap(new IdentityHashMap<>());
         inResourceSet.addAll(state.resourceSet().getResources());
         for (DefaultPartition partition : state.bookkeeping().everyEntry()) {
             registeredResources.add(partition.resource());
             registry(partition, inResourceSet);
-            lifecycle(partition);
+            if (modelled == null) {
+                lifecycle(partition);
+            }
             if (partition.isLoaded()) {
                 loadedShape(partition);
-                model(partition);
+                model(partition, modelled == null);
                 linked(partition);
-            } else {
+            } else if (modelled == null) {
                 String recorded = state.catalog().modelIdOf(partition.id());
                 if (recorded != null && !recorded.equals(partition.modelId())) {
                     add("R4 partition " + partition.id() + " is in model " + partition.modelId()
@@ -129,15 +136,24 @@ public final class PartitionInvariants {
                 add("R3 resource " + resource.getURI() + " is loaded at partition " + id + "'s URI but not managed");
             }
         }
-        evictionAccounting();
+        if (modelled != null) {
+            Map<Object, Object> context = new HashMap<>();
+            context.put(EmfBookkeeping.CATALOG, state.catalog());
+            if (state.eviction() instanceof DefaultEvictionManager dem) {
+                context.put(EmfBookkeeping.RESIDENT, dem.residentPartitions());
+            }
+            modelled.validate(context).forEach(this::add);
+        } else {
+            evictionAccounting();
+        }
         if (!state.quiescent()) {
             add("R7 an operation is half done: an id decided for a root not yet in its partition, or eviction"
                     + " deferred");
         }
-        if (state.eviction() instanceof DefaultEvictionManager dem && dem.holdsOperands()) {
+        if (modelled == null && state.eviction() instanceof DefaultEvictionManager dem && dem.holdsOperands()) {
             add("R7 a structural move still holds partitions resident");
         }
-        if (state.eviction() instanceof DefaultEvictionManager dem && dem.isInOperation()) {
+        if (modelled == null && state.eviction() instanceof DefaultEvictionManager dem && dem.isInOperation()) {
             add("R7 an operation is still open");
         }
         maintenanceCanRun();
@@ -203,8 +219,9 @@ public final class PartitionInvariants {
         }
     }
 
-    private void model(DefaultPartition partition) {
-        String recorded = state.catalog().modelIdOf(partition.id());
+    /** R4: the model of the partition holding its root, and the catalog's side, unless the bookkeeping checks it. */
+    private void model(DefaultPartition partition, boolean catalogSide) {
+        String recorded = catalogSide ? state.catalog().modelIdOf(partition.id()) : null;
         if (recorded != null && !recorded.equals(partition.modelId())) {
             add("R4 partition " + partition.id() + " is in model " + partition.modelId() + ", the catalog says "
                     + recorded);

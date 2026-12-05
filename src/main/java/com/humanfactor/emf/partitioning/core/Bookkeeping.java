@@ -11,15 +11,18 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 
+import com.humanfactor.emf.partitioning.eviction.EvictionMarks;
+
 /**
  * The partition-level bookkeeping a {@link DefaultPartitionManager} keeps (ADR 0015): its registry of partitions
  * (L6), the containing-partition hints (L9), and its queued deletes (L10). The manager and its parts read and write
  * these records only through this interface, so that another representation can be put behind it:
  * {@link MapBookkeeping}, today's maps, and {@link EmfBookkeeping}, the EMF model ADR 0015 proposes.
  *
- * <p>Not here: what each {@link DefaultPartition} holds of its own (its lifecycle state, store token and version),
- * which the partition object already stands in front of; the eviction manager's pins, holds and LRU order, behind the
- * {@link com.humanfactor.emf.partitioning.eviction.EvictionManager} SPI; and the sidecars (L7, L8, L12).
+ * <p>Each {@link DefaultPartition} stands in front of what it holds of its own (its lifecycle state, root, store token
+ * and version), in its {@link PartitionCell}: under {@link EmfBookkeeping}, the partition's record. The eviction
+ * manager's pins, holds and open scopes are behind {@link #evictionMarks()}; its LRU order stays in the eviction
+ * manager. Not here: the sidecars (L7, L8, L12).
  *
  * <p><b>Threading.</b> Every method is called under the manager's structural lock (spec §10.1), except
  * {@link #recordContainingPartition}, which an unload calls without it.
@@ -38,6 +41,14 @@ interface Bookkeeping {
             case "emf" -> new EmfBookkeeping();
             default -> throw new IllegalStateException("tessera.bookkeeping is " + which + ": expected map or emf");
         };
+    }
+
+    /**
+     * Where a {@link com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager} installed in this manager keeps
+     * its pins, holds and open scopes, or {@code null} to let it keep them itself.
+     */
+    default EvictionMarks evictionMarks() {
+        return null;
     }
 
     // The registry (L6): every partition of every attached model, by resource, by id and by root object, kept in
