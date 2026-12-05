@@ -80,6 +80,9 @@ public final class ForkMain {
 
     private static void measure(Scenario scenario, Configuration config, Path cache, Path scratch, int fork,
                                 Path rowsFile, Path metaFile) throws Exception {
+        if (config.emfBookkeeping()) {
+            System.setProperty("tessera.bookkeeping", "emf"); // read as each manager is made; this JVM is the fork's
+        }
         writeMeta(metaFile);
         Recorder recorder = new Recorder();
         int total = config.warmup() + config.iterations();

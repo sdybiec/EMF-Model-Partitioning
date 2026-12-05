@@ -252,6 +252,20 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         return params.get(VARIANT_PARAM);
     }
 
+    /** The bookkeepings a Tessera cell can run under (ADR 0015): today's Java maps, or the EMF model. */
+    public static final List<String> BOOKKEEPINGS = List.of("map", "emf");
+
+    /**
+     * The variant of a Tessera cell whose manager keeps its bookkeeping in the EMF model of ADR 0015
+     * ({@code -Dtessera.bookkeeping=emf}) rather than the maps. A cell under the maps has no variant, as before.
+     */
+    public static final String EMF_BOOKKEEPING = "emf_bookkeeping";
+
+    /** Whether this configuration's Tessera manager keeps its bookkeeping in the EMF model. */
+    public boolean emfBookkeeping() {
+        return EMF_BOOKKEEPING.equals(variant());
+    }
+
     /** A short human-readable name for logs and failure rows. */
     public String label() {
         return experiment + "/" + mode + "/" + modelSizeObjects + "/" + granularity
@@ -269,9 +283,10 @@ public record Configuration(String experiment, String mode, long modelSizeObject
 
     /**
      * Identifies the prepared model on disk: everything except how often and at which heap it is
-     * measured, how many forks measure it, how its reads are drawn, and whether the workload runs in an
-     * EMF Transaction editing domain. So a monolith's two heap series, a read workload's two access
-     * distributions, and the two access modes share one prepared model.
+     * measured, how many forks measure it, how its reads are drawn, whether the workload runs in an
+     * EMF Transaction editing domain, and how Tessera keeps its bookkeeping. So a monolith's two heap series, a
+     * read workload's two access distributions, the two access modes and the two bookkeepings share one prepared
+     * model.
      */
     public String cacheKey() {
         Map<String, String> fields = fields();
@@ -281,6 +296,9 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.remove("access");
         fields.remove("access_mode");
         fields.remove("p." + ExperimentRunner.FORKS_PARAM);
+        if (emfBookkeeping()) {
+            fields.remove("p." + VARIANT_PARAM);
+        }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(join(fields).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest, 0, 8);

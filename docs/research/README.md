@@ -94,6 +94,8 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--work DIR` | Scratch space for prepared models and fork logs | `target/experiments/work` |
 | `--allow-dirty` | Run the full profile from a dirty working tree | off |
 | `--keep-work` | Keep the scratch directory and fork logs | off |
+| `--mode NAME` | Run only this mode's configurations: `monolith`, `tessera` or `hand-split`; repeatable | all |
+| `--bookkeeping map\|emf` | Run each Tessera cell of the performance scenarios under this bookkeeping ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)): today's Java maps, or the EMF model (`-Dtessera.bookkeeping=emf` in the fork). Repeatable: both run side by side, in one run, and share one prepared model. A cell under the EMF model has the variant `emf_bookkeeping` | `map` |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -484,7 +486,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
-| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; empty for every other experiment |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`; empty otherwise |
 | `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten

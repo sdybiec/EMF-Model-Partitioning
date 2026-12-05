@@ -71,6 +71,11 @@ public final class ExperimentRunner {
               --work DIR          scratch space for prepared models (default: target/experiments/work)
               --allow-dirty       run the full profile from a dirty working tree (the run is marked -dirty)
               --keep-work         keep the scratch directory and fork logs
+              --mode NAME         run only this mode's configurations: monolith, tessera or hand-split
+                                  (repeatable; default: all)
+              --bookkeeping map|emf
+                                  run each Tessera scenario cell under this bookkeeping (repeatable; default
+                                  map); emf cells carry the variant emf_bookkeeping (ADR 0015)
             """;
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
@@ -97,42 +102,54 @@ public final class ExperimentRunner {
     public record Options(Profile profile, List<String> experiments, Integer forks, Integer warmup,
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
                           List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
-                          String implementation) {
+                          String implementation, List<String> modes, List<String> bookkeepings) {
 
         public Options {
             if (implementation != null && !Configuration.IMPLEMENTATIONS.contains(implementation)) {
                 throw new IllegalArgumentException("--implementation must be one of "
                         + String.join(", ", Configuration.IMPLEMENTATIONS));
             }
+            List<String> knownModes = List.of(Configuration.MONOLITH, Configuration.TESSERA, Configuration.HAND_SPLIT);
+            if (!knownModes.containsAll(modes)) {
+                throw new IllegalArgumentException("--mode must be one of " + String.join(", ", knownModes));
+            }
+            if (!Configuration.BOOKKEEPINGS.containsAll(bookkeepings)) {
+                throw new IllegalArgumentException("--bookkeeping must be one of "
+                        + String.join(", ", Configuration.BOOKKEEPINGS));
+            }
         }
 
         public static Options of(Profile profile) {
             return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
-                    false, null);
+                    false, null, List.of(), List.of());
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
+                    bookkeepings);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
+                    bookkeepings);
         }
 
         /** These flags for the equal-heap series (every mode), in place of the profile's. */
         public Options withJvmArgs(List<String> flags) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
+                    bookkeepings);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
+                    bookkeepings);
         }
 
-        static Options parse(String[] args) {
+        public static Options parse(String[] args) {
             Profile profile = null;
             List<String> experiments = new ArrayList<>();
             List<String> jvmArgs = new ArrayList<>();
@@ -147,6 +164,8 @@ public final class ExperimentRunner {
             boolean allowDirty = false;
             boolean keepWork = false;
             String implementation = null;
+            List<String> modes = new ArrayList<>();
+            List<String> bookkeepings = new ArrayList<>();
             List<String> tokens = new ArrayList<>();
             for (String arg : args) {
                 if (arg != null && !arg.isBlank()) {
@@ -170,6 +189,8 @@ public final class ExperimentRunner {
                     case "--allow-dirty" -> allowDirty = true;
                     case "--keep-work" -> keepWork = true;
                     case "--implementation" -> implementation = value(tokens, ++i, token);
+                    case "--mode" -> modes.add(value(tokens, ++i, token));
+                    case "--bookkeeping" -> bookkeepings.add(value(tokens, ++i, token));
                     default -> throw new IllegalArgumentException("unknown option " + token);
                 }
             }
@@ -177,7 +198,8 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException("--profile smoke|pilot|full is required");
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
-                    List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, implementation);
+                    List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, implementation,
+                    List.copyOf(modes), List.copyOf(bookkeepings));
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -194,6 +216,30 @@ public final class ExperimentRunner {
             }
             return parsed;
         }
+    }
+
+    /**
+     * {@code designed} as the run asks for it: only the modes {@code --mode} names, and each Tessera scenario cell
+     * under each bookkeeping {@code --bookkeeping} names, side by side. A cell with a variant of its own (the
+     * equivalence runs, which have their own bookkeeping dimension) and a microbenchmark run once, as designed.
+     */
+    public static List<Configuration> inBookkeepings(List<Configuration> designed, boolean scenario, Options options) {
+        List<String> bookkeepings = options.bookkeepings().isEmpty() ? List.of("map") : options.bookkeepings();
+        List<Configuration> all = new ArrayList<>();
+        for (Configuration config : designed) {
+            if (!options.modes().isEmpty() && !options.modes().contains(config.mode())) {
+                continue;
+            }
+            if (!scenario || !config.mode().equals(Configuration.TESSERA) || config.variant() != null) {
+                all.add(config);
+                continue;
+            }
+            for (String bookkeeping : bookkeepings) {
+                all.add(bookkeeping.equals("emf")
+                        ? config.withParam(Configuration.VARIANT_PARAM, Configuration.EMF_BOOKKEEPING) : config);
+            }
+        }
+        return all;
     }
 
     /** What a run produced. */
@@ -298,7 +344,7 @@ public final class ExperimentRunner {
             experimentNames.add(name);
             List<Configuration> designed = scenario.isPresent()
                     ? scenario.get().configurations(profile) : micro.configurations(profile);
-            for (Configuration config : designed) {
+            for (Configuration config : inBookkeepings(designed, micro == null, options)) {
                 Configuration planned = config.withIterations(options.warmup(), options.iterations());
                 if (micro == null) {
                     // Scenarios generate their models from the run seed, so --seed also varies the data.
