@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
 import org.eclipse.emf.common.command.Command;
 import org.eclipse.emf.common.notify.Notification;
 import org.eclipse.emf.ecore.EObject;
@@ -21,6 +23,7 @@ import org.eclipse.emf.transaction.ResourceSetListenerImpl;
 import org.eclipse.emf.transaction.RollbackException;
 import org.eclipse.emf.transaction.Transaction;
 import org.eclipse.emf.transaction.TransactionalEditingDomain;
+import org.eclipse.emf.transaction.impl.InternalTransaction;
 import org.eclipse.emf.transaction.impl.TransactionalCommandStackImpl;
 import org.eclipse.emf.transaction.util.CompositeChangeDescription;
 
@@ -120,6 +123,28 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
             throw failed;
         }
         end(operation);
+    }
+
+    /**
+     * Run {@code command}, and abort its transaction if a partition read failed in it. Its changes may have been made
+     * through the unresolved proxy EMF gave back in the partition's place, and are then lost if it commits. The
+     * access strategy's veto rolls such a transaction back, but EMF Transaction asks a pre-commit listener only about
+     * a transaction that recorded a change. A command whose changes all went to the unresolved proxy, which is in no
+     * resource, recorded none: it committed, and the application, told of the failed read but not of a rollback,
+     * had no reason to make its edit again (finding 56). Aborted, the transaction rolls back as it commits, which
+     * throws the {@link RollbackException} the veto would, and the stack drops the command.
+     */
+    @Override
+    protected void basicExecute(Command command) {
+        super.basicExecute(command);
+        if (holds != null && holds.readFailedUnreported()) {
+            InternalTransaction transaction = getDomain().getActiveTransaction();
+            if (transaction != null && transaction.isActive()) {
+                transaction.abort(new Status(IStatus.ERROR, "com.humanfactor.emf.partitioning",
+                        "a partition read failed in this command: its changes may have been made through an unresolved"
+                        + " proxy, so it is rolled back"));
+            }
+        }
     }
 
     @Override

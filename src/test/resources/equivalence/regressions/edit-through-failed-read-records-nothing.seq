@@ -1,0 +1,10 @@
+# Found by the exhaustive sequences at depth 3 with every read failed up to depth 2 (finding 56).
+# Under EMF Transaction on the object store, the add's read of branch o1-m failed. EMF gave back the unresolved
+# proxy, and the book went to it, which no resource holds; the store's failed read left the resource as it was. The
+# transaction recorded a touch alone, so EMF Transaction asked no pre-commit listener and the read-failure veto
+# never ran: the command committed, the report said nothing of a rollback, and the book was lost. Fixed in Tessera:
+# the command stack aborts a command's transaction in which a read failed. Needs -Pemf-transaction.
+cell: seed 1, 66 objects, SHARDED, B = 4, S3, EMF_TRANSACTION
+REMOVE_BRANCH o1-v
+FAULT_READ 1
+ADD_BOOK o1-m x1-1k Book-x1-1
