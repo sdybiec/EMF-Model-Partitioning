@@ -385,6 +385,24 @@ A depth-4 cell is about 200,000 to 300,000 sequences and more than an hour in on
 operation is number k, k + n, and so on, of the first step's), so that a cell can be split over several
 processes or cores: run every k from 0 to n − 1 and add the counts.
 
+`tools/exhaustive.py` does that for you, and survives an interruption. It splits each cell into shards of a
+few minutes, runs as many at once as there are cores (each in a git worktree of its own, a snapshot of
+the working tree with any uncommitted changes), and records each finished shard on disk. Run the same
+command again after a crash or a Ctrl-C and it runs only the shards still to run:
+
+```bash
+python3 tools/exhaustive.py run --tier 2                          # two cells, before a pull request
+python3 tools/exhaustive.py run --tier 3                          # all 32 cells
+python3 tools/exhaustive.py run --tier 3 --depth 4 --only "B = 4" # the B = 4 cells at depth 4
+python3 tools/exhaustive.py report .exhaustive                    # what the runs found
+```
+
+It keeps its runs and worktrees in `.exhaustive/` (ignored by git). A diverged sequence is a regression
+case under `.exhaustive/runs/<run>/failures/`. The exit code is 0 when every shard ran and none diverged,
+1 when any diverged, and 2 when shards are still to run. The **Exhaustive sequences** workflow
+(`.github/workflows/exhaustive.yml`, run by hand from the Actions tab) runs the same tiers on GitHub's
+runners, a slice of the shards on each, and adds up the slices in the run's summary.
+
 At depth 3, every cell of the runner's experiment has been run once (seed 1, a 4-vCPU cloud VM,
 2026-12-03). With plain access nothing diverged. Under EMF Transaction the four B = 4 cells found two
 Tessera bugs in undo ([findings 41 and 42](experiment-plan.md#findings)); with both fixed, nothing
