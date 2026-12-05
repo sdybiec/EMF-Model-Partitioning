@@ -205,7 +205,26 @@ public final class DefaultPartitionManager implements PartitionManager {
              */
             @Override
             public EObject getEObject(URI uri, boolean loadOnDemand) {
-                return super.getEObject(uri == null || locationIndex == null ? uri : currentLocation(uri), loadOnDemand);
+                PartitionReadException unreported = readFailure.get();
+                if (unreported != null && uri != null && unresolvable.contains(uri) && calledByProxyResolution()) {
+                    // This proxy could not be resolved earlier in the operation, and EMF may have recorded it for
+                    // undo (a change recorder copies a list resolved, to record its old value). Leave it unresolved
+                    // until the failure is reported: resolved later in the same transaction, a rollback would
+                    // replace the object with the recorded proxy and clear the object's opposite end.
+                    throw unreported;
+                }
+                try {
+                    return super.getEObject(uri == null || locationIndex == null ? uri : currentLocation(uri),
+                            loadOnDemand);
+                } catch (RuntimeException failed) {
+                    // EMF's proxy resolution swallows this and gives back the proxy: a partition or a sidecar shard
+                    // could not be read. Report it when the operation closes. Any other caller sees it now.
+                    if (uri != null && calledByProxyResolution()) {
+                        readFailed(uri.trimFragment(), failed);
+                        unresolvable.add(uri);
+                    }
+                    throw failed;
+                }
             }
         };
         // Managed resources call back after load so a partition loaded on demand — by
@@ -607,8 +626,22 @@ public final class DefaultPartitionManager implements PartitionManager {
      * for another thread's operation to close, and the manager's own calls on other threads wait for it too. Open and
      * close it on the same thread. Operations nest on one thread. Objects obtained inside an operation are valid
      * inside it; after it closes, another thread's operation may evict their partition: re-navigate, or hold them.
+     *
+     * <p><b>A partition that could not be read</b> is reported as the outermost operation closes, by a
+     * {@link PartitionReadException}: EMF's proxy resolution hides the failure where it happens. One met outside any
+     * operation is reported as the next one opens.
+     *
+     * @throws PartitionReadException on opening, if a read failed outside any operation; closing the outermost
+     *     scope throws it if a read failed inside it
      */
     public DefaultEvictionManager.Operation operation() {
+        int[] depth = operationDepth.get();
+        if (depth[0] == 0) {
+            PartitionReadException earlier = takeReadFailure(); // EMF hid it outside any operation: report it first
+            if (earlier != null) {
+                throw earlier;
+            }
+        }
         boolean exclusive = !access.serializesAccess();
         if (exclusive) {
             structuralLock.lock(); // held until the scope closes: one thread's operation at a time
@@ -622,17 +655,98 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
             throw e;
         }
+        depth[0]++;
         return new DefaultEvictionManager.Operation(() -> {
+            // The outermost reports a read EMF hid inside it, if any; an inner one closing part way through a call
+            // of the manager's waits. Taken before the pass that ends the operation: until it is, an EMF Transaction
+            // write (the save that the pass may make) is rolled back, as the read could have left a change unmade.
+            PartitionReadException failed = null;
             try {
+                if (depth[0] == 1) {
+                    unloadFailedReads();
+                    failed = takeReadFailure();
+                }
                 if (inner != null) {
                     locked(inner::close); // its pass under the structural lock
                 }
+            } catch (RuntimeException | Error e) {
+                if (failed != null) {
+                    e.addSuppressed(failed);
+                }
+                throw e;
             } finally {
+                depth[0]--;
                 if (exclusive) {
                     structuralLock.unlock();
                 }
             }
+            if (failed != null) {
+                throw failed;
+            }
         });
+    }
+
+    /** How deep in operations this thread is: a hidden read failure is reported by the outermost only. */
+    private final ThreadLocal<int[]> operationDepth = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** Resources whose read failed inside an open write transaction: unloaded once it is over. */
+    private final Set<Resource> failedReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * {@link PartitionResource}: reading {@code resource} failed, and EMF left it loaded. Unload it, as an evicted
+     * partition is, so the next access reads it again. Inside an open write transaction (EMF Transaction), a rollback
+     * would undo an unload made now, as it would an eviction's: leave it until the transaction is over.
+     */
+    void unloadAfterFailedRead(Resource resource) {
+        if (access != null && access.hasUndeliveredChanges()) {
+            failedReads.add(resource);
+        } else {
+            resource.unload();
+        }
+    }
+
+    /** Unload what {@link #unloadAfterFailedRead} left, once no write transaction is open. */
+    private void unloadFailedReads() {
+        if (failedReads.isEmpty() || access.hasUndeliveredChanges()) {
+            return;
+        }
+        for (java.util.Iterator<Resource> it = failedReads.iterator(); it.hasNext(); ) {
+            Resource resource = it.next();
+            it.remove();
+            if (resource.isLoaded()) {
+                resource.unload();
+            }
+        }
+    }
+
+    /**
+     * The first partition read that failed and has not been reported ({@link PartitionReadException}): EMF hides a
+     * failed lazy load behind an unresolved proxy, so the operation in which it happened reports it as it closes.
+     */
+    private final java.util.concurrent.atomic.AtomicReference<PartitionReadException> readFailure =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    /** The proxies whose resolution failed since the last report; they stay unresolved until it is made. */
+    private final Set<URI> unresolvable = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Whether the caller of the resource set's {@code getEObject} is EMF's proxy resolution, which swallows failures. */
+    private static boolean calledByProxyResolution() {
+        return StackWalker.getInstance().walk(frames -> frames.limit(8).anyMatch(
+                frame -> frame.getClassName().equals("org.eclipse.emf.ecore.util.EcoreUtil")
+                        && frame.getMethodName().equals("resolve")));
+    }
+
+    /** Reading the partition at {@code uri}, or a sidecar shard on the way to it, failed, for {@code cause}. */
+    private void readFailed(URI uri, Exception cause) {
+        IOException io = cause instanceof IOException e ? e
+                : cause.getCause() instanceof IOException e ? e : new IOException(cause);
+        readFailure.compareAndSet(null, new PartitionReadException(uri, io));
+    }
+
+    /** The read failure not yet reported, which the caller now reports; {@code null} if none. */
+    PartitionReadException takeReadFailure() {
+        unresolvable.clear();
+        return readFailure.getAndSet(null);
     }
 
     /**
@@ -1262,6 +1376,11 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
 
         @Override
+        public boolean readFailedUnreported() {
+            return readFailure.get() != null;
+        }
+
+        @Override
         public Set<String> partitionIdsOf(Collection<?> notifiers) {
             return locked(() -> {
                 Set<String> ids = new LinkedHashSet<>();
@@ -1409,6 +1528,9 @@ public final class DefaultPartitionManager implements PartitionManager {
             EObject object = holder instanceof XMLResource xml && holder.isLoaded() ? xml.getIDToEObjectMap().get(id) : null;
             return object != null && object.eResource() == holder ? object : null;
         } catch (RuntimeException notStored) { // deleted since, or the store cannot read it now
+            if (resourceSet.getURIConverter().exists(uri, null)) {
+                readFailed(uri, notStored); // stored, but it could not be read: whoever resolved this sees a proxy
+            }
             return null;
         }
     }
@@ -1427,6 +1549,11 @@ public final class DefaultPartitionManager implements PartitionManager {
         }
         structuralLock.lock();
         try {
+            // Read what registering needs before changing anything: a sidecar read that fails then leaves the
+            // partition as it was, and its resource is unloaded again (PartitionReadException). The sidecars keep
+            // the shards they read, so the writes below read nothing.
+            String storedModelId = catalog.modelIdOf(id);
+            locationIndex.objectsOf(id);
             DefaultPartition partition = bookkeeping.byResource(resource);
             if (partition != null) {
                 partition.moveTo(PartitionState.LOADED);
@@ -1441,8 +1568,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                     partition.setStoreToken(store.versionToken(resource.getURI()));
                 }
             } else {
-                String modelId = catalog.modelIdOf(id);
-                registerLoaded(id, modelId != null ? modelId : id, resource, resource.getContents().get(0));
+                registerLoaded(id, storedModelId != null ? storedModelId : id, resource, resource.getContents().get(0));
             }
             DefaultPartition loaded = bookkeeping.byResource(resource);
             if (loaded != null) {

@@ -119,6 +119,10 @@ abstract class Arm {
     void armFault(int nth) {
     }
 
+    /** Fail the {@code nth} storage read from now ({@link FaultInjector#armRead}): for the monolith, a no-op. */
+    void armReadFault(int nth) {
+    }
+
     /**
      * Whether {@code a} and {@code b} live in the same partition: for the monolith, always. Read without
      * loading anything; used to tell moves within a partition from moves across partitions.
@@ -581,6 +585,11 @@ abstract class Arm {
             faults.arm(nth);
         }
 
+        @Override
+        void armReadFault(int nth) {
+            faults.armRead(nth);
+        }
+
         /**
          * What another session's commit changed in the store ({@code OTHER}): the partitions whose stored copy it
          * changed or deleted, by ID, with their bytes now ({@code null} if deleted), and any other object it
@@ -664,6 +673,11 @@ abstract class Arm {
             faults.disarm();
         }
 
+        /** Disarm a read fault that has not fired: one armed for an operation that made fewer reads. */
+        void disarmReadFault() {
+            faults.disarmRead();
+        }
+
         /**
          * Whether the object with this ID roots a partition of its own, to this session, loading nothing: one it has
          * registered, or one with a stored copy it has yet to load (and has not deleted: a copy it merged is hidden
@@ -675,6 +689,16 @@ abstract class Arm {
             }
             URI uri = new DefaultPartitionUriResolver(base).partitionResourceUri(id);
             return manager.resourceSet().getURIConverter().exists(uri, null);
+        }
+
+        /** The injected read failures that have fired in this arm's sessions so far. */
+        long readsFailed() {
+            return faults.readsFailed();
+        }
+
+        /** The storage reads this arm's sessions have made so far ({@link FaultInjector#readsSeen}). */
+        long storageReads() {
+            return faults.readsSeen();
         }
 
         /** The storage writes and deletes this arm's sessions have made so far ({@link FaultInjector#seen}). */

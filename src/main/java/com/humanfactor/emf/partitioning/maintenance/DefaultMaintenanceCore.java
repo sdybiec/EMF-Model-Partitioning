@@ -146,6 +146,26 @@ public final class DefaultMaintenanceCore implements MaintenanceCore {
         }
     }
 
+    /**
+     * Put back what a reconcile drained ({@link #drainNewFragmentRoots}, {@link #drainRemovals},
+     * {@link #drainReferenceUpdates}) and could not act on: its plan stopped before changing anything, a read having
+     * failed. Ahead of what arrived since, in the order drained.
+     */
+    public void requeue(List<EObject> newRoots, List<EObject> removals, List<EObject> referenceUpdates) {
+        synchronized (lock) {
+            requeue(pendingNewRoots, newRoots);
+            requeue(pendingRemovals, removals);
+            requeue(pendingReferenceUpdates, referenceUpdates);
+        }
+    }
+
+    private static void requeue(Set<EObject> pending, List<EObject> drained) {
+        Set<EObject> since = new LinkedHashSet<>(pending);
+        pending.clear();
+        pending.addAll(drained);
+        pending.addAll(since);
+    }
+
     private boolean isFragmenting(EStructuralFeature feature) {
         PartitioningStrategy current = strategy.get();
         return current != null

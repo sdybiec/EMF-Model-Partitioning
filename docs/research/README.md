@@ -321,6 +321,10 @@ seeds the property draws.
 - **Every failure point.** For each sequence that passes, every storage write and delete Tessera made in
   it is failed in turn: the sequence is replayed with a `FAULT` before the operation that made it. This
   replaces the property's random choice of which write fails.
+- **Every failed read**, up to a depth of its own. For each sequence that passes, every storage read Tessera
+  made in each operation is failed in turn: the sequence is replayed with a `FAULT_READ` before that
+  operation. Tessera must report it, as a `PartitionReadException`, lose nothing, and succeed when the
+  operation is made again ([experiment plan](experiment-plan.md#workstream-5-equivalence-test)).
 - **Every crash point between operations.** After every operation, the stored model is read cold by
   another manager and must be the model as last saved, whole: what a session opening the store would
   find if this one crashed there. Tessera may have saved since the sequence's last save, to evict at the
@@ -340,8 +344,8 @@ mvn test -Dtest=ExhaustiveSequencesTest -Dexhaustive.depth=3 -Dexhaustive.faultD
 ```
 
 `exhaustive.depth` is the longest sequence, `exhaustive.faultDepth` the longest whose every write is
-failed, and `exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by
-`;`.
+failed, `exhaustive.readFaultDepth` the longest whose every read is failed (0, none, by default), and
+`exhaustive.cells` the cells, written as a regression case's `cell:` line and separated by `;`.
 
 A depth-4 cell is about 200,000 to 300,000 sequences and more than an hour in one process.
 `-Dexhaustive.shard=k/n` runs one of n disjoint parts of each cell's sequences (those whose first

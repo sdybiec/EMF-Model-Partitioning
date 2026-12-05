@@ -935,6 +935,7 @@ See the [configuration guide §2.1](configuration-guide.md) for the operational 
 - **Correctness** — the §6.4 invariants hold after every commit.
 - **Determinism** — default URIs derive from stable IDs, giving reproducible layouts and enabling catalog-free resolution.
 - **Failure atomicity** — a save that fails validation or a concurrency check leaves prior persisted state intact (write to temp, atomic rename).
+- **Loud read failures** — a partition or sidecar shard that cannot be read is reported as a `PartitionReadException`, never hidden behind an unresolved proxy, which EMF's lazy loading would give back. A lazy load's failure is reported as the outermost operation closes (`operation()`), and a manager call's at once. Tessera reads everything a change needs before it changes anything (a registration, a save, a split or merge plan), so a failed read leaves its records as they were and the partition unloaded: the operation can be made again. Under EMF Transaction, the command in which a read failed rolls back ([design review §15](research/design-review.md#15-failed-reads-2026-12-04)).
 
 ---
 

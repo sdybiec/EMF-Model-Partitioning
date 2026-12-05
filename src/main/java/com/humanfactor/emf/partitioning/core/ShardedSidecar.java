@@ -144,6 +144,11 @@ final class ShardedSidecar {
      * <p>The one operation this class cannot make cheap, and callers should treat it as the whole-file
      * read it is: it belongs on a reverse lookup or a whole-model operation, not on a save or a load.
      */
+    /** Read every shard not read yet, and keep them, as {@link #entries} does, without copying them out. */
+    void readAll() {
+        loadEverything();
+    }
+
     Map<String, String> entries() {
         loadEverything();
         Map<String, String> all = new LinkedHashMap<>();
@@ -230,11 +235,11 @@ final class ShardedSidecar {
         if (everything) {
             return;
         }
-        everything = true;
         migrateLegacy();
         for (int i = 0; i < SHARD_COUNT; i++) {
             shard(String.format("%s-%02x.properties", prefix, i));
         }
+        everything = true; // only once every shard is read: one whose read failed is read again next time
     }
 
     /**

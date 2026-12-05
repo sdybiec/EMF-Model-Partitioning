@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.benchmark.equivalence;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.List;
@@ -26,13 +27,15 @@ import com.humanfactor.emf.partitioning.store.S3Api;
  *       killed mid-write;</li>
  *   <li>on the object store, the S3 API: a failed PUT writes nothing, as S3's writes are atomic.</li>
  * </ul>
- * A failed delete deletes nothing. The failure is an {@link InjectedFault}, an {@code IOException}, as a real one
+ * A failed delete deletes nothing. It can fail a read instead ({@code FAULT_READ}, {@link #armRead}): the n-th read of
+ * a partition file or a sidecar shard, as stored, throws before any byte is read. The failure is an
+ * {@link InjectedFault}, an {@code IOException}, as a real one
  * is; whatever wraps it on the way out, {@link #causedBy} finds it. The injector fires once, then disarms.
  */
 final class FaultInjector {
 
     /** An injected storage failure. */
-    static final class InjectedFault extends IOException {
+    static class InjectedFault extends IOException {
         private static final long serialVersionUID = 1L;
 
         InjectedFault(String what) {
@@ -40,9 +43,25 @@ final class FaultInjector {
         }
     }
 
+    /**
+     * An injected read failure ({@code FAULT_READ}): a partition's or a sidecar shard's bytes could not be read, as
+     * when a disk or the network fails. Nothing is written.
+     */
+    static final class InjectedReadFault extends InjectedFault {
+        private static final long serialVersionUID = 1L;
+
+        InjectedReadFault(String what) {
+            super(what);
+        }
+    }
+
     /** Writes and deletes left until the armed one, which fails; 0 when disarmed. */
     private int countdown;
     private long seen;
+    /** Reads left until the armed one, which fails; 0 when disarmed. */
+    private int readCountdown;
+    private long readsSeen;
+    private long readsFailed;
 
     /** Fail the {@code nth} write or delete from now (1 is the next). */
     void arm(int nth) {
@@ -54,6 +73,43 @@ final class FaultInjector {
 
     void disarm() {
         countdown = 0;
+        readCountdown = 0;
+    }
+
+    /** Fail the {@code nth} read from now (1 is the next): of a partition file or a sidecar shard, as stored. */
+    void armRead(int nth) {
+        if (nth < 1) {
+            throw new IllegalArgumentException("nth must be at least 1: " + nth);
+        }
+        readCountdown = nth;
+    }
+
+    void disarmRead() {
+        readCountdown = 0;
+    }
+
+    /** Every read so far, armed or not. */
+    long readsSeen() {
+        return readsSeen;
+    }
+
+    /** Count one read: whether it is the one to fail. Disarms once it fires. */
+    private boolean readFailsNow() {
+        readsSeen++;
+        if (readCountdown == 0) {
+            return false;
+        }
+        readCountdown--;
+        if (readCountdown == 0) {
+            readsFailed++;
+            return true;
+        }
+        return false;
+    }
+
+    /** The reads failed so far. */
+    long readsFailed() {
+        return readsFailed;
     }
 
     /** Every write and delete so far, armed or not: how many storage operations something made. */
@@ -71,6 +127,16 @@ final class FaultInjector {
         return countdown == 0;
     }
 
+    /** Whether {@code thrown}, or anything that caused it, is an injected read failure. */
+    static boolean causedByRead(Throwable thrown) {
+        for (Throwable t = thrown; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof InjectedReadFault) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether {@code thrown}, or anything that caused it, is an injected failure. */
     static boolean causedBy(Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause() == t ? null : t.getCause()) {
@@ -81,9 +147,17 @@ final class FaultInjector {
         return false;
     }
 
-    /** A file URI handler that writes and deletes as EMF's does, but fails the armed one. Put it first. */
+    /** A file URI handler that reads, writes and deletes as EMF's does, but fails the armed one. Put it first. */
     FileURIHandlerImpl fileHandler() {
         return new FileURIHandlerImpl() {
+            @Override
+            public InputStream createInputStream(URI uri, Map<?, ?> options) throws IOException {
+                if (readFailsNow()) {
+                    throw new InjectedReadFault("read of " + uri);
+                }
+                return super.createInputStream(uri, options);
+            }
+
             @Override
             public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
                 OutputStream file = super.createOutputStream(uri, options);
@@ -118,7 +192,7 @@ final class FaultInjector {
         };
     }
 
-    /** {@code delegate}, but a failed PUT or DELETE changes nothing. */
+    /** {@code delegate}, but a failed PUT or DELETE changes nothing, and a failed GET reads nothing. */
     S3Api s3(S3Api delegate) {
         return new S3Api() {
             @Override
@@ -133,6 +207,9 @@ final class FaultInjector {
 
             @Override
             public byte[] get(String key) {
+                if (readFailsNow()) {
+                    throw new UncheckedIOException(new InjectedReadFault("GET " + key));
+                }
                 return delegate.get(key);
             }
 

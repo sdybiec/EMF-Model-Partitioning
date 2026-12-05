@@ -45,7 +45,8 @@ final class Repartitioner {
      */
     void reconcile() {
         Repartition plan = new Repartition();
-        for (EObject newRoot : m.maintenanceCore.drainNewFragmentRoots()) {
+        List<EObject> newRoots = m.maintenanceCore.drainNewFragmentRoots();
+        for (EObject newRoot : newRoots) {
             if (newRoot.eIsProxy()) {
                 continue; // a proxy resolved under observation (e.g. re-attach navigation), not a new root
             }
@@ -65,6 +66,7 @@ final class Repartitioner {
         }
         ModelMembership membership = m.membership(); // before the removals are drained
         List<EObject> removals = m.maintenanceCore.drainRemovals();
+        List<EObject> referenceUpdates = m.maintenanceCore.drainReferenceUpdates();
         for (EObject removed : removals) {
             // EMF signals a move as a removal and an add. A moved object is still in the model: it may
             // root a partition now (promoted after the move), which must not be taken for an orphan.
@@ -91,13 +93,14 @@ final class Repartitioner {
         // reverse map on a save that only added objects.
         Set<EObject> removedSet = Collections.newSetFromMap(new IdentityHashMap<>());
         removedSet.addAll(removals);
-        for (EObject reparented : m.maintenanceCore.drainReferenceUpdates()) {
+        for (EObject reparented : referenceUpdates) {
             if (removedSet.contains(reparented)) {
                 plan.rehome.add(reparented);
             }
             plan.reparented.add(reparented);
         }
-        apply(plan);
+        // A plan stopped before it changed anything (a read failed) acts on none of this: maintenance keeps it.
+        apply(plan, () -> m.maintenanceCore.requeue(newRoots, removals, referenceUpdates));
     }
 
     /**
@@ -210,6 +213,70 @@ final class Repartitioner {
      * Re-homing comes before deleting, so no href is ever left naming a deleted file (finding 18).
      */
     void apply(Repartition plan) {
+        apply(plan, () -> { });
+    }
+
+    /** {@link #apply(Repartition)}; {@code unapplied} runs if a read fails before the plan has changed anything. */
+    void apply(Repartition plan, Runnable unapplied) {
+        List<AutoCloseable> held = new ArrayList<>();
+        try {
+            Map<DefaultPartition, byte[]> stored;
+            try {
+                readSidecars(plan);
+                stored = loadFirst(plan, held);
+            } catch (RuntimeException failed) {
+                unapplied.run();
+                throw failed;
+            }
+            applyRead(plan, stored);
+        } finally {
+            for (AutoCloseable hold : held) {
+                try {
+                    hold.close();
+                } catch (Exception e) {
+                    throw new IllegalStateException("releasing a plan's hold failed", e);
+                }
+            }
+        }
+    }
+
+    /**
+     * Read, before {@link #apply} changes anything, the partitions it will read (ADR 0015, step 5): the stored copies
+     * it reloads, as bytes, and the partitions re-homing reads, loaded and held resident until the plan ends. A read
+     * that fails then stops the plan with nothing changed. While the plan runs, what it holds can take the resident
+     * partitions past the budget, as its operands can.
+     */
+    private Map<DefaultPartition, byte[]> loadFirst(Repartition plan, List<AutoCloseable> held) {
+        Map<DefaultPartition, byte[]> stored = new IdentityHashMap<>();
+        for (DefaultPartition reload : plan.reloads) {
+            URI uri = reload.resource().getURI();
+            try (java.io.InputStream in = m.resourceSet.getURIConverter().createInputStream(uri)) {
+                stored.put(reload, in.readAllBytes());
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException("failed to read partition " + reload.id() + " to reload it", e);
+            }
+        }
+        List<EObject> moving = new ArrayList<>(plan.rehome);
+        moving.addAll(plan.newRoots);
+        plan.merges.forEach(merged -> moving.add(merged.root()));
+        if (!plan.deletions.isEmpty()) {
+            moving.addAll(m.maintenanceCore.pendingMoves());
+        }
+        if (!moving.isEmpty() && m.eviction instanceof com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager dem) {
+            Set<DefaultPartition> holding = Collections.newSetFromMap(new IdentityHashMap<>());
+            m.crossReferences.loadReferrersOf(moving, partition -> {
+                if (holding.add(partition)) {
+                    held.add(dem.hold(partition));
+                }
+            });
+        } else if (!moving.isEmpty()) {
+            m.crossReferences.loadReferrersOf(moving, partition -> { }); // nothing evicts them before re-homing
+        }
+        return stored;
+    }
+
+    /** {@link #apply}, once what it reads is read. */
+    private void applyRead(Repartition plan, Map<DefaultPartition, byte[]> stored) {
         m.persistence.undoDeletes(plan.undoDeletes);
         for (DefaultPartition released : plan.releases) {
             plan.reloaded.add(released.id());
@@ -227,7 +294,16 @@ final class Repartitioner {
             if (resource.isLoaded()) {
                 resource.unload(); // drop stale content and unsaved edits
             }
-            m.ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
+            byte[] bytes = stored.get(refreshed);
+            if (bytes != null && resource instanceof PartitionResource partitionResource) {
+                try {
+                    partitionResource.loadFrom(bytes); // as read before the plan began; onPartitionLoaded: CAS token
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException("failed to reload partition " + refreshed.id(), e);
+                }
+            } else {
+                m.ensureLoaded(resource); // reload; onPartitionLoaded refreshes the CAS token (§13.5)
+            }
             reloaded.add(refreshed);
         }
         if (!plan.restores.isEmpty()) {
@@ -316,6 +392,47 @@ final class Repartitioner {
         }
         if (!plan.reloaded.isEmpty()) {
             m.access.onReloaded(plan.reloaded); // what still refers to their old objects (an undo history) lets go
+        }
+    }
+
+    /**
+     * Read, before {@link #apply} changes anything, the sidecar entries it may read: a read that fails then stops the
+     * plan with nothing changed (PartitionReadException), where one part way would leave it half made. A sidecar
+     * keeps the shards it reads, so the plan reads nothing of them again. Re-homing looks up referrers in the whole
+     * reverse index, and where objects are now in the whole location index: a plan that re-homes or re-points reads
+     * both whole, once a session, as the first re-home would.
+     */
+    private void readSidecars(Repartition plan) {
+        Set<String> ids = new LinkedHashSet<>(plan.undoDeletes);
+        plan.releases.forEach(each -> ids.add(each.id()));
+        plan.reloads.forEach(each -> ids.add(each.id()));
+        ids.addAll(plan.restores);
+        for (EObject root : plan.newRoots) {
+            String id = DefaultPartitionManager.idOf(root);
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        for (DefaultPartition merged : plan.merges) {
+            ids.add(merged.id());
+            EObject container = merged.root().eContainer();
+            DefaultPartition parent = container == null ? null : m.bookkeeping.byResource(container.eResource());
+            if (parent != null) {
+                ids.add(parent.id());
+            }
+        }
+        ids.addAll(plan.deletions.keySet());
+        plan.purges.forEach(each -> ids.add(each.id()));
+        ids.addAll(plan.purgeStored);
+        for (String id : ids) {
+            m.catalog.modelIdOf(id);
+            m.referenceIndex.targetsOf(id);
+            m.locationIndex.objectsOf(id);
+        }
+        if (!plan.rehome.isEmpty() || !plan.reparented.isEmpty() || !plan.newRoots.isEmpty() || !plan.merges.isEmpty()
+                || !plan.deletions.isEmpty() || !plan.reloads.isEmpty() || !plan.restores.isEmpty()) {
+            m.referenceIndex.readAll();
+            m.locationIndex.readAll();
         }
     }
 

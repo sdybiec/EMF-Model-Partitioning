@@ -23,6 +23,7 @@ import org.eclipse.emf.ecore.EObject;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
 import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.core.PartitionInvariants;
+import com.humanfactor.emf.partitioning.core.PartitionReadException;
 import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
 import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
 
@@ -248,6 +249,8 @@ public final class EquivalenceRun implements AutoCloseable {
         public static final AtomicLong MOVES_ACROSS = new AtomicLong();
         /** Injected storage failures that fired ({@code FAULT}): above 0 shows failures were exercised. */
         public static final AtomicLong FAULTS = new AtomicLong();
+        /** Injected read failures that fired ({@code FAULT_READ}), each followed by a retry. */
+        public static final AtomicLong READ_FAULTS = new AtomicLong();
         /** Commits another session made ({@code OTHER}). */
         public static final AtomicLong OTHER_COMMITS = new AtomicLong();
         /** Saves of this session that another session's commit made conflict, each the end of its sequence. */
@@ -271,6 +274,7 @@ public final class EquivalenceRun implements AutoCloseable {
             all.put("moves_within_partition", MOVES_WITHIN.get());
             all.put("moves_across_partitions", MOVES_ACROSS.get());
             all.put("faults_injected", FAULTS.get());
+            all.put("read_faults_injected", READ_FAULTS.get());
             all.put("other_session_commits", OTHER_COMMITS.get());
             all.put("conflicts", CONFLICTS.get());
             return all;
@@ -290,13 +294,14 @@ public final class EquivalenceRun implements AutoCloseable {
             MOVES_WITHIN.set(snapshot.get("moves_within_partition"));
             MOVES_ACROSS.set(snapshot.get("moves_across_partitions"));
             FAULTS.set(snapshot.get("faults_injected"));
+            READ_FAULTS.set(snapshot.getOrDefault("read_faults_injected", 0L));
             OTHER_COMMITS.set(snapshot.get("other_session_commits"));
             CONFLICTS.set(snapshot.get("conflicts"));
         }
 
         public static void reset() {
             for (AtomicLong total : List.of(SEQUENCES, OPERATIONS, APPLIED, CHECKPOINTS, MISMATCHES, UNLOADS, SPLITS,
-                    MERGES, REFRESHES, MOVES_WITHIN, MOVES_ACROSS, FAULTS, OTHER_COMMITS, CONFLICTS)) {
+                    MERGES, REFRESHES, MOVES_WITHIN, MOVES_ACROSS, FAULTS, READ_FAULTS, OTHER_COMMITS, CONFLICTS)) {
                 total.set(0);
             }
         }
@@ -418,6 +423,66 @@ public final class EquivalenceRun implements AutoCloseable {
         return new Op(Op.Type.SAVE, List.of());
     }
 
+    /** The storage reads Tessera's part of the last operation made, for {@link ExhaustiveSequences} to fail each. */
+    private long lastOperationReads;
+    /** Whether an armed read failure may fire in the operation being applied. */
+    private boolean readsMayFail = true;
+
+    long lastOperationReads() {
+        return lastOperationReads;
+    }
+
+    /** Whether Tessera holds a read failure to report: its next operation, opened and closed here, reports it. */
+    private boolean heldReport() {
+        try (var next = tessera.manager().operation()) {
+            return false; // nothing held, unless closing it reports one
+        } catch (PartitionReadException held) {
+            return true;
+        }
+    }
+
+    /**
+     * An injected read failure ({@code FAULT_READ}) interrupted Tessera's {@code op}: nothing was written, and the
+     * operation stopped where the read failed, perhaps part way through a plan (a refresh's reload, a restore). What
+     * must hold: Tessera's records agree with one another at once, and the application's retry succeeds. The
+     * comparisons that follow then judge the retried operation as any other.
+     */
+    /** Whether {@code failure} says a command rolled back: an EMF Transaction {@code RollbackException} caused it. */
+    private static boolean rolledBack(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t.getClass().getName().equals("org.eclipse.emf.transaction.RollbackException")) {
+                return true;
+            }
+            for (Throwable suppressed : t.getSuppressed()) {
+                if (rolledBack(suppressed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void retryAfterReadFailure(Op op, Runnable attempt) {
+        Totals.READ_FAULTS.incrementAndGet();
+        checkInvariants(false, "right after an injected read failure interrupted " + describe(op));
+        try {
+            attempt.run(); // the fault has fired: this read succeeds
+        } catch (RuntimeException again) {
+            // A failure the application saw first as a symptom (an unresolved proxy where it navigated, outside any
+            // operation) Tessera reports at the next operation's close: once, then the retry must succeed.
+            if (!(again instanceof PartitionReadException) && !(again.getCause() instanceof PartitionReadException)) {
+                throw mismatch("Tessera threw retrying " + describe(op) + " after an injected read failure: " + again,
+                        again);
+            }
+            try {
+                attempt.run();
+            } catch (RuntimeException third) {
+                throw mismatch("Tessera threw retrying " + describe(op) + " again after an injected read failure: "
+                        + third, third);
+            }
+        }
+    }
+
     /**
      * Apply {@code op} to both arms, then compare them if it is a checkpoint. An operation that names an
      * object the model no longer has (possible in a shrunk or replayed sequence) is skipped.
@@ -437,6 +502,10 @@ public final class EquivalenceRun implements AutoCloseable {
             return;
         }
         if (op.type() == Op.Type.OTHER) {
+            // Another session's commit, and this session's refresh of what it changed: the harness's own simulation,
+            // where an injected read failure would test the harness. None is aimed here.
+            tessera.disarmReadFault();
+            lastOperationReads = 0;
             applyOther(op);
             return;
         }
@@ -458,32 +527,79 @@ public final class EquivalenceRun implements AutoCloseable {
         boolean recuttable = op.type() == Op.Type.SPLIT || op.type() == Op.Type.MERGE;
         boolean rootedBefore = recuttable && tessera.rootsPartition(op.args().get(0));
         boolean failed = false; // an injected storage failure interrupted Tessera's operation
+        long readsBefore = tessera.storageReads();
+        long readFailuresBefore = tessera.readsFailed();
         if (fault == null || !fault.test(tessera, op)) {
-            try {
+            Runnable attempt = () -> {
                 if (Op.EDITS.contains(op.type())) {
                     tessera.edit(() -> op.apply(tessera, paths, clears)); // in a write transaction, if any
                 } else {
                     op.apply(tessera, paths, clears); // the manager brackets its own work
                 }
+            };
+            boolean retried = false;
+            readsMayFail = !(Op.EDITS.contains(op.type()) && cell.access() == Access.PLAIN);
+            if (!readsMayFail) {
+                // A plain edit is not atomic: a read that fails part way leaves the part made before it, as in plain
+                // EMF, for the application to deal with. Read failures are injected in Tessera's own calls and, under
+                // EMF Transaction, in edits, whose commands roll back.
+                tessera.disarmReadFault();
+            }
+            try {
+                attempt.run();
             } catch (RuntimeException e) {
-                if (!FaultInjector.causedBy(e)) {
+                boolean readFailed = tessera.readsFailed() > readFailuresBefore;
+                if (readFailed && Op.EDITS.contains(op.type()) && rolledBack(e)) {
+                    // A read failed in an edit, a command that rolled back (EMF Transaction): the application saw it,
+                    // as Tessera's report or as an unresolved proxy where it navigated, and makes the edit again. One
+                    // that committed, a read failing after it (in the save that eviction makes as the operation
+                    // ends), stands: that is a failed save, below.
+                    retryAfterReadFailure(op, attempt);
+                    retried = true;
+                } else if (!readFailed && !FaultInjector.causedBy(e)) {
                     throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
-                }
-                failed = true;
-                storeInconsistent = "an injected failure interrupted a write";
-                Totals.FAULTS.incrementAndGet();
-                if (op.type() == Op.Type.REOPEN) {
-                    // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
-                    // history). An application whose close failed tries again: the fault has fired, so this one
-                    // must succeed.
-                    try {
-                        tessera.reopen();
-                    } catch (RuntimeException again) {
-                        throw mismatch("Tessera threw retrying " + describe(op) + " after an injected failure: "
-                                + again, again);
+                } else {
+                    // A write failed, or a read in Tessera's own call (a save, a split, a refresh): Tessera reports
+                    // it, nothing in the logical model is lost, and the next save that succeeds completes the rest.
+                    retried = readFailed;
+                    if (readFailed) {
+                        Totals.READ_FAULTS.incrementAndGet();
+                        checkInvariants(false, "right after an injected read failure interrupted " + describe(op));
+                        heldReport(); // seen as a symptom first, it is the application's next operation's report too
+                    }
+                    failed = true;
+                    storeInconsistent = "an injected failure interrupted " + describe(op);
+                    Totals.FAULTS.incrementAndGet();
+                    if (op.type() == Op.Type.REOPEN) {
+                        // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
+                        // history). An application whose close failed tries again: the fault has fired, so this one
+                        // must succeed.
+                        try {
+                            tessera.reopen();
+                        } catch (RuntimeException again) {
+                            throw mismatch("Tessera threw retrying " + describe(op) + " after an injected failure: "
+                                    + again, again);
+                        }
                     }
                 }
             }
+            if (!retried && tessera.readsFailed() > readFailuresBefore) {
+                // A read failed that nothing reported yet: the application's own navigation met it, as an unresolved
+                // proxy, and did not call Tessera after (there was nothing to split, say). Tessera holds it for its
+                // next operation, which must report it.
+                if (!heldReport()) {
+                    throw mismatch("a read failed in " + describe(op) + " and Tessera reported nothing: an edit made"
+                            + " through the unresolved proxy EMF gave back would be lost", null);
+                }
+                Totals.READ_FAULTS.incrementAndGet();
+                checkInvariants(false, "right after an injected read failure interrupted " + describe(op));
+                failed = true;
+                storeInconsistent = "an injected failure interrupted " + describe(op);
+            }
+        }
+        lastOperationReads = readsMayFail ? tessera.storageReads() - readsBefore : 0; // none to fail in a plain edit
+        if (op.type() != Op.Type.FAULT_READ) {
+            tessera.disarmReadFault(); // one armed for this operation, not for the harness's own reads that follow
         }
         applied++;
         Totals.APPLIED.incrementAndGet();

@@ -37,4 +37,13 @@ public interface PartitionHolds {
     default AutoCloseable operation() {
         return () -> { };
     }
+
+    /**
+     * Whether a read failed that no one has reported yet: EMF's proxy resolution hid it, and what navigated to the
+     * partition saw an unresolved proxy. A transaction that commits now would commit an edit made through it, so the
+     * access strategy rolls it back instead; the operation reports the failure as it closes.
+     */
+    default boolean readFailedUnreported() {
+        return false;
+    }
 }

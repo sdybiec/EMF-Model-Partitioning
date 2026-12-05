@@ -50,6 +50,12 @@ final class PartitionPersistence {
                 if (!resource.isModified()) {
                     continue; // not dirty — nothing to persist (§6.3)
                 }
+                // Read the sidecar entries this partition's save updates before writing it: a read that fails then
+                // stops the save with the partition still dirty, so the next save writes it and its entries. The
+                // sidecars keep the shards they read, so the updates below read nothing.
+                m.referenceIndex.targetsOf(partition.id());
+                m.catalog.modelIdOf(partition.id());
+                m.locationIndex.objectsOf(partition.id());
                 try {
                     if (m.store != null) {
                         saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)

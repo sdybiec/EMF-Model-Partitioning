@@ -126,13 +126,13 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
                 java.util.List<Object> values = new java.util.ArrayList<>(removed.size());
                 boolean changed = false;
                 for (Object value : removed) {
-                    Object live = loadedFor(value, notifier);
+                    Object live = loadedFor(value, notifier, reference);
                     changed |= live != value;
                     values.add(live);
                 }
                 loaded = changed ? values : oldValue;
             } else {
-                loaded = loadedFor(oldValue, notifier);
+                loaded = loadedFor(oldValue, notifier, reference);
             }
             if (loaded == oldValue) {
                 return notification;
@@ -143,9 +143,9 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
 
         /**
          * The loaded object {@code value} stands for if it is a proxy whose target is loaded, wherever the proxy's URI
-         * says it is; else {@code value}.
+         * says it is, and the edit reached that object; else {@code value}.
          */
-        private static Object loadedFor(Object value, InternalEObject context) {
+        private static Object loadedFor(Object value, InternalEObject context, EReference reference) {
             if (!(value instanceof InternalEObject proxy) || !proxy.eIsProxy() || context.eResource() == null
                     || context.eResource().getResourceSet() == null) {
                 return value;
@@ -153,8 +153,32 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
             // Asked of the resource set, not read off the URI: a proxy keeps the URI it was made with when its object
             // moves, and the partitioning resource set finds the object where it is now (design review, section 11).
             // Without loading anything: a proxy to an unloaded partition is undone as a proxy.
-            EObject live = context.eResource().getResourceSet().getEObject(proxy.eProxyURI(), false);
-            return live == null || live.eIsProxy() ? value : live;
+            ResourceSet resourceSet = context.eResource().getResourceSet();
+            EObject live = resourceSet.getEObject(proxy.eProxyURI(), false);
+            if (live == null || live.eIsProxy()) {
+                return value;
+            }
+            // The edit reached the loaded object only if its opposite end no longer refers to the notifier. An edit
+            // made through the proxy, its target loaded but not resolved here (it could not be read at the time),
+            // updated the proxy's opposite end instead and left the loaded object as it was: undoing it must restore
+            // the proxy, or the undo adds the notifier to the loaded object a second time.
+            return refersTo(live, reference.getEOpposite(), context, resourceSet) ? value : live;
+        }
+
+        /** Whether {@code holder}'s {@code reference} holds {@code target}, or a proxy the resource set finds it for. */
+        private static boolean refersTo(EObject holder, EReference reference, EObject target, ResourceSet resourceSet) {
+            Object held = holder.eGet(reference, false);
+            java.util.Iterator<?> values = !reference.isMany() ? java.util.Collections.singletonList(held).iterator()
+                    : held instanceof org.eclipse.emf.ecore.util.InternalEList<?> list ? list.basicIterator()
+                    : ((java.util.List<?>) held).iterator();
+            while (values.hasNext()) {
+                Object each = values.next();
+                if (each == target || each instanceof InternalEObject other && other.eIsProxy()
+                        && resourceSet.getEObject(other.eProxyURI(), false) == target) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -235,6 +259,37 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
     public void attach(PartitionHolds holds) {
         if (domain.getCommandStack() instanceof HistoryCommandStack history) {
             history.bind(holds);
+        }
+        if (this.holds == null) {
+            domain.addResourceSetListener(new ReadFailureVeto());
+        }
+        this.holds = holds;
+    }
+
+    private volatile PartitionHolds holds;
+
+    /**
+     * Rolls back a transaction in which a read failed that EMF hid ({@link PartitionHolds#readFailedUnreported}):
+     * what navigated to the partition got an unresolved proxy, and the transaction's changes may be made through it,
+     * so they are lost if it commits. Rolled back, the application's retry starts from where it was.
+     */
+    private final class ReadFailureVeto extends org.eclipse.emf.transaction.ResourceSetListenerImpl {
+
+        @Override
+        public boolean isPrecommitOnly() {
+            return true;
+        }
+
+        @Override
+        public org.eclipse.emf.common.command.Command transactionAboutToCommit(
+                org.eclipse.emf.transaction.ResourceSetChangeEvent event) throws RollbackException {
+            PartitionHolds current = holds;
+            if (current != null && current.readFailedUnreported()) {
+                throw new RollbackException(new org.eclipse.core.runtime.Status(org.eclipse.core.runtime.IStatus.ERROR,
+                        "com.humanfactor.emf.partitioning", "a partition read failed in this transaction: its changes"
+                        + " may be made through an unresolved proxy, so it is rolled back"));
+            }
+            return null;
         }
     }
 

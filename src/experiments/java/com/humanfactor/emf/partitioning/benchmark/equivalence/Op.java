@@ -56,6 +56,12 @@ record Op(Type type, List<String> args) {
          */
         FAULT,
         /**
+         * Fail Tessera's n-th storage read from now, of a partition file or a sidecar shard, whichever operation makes
+         * it ({@link FaultInjector#armRead}): its argument is n. Tessera reports the failure, and an application tries
+         * again: Tessera's records must agree with one another right after the failure, and the retry must succeed.
+         */
+        FAULT_READ,
+        /**
          * Another session on the same object store makes an edit and commits it ({@code Arm.Tessera#otherSession}):
          * its arguments are the edit, as an operation. Only on object-store cells with plain access.
          */
@@ -71,7 +77,7 @@ record Op(Type type, List<String> args) {
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE, Type.REFRESH, Type.UNDO, Type.REDO, Type.FAULT, Type.OTHER));
+            Type.MERGE, Type.REFRESH, Type.UNDO, Type.REDO, Type.FAULT, Type.FAULT_READ, Type.OTHER));
 
     /**
      * The edits another session makes ({@code OTHER}): ones that change a partition's content alone, so neither
@@ -91,7 +97,7 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
             Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.REFRESH, 3),
             Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
-            Map.entry(Type.FAULT, 3), Map.entry(Type.OTHER, 4));
+            Map.entry(Type.FAULT, 3), Map.entry(Type.FAULT_READ, 3), Map.entry(Type.OTHER, 4));
 
     static final String REGION = "Writer region";
 
@@ -150,7 +156,8 @@ record Op(Type type, List<String> args) {
             }
         }
         if (branches.isEmpty() && type != Type.ADD_BRANCH && type != Type.SAVE && type != Type.EVICT_NOW
-                && type != Type.REOPEN && type != Type.FAULT && type != Type.OTHER && !UNDO_REDO.contains(type)) {
+                && type != Type.REOPEN && type != Type.FAULT && type != Type.FAULT_READ && type != Type.OTHER
+                && !UNDO_REDO.contains(type)) {
             return null;
         }
         EObject branch = branches.isEmpty() ? null : branches.get(random.nextInt(branches.size()));
@@ -188,7 +195,7 @@ record Op(Type type, List<String> args) {
             case ADD_BRANCH -> op(type, newId, "Branch-" + newId);
             case REMOVE_BRANCH -> branches.size() < 3 ? null : op(type, id(branch));
             case SAVE, EVICT_NOW, REOPEN, UNDO, REDO -> op(type);
-            case FAULT -> op(type, Integer.toString(1 + random.nextInt(FAULT_REACH)));
+            case FAULT, FAULT_READ -> op(type, Integer.toString(1 + random.nextInt(FAULT_REACH)));
             case OTHER -> {
                 Op edit = generate(monolith, random, local, newId, EnumSet.copyOf(CONTENT_ONLY));
                 if (edit == null) {
@@ -319,7 +326,7 @@ record Op(Type type, List<String> args) {
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
             case REORDER -> List.of(args.get(0));
-            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT -> List.of();
+            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT, FAULT_READ -> List.of();
             case OTHER -> inner().operands();
         };
     }
@@ -502,6 +509,7 @@ record Op(Type type, List<String> args) {
                 case MERGE -> arm.merge(at.get(args.get(0)));
                 case REFRESH -> arm.refresh(at.get(args.get(0)));
                 case FAULT -> arm.armFault(Integer.parseInt(args.get(0)));
+                case FAULT_READ -> arm.armReadFault(Integer.parseInt(args.get(0)));
                 case OTHER -> throw new IllegalStateException("the run applies OTHER, to each session");
             }
         } finally {

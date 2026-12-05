@@ -87,6 +87,16 @@ public final class ExhaustiveSequences {
      */
     public static Result explore(EquivalenceRun.Cell cell, int depth, int faultDepth, Path work, int maxFailures,
                                  int shard, int shards) {
+        return explore(cell, depth, faultDepth, 0, work, maxFailures, shard, shards);
+    }
+
+    /**
+     * As {@link #explore(EquivalenceRun.Cell, int, int, Path, int, int, int)}, and every read Tessera makes in each
+     * operation of the sequences of up to {@code readFaultDepth} operations is failed in turn too: the sequence is
+     * replayed with a {@code FAULT_READ} before that operation. 0 fails no read.
+     */
+    public static Result explore(EquivalenceRun.Cell cell, int depth, int faultDepth, int readFaultDepth, Path work,
+                                 int maxFailures, int shard, int shards) {
         if (shards < 1 || shard < 0 || shard >= shards) {
             throw new IllegalArgumentException("shard " + shard + " of " + shards);
         }
@@ -101,6 +111,7 @@ public final class ExhaustiveSequences {
             while (failures.size() < maxFailures) {
                 int[] counts = new int[length];
                 long[] storageOps = new long[length];
+                long[] storageReads = new long[length];
                 List<Op> ops = new ArrayList<>();
                 String message = null;
                 boolean pruned = false;
@@ -127,6 +138,7 @@ public final class ExhaustiveSequences {
                         long before = run.tessera().storageOps();
                         run.apply(op);
                         storageOps[step] = run.tessera().storageOps() - before;
+                        storageReads[step] = run.lastOperationReads();
                     }
                     if (!pruned) {
                         run.finish();
@@ -151,6 +163,20 @@ public final class ExhaustiveSequences {
                             for (int nth = 1; nth <= storageOps[step] && failures.size() < maxFailures; nth++) {
                                 List<Op> faulted = new ArrayList<>(ops.subList(0, step));
                                 faulted.add(new Op(Op.Type.FAULT, List.of(Integer.toString(nth))));
+                                faulted.addAll(ops.subList(step, length));
+                                faultRuns++;
+                                String divergence = divergence(cell, faulted, work);
+                                if (divergence != null && failed.add(faulted.toString())) {
+                                    failures.add(new Failure(cell, faulted, divergence));
+                                }
+                            }
+                        }
+                    }
+                    if (length <= readFaultDepth) {
+                        for (int step = 0; step < length && failures.size() < maxFailures; step++) {
+                            for (int nth = 1; nth <= storageReads[step] && failures.size() < maxFailures; nth++) {
+                                List<Op> faulted = new ArrayList<>(ops.subList(0, step));
+                                faulted.add(new Op(Op.Type.FAULT_READ, List.of(Integer.toString(nth))));
                                 faulted.addAll(ops.subList(step, length));
                                 faultRuns++;
                                 String divergence = divergence(cell, faulted, work);
