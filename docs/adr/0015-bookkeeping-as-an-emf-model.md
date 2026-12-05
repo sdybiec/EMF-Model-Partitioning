@@ -267,3 +267,7 @@ ModelForge (`-Pcodegen`).
       genmodel beside the `.ecore`, and `EmfBookkeeping` uses its typed classes. The `.ecore` is no longer read at
       run time. The time and heap are measured on the generated code, which is what would ship.
     - **If accepted**, a new record that replaces this proposal states the decision as built, with its numbers.
+    - **Then documented.** Once the decision is made, a conceptual reference page, "How Tessera manages
+      partitions", describes the data model, the state model, the storage and the rules, with diagrams generated
+      from the code. The plan, and why it waits for this decision, is
+      [section 18 of the design review](../research/design-review.md#18-documenting-how-partitions-are-managed-proposal-2026-12-05).

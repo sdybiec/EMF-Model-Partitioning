@@ -1265,3 +1265,70 @@ the bytes; one string per partition costs what today's values do.
    for 5. As one resource per sidecar per shard, with a partition's object IDs as one string; XMI to read them,
    binary to keep them small.
 3. **5 as a separate prototype**, if the bookkeeping's warm memory turns out to matter.
+
+## 18. Documenting how partitions are managed (proposal, 2026-12-05)
+
+Developers and maintainers need a conceptual picture of how Tessera manages partitions: its data model, its state
+model and its sidecars. This section is the plan for providing one. It is to be built once
+[ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md) is decided, so that the page describes the bookkeeping as it
+will stay: the ADR's last step calls it up.
+
+### What exists, and the gap
+
+| Where | What it covers | What it does not |
+|---|---|---|
+| [Architecture](../architecture.md) | the components, and five runtime flows with diagrams | the records, the states, the files |
+| [Code tour](../code-tour.md) | where things are in the code, package by package | a model of the records and their rules |
+| [Specification](../emf-model-partitioning-spec.md) | the requirements, by section | one picture: the state model is spread across sections |
+| ADRs 0005, 0007, 0009, 0010 and 0015 | why each design was chosen | what the parts are together |
+| This review: [sections 2–4](#2-the-state-tessera-keeps), and the location records after them | the state Tessera keeps, the lifecycle, the rules (R1–R10, S1–S5), and the location records (L1–L12) | it is a dated log, and the inventory has changed since |
+
+The material exists; what is missing is one maintained conceptual picture.
+
+### Options
+
+1. **A conceptual reference page,** "How Tessera manages partitions", under Reference beside Architecture, which
+   keeps the flows. Four sections, each with a diagram:
+    - **Data model:** a model and its partitions; a partition's identity (ID, model ID, resource) and what changes
+      over its life; the bookkeeping's records, and what keeps each one.
+    - **State model:** the lifecycle (new, loaded, evicted, deleted, released), each transition with the event that
+      makes it; and, beside it, what keeps a partition resident: pins, holds, a structural move's hold, an open
+      operation, a suspension.
+    - **Storage:** the partition files and their case-safe names; the three sidecars, what each holds, how they are
+      sharded and merged on write; on the object store, the manifest commit; and a small example of the files on
+      disk.
+    - **Rules:** R1–R10 and S1–S5, a line each, with how they are checked (`PartitionInvariants`, and the
+      bookkeeping's `EValidator`).
+2. **Diagrams generated from the code, checked in the build,** as the tutorial's snippets are checked against their
+   source: the lifecycle from `PartitionState.mayBecome`, and the class diagram from `tessera-bookkeeping.ecore`,
+   which the code is generated from. A test fails when a diagram and the code disagree.
+3. **A `package-info.java` for `core`,** carrying the same concepts at the level of the classes (`DefaultPartition`
+   as a facade over its cell, `Bookkeeping`, the sidecar classes), for maintainers in the IDE. Internal: most of these
+   classes are not public.
+4. **A runnable walk-through:** a small demo or test that partitions a tiny model and prints, at each step, each
+   partition's state, the sidecar entries written and the files on disk. As a checked snippet, the page can quote
+   its output.
+5. **An inspection view of a live session.** The bookkeeping is an EMF model under ADR 0015, so a session could
+   export a snapshot of it, with the sidecars, as XMI, to open in EMF's tree editor or Ecore Tools. A debugging aid
+   more than teaching material.
+6. **A visual explainer outside the docs site,** stepping through a partition's life. Good for onboarding or a
+   talk, but a second place to keep current.
+
+### Considerations
+
+- **Two audiences.** Application developers need what they can observe: what a partition is, when it loads and is
+  evicted, what pins and holds do, which files to back up. Maintainers also need the records, the rules and the
+  locks. One page serves both if the internal sections say they are.
+- **Concepts, not one representation.** The page describes the bookkeeping behind its interface. Until ADR 0015 is
+  decided it has two representations, Java maps and the EMF model; after, one. That is why the page waits for the
+  decision.
+- **Drift is the main risk.** This review shows how fast the inventory moved: twelve records, several since
+  derived or removed. Generated diagrams (2), and each rule linked to the code that checks it, keep the page true.
+- **The ADRs say why.** The page says what the parts are, and links each to its decision record rather than
+  repeating it.
+
+### Recommendation
+
+1 and 2: one reference page in four sections, its lifecycle and class diagrams generated from the code and checked
+in the build. Then 3, a short `package-info` for maintainers that points to the page. 4 later, if onboarding shows
+that people need to run it to see it.
