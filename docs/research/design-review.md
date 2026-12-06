@@ -1225,7 +1225,9 @@ the bytes; one string per partition costs what today's values do.
       store stays readable by another JVM and a later release.
 
     It costs a migration of the stored format, merge on write by record ID, and a version boundary: a store written
-    in the new format cannot be opened by 2.0. Conditional writes are per file, and carry over.
+    in the new format cannot be opened by 2.0. Conditional writes are per file and available for a shard, but
+    today's shard writes do not use them: a shard is read again, merged and overwritten, and the moment between the
+    read and the write is still open ([section 20](#20-the-sidecars-as-sharded-emf-resources-proposal-2026-12-06)).
 4. **One resource for all of it.** Out: 0.2 to 0.6 s a point operation at 10⁶ objects, the cost ADR 0009 removed.
 5. **Tessera partitions its own bookkeeping** (ADR 0015's option 5). An inner manager holds the record shards as
    partitions: records placed by key and never moved, so it needs no location or reverse index of its own, with
@@ -1451,3 +1453,131 @@ What it does not show:
 smaller than the prototype's: under 100 bytes a partition, 3–6% of what Tessera retains after opening and reading,
 0.1–0.2% of its whole heap under an eviction budget. What remains to weigh is
 the code: more of it, partly generated, against rules that EMF checks itself.
+
+## 20. The sidecars as sharded EMF resources (proposal, 2026-12-06)
+
+[Section 17](#17-persisting-the-bookkeeping-in-an-emf-format-2026-12-05) found that storing the sidecars as EMF is
+feasible at about today's cost: sharded by key as today, one record per partition, binary or with a partition's
+object IDs as one string, and loaded a shard at a time. What it would still cost is a migration of the stored format,
+and today's merge on write redone by record ID. This section works out the design and how to test it.
+[ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md) is the proposal.
+
+### What today's shard write does
+
+`ShardedSidecar.save()` writes only the shards that changed. For each one, it reads the shard again from the store,
+applies this session's changes over it key by key, and writes the result. The write is a plain overwrite: the store's
+URI handler maps EMF's `createOutputStream` to `openOutput`. Partition files, by contrast, use the store's conditional
+`openConditionalOutput(uri, expectedToken)`. So the moment between a shard's read and its write is open, as the
+class's own documentation says: two sessions saving one shard at that moment can lose one's entries. The store
+offers conditional writes per file, on S3 and on local files alike; the shards do not use them yet.
+
+### Options and considerations
+
+**1. What is stored.** The three sidecars, each keyed by partition ID: the catalog (L8, the partition's model), the
+reverse-reference index (L7, the objects it refers to in other partitions) and the location index (L12, the objects
+it holds). The session's own bookkeeping (pins, holds, open scopes, hints, queued deletes) stays unstored, for the
+reasons in section 17.
+
+**2. The same records as the in-memory bookkeeping, or a stored schema of its own.**
+
+- **The same `PartitionRecord`**, with stored features beside the session's transient ones. One record for one
+  fact. But a record would then exist only once its shard had been read, the bookkeeping's resource would become 256
+  shard resources a sidecar, and every change to the session's metamodel would become a change of the stored format.
+- **A small stored metamodel of its own:** a catalog entry, a reference entry and a location entry, each with the
+  partition's ID. The in-memory `Model.partitions` is built from the catalog entries as they are read. Two schemas
+  again, but both EMF, and the stored one can stay small and stable, and be versioned on its own.
+
+The second is the one to start from.
+
+**3. Records in a shard.**
+
+- **One resource per sidecar per shard,** as today: a move that changes no cross-reference writes the location index
+  alone, and a partition load reads the catalog's shard only.
+- **One combined record per partition,** holding all three: one file to read where all three are wanted, but every
+  point write rewrites all three sidecars' data in its shard.
+
+Either way a record's partition ID is EMF's ID attribute, so a lookup is the resource's intrinsic-ID map, never a
+scan of the resource. The shard of a key stays `String.hashCode() & 255`.
+
+**4. Encoding.**
+
+- **XMI:** readable and comparable in EMF's tools; 1.1 to 3.3 times today's point operations, at today's size with
+  one string per partition.
+- **EMF's binary format:** as compact, 1.7 to 8 times today's point operations, and not readable. How it reads a
+  record written under an older version of the metamodel is to be checked in the prototype.
+- **A partition's object IDs as one value**, through an `EDataType` of Tessera's own, an ID list: typed in memory,
+  one string on disk. Not a many-valued attribute, which costs up to five times the heap.
+- **Deterministic output:** records in a fixed order, so an unchanged shard writes the same bytes.
+- **The one large row,** the root partition's reverse-index entry (586,271 characters in ADR 0009's model), stays
+  large in any format unless the row itself is split.
+
+**5. Dirtiness.** A shard is written only when a stored value in it changed, as today. Tessera tracks that itself:
+EMF's `isModified` is set by any change, and EMF's `OPTION_SAVE_ONLY_IF_CHANGED` compares by serializing the shard,
+which costs on every save what it saves.
+
+**6. Merge on write, by record ID.** Each shard keeps a log of this session's changes since its last save: the
+records set, by ID, and the IDs removed. A save loads the store's copy into a scratch resource set, replays the log
+over it by ID, and writes it. Replaying an EMF `ChangeDescription` instead would mean applying changes recorded on
+one set of objects to another, loaded afresh. Where both sessions changed one key, the one that saves last wins, as
+today; the key is a partition, whose own file the store's conditional write guards.
+
+**7. Conditional shard writes.** Read the shard with its token, merge, and write it conditionally on that token. On
+a conflict, read it again, merge again and retry, a bounded number of times. That closes the moment today's write
+leaves open. It is independent of the format, and could be done in today's `.properties` sidecar first.
+
+**8. Loading, and memory.** Shards are read one at a time into a resource set of their own, never the managed one.
+A shard resource can be unloaded, which today's sidecar never does: it keeps every shard it has read, which is why
+Tessera's metadata grows with the model once warm (workstream 4). A bounded cache of shard resources would bound it,
+and is a step toward section 17's option 5.
+
+**9. The commit.** Shards are written apart from the partition files, as today, and a crash between them is seen as
+it is today. Routing the shards through the manifest commit of [ADR 0007](../adr/0007-manifest-single-cas-commit.md)
+is a decision of its own.
+
+**10. Migration, and the version boundary.** The riskiest part.
+
+- **Lazily, a shard at a time,** as today's sidecar migrated its single file: where a shard has no new file, its
+  `.properties` file is read, the shard is marked changed, the next save writes it in the new format, and the old file
+  is deleted after that save. An interrupted migration reads the old file again.
+- **An older Tessera is the hazard.** 2.0 would find no `.properties` shards and read every sidecar as empty: a
+  model delete would find none of its partitions. So a store needs a marker of its format, and one of:
+    - a major version, the migration documented as one way;
+    - writing both formats for a release, so that the older reader still finds its files;
+    - an explicit migration command, instead of migrating as a side effect of a save.
+- **The stored metamodel's own versions:** a versioned namespace URI, and an upgrade on load from each older one.
+
+**11. Validation on read.** Each shard can be checked as it is read, by an `EValidator` for the stored package: the
+catalog's side of R4, well-formed IDs. A shard that fails to read, or fails the check, fails loudly and can be read
+again, as partition reads do since findings 48 to 55.
+
+### How to get there
+
+1. **A `Resource` over today's `.properties` files** (section 17's option 2). It builds the seam: shard resources,
+   merge by record ID, per-record dirtiness, and conditional writes. Nothing on disk changes, so it needs no
+   migration. The conditional writes alone are worth it.
+2. **XMI and binary resource factories behind that seam,** chosen by a store setting, with the format marker and the
+   lazy migration.
+3. **A bounded cache of shard resources;** then section 17's option 5, Tessera partitioning its own bookkeeping, only
+   if warm memory turns out to matter.
+
+### How to test it
+
+- **Unit tests:**
+    - a round trip of each sidecar in each format, the bytes the same each time;
+    - no write when no stored value changed, and an emptied shard deleted;
+    - the large row;
+    - a merge with a second session writing the same shard;
+    - a conditional write that conflicts, and its retry.
+- **Migration tests:**
+    - a store written by 2.x, opened by the new version;
+    - a store with shards in both formats;
+    - a write failed at each step of a migration, then the store opened again.
+- **The equivalence harness:** the sidecar format as a dimension of its cells: `properties`, `xmi`, `binary`. Its
+  checks of the stored state and its other-session arm already read and write shards. The exhaustive sequences then
+  fail each shard read and write in turn, at tier 2, and at tier 3 before a release.
+- **Performance:**
+    - the [bookkeeping formats](bookkeeping-formats.md) harness for point reads and writes;
+    - a sidecar-format dimension in the runner, in cold start, update and save, and the read mix, paired and pooled
+      as `bookkeeping_cost.py` pairs the bookkeepings;
+    - the I/O counter, for the bytes and files a save writes;
+    - the warm heap, with and without a bound on cached shards.
