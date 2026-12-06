@@ -66,6 +66,7 @@
     <maven-install-plugin.version>3.1.2</maven-install-plugin.version>
     <maven-deploy-plugin.version>3.1.2</maven-deploy-plugin.version>
     <maven-site-plugin.version>3.12.1</maven-site-plugin.version>
+    <bnd-maven-plugin.version>7.5.0</bnd-maven-plugin.version>
     <jacoco-maven-plugin.version>0.8.15</jacoco-maven-plugin.version>
     <pitest-maven.version>1.25.7</pitest-maven.version>
     <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
@@ -235,6 +236,63 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${maven-surefire-plugin.version}</version>
+      </plugin>
+      <!--
+        OSGi metadata, so the jar is also a bundle that Eclipse and Equinox applications such as
+        EMF Bindery can install. bnd computes Import-Package from the bytecode (only EMF
+        packages) and Require-Capability for the Java release; the jar plugin below writes the
+        manifest it generates. Exported: the framework packages the Javadoc groups as
+        "Partitioning framework". Not exported but still in the jar: internal.* (ADR 0015's
+        bookkeeping model) and the examples, demo, benchmark and workload packages.
+      -->
+      <plugin>
+        <groupId>biz.aQute.bnd</groupId>
+        <artifactId>bnd-maven-plugin</artifactId>
+        <version>${bnd-maven-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>bnd-process</id>
+            <goals>
+              <goal>bnd-process</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <bnd><![CDATA[
+Bundle-SymbolicName: com.humanfactor.emf.partitioning
+Bundle-Name: Tessera
+Bundle-Vendor: Human Factor
+Bundle-License: EPL-2.0;link="https://www.eclipse.org/legal/epl-2.0/"
+Bundle-DocURL: ${project.url}
+tessera.api.version: ${versionmask;===;${Bundle-Version}}
+Export-Package: \
+  com.humanfactor.emf.partitioning;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.access;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.concurrency;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.coordination;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.core;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.eviction;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.granularity;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.maintenance;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.observability;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.store;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.strategy;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.uri;version=${tessera.api.version},\
+  com.humanfactor.emf.partitioning.validation;version=${tessera.api.version}
+-includepackage: com.humanfactor.emf.partitioning.*
+-noextraheaders: true
+-snapshot: SNAPSHOT
+]]></bnd>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile>
+          </archive>
+        </configuration>
       </plugin>
       <!--
         The experiment runner (docs/research/README.md) lives in src/experiments as TEST sources and

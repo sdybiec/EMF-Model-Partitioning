@@ -75,6 +75,11 @@ needs only the dependency, with no repository entry and no token:
 </dependency>
 ```
 
+From 2.0.0 the jar is also an **OSGi bundle**, `com.humanfactor.emf.partitioning`, for Eclipse
+and Equinox applications. It imports only EMF packages (common, ecore and ecore.xmi, as in
+Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; `internal`,
+`examples`, `demo`, `benchmark` and `workload` stay inside the bundle.
+
 **Upgrading to 2.0**: what an application may notice or need to change.
 
 - **Eviction no longer saves changed partitions in the middle of edits made outside an operation.**
