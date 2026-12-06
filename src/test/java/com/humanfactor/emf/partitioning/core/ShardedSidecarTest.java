@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -22,6 +24,9 @@ import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.internal.IdList;
+import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
 
 /**
  * What sharding the sidecars is for (spec §6.3, §9.4, §10.5, §13.6).
@@ -43,9 +48,16 @@ class ShardedSidecarTest {
     @TempDir
     Path tmp;
 
+    private ShardedSidecar references() {
+        ResourceSet rs = new ResourceSetImpl();
+        return new ShardedSidecar(rs.getURIConverter(), URI.createFileURI(tmp.toString()), "catalog",
+                SidecarPackage.Literals.REFERENCE_ENTRY);
+    }
+
     private ShardedSidecar sidecar() {
         ResourceSet rs = new ResourceSetImpl();
-        return new ShardedSidecar(rs.getURIConverter(), URI.createFileURI(tmp.toString()), "catalog");
+        return new ShardedSidecar(rs.getURIConverter(), URI.createFileURI(tmp.toString()), "catalog",
+                SidecarPackage.Literals.CATALOG_ENTRY);
     }
 
     @Test
@@ -67,7 +79,7 @@ class ShardedSidecarTest {
         String one = keys.iterator().next();
         assertEquals(0, reading.loadedShardsForTesting().size(),
                 "nothing is read before anything is asked");
-        String value = reading.get(one);
+        String value = (String) reading.get(one);
         assertTrue(value != null && value.startsWith("model-"), "the value came back: " + value);
         assertEquals(1, reading.loadedShardsForTesting().size(),
                 "one lookup read one shard, not the whole sidecar");
@@ -187,7 +199,7 @@ class ShardedSidecarTest {
         writing.save();
 
         ShardedSidecar reading = sidecar();
-        Map<String, String> all = reading.entries();
+        Map<String, Object> all = reading.entries();
         assertEquals(keys, all.keySet(), "entries() is the whole sidecar and says so in its javadoc");
         assertEquals(ShardedSidecar.SHARD_COUNT, reading.loadedShardsForTesting().size(),
                 "and it reads every shard to be that");
@@ -233,14 +245,14 @@ class ShardedSidecarTest {
      */
     @Test
     void shardingBoundsRowsPerFileAndNotTheSizeOfARow() {
-        ShardedSidecar writing = sidecar();
-        StringBuilder huge = new StringBuilder();
+        ShardedSidecar writing = references();
+        List<String> huge = new ArrayList<>();
         for (int i = 0; i < 5000; i++) {
-            huge.append("target-").append(UUID.randomUUID()).append(',');
+            huge.add("target-" + UUID.randomUUID());
         }
-        writing.put("the-root-partition", huge.toString());
+        writing.put("the-root-partition", IdList.of(huge));
         for (int i = 0; i < 50; i++) {
-            writing.put("p-" + UUID.randomUUID(), "small");
+            writing.put("p-" + UUID.randomUUID(), IdList.of(List.of("small")));
         }
         writing.save();
 

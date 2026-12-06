@@ -19,6 +19,7 @@ import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.junit.jupiter.api.Test;
 
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
 import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
 import com.humanfactor.emf.partitioning.store.PartitionStore;
 import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
@@ -108,7 +109,10 @@ class ConditionalShardWriteTest {
         }
     }
 
-    /** Through a store every shard write is conditional; on a plain file URI, with no store, it is the overwrite it was ({@link ShardedSidecarTest}). */
+    /**
+     * Through a store every shard write is conditional; on a plain file URI, with no store, it is the overwrite it was
+     * ({@link ShardedSidecarTest}).
+     */
     @Test
     void throughAStoreEveryShardWriteIsConditional() {
         Racing racing = new Racing(shared, Step.WRITE, 0, () -> { });
@@ -122,7 +126,7 @@ class ConditionalShardWriteTest {
     private ShardedSidecar sidecar(PartitionStore store) {
         ResourceSet rs = new ResourceSetImpl();
         rs.getURIConverter().getURIHandlers().add(0, new PartitionStoreUriHandler("s3", store));
-        return new ShardedSidecar(rs.getURIConverter(), DIRECTORY, "catalog");
+        return new ShardedSidecar(rs.getURIConverter(), DIRECTORY, "catalog", SidecarPackage.Literals.CATALOG_ENTRY);
     }
 
     /** Another session, which puts {@code key} and saves. */
