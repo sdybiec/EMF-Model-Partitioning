@@ -69,7 +69,8 @@ final class PartitionResource extends XMIResourceImpl {
      * save (a reparent, §9.4). Referrers keep proxies to its old location until the save rewrites
      * them, and EMF matches a proxy to its object only by resolving it: an opposite update (clearing
      * a moved book's author, say) would miss it and leave a dangling entry. IDs are unique across
-     * the model, so look the ID up in the other loaded partitions before giving up.
+     * the model, so look the ID up in the other loaded partitions before giving up; but not while this
+     * one is loading, whose own references name its own objects (finding 57).
      */
     @Override
     public EObject getEObject(String uriFragment) {

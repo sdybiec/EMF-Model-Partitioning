@@ -1499,11 +1499,15 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * The object with ID {@code id}, which a proxy named in {@code from} and {@code from} does not hold: in a loaded
      * partition other than {@code from}; else in the partition the location index says stores it, loaded for it
-     * (design review, section 9, lever 2). {@code null} if neither has it. Never loads while {@code from} is itself
-     * loading: its own forward references are its own business.
+     * (design review, section 9, lever 2). {@code null} if neither has it.
+     *
+     * <p>{@code null} while {@code from} is itself loading. A stored copy's references among its own objects are
+     * IDs, and the one an object's ID names is in that copy, perhaps further down it: EMF resolves it at the end of
+     * the document. Looked up elsewhere first, it could be another copy of the same object, in a partition split out
+     * of this one in memory and not stored, which a refresh of this one then drops (finding 57).
      */
     EObject relocated(Resource from, String id) {
-        if (id == null || id.isEmpty()) {
+        if (id == null || id.isEmpty() || from instanceof ResourceImpl loading && loading.isLoading()) {
             return null;
         }
         for (Resource resource : List.copyOf(resourceSet.getResources())) {
@@ -1513,9 +1517,6 @@ public final class DefaultPartitionManager implements PartitionManager {
                     return object;
                 }
             }
-        }
-        if (from instanceof ResourceImpl loading && loading.isLoading()) {
-            return null;
         }
         String stored = locked(() -> locationIndex.partitionOf(id));
         if (stored == null) {

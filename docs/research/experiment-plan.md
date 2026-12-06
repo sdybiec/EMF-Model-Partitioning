@@ -1219,6 +1219,17 @@ replays with a failed write, none diverged.
     command's transaction in which a read failed, which rolls it back as it commits, whatever it recorded, and
     throws the `RollbackException` the veto would.
 
+57. **A refresh after a failed split resolved the reloaded copy's own references in the split.** Found on
+    2026-12-06 by depth 4 on `8bae8a1`, in the four object-store cells with `ROOT` and B = 4, plain and EMF
+    Transaction, under both bookkeepings: two branches merged into the root, the split of one back out failing at
+    its save's first write, then a refresh of the root. The failed save leaves the cut changed in memory and not
+    stored, as ADR 0012 says, and the refresh reloads the root's stored copy, which holds the branch, and drops the
+    split. As the copy loaded, a writer's books, named by ID before the books themselves, were looked up in the
+    other loaded partitions, the fallback a proxy to a moved object needs, and found in the split's copies, with
+    their author as opposite. The refresh dropped those copies, and the reloaded books lost their author. The same
+    sequence on files does not diverge. *Fix:* a partition that is loading resolves its own IDs in itself, as EMF
+    does at the end of the document; the fallback applies only once it is loaded.
+
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
 ## Guardrails
