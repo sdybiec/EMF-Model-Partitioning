@@ -26,8 +26,10 @@ import org.eclipse.emf.ecore.resource.impl.BinaryResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.XMLParserPool;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
+import org.eclipse.emf.ecore.xmi.impl.XMLParserPoolImpl;
 
 import com.humanfactor.emf.partitioning.internal.IdList;
 import com.humanfactor.emf.partitioning.internal.sidecar.SidecarEntry;
@@ -48,7 +50,9 @@ import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
  *   <li>XMI or EMF's binary format (step 2): the entries as the stored sidecar model's objects, through EMF's own
  *       {@link XMIResourceImpl} and {@link BinaryResourceImpl}, over a resource set that knows only that model's
  *       package. An {@link IdList} is the string its data type converts it to. A file whose objects are not this
- *       shard's class of entry fails its read.</li>
+ *       shard's class of entry fails its read. XMI shards are read with parsers from one pool
+ *       ({@link #PARSER_POOL}): a session's first re-home reads two sidecars whole, up to 512 shards, and a parser
+ *       made for each costs as much as the read.</li>
  * </ul>
  * In every format the entries are written in the order of their partitions' IDs, with no date, so a shard whose
  * entries are the same is written as the same bytes.
@@ -200,7 +204,7 @@ final class SidecarResource extends ResourceImpl {
             return;
         }
         Resource stored = scratch();
-        stored.load(in, Map.of());
+        stored.load(in, format == SidecarFormat.XMI ? XMI_LOAD_OPTIONS : Map.of());
         List<EObject> entries = new ArrayList<>(stored.getContents());
         for (EObject entry : entries) {
             if (!entryClass.isInstance(entry)) {
@@ -227,6 +231,14 @@ final class SidecarResource extends ResourceImpl {
     }
 
     private static final Map<String, Object> XMI_OPTIONS = Map.of(XMLResource.OPTION_ENCODING, "UTF-8");
+
+    /**
+     * The SAX parsers XMI shards are read with, kept between reads, by every shard of every manager in the JVM, as
+     * EMF's pool is meant to be shared; it hands a parser to one read at a time.
+     */
+    private static final XMLParserPool PARSER_POOL = new XMLParserPoolImpl();
+
+    private static final Map<String, Object> XMI_LOAD_OPTIONS = Map.of(XMLResource.OPTION_USE_PARSER_POOL, PARSER_POOL);
 
     /**
      * An empty resource of EMF's for this shard's format, in a resource set of its own that knows the stored sidecar
