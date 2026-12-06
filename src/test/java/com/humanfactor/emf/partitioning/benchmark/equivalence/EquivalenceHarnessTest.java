@@ -66,6 +66,46 @@ class EquivalenceHarnessTest {
         }
     }
 
+    @Test
+    void aCellNamesItsSidecarFormatOnlyWhenItIsNotProperties() {
+        EquivalenceRun.Cell xmi = cell(4).withSidecars(EquivalenceRun.Sidecars.XMI_SIDECARS);
+        assertEquals("seed 4242, 500 objects, SHARDED, B = 4, XMI_SIDECARS", xmi.toString());
+        assertEquals(xmi, EquivalenceRun.Cell.parse(xmi.toString()));
+        EquivalenceRun.Cell all = new EquivalenceRun.Cell(6, 500, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.S3,
+                EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.FAIR, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING,
+                EquivalenceRun.Sidecars.BINARY_SIDECARS);
+        assertEquals("seed 6, 500 objects, SHARDED, B = 4, S3, FAIR, EMF_BOOKKEEPING, BINARY_SIDECARS", all.toString());
+        assertEquals(all, EquivalenceRun.Cell.parse(all.toString()));
+        assertEquals(EquivalenceRun.Sidecars.PROPERTIES_SIDECARS,
+                EquivalenceRun.Cell.parse(cell(4).toString()).sidecars());
+        assertEquals(EquivalenceRun.Sidecars.XMI_SIDECARS, EquivalenceRun.Sidecars.of("xmi"));
+        assertThrows(IllegalArgumentException.class, () -> EquivalenceRun.Sidecars.of("json"));
+    }
+
+    /** A cell's managers write a new store's sidecars in its format, and the switch is put back after making each. */
+    @Test
+    void aCellsStoreIsWrittenInItsSidecarFormat() throws java.io.IOException {
+        String before = System.getProperty(EquivalenceRun.Sidecars.SWITCH);
+        for (EquivalenceRun.Sidecars format : EquivalenceRun.Sidecars.values()) {
+            List<String> shards;
+            try (EquivalenceRun run = EquivalenceRun.start(cell(4).withSidecars(format), work.resolve(format.name()))) {
+                run.finish();
+                try (var files = Files.walk(work.resolve(format.name()))) { // before the run's close deletes them
+                    shards = files.map(f -> f.getFileName().toString())
+                            .filter(n -> n.startsWith("partition-catalog-")).toList();
+                }
+            }
+            assertEquals(before, System.getProperty(EquivalenceRun.Sidecars.SWITCH));
+            String extension = switch (format) {
+                case PROPERTIES_SIDECARS -> ".properties";
+                case XMI_SIDECARS -> ".sxmi";
+                case BINARY_SIDECARS -> ".sbin";
+            };
+            assertFalse(shards.isEmpty(), format + ": the catalog is stored");
+            assertTrue(shards.stream().allMatch(n -> n.endsWith(extension)), format + ": " + shards);
+        }
+    }
+
     @AfterEach
     void noFault() {
         EquivalenceRun.faultForTesting = null;

@@ -28,7 +28,9 @@ import com.humanfactor.emf.partitioning.benchmark.runner.Scenario;
  * objects, generated from the run's seed. Storage, access strategy and bookkeeping are a row's {@code variant},
  * as {@code s3/plain} under the maps and {@code s3/plain/emf} under the EMF model. {@value #BOOKKEEPING_ENV}
  * ({@code map}, {@code emf} or both, separated by commas) runs fewer bookkeepings, and {@value #BUDGETS_ENV}
- * ({@code 4}, {@code 64} or both) fewer budgets.
+ * ({@code 4}, {@code 64} or both) fewer budgets. {@value #SIDECARS_ENV} ({@code properties}, {@code xmi},
+ * {@code binary}, separated by commas) runs the cells in more sidecar formats than {@code .properties} alone (ADR
+ * 0017, step 2); another format adds {@code /xmi} or {@code /binary} to the variant.
  *
  * <p><b>Depth.</b> The full profile runs every sequence of up to {@value #FULL_DEPTH} operations, fails every
  * write of each, and every read of each sequence of up to {@value #FULL_READ_FAULT_DEPTH}; the smoke profile, of
@@ -55,6 +57,7 @@ public final class ExhaustiveScenario implements Scenario {
     static final String FAULT_DEPTH = "fault_depth";
     static final String READ_FAULT_DEPTH = "read_fault_depth";
     static final String BOOKKEEPING = "bookkeeping";
+    static final String SIDECARS = "sidecars";
     static final String STORAGE = "storage";
     static final String ACCESS = "access";
 
@@ -69,6 +72,11 @@ public final class ExhaustiveScenario implements Scenario {
     public static final String READ_FAULT_DEPTH_ENV = "EXHAUSTIVE_READ_FAULT_DEPTH";
     /** The bookkeepings to run, {@code map} and {@code emf} separated by commas; both by default. */
     public static final String BOOKKEEPING_ENV = "EXHAUSTIVE_BOOKKEEPING";
+    /**
+     * The sidecar formats to run, {@code properties}, {@code xmi} and {@code binary} separated by commas;
+     * {@code properties} alone by default, so that a run costs what it did before ADR 0017's step 2.
+     */
+    public static final String SIDECARS_ENV = "EXHAUSTIVE_SIDECARS";
     /** The budgets to run, {@code 4} and {@code 64} separated by commas; both by default. */
     public static final String BUDGETS_ENV = "EXHAUSTIVE_BUDGETS";
 
@@ -98,6 +106,7 @@ public final class ExhaustiveScenario implements Scenario {
         List<Configuration> configs = new ArrayList<>();
         for (EquivalenceRun.Access access : EquivalenceScenario.accesses(profile)) {
             for (EquivalenceRun.Bookkeeping bookkeeping : bookkeepings()) {
+              for (EquivalenceRun.Sidecars sidecars : sidecars()) {
                 for (EquivalenceRun.Storage storage : EquivalenceRun.Storage.values()) {
                     for (HubPolicy hub : List.of(HubPolicy.ROOT, HubPolicy.SHARDED)) {
                         for (int budget : budgets()) {
@@ -108,15 +117,16 @@ public final class ExhaustiveScenario implements Scenario {
                                     Map.of(DEPTH, Integer.toString(depth), FAULT_DEPTH, Integer.toString(faultDepth),
                                             READ_FAULT_DEPTH, Integer.toString(readFaultDepth),
                                             STORAGE, storage.name(), ACCESS, access.name(),
-                                            BOOKKEEPING, bookkeeping.name(),
+                                            BOOKKEEPING, bookkeeping.name(), SIDECARS, sidecars.name(),
                                             // The result files have no column for these: the rows' variant names them.
-                                            Configuration.VARIANT_PARAM, variant(storage, access, bookkeeping)));
+                                            Configuration.VARIANT_PARAM, variant(storage, access, bookkeeping, sidecars)));
                             // One fork a cell: the sequences are the same in every fork.
                             configs.add(profile == Profile.FULL
                                     ? config.withParam(ExperimentRunner.FORKS_PARAM, "1") : config);
                         }
                     }
                 }
+              }
             }
         }
         return configs;
@@ -135,6 +145,24 @@ public final class ExhaustiveScenario implements Scenario {
                     .filter(b -> b.value().equals(value))
                     .findFirst().orElseThrow(() -> new IllegalArgumentException(
                             BOOKKEEPING_ENV + " names map or emf, not " + each.strip())));
+        }
+        return wanted.stream().distinct().toList();
+    }
+
+    /** The sidecar formats a run covers: {@code .properties}, unless {@link #SIDECARS_ENV} names others. */
+    static List<EquivalenceRun.Sidecars> sidecars() {
+        String named = System.getenv(SIDECARS_ENV);
+        if (named == null || named.isBlank()) {
+            return List.of(EquivalenceRun.Sidecars.PROPERTIES_SIDECARS);
+        }
+        List<EquivalenceRun.Sidecars> wanted = new ArrayList<>();
+        for (String each : named.split(",")) {
+            try {
+                wanted.add(EquivalenceRun.Sidecars.of(each.strip().toLowerCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(SIDECARS_ENV + " names properties, xmi or binary, not "
+                        + each.strip(), e);
+            }
         }
         return wanted.stream().distinct().toList();
     }
@@ -212,13 +240,16 @@ public final class ExhaustiveScenario implements Scenario {
     }
 
     /**
-     * A cell's storage, access strategy and bookkeeping as the {@code variant} column carries them:
-     * {@code s3/plain} under the maps, {@code s3/plain/emf} under the EMF model.
+     * A cell's storage, access strategy, bookkeeping and sidecar format as the {@code variant} column carries them:
+     * {@code s3/plain} under the maps, {@code s3/plain/emf} under the EMF model, and {@code /xmi} or {@code /binary}
+     * after either for sidecars in another format than {@code .properties}.
      */
     static String variant(EquivalenceRun.Storage storage, EquivalenceRun.Access access,
-                          EquivalenceRun.Bookkeeping bookkeeping) {
+                          EquivalenceRun.Bookkeeping bookkeeping, EquivalenceRun.Sidecars sidecars) {
         return (storage + "/" + access
-                + (bookkeeping == EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING ? "/emf" : "")).toLowerCase(Locale.ROOT);
+                + (bookkeeping == EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING ? "/emf" : "")
+                + (sidecars == EquivalenceRun.Sidecars.PROPERTIES_SIDECARS ? "" : "/" + sidecars.value()))
+                .toLowerCase(Locale.ROOT);
     }
 
     /** The cell a configuration names: its model from the run's seed, which the runner adds (1 without it). */
@@ -227,7 +258,13 @@ public final class ExhaustiveScenario implements Scenario {
         return new EquivalenceRun.Cell(seed == null ? 1 : Long.parseLong(seed), config.modelSizeObjects(),
                 HubPolicy.valueOf(config.hubPolicy().toUpperCase(Locale.ROOT)), config.evictionBudget(),
                 EquivalenceRun.Storage.valueOf(config.param(STORAGE)), EquivalenceRun.Access.valueOf(config.param(ACCESS)),
-                EquivalenceRun.Eviction.DEFAULT, bookkeeping(config));
+                EquivalenceRun.Eviction.DEFAULT, bookkeeping(config), sidecars(config));
+    }
+
+    /** The configuration's sidecar format: {@code .properties} if it names none, as one from before it could. */
+    static EquivalenceRun.Sidecars sidecars(Configuration config) {
+        String named = config.params().get(SIDECARS);
+        return named == null ? EquivalenceRun.Sidecars.PROPERTIES_SIDECARS : EquivalenceRun.Sidecars.valueOf(named);
     }
 
     /** The configuration's bookkeeping: the maps if it names none, as a configuration from before it could. */
