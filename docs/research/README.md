@@ -230,6 +230,7 @@ them, beside the first.
 ## Sidecar format cost
 
 ```bash
+export EXPERIMENT_ACCESS=PLAIN
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
   -Dexperiment.args="--experiment cold-start --mode tessera --sidecars properties --sidecars xmi --sidecars binary --forks 5"
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
@@ -240,6 +241,8 @@ python3 tools/research/paired_cost.py docs/research/results/raw/<run-id> --by va
 python3 tools/research/paired_cost.py docs/research/results/raw/<run-id> --by variant --baseline "" --other binary_sidecars
 ```
 
+Plain access only (`EXPERIMENT_ACCESS=PLAIN`): the format is about the files, and the full profile otherwise runs
+both access modes, and refuses to start without EMF Transaction on the class path.
 These runs measure what [ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md)'s stored formats cost
 against `.properties`, as its step 2 asks before the default format is decided. Each Tessera cell runs once in each
 format, in one run, with its forks shuffled together. Unlike the bookkeepings, the formats do not share a prepared
@@ -250,7 +253,14 @@ below, put the whole `-Dexperiment.args=...` in double quotes.
 
 `paired_cost.py` pairs any two values of a column; `--by variant` with an empty baseline pairs a format against
 `.properties`, whose cells have no variant, and shows that arm as `none`. With `--bookkeeping emf` as well, pair
-`--baseline emf_bookkeeping --other emf_bookkeeping+xmi_sidecars`.
+`--baseline emf_bookkeeping --other emf_bookkeeping+xmi_sidecars`. With `--other`, the report is named after that
+arm, `variant-xmi_sidecars-cost.md`, so one run's pairings sit side by side.
+
+The runs of 2026-12-06, in the cloud container
+([design review, section 20](design-review.md#step-2-part-3-the-measurement-2026-12-06)):
+
+- [`2026-12-06-5b1cf7a`](results/derived/2026-12-06-5b1cf7a/variant-xmi_sidecars-cost.md): cold start;
+- [`2026-12-06-5b1cf7a-2`](results/derived/2026-12-06-5b1cf7a-2/variant-xmi_sidecars-cost.md): update and save.
 
 ## Dynamic against generated objects
 
