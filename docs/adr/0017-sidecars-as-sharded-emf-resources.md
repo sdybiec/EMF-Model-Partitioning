@@ -85,7 +85,9 @@ As section 7 of the design review asks of every redesign:
 
 - **Step 1 first, with no change in what is stored.** The sidecars' tests unchanged, and new ones: a merge with a
   second session writing the same shard; a conditional write that conflicts, and its retry; no write when no stored
-  value changed. The equivalence harness and tier 2 of the exhaustive sequences, with shard reads and writes failed
+  value changed. Its conditional writes are done (2026-12-06), as a change of their own, in today's sidecar
+  ([design review, section 20](../research/design-review.md#20-the-sidecars-as-sharded-emf-resources-proposal-2026-12-06));
+  the resource seam follows. The equivalence harness and tier 2 of the exhaustive sequences, with shard reads and writes failed
   in turn.
 - **Then step 2, behind a setting,** with:
     - round trips in each format;
