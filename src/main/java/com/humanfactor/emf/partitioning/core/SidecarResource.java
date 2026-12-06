@@ -20,8 +20,14 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.BinaryResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.XMLResource;
+import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
 
 import com.humanfactor.emf.partitioning.internal.IdList;
 import com.humanfactor.emf.partitioning.internal.sidecar.SidecarEntry;
@@ -34,10 +40,18 @@ import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
  * format turns on: it reads and writes the shard's bytes; {@link ShardedSidecar} decides which shards to read and
  * write, and merges.
  *
- * <p><b>Stored as {@code .properties}</b>, as before ADR 0017: one line a partition, its ID the key, its one value
- * the value (a model ID, or an {@link IdList} as its comma-separated string). So a shard written here reads the same
- * in an earlier Tessera, and one written there reads here. The lines are in the order of their keys, with no date, so
- * a shard whose entries are the same is written as the same bytes.
+ * <p><b>Stored in its {@link SidecarFormat}</b>, which {@link ShardedSidecar} sets before it reads or writes the shard:
+ * <ul>
+ *   <li>{@code .properties}, as before ADR 0017: one line a partition, its ID the key, its one value the value (a
+ *       model ID, or an {@link IdList} as its comma-separated string). So a shard written here reads the same in an
+ *       earlier Tessera, and one written there reads here.</li>
+ *   <li>XMI or EMF's binary format (step 2): the entries as the stored sidecar model's objects, through EMF's own
+ *       {@link XMIResourceImpl} and {@link BinaryResourceImpl}, over a resource set that knows only that model's
+ *       package. An {@link IdList} is the string its data type converts it to. A file whose objects are not this
+ *       shard's class of entry fails its read.</li>
+ * </ul>
+ * In every format the entries are written in the order of their partitions' IDs, with no date, so a shard whose
+ * entries are the same is written as the same bytes.
  *
  * <p><b>Its own ID map.</b> EMF's resource finds an object by ID through an optional map that, on a miss, scans every
  * object of the resource, and a lookup of a partition the shard does not hold is the common miss. So the entries are
@@ -55,6 +69,8 @@ final class SidecarResource extends ResourceImpl {
     private final EAttribute value;
     private final String header;
     private final Map<String, SidecarEntry> byId = new HashMap<>();
+    /** The format the shard is read and written in: {@code .properties} unless {@link ShardedSidecar} sets another. */
+    private SidecarFormat format = SidecarFormat.PROPERTIES;
 
     /**
      * @param uri        the shard's file
@@ -83,6 +99,11 @@ final class SidecarResource extends ResourceImpl {
             throw new IllegalArgumentException(entryClass.getName() + " is not a sidecar entry with a value");
         }
         return found;
+    }
+
+    /** Read and write the shard in {@code format} from now on. */
+    void setFormat(SidecarFormat format) {
+        this.format = format;
     }
 
     /** The value stored for {@code partition}, or {@code null} if the shard has no entry for it. */
@@ -136,6 +157,7 @@ final class SidecarResource extends ResourceImpl {
     /** A copy of this shard, as a resource of its own for {@code uri}: the values are immutable, and shared. */
     SidecarResource copy() {
         SidecarResource copy = new SidecarResource(getURI(), entryClass, header);
+        copy.format = format;
         List<EObject> entries = new ArrayList<>(byId.size());
         byId.forEach((partition, entry) -> entries.add(copy.entry(partition, entry.eGet(value))));
         ((InternalEList<EObject>) copy.getContents()).addAllUnique(entries);
@@ -170,9 +192,57 @@ final class SidecarResource extends ResourceImpl {
         }
     }
 
-    /** Read a {@code .properties} shard: each key a partition, each value its entry's value as stored. */
+    /** Read the shard in its format. */
     @Override
     protected void doLoad(InputStream in, Map<?, ?> options) throws IOException {
+        if (format == SidecarFormat.PROPERTIES) {
+            loadProperties(in);
+            return;
+        }
+        Resource stored = scratch();
+        stored.load(in, Map.of());
+        List<EObject> entries = new ArrayList<>(stored.getContents());
+        for (EObject entry : entries) {
+            if (!entryClass.isInstance(entry)) {
+                throw new IOException("sidecar shard " + getURI().lastSegment() + " holds a " + entry.eClass().getName()
+                        + " where it holds " + entryClass.getName() + "s");
+            }
+        }
+        stored.getContents().clear(); // out of the scratch resource, into this one
+        ((InternalEList<EObject>) getContents()).addAllUnique(entries);
+    }
+
+    /** Write the shard in its format: in the order of the partitions' IDs, with no date. */
+    @Override
+    protected void doSave(OutputStream out, Map<?, ?> options) throws IOException {
+        if (format == SidecarFormat.PROPERTIES) {
+            saveProperties(out);
+            return;
+        }
+        Resource stored = scratch();
+        List<EObject> entries = new ArrayList<>(byId.size());
+        new TreeMap<>(byId).forEach((partition, entry) -> entries.add(entry(partition, entry.eGet(value))));
+        ((InternalEList<EObject>) stored.getContents()).addAllUnique(entries); // copies: the values are shared
+        stored.save(out, format == SidecarFormat.XMI ? XMI_OPTIONS : Map.of());
+    }
+
+    private static final Map<String, Object> XMI_OPTIONS = Map.of(XMLResource.OPTION_ENCODING, "UTF-8");
+
+    /**
+     * An empty resource of EMF's for this shard's format, in a resource set of its own that knows the stored sidecar
+     * model's package, and no other: never the managed resource set, nor EMF's global registry.
+     */
+    private Resource scratch() {
+        ResourceSet set = new ResourceSetImpl();
+        set.getPackageRegistry().put(SidecarPackage.eNS_URI, SidecarPackage.eINSTANCE);
+        Resource stored = format == SidecarFormat.XMI
+                ? new XMIResourceImpl(getURI()) : new BinaryResourceImpl(getURI());
+        set.getResources().add(stored);
+        return stored;
+    }
+
+    /** Read a {@code .properties} shard: each key a partition, each value its entry's value as stored. */
+    private void loadProperties(InputStream in) throws IOException {
         Properties properties = new Properties();
         properties.load(in);
         List<EObject> entries = new ArrayList<>(properties.size());
@@ -181,8 +251,7 @@ final class SidecarResource extends ResourceImpl {
     }
 
     /** Write the shard as {@code .properties}: keys in order, after the header comment, with no date. */
-    @Override
-    protected void doSave(OutputStream out, Map<?, ?> options) throws IOException {
+    private void saveProperties(OutputStream out) throws IOException {
         Properties sorted = new Sorted();
         byId.forEach((partition, entry) -> sorted.setProperty(partition, entry.eGet(value).toString()));
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

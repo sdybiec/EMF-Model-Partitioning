@@ -52,8 +52,12 @@ final class ReverseReferenceIndex {
     private Map<String, Set<String>> referrersByTarget;
 
     ReverseReferenceIndex(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX,
-                SidecarPackage.Literals.REFERENCE_ENTRY);
+        this(SidecarStore.fromSwitch(converter, directory));
+    }
+
+    /** Stored in {@code store}, in its format (ADR 0017). */
+    ReverseReferenceIndex(SidecarStore store) {
+        this.sidecar = new ShardedSidecar(store, SIDECAR_PREFIX, SidecarPackage.Literals.REFERENCE_ENTRY);
     }
 
     /** Record the full set of inter-partition targets referenced by {@code partitionId}. */
