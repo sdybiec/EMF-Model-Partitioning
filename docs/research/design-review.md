@@ -1659,8 +1659,29 @@ behind a switch. The default is unchanged: a store is written as before, byte fo
   depend on the `.properties` layout passes: the manager's tests, the regression cases and the equivalence
   properties, over the new formats. The tests of the `.properties` layout itself build their sidecars in it.
 - **Not yet:** the harness's cells and the runner do not have the format as a dimension; those are the next parts of
-  step 2. Neither is the version boundary crossed: a Tessera before step 2 ignores the marker and reads a migrated
+  step 2 (the harness's, below). Neither is the version boundary crossed: a Tessera before step 2 ignores the marker and reads a migrated
   shard as empty, so the switch is for stores that only this version opens.
+
+### Step 2, part 2, as built (2026-12-06)
+
+The second part puts the sidecar format into the equivalence harness, as a dimension of its cells, so that the
+exhaustive sequences fail each shard read and write in turn in XMI and binary as they do in `.properties`.
+
+- **The dimension,** `EquivalenceRun.Sidecars`: `PROPERTIES_SIDECARS`, the default, which a cell's name leaves out;
+  `XMI_SIDECARS`; and `BINARY_SIDECARS`. Like the bookkeeping, it is set through the switch around making each of
+  a cell's managers, its other session's among them. A cell's store is marked at its first save, so every manager
+  of the cell writes its format. The harness's checks of the stored state compare shards by their entries in
+  `.properties` and by their bytes otherwise, which the formats' identical bytes for identical entries make sound.
+- **Where it is drawn:**
+    - the jqwik property draws it with the other dimensions, and `-Dequivalence.sidecars` fixes it;
+    - the regression cases replay in another format with `-Dequivalence.sidecars=xmi` or `binary`;
+    - the runner's `exhaustive` experiment runs `.properties` alone unless `EXHAUSTIVE_SIDECARS` names more, so that
+      a tier-3 run costs what it did; another format adds `/xmi` or `/binary` to the variant;
+    - `tools/exhaustive.py` has a tier for a change to the formats, `2-sidecars`: tier 2's two cells, and each again,
+      the files cell in XMI and the object-store cell under EMF Transaction in binary. The workflow spreads it over
+      two runners.
+- **What it found so far:** nothing. Every regression case, 62, replays clean in XMI and in binary, plain and under
+  EMF Transaction, and depth 1 with every write and read failed in turn runs clean in both formats.
 
 ### Step 2, part 3: the measurement (2026-12-06)
 

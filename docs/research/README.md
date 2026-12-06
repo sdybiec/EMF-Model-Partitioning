@@ -403,7 +403,9 @@ mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile
   `EQUIVALENCE_ACCESS=PLAIN` leaves it out. `EXHAUSTIVE_BOOKKEEPING` (`map`, `emf`, or both separated by
   a comma) and `EXHAUSTIVE_BUDGETS` (`4`, `64`, or both) run fewer. The model comes from the run's seed
   (`--seed`). Storage, access strategy and bookkeeping are in each row's `variant` column, as
-  `s3/plain` under the maps and `s3/plain/emf` under the EMF model.
+  `s3/plain` under the maps and `s3/plain/emf` under the EMF model. `EXHAUSTIVE_SIDECARS`
+  (`properties`, `xmi`, `binary`, separated by commas; `properties` alone by default) runs every cell in more
+  sidecar formats (ADR 0017), each adding `/xmi` or `/binary` to the variant.
 - **Depth:** the full profile runs every sequence of up to 3 operations, fails every write of each,
   and fails every read of each sequence of up to 2; the smoke profile, of 1. `EXHAUSTIVE_DEPTH`,
   `EXHAUSTIVE_FAULT_DEPTH` and `EXHAUSTIVE_READ_FAULT_DEPTH` (0 fails no read) set others. A step more
@@ -507,6 +509,7 @@ command again after a crash or a Ctrl-C and it runs only the shards still to run
 
 ```bash
 python3 tools/exhaustive.py run --tier 2                          # two cells, before a pull request
+python3 tools/exhaustive.py run --tier 2-sidecars                 # and in XMI and binary, for the sidecars
 python3 tools/exhaustive.py run --tier 3                          # all 32 cells
 python3 tools/exhaustive.py run --tier 3 --depth 4 --only "B = 4" # the B = 4 cells at depth 4
 python3 tools/exhaustive.py report .exhaustive                    # what the runs found

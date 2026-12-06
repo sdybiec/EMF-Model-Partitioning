@@ -343,6 +343,8 @@ abstract class Arm {
         private final String rootId;
         /** How every manager of this arm keeps its bookkeeping. */
         private final EquivalenceRun.Bookkeeping bookkeeping;
+        /** The format every manager of this arm writes a new store's sidecars in. */
+        private final EquivalenceRun.Sidecars sidecars;
         private DefaultPartitionManager manager;
         private DefaultEvictionManager eviction;
         private final List<Partition> held = new ArrayList<>();
@@ -360,8 +362,16 @@ abstract class Arm {
         Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
                 EquivalenceRun.Storage storage, EquivalenceRun.Access access, EquivalenceRun.Eviction evictionKind,
                 EquivalenceRun.Bookkeeping bookkeeping) {
+            this(mm, dir, model, budget, storage, access, evictionKind, bookkeeping,
+                    EquivalenceRun.Sidecars.PROPERTIES_SIDECARS);
+        }
+
+        Tessera(LibraryMetamodel mm, Path dir, ExtendedLibraryGenerator.Config model, int budget,
+                EquivalenceRun.Storage storage, EquivalenceRun.Access access, EquivalenceRun.Eviction evictionKind,
+                EquivalenceRun.Bookkeeping bookkeeping, EquivalenceRun.Sidecars sidecars) {
             super("tessera", mm, dir);
             this.bookkeeping = bookkeeping;
+            this.sidecars = sidecars;
             this.budget = budget;
             this.storage = storage;
             this.access = access;
@@ -475,7 +485,8 @@ abstract class Arm {
 
         private DefaultPartitionManager newManager(boolean faulted, EquivalenceRun.Access access) {
             DefaultPartitionManager m =
-                    bookkeeping.construct(() -> new DefaultPartitionManager(base, accessStrategy(access)));
+                    bookkeeping.construct(() -> sidecars.construct(
+                            () -> new DefaultPartitionManager(base, accessStrategy(access))));
             if (s3 != null) {
                 m.installStore(new S3PartitionStore(faulted ? faults.s3(s3) : s3));
             } else if (faulted) {

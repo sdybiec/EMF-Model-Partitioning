@@ -25,7 +25,8 @@ import org.junit.jupiter.api.io.TempDir;
  * <p>A case is a file in {@code src/test/resources/equivalence/regressions}: {@code #} comments saying
  * what it found, a {@code cell:} line, and one operation per line, as the property writes a failure to
  * {@code target/equivalence-failures/minimal.seq}. A case found under EMF Transaction is skipped unless
- * {@code -Pemf-transaction} puts that strategy on the class path.
+ * {@code -Pemf-transaction} puts that strategy on the class path. {@code -Dequivalence.sidecars=xmi} (or
+ * {@code binary}) replays every case whose cell names no sidecar format in that one instead (ADR 0017, step 2).
  */
 class EquivalenceRegressionTest {
 
@@ -52,6 +53,10 @@ class EquivalenceRegressionTest {
             }
             if (line.startsWith("cell: ")) {
                 cell = EquivalenceRun.Cell.parse(line.substring("cell: ".length()));
+                String sidecars = System.getProperty("equivalence.sidecars");
+                if (sidecars != null && cell.sidecars() == EquivalenceRun.Sidecars.PROPERTIES_SIDECARS) {
+                    cell = cell.withSidecars(EquivalenceRun.Sidecars.of(sidecars)); // every case, in another format
+                }
             } else {
                 ops.add(Op.parse(line));
             }

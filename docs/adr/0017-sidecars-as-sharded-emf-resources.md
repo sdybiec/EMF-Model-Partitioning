@@ -96,7 +96,9 @@ As section 7 of the design review asks of every redesign:
     - migration from a 2.x store, a store in both formats, and a write failed at each step of a migration;
       **built on 2026-12-06**, with the formats, the marker and the lazy migration, behind the switch
       `-Dtessera.sidecars` ([design review, section 20](../research/design-review.md#step-2-part-1-as-built-2026-12-06));
-    - the sidecar format as a dimension of the equivalence harness's cells;
+    - the sidecar format as a dimension of the equivalence harness's cells; **built on 2026-12-06**, with a tier
+      of its own for changes to the formats
+      ([design review, section 20](../research/design-review.md#step-2-part-2-as-built-2026-12-06));
     - the runner measuring each format against `.properties`, paired, in cold start, update and save, and the read
       mix, with the bytes and files a save writes; **the runner's dimension and the paired report built on
       2026-12-06** ([design review, section 20](../research/design-review.md#step-2-part-3-the-measurement-2026-12-06)),
