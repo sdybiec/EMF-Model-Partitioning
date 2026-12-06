@@ -209,6 +209,22 @@ The first runs, on commit `bfc9b5d`, are
 [`2026-12-05-bfc9b5d-2`](results/derived/2026-12-05-bfc9b5d-2/bookkeeping-cost.md) (update and save). The
 [design review](design-review.md#16-what-the-emf-bookkeeping-costs-2026-12-05) reads them.
 
+It pairs the read scenarios too: cold random read, eviction budget and the read mix. There a cell is also told
+apart by its budget, working set, access distribution and locality. A cell with one fork a side, as in a read mix
+run with `--forks 1`, has no interval of its own, and its pooled interval resamples the cells instead of the forks.
+
+The second runs, on commit `08f9c62`, measure the generated model with all its state, in all five scenarios, with
+fewer forks (5, 2, 3, 3 and 1):
+
+- [`2026-12-05-08f9c62`](results/derived/2026-12-05-08f9c62/bookkeeping-cost.md): cold start;
+- [`2026-12-05-08f9c62-2`](results/derived/2026-12-05-08f9c62-2/bookkeeping-cost.md): update and save;
+- [`2026-12-05-08f9c62-3`](results/derived/2026-12-05-08f9c62-3/bookkeeping-cost.md): cold random read;
+- [`2026-12-05-08f9c62-4`](results/derived/2026-12-05-08f9c62-4/bookkeeping-cost.md): eviction budget;
+- [`2026-12-05-08f9c62-5`](results/derived/2026-12-05-08f9c62-5/bookkeeping-cost.md): read mix.
+
+The [design review](design-review.md#19-the-generated-bookkeeping-with-all-its-state-measured-2026-12-05) reads
+them, beside the first.
+
 ## Equivalence property
 
 Workstream 5's gate ([plan](experiment-plan.md#workstream-5-equivalence-test)): Tessera never changes
