@@ -1292,7 +1292,7 @@ The long run is still to do; it gates the confirmatory results ([guardrail 6](#g
 **Internal**
 
 - **Dynamic versus generated objects** differ in memory per object. Mitigation: the primary-outcome
-  cells run on both.
+  cells run on both, paired in one run ([how](README.md#dynamic-against-generated-objects)).
 - **Hand-split naming.** The hand-split re-implements Tessera's file-naming function. Mitigation: the
   byte-identity gate.
 - **Eviction implementations differ.** Tessera's LRU (with root protection and pinning) and the
