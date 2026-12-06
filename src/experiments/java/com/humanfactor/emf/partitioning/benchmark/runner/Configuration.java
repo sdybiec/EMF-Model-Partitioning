@@ -359,7 +359,8 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         return cell == null || cell.isEmpty() ? null : Integer.valueOf(cell);
     }
 
-    private Map<String, String> fields() {
+    /** The configuration as its named fields, the experiment's parameters as {@code p.}name: what a run filters on. */
+    Map<String, String> fields() {
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("experiment", experiment);
         fields.put("mode", mode);

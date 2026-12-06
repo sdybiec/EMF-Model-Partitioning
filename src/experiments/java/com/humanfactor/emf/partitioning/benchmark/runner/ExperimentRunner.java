@@ -65,8 +65,9 @@ public final class ExperimentRunner {
               --iterations N      recorded iterations per fork (default: the experiment's)
               --seed N            run seed: fork order, bootstrap and the scenarios' model data (default 1)
               --implementation dynamic|generated
-                                  model objects for the scenarios (default dynamic); microbenchmarks
-                                  always use dynamic objects
+                                  model objects for the scenarios (default dynamic); repeatable: both run
+                                  side by side, paired, in one run; microbenchmarks always use dynamic
+                                  objects
               --jvm-arg ARG       a JVM flag of the equal-heap series (every mode); repeatable; replaces
                                   the profile's
               --large-jvm-arg ARG a JVM flag of the large-heap series (the monolith's, and every prepare
@@ -83,6 +84,10 @@ public final class ExperimentRunner {
                                   map); emf cells carry the variant emf_bookkeeping (ADR 0015)
               --parallel N        run up to N forks at once (default 1); only for experiments that time
                                   nothing: equivalence and exhaustive
+              --only FIELD=V[,V]  run only the configurations whose FIELD is one of the values, or with
+                                  FIELD<=N or FIELD>=N a number in that range (repeatable; all must hold).
+                                  FIELD is a configuration's field: size, hub, w, change, budget,
+                                  access, locality, mode, heap, access_mode, implementation, ...
             """;
 
     static final List<String> FAILURE_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
@@ -109,10 +114,11 @@ public final class ExperimentRunner {
     public record Options(Profile profile, List<String> experiments, Integer forks, Integer warmup,
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
                           List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
-                          String implementation, List<String> modes, List<String> bookkeepings, int parallel) {
+                          List<String> implementations, List<String> modes, List<String> bookkeepings, int parallel,
+                          List<Filter> only) {
 
         public Options {
-            if (implementation != null && !Configuration.IMPLEMENTATIONS.contains(implementation)) {
+            if (!Configuration.IMPLEMENTATIONS.containsAll(implementations)) {
                 throw new IllegalArgumentException("--implementation must be one of "
                         + String.join(", ", Configuration.IMPLEMENTATIONS));
             }
@@ -131,38 +137,39 @@ public final class ExperimentRunner {
 
         public static Options of(Profile profile) {
             return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
-                    false, null, List.of(), List.of(), 1);
+                    false, List.of(), List.of(), List.of(), 1, List.of());
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings, parallel);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
+                    bookkeepings, parallel, only);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings, parallel);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
+                    bookkeepings, parallel, only);
         }
 
         /** These flags for the equal-heap series (every mode), in place of the profile's. */
         public Options withJvmArgs(List<String> flags) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings, parallel);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
+                    bookkeepings, parallel, only);
         }
 
         /** Up to {@code lanes} forks at once. */
         public Options withParallel(int lanes) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes, bookkeepings, lanes);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes, bookkeepings, lanes,
+                    only);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
-                    largeJvmArgs, timeout, allowDirty, keepWork, implementation, modes,
-                    bookkeepings, parallel);
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
+                    bookkeepings, parallel, only);
         }
 
         public static Options parse(String[] args) {
@@ -179,7 +186,8 @@ public final class ExperimentRunner {
             Duration timeout = null;
             boolean allowDirty = false;
             boolean keepWork = false;
-            String implementation = null;
+            List<String> implementations = new ArrayList<>();
+            List<Filter> only = new ArrayList<>();
             List<String> modes = new ArrayList<>();
             List<String> bookkeepings = new ArrayList<>();
             int parallel = 1;
@@ -205,7 +213,8 @@ public final class ExperimentRunner {
                     case "--work" -> work = Path.of(value(tokens, ++i, token));
                     case "--allow-dirty" -> allowDirty = true;
                     case "--keep-work" -> keepWork = true;
-                    case "--implementation" -> implementation = value(tokens, ++i, token);
+                    case "--implementation" -> implementations.add(value(tokens, ++i, token));
+                    case "--only" -> only.add(Filter.parse(value(tokens, ++i, token)));
                     case "--mode" -> modes.add(value(tokens, ++i, token));
                     case "--bookkeeping" -> bookkeepings.add(value(tokens, ++i, token));
                     case "--parallel" -> parallel = positive(value(tokens, ++i, token), token, 1);
@@ -216,8 +225,8 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException("--profile smoke|pilot|full is required");
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
-                    List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, implementation,
-                    List.copyOf(modes), List.copyOf(bookkeepings), parallel);
+                    List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, List.copyOf(implementations),
+                    List.copyOf(modes), List.copyOf(bookkeepings), parallel, List.copyOf(only));
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -258,6 +267,93 @@ public final class ExperimentRunner {
             }
         }
         return all;
+    }
+
+    /**
+     * The configurations a run measures of an experiment's {@code designed} ones: in the modes and bookkeepings it
+     * asks for ({@link #inBookkeepings}), with its warmup and iterations; a scenario's with the run seed and under
+     * each implementation it asks for, side by side; the monolith's also at the large heap; and of those, only the
+     * ones every {@code --only} filter admits.
+     */
+    public static List<Configuration> planned(List<Configuration> designed, boolean scenario, Options options,
+                                              long runSeed) {
+        List<Configuration> planned = new ArrayList<>();
+        for (Configuration config : inBookkeepings(designed, scenario, options)) {
+            Configuration base = config.withIterations(options.warmup(), options.iterations());
+            List<Configuration> implemented = new ArrayList<>();
+            if (!scenario) {
+                implemented.add(base);
+            } else {
+                // Scenarios generate their models from the run seed, so --seed also varies the data.
+                base = base.withParam(DATA_SEED_PARAM, Long.toString(runSeed));
+                if (options.implementations().isEmpty()) {
+                    implemented.add(base);
+                }
+                for (String implementation : options.implementations()) {
+                    implemented.add(base.withImplementation(implementation));
+                }
+            }
+            for (Configuration each : implemented) {
+                List<Configuration> series = new ArrayList<>(List.of(each));
+                if (each.mode().equals(Configuration.MONOLITH) && each.heapSeries().equals(Configuration.HEAP_EQUAL)) {
+                    // The monolith also runs at a heap large enough to complete, labelled as such, so a run
+                    // reports both what it does at the equal heap (perhaps an OutOfMemoryError) and what it
+                    // costs when it fits.
+                    series.add(each.withHeapSeries(Configuration.HEAP_LARGE));
+                }
+                for (Configuration one : series) {
+                    if (options.only().stream().allMatch(filter -> filter.admits(one))) {
+                        planned.add(one);
+                    }
+                }
+            }
+        }
+        return planned;
+    }
+
+    /**
+     * One {@code --only} filter: a configuration field ({@link Configuration#fields}, as {@code size}, {@code hub},
+     * {@code w}) and the values it admits, or with {@code <=} or {@code >=} the numbers.
+     */
+    public record Filter(String field, String operator, List<String> values) {
+
+        private static final Pattern FORM = Pattern.compile("([A-Za-z_.]+)\\s*(<=|>=|=)\\s*(.+)");
+
+        public static Filter parse(String text) {
+            Matcher matcher = FORM.matcher(text.strip());
+            if (!matcher.matches()) {
+                throw new IllegalArgumentException("--only wants FIELD=V[,V], FIELD<=N or FIELD>=N, not " + text);
+            }
+            List<String> values = java.util.Arrays.stream(matcher.group(3).split(",")).map(String::strip).toList();
+            if (!matcher.group(2).equals("=")) {
+                if (values.size() != 1) {
+                    throw new IllegalArgumentException("--only " + text + ": " + matcher.group(2) + " takes one number");
+                }
+                Double.parseDouble(values.get(0)); // a number, or fail now rather than per configuration
+            }
+            return new Filter(matcher.group(1), matcher.group(2), values);
+        }
+
+        /** Whether {@code config} passes this filter; a field it does not have is refused by name. */
+        public boolean admits(Configuration config) {
+            Map<String, String> fields = config.fields();
+            if (!fields.containsKey(field)) {
+                throw new IllegalArgumentException("--only: no configuration field " + field + "; the fields are "
+                        + String.join(", ", fields.keySet()));
+            }
+            String value = fields.get(field);
+            return switch (operator) {
+                case "=" -> values.contains(value);
+                default -> {
+                    if (value == null || value.isEmpty()) {
+                        yield false;
+                    }
+                    double number = Double.parseDouble(value);
+                    double bound = Double.parseDouble(values.get(0));
+                    yield operator.equals("<=") ? number <= bound : number >= bound;
+                }
+            };
+        }
     }
 
     /** What a run produced. */
@@ -343,6 +439,12 @@ public final class ExperimentRunner {
                 // Forks at once share the machine, and one's time would be another's load.
                 throw new IllegalArgumentException("--parallel runs only experiments that time nothing (equivalence"
                         + " and exhaustive): " + name + " is timed");
+            }            if (scenario.isPresent() && !options.only().isEmpty()) {
+                List<Configuration> designed = scenario.get().configurations(profile);
+                if (!designed.isEmpty() && planned(designed, true, options, options.seed()).isEmpty()) {
+                    throw new IllegalArgumentException("--only admits none of " + name + "'s " + designed.size()
+                            + " configurations in the " + profile.label() + " profile");
+                }
             }
         }
         Path outBase = (options.out() != null ? options.out() : repository.resolve(profile.defaultOutput()))
@@ -367,22 +469,8 @@ public final class ExperimentRunner {
             experimentNames.add(name);
             List<Configuration> designed = scenario.isPresent()
                     ? scenario.get().configurations(profile) : micro.configurations(profile);
-            for (Configuration config : inBookkeepings(designed, micro == null, options)) {
-                Configuration planned = config.withIterations(options.warmup(), options.iterations());
-                if (micro == null) {
-                    // Scenarios generate their models from the run seed, so --seed also varies the data.
-                    planned = planned.withParam(DATA_SEED_PARAM, Long.toString(runSeed));
-                    if (options.implementation() != null) {
-                        planned = planned.withImplementation(options.implementation());
-                    }
-                }
-                plan.add(new Planned(planned, micro != null));
-                if (planned.mode().equals(Configuration.MONOLITH) && planned.heapSeries().equals(Configuration.HEAP_EQUAL)) {
-                    // The monolith also runs at a heap large enough to complete, labelled as such, so a run
-                    // reports both what it does at the equal heap (perhaps an OutOfMemoryError) and what it
-                    // costs when it fits.
-                    plan.add(new Planned(planned.withHeapSeries(Configuration.HEAP_LARGE), micro != null));
-                }
+            for (Configuration config : planned(designed, micro == null, options, runSeed)) {
+                plan.add(new Planned(config, micro != null));
             }
         }
         List<Configuration> configs = plan.stream().map(Planned::config).toList();
@@ -555,6 +643,10 @@ public final class ExperimentRunner {
         runner.put("fork_timeout_seconds", timeout.toSeconds());
         runner.put("measurement_forks_succeeded", forksSucceeded.get());
         runner.put("parallel_forks", options.parallel());
+        runner.put("implementations", options.implementations().isEmpty()
+                ? List.of(Configuration.DYNAMIC) : options.implementations());
+        runner.put("only", options.only().stream().map(f -> f.field() + f.operator() + String.join(",", f.values()))
+                .toList());
         runner.put("failures", failures.size());
         runner.put("measurement_rows", measurements.size());
         environment.put("runner", runner);

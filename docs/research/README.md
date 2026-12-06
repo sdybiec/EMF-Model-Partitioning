@@ -86,7 +86,7 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
 | `--seed N` | Run seed; the order and bootstrap seeds derive from it, and the scenarios generate their models from it (the `data_seed` parameter) | 1 |
-| `--implementation NAME` | The scenarios' model objects: `dynamic` EMF, or `generated`, the `examples.extlib` classes. Microbenchmarks always use dynamic objects | `dynamic` |
+| `--implementation NAME` | The scenarios' model objects: `dynamic` EMF, or `generated`, the `examples.extlib` classes. Repeatable: both run side by side, paired, in one run, told apart by the `implementation` column ([dynamic against generated objects](#dynamic-against-generated-objects)). Microbenchmarks always use dynamic objects | `dynamic` |
 | `--jvm-arg ARG` | A JVM flag of the **equal-heap** series, which every mode runs at; repeatable; **replaces** the profile's flags | `-Xms -Xmx -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError` at smoke 256m, pilot and full 1g |
 | `--large-jvm-arg ARG` | A JVM flag of the **large-heap** series (the monolith's second series, and every prepare fork); repeatable; replaces the profile's flags | the same flags at smoke 512m, pilot and full 12g |
 | `--timeout SECONDS` | Wall-clock limit per fork | smoke 120, full 3600 |
@@ -97,6 +97,7 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--mode NAME` | Run only this mode's configurations: `monolith`, `tessera` or `hand-split`; repeatable | all |
 | `--bookkeeping map\|emf` | Run each Tessera cell of the performance scenarios under this bookkeeping ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)): today's Java maps, or the EMF model (`-Dtessera.bookkeeping=emf` in the fork). Repeatable: both run side by side, in one run, and share one prepared model. A cell under the EMF model has the variant `emf_bookkeeping` | `map` |
 | `--parallel N` | Run up to N forks at once; only for the experiments that time nothing, `equivalence` and `exhaustive`, and refused for any other | 1 |
+| `--only FIELD=V[,V]` | Run only the configurations whose field is one of the values, or, as `FIELD<=N` or `FIELD>=N`, a number in that range. Repeatable; every filter must hold. The fields are a configuration's: `size`, `hub`, `w`, `change`, `budget`, `access` (the access distribution), `locality`, `mode`, `heap`, `access_mode`, `implementation`, and an experiment's parameters as `p.`name. An unknown field is refused, with the list | all |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -224,6 +225,64 @@ fewer forks (5, 2, 3, 3 and 1):
 
 The [design review](design-review.md#19-the-generated-bookkeeping-with-all-its-state-measured-2026-12-05) reads
 them, beside the first.
+
+## Dynamic against generated objects
+
+The scenarios' model objects are dynamic EMF unless `--implementation generated` asks for the generated
+`examples.extlib` classes, from the same `.ecore`. Generated objects hold their values in fields, not a settings
+array beside them: 58 bytes a `Book` against 82, and faster reads
+([measured](bookkeeping-formats.md#dynamic-emf-against-generated-classes)). The plan lists that as a threat to
+internal validity, mitigated by running the primary-outcome cells both ways. These runs do that: each primary
+outcome's cells under both implementations, paired in one run, with their forks shuffled together.
+
+Plain access only (`EXPERIMENT_ACCESS=PLAIN`): the implementation is about the model objects, and the access mode is
+measured elsewhere. On Linux or macOS:
+
+```bash
+export EXPERIMENT_ACCESS=PLAIN
+# H1: the read mix at W = 8, B = 64, SHARDED; 40 configurations, 5 forks each
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment read-mix --implementation dynamic --implementation generated --only hub=sharded --only w=8 --forks 5"
+# H2: update and save, change A; 80 configurations, 5 forks of 20 iterations each
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment update-save --implementation dynamic --implementation generated --only change=A"
+# H3: the partition-size sweep at N = 10^6; the longest, run it last
+mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment partition-size-sweep --implementation dynamic --implementation generated --only size>=900000"
+python3 tools/research/paired_cost.py docs/research/results/raw/<run-id>   # once for each run
+```
+
+In Windows PowerShell, set the variable with `$env:EXPERIMENT_ACCESS = "PLAIN"`, and quote each property whole,
+since PowerShell splits an unquoted `-D` argument at its dot:
+
+```powershell
+$env:EXPERIMENT_ACCESS = "PLAIN"
+mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
+  "-Dexperiment.args=--experiment read-mix --implementation dynamic --implementation generated --only hub=sharded --only w=8 --forks 5"
+mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
+  "-Dexperiment.args=--experiment update-save --implementation dynamic --implementation generated --only change=A"
+mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
+  "-Dexperiment.args=--experiment partition-size-sweep --implementation dynamic --implementation generated --only size>=900000"
+python tools/research/paired_cost.py docs/research/results/raw/<run-id>
+```
+
+- **One at a time, on an idle machine:** these are timings. Close what else runs, and do not run two at once.
+- **A clean working tree:** the full profile refuses a dirty one, so that a run names the commit it measured.
+- **How long:** on the 4-vCPU cloud VM a read-mix fork took about 50 s and an update-and-save fork about 25 s, so
+  the read mix about 3 hours and update and save about 3 hours there; a faster workstation takes less. `--forks 3`
+  on the update-and-save run takes it to under 2 hours. The sweep at 10⁶ objects is longer than both.
+- **A monolith that runs out of the 1 GiB equal heap** at 10⁶ objects is recorded in `failures.csv`, as in every
+  run; its large-heap series still completes.
+
+[`tools/research/paired_cost.py`](../../tools/research/paired_cost.py) writes
+`docs/research/results/derived/<run-id>/implementation-cost.md` and `.csv`. For each cell, in every mode, and each of
+its experiment's metrics, it gives each implementation's median over forks and the ratio generated over dynamic, with
+a 95% bootstrap interval; the ratios pooled over cells by mode; and, for every series of cells that differ only in
+size, the Theil–Sen slope of log value against log size under each implementation, with the difference. Those
+slopes are H1's and H2's primary outcomes: **the threat is answered if each mode's slope is the same under both
+implementations, within its interval,** whatever the level. It pairs any two arms of any column (`--by`,
+`--baseline`, `--other`): on a bookkeeping run, `--by variant --baseline '' --other emf_bookkeeping` gives what
+`bookkeeping_cost.py` gives, in every mode.
 
 ## Equivalence property
 
