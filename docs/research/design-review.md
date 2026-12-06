@@ -1767,5 +1767,27 @@ The pool halves what XMI adds where shards are small, and does least where they 
 adding a loan in XMI went from 42 to 52 ms to 20 to 27 ms, against 8 to 13 ms in `.properties`; at 10⁶ objects,
 from 170 and 178 ms to 162 and 147 ms, against 58 and 65 ms. What is left is the parse itself, which grows with what
 the indexes hold, and what each of up to 512 files still costs to open and read. Each run pairs its cells within
-itself; the two runs' `.properties` times agree to within about 3 ms, so the before and after compare. The two levers left, reading fewer shards and fewer, larger shards, act on what the pool does not.
+itself; the two runs' `.properties` times agree to within about 3 ms, so the before and after compare. The two
+levers left, reading fewer shards and fewer, larger shards, act on what the pool does not.
+
+**The read mix.** `.properties` against XMI with the parser pool, every read-mix cell, 1 fork of 20 iterations
+each, 63 minutes: [`2026-12-06-3af339a`](results/derived/2026-12-06-3af339a/variant-xmi_sidecars-cost.md).
+Pooled over the 38 cells, the interval resampling the cells, as each has one fork:
+
+| Metric | XMI against `.properties` |
+|---|--:|
+| the mix's time | 1.070 (1.027–1.117) |
+| an operation's 95th percentile | 1.086 (1.026–1.149) |
+| retained heap | 0.999 (0.998–1.000) |
+
+A long session pays the whole-index read once, so the save's factor of two does not show: the mix costs XMI 7 %
+more, and holds the same heap. A cell's ratio, from one fork, runs from 0.80 to 1.48, and the slopes against model
+size, from one fork too, differ by 0.12 at most, either way. By working set, the geometric mean is 1.05 at W = 1, 1.01 at W = 8, 1.15 at W = 64 and 1.07 at
+W = 256: most where the working set is the budget, 64, and partitions leave memory and are read again. That is not
+profiled; a partition read again looks up its catalog entry, and a shard first read in a session costs more in XMI.
+
+**The decision (2026-12-06).** XMI is the stored format from 2.0, and binary is dropped: it saved no time, grew
+slower than XMI with the model, and cannot be read. The migration from 1.x is one way, and not weighed further.
+Tier 2 of the exhaustive sequences, and CI's, run with XMI sidecars. Recorded in
+[ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md).
 

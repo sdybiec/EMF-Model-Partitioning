@@ -82,10 +82,10 @@ public final class ExperimentRunner {
               --bookkeeping map|emf
                                   run each Tessera scenario cell under this bookkeeping (repeatable; default
                                   map); emf cells carry the variant emf_bookkeeping (ADR 0015)
-              --sidecars properties|xmi|binary
+              --sidecars properties|xmi
                                   run each Tessera scenario cell with its sidecars in this format (repeatable;
-                                  default properties); xmi and binary cells carry the variant xmi_sidecars or
-                                  binary_sidecars, after any bookkeeping's, joined by + (ADR 0017)
+                                  default properties); xmi cells carry the variant xmi_sidecars, after any
+                                  bookkeeping's, joined by + (ADR 0017)
               --parallel N        run up to N forks at once (default 1); only for experiments that time
                                   nothing: equivalence and exhaustive
               --only FIELD=V[,V]  run only the configurations whose FIELD is one of the values, or with

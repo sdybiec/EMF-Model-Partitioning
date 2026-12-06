@@ -271,11 +271,11 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     }
 
     /**
-     * The formats a Tessera cell's sidecars can be stored in (ADR 0017, step 2): {@code .properties}, as before, or the
-     * stored sidecar model as XMI or as EMF's binary format. A cell's sidecars are {@code .properties} unless
-     * {@code --sidecars} asks for another format, so that a run's unlabelled Tessera rows mean the same as before.
+     * The formats a Tessera cell's sidecars can be stored in (ADR 0017, step 2): {@code .properties}, as before 2.0, or
+     * the stored sidecar model as XMI, 2.0's. A cell's sidecars are {@code .properties} unless {@code --sidecars} asks
+     * for XMI, so that a run's unlabelled Tessera rows mean the same as before.
      */
-    public static final List<String> SIDECAR_FORMATS = List.of("properties", "xmi", "binary");
+    public static final List<String> SIDECAR_FORMATS = List.of("properties", "xmi");
 
     /** The suffix of the variant token that names a sidecar format other than {@code .properties}: {@code xmi_sidecars}. */
     public static final String SIDECARS_SUFFIX = "_sidecars";

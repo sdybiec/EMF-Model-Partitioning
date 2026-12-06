@@ -96,7 +96,7 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--keep-work` | Keep the scratch directory and fork logs | off |
 | `--mode NAME` | Run only this mode's configurations: `monolith`, `tessera` or `hand-split`; repeatable | all |
 | `--bookkeeping map\|emf` | Run each Tessera cell of the performance scenarios under this bookkeeping ([ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md)): today's Java maps, or the EMF model (`-Dtessera.bookkeeping=emf` in the fork). Repeatable: both run side by side, in one run, and share one prepared model. A cell under the EMF model has the variant `emf_bookkeeping` | `map` |
-| `--sidecars properties\|xmi\|binary` | Run each Tessera cell of the performance scenarios with its sidecars in this format ([ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md), step 2): `.properties`, as before, or the stored sidecar model as XMI or EMF's binary format (`-Dtessera.sidecars` in the fork, in its prepare and measure phases). Repeatable: the formats run side by side, in one run, each with a prepared store of its own, written in its format. A cell in XMI or binary has the variant `xmi_sidecars` or `binary_sidecars`, after any bookkeeping's, joined by `+` ([sidecar format cost](#sidecar-format-cost)) | `properties` |
+| `--sidecars properties\|xmi` | Run each Tessera cell of the performance scenarios with its sidecars in this format ([ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md), step 2): `.properties`, as before 2.0, or the stored sidecar model as XMI, 2.0's (`-Dtessera.sidecars` in the fork, in its prepare and measure phases). Repeatable: the formats run side by side, in one run, each with a prepared store of its own, written in its format. A cell in XMI has the variant `xmi_sidecars`, after any bookkeeping's, joined by `+` ([sidecar format cost](#sidecar-format-cost)) | `properties` |
 | `--parallel N` | Run up to N forks at once; only for the experiments that time nothing, `equivalence` and `exhaustive`, and refused for any other | 1 |
 | `--only FIELD=V[,V]` | Run only the configurations whose field is one of the values, or, as `FIELD<=N` or `FIELD>=N`, a number in that range. Repeatable; every filter must hold. The fields are a configuration's: `size`, `hub`, `w`, `change`, `budget`, `access` (the access distribution), `locality`, `mode`, `heap`, `access_mode`, `implementation`, and an experiment's parameters as `p.`name. An unknown field is refused, with the list | all |
 
@@ -232,21 +232,22 @@ them, beside the first.
 ```bash
 export EXPERIMENT_ACCESS=PLAIN
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
-  -Dexperiment.args="--experiment cold-start --mode tessera --sidecars properties --sidecars xmi --sidecars binary --forks 5"
+  -Dexperiment.args="--experiment cold-start --mode tessera --sidecars properties --sidecars xmi --forks 5"
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
-  -Dexperiment.args="--experiment update-save --mode tessera --sidecars properties --sidecars xmi --sidecars binary --forks 2"
+  -Dexperiment.args="--experiment update-save --mode tessera --sidecars properties --sidecars xmi --forks 2"
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
-  -Dexperiment.args="--experiment read-mix --mode tessera --sidecars properties --sidecars xmi --sidecars binary --forks 1"
+  -Dexperiment.args="--experiment read-mix --mode tessera --sidecars properties --sidecars xmi --forks 1"
 python3 tools/research/paired_cost.py docs/research/results/raw/<run-id> --by variant --baseline "" --other xmi_sidecars
-python3 tools/research/paired_cost.py docs/research/results/raw/<run-id> --by variant --baseline "" --other binary_sidecars
 ```
 
 Plain access only (`EXPERIMENT_ACCESS=PLAIN`): the format is about the files, and the full profile otherwise runs
 both access modes, and refuses to start without EMF Transaction on the class path.
-These runs measure what [ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md)'s stored formats cost
-against `.properties`, as its step 2 asks before the default format is decided. Each Tessera cell runs once in each
-format, in one run, with its forks shuffled together. Unlike the bookkeepings, the formats do not share a prepared
-model: each cell's store is prepared in its format, so a run measures each format at rest, not a store migrating.
+
+These runs measure what XMI, the stored format of [ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md)
+and of 2.0, costs against `.properties`, as its step 2 asked before the default format was decided. Each Tessera
+cell runs once in each format, in one run, with its forks shuffled together. Unlike the bookkeepings, the formats
+do not share a prepared model: each cell's store is prepared in its format, so a run measures each format at rest,
+not a store migrating.
 `update-save` counts what a save writes, the sidecars' share apart (`sidecar_files_written`,
 `sidecar_bytes_written`); the paired report gives their ratios beside the times. In PowerShell, as for the runs
 below, put the whole `-Dexperiment.args=...` in double quotes.
@@ -262,7 +263,11 @@ The runs of 2026-12-06, in the cloud container
 - [`2026-12-06-5b1cf7a`](results/derived/2026-12-06-5b1cf7a/variant-xmi_sidecars-cost.md): cold start;
 - [`2026-12-06-5b1cf7a-2`](results/derived/2026-12-06-5b1cf7a-2/variant-xmi_sidecars-cost.md): update and save;
 - [`2026-12-06-346fb2d`](results/derived/2026-12-06-346fb2d/variant-xmi_sidecars-cost.md): update and save again,
-  `.properties` and XMI only, with XMI shards read through EMF's parser pool.
+  `.properties` and XMI only, with XMI shards read through EMF's parser pool;
+- [`2026-12-06-3af339a`](results/derived/2026-12-06-3af339a/variant-xmi_sidecars-cost.md): the read mix, `.properties`
+  and XMI, with the parser pool.
+
+The first two runs measured EMF's binary format as well (`variant-binary_sidecars-cost.md`), which 2.0 dropped.
 
 ## Dynamic against generated objects
 
@@ -665,7 +670,7 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
-| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`, with `/emf` after them under the EMF bookkeeping; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`, and with `--sidecars xmi` or `binary`, `xmi_sidecars` or `binary_sidecars`, joined by `+` when both (`emf_bookkeeping+xmi_sidecars`); empty otherwise |
+| `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`, with `/emf` after them under the EMF bookkeeping; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`, and with `--sidecars xmi`, `xmi_sidecars`, joined by `+` when both (`emf_bookkeeping+xmi_sidecars`); empty otherwise |
 | `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten

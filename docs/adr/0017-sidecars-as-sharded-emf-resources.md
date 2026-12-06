@@ -104,6 +104,7 @@ As section 7 of the design review asks of every redesign:
       2026-12-06** ([design review, section 20](../research/design-review.md#step-2-part-3-the-measurement-2026-12-06));
       **cold start and update and save measured on 2026-12-06**: opening and writing cost little in either format,
       and a save 2.6 times as long in XMI and 1.9 in binary, from the whole-index read a session's first re-home
-      makes; with EMF's parser pool for XMI shards, 2.0 times in XMI; the read mix not yet run.
+      makes; with EMF's parser pool for XMI shards, 2.0 times in XMI; **the read mix measured on 2026-12-06**:
+      XMI 1.07 times the time of `.properties`, with the same heap.
 - **Then a decision on the default format, and on the version boundary,** reported with those numbers, not assumed.
 - **Step 3 measured** by the warm heap, with and without the bound.
