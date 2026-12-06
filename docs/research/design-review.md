@@ -1589,3 +1589,39 @@ again, as partition reads do since findings 48 to 55.
       as `bookkeeping_cost.py` pairs the bookkeepings;
     - the I/O counter, for the bytes and files a save writes;
     - the warm heap, with and without a bound on cached shards.
+
+### Step 1, as built (2026-12-06)
+
+Step 1 is built, in two changes: the conditional shard writes above, then the resource seam.
+
+- **The stored model,** `tessera-sidecar.ecore`, generated with ModelForge into `internal.sidecar` and checked against
+  a fresh generation as the bookkeeping's code is. An abstract `SidecarEntry` holds the partition's ID, EMF's ID
+  attribute. `CatalogEntry` adds the model's ID; `ReferenceEntry` and `LocationEntry` add an `IdList`. That is a data
+  type of Tessera's own, held as the one comma-separated string it is stored as, so a record does not cost a list.
+- **`SidecarResource`,** one a shard: its contents are the shard's entries, of one class. It reads and writes the
+  `.properties` bytes of before: the same keys and values, in key order and without the date line, so the same
+  entries write the same bytes, and either version reads what the other wrote. It finds an entry by ID through a map
+  of its own: EMF's ID lookup scans the whole resource on a miss, and a lookup of a partition a shard does not hold is
+  the common case.
+- **`ShardedSidecar`** holds shard resources, and logs this session's changes by record ID. A save reads the store's
+  copy into a resource of its own, replays the log over it, writes it on condition of its token, and keeps it.
+- **Validated on read** by `SidecarValidator`, an `EValidator` for the stored package: well-formed IDs, ID lists with
+  no empty ID, and each entry in its own shard. A shard that fails is not kept, and its read fails as a read that
+  cannot be done does, to be tried again. A shard that passes builds no diagnostics: each entry is asked only whether
+  it is valid.
+
+**What it costs,** measured once each on 200,000 entries in memory and on local files, against the code before
+(rough, not the runner's measurements):
+
+| | Before | Now | |
+|---|--:|--:|--:|
+| Heap per catalog entry held | 181 B | 218 B | +37 B |
+| Heap per location entry held | 213 B | 266 B | +53 B |
+| Reading all 256 shards | about 75 ms | about 110 ms | 1.45× |
+| Reading one shard | 553 µs | 639 µs | 1.16× |
+| Saving one changed shard | 1,037 µs | 1,662 µs | 1.6× |
+
+The heap is the entry object, its place in the resource's contents, and for an index the `IdList` that wraps its
+string: about 140 bytes a partition once all three sidecars are held. Step 3's bounded cache of shards is what would
+bound it. Validating through EMF's `Diagnostician` for every entry first cost three times the time of reading every
+shard; asking the validator alone, as above, brought it to the figure in the table.

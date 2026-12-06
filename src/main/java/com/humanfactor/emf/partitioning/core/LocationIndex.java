@@ -2,7 +2,6 @@
 
 package com.humanfactor.emf.partitioning.core;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -14,6 +13,9 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.URIConverter;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.xmi.XMLResource;
+
+import com.humanfactor.emf.partitioning.internal.IdList;
+import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
 
 /**
  * Where each object is stored: for each partition, the IDs of the objects its stored copy holds itself
@@ -51,7 +53,7 @@ final class LocationIndex {
     private final Map<String, Set<String>> read = new HashMap<>();
 
     LocationIndex(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
+        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX, SidecarPackage.Literals.LOCATION_ENTRY);
     }
 
     /** Record that {@code partitionId}'s stored copy holds the objects {@code objectIds}, and no others. */
@@ -63,7 +65,7 @@ final class LocationIndex {
         if (objectIds.isEmpty()) {
             sidecar.remove(partitionId);
         } else {
-            sidecar.put(partitionId, String.join(",", objectIds));
+            sidecar.put(partitionId, IdList.of(objectIds));
         }
         read.remove(partitionId);
         if (partitionByObject == null) {
@@ -84,8 +86,8 @@ final class LocationIndex {
     /** The objects recorded for {@code partitionId}; empty if none. */
     Set<String> objectsOf(String partitionId) {
         return java.util.Collections.unmodifiableSet(read.computeIfAbsent(partitionId, id -> {
-            String csv = sidecar.get(id);
-            return csv == null || csv.isEmpty() ? Set.of() : new LinkedHashSet<>(Arrays.asList(csv.split(",")));
+            IdList objects = (IdList) sidecar.get(id);
+            return objects == null || objects.isEmpty() ? Set.of() : objects.toSet();
         }));
     }
 
@@ -96,8 +98,8 @@ final class LocationIndex {
     String partitionOf(String objectId) {
         if (partitionByObject == null) {
             partitionByObject = new HashMap<>();
-            sidecar.entries().forEach((partitionId, csv) -> {
-                for (String object : csv.split(",")) {
+            sidecar.entries().forEach((partitionId, objects) -> {
+                for (String object : ((IdList) objects).ids()) {
                     if (!object.isEmpty()) {
                         partitionByObject.put(object, partitionId);
                     }

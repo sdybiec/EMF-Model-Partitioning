@@ -9,6 +9,8 @@ import java.util.Set;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.URIConverter;
 
+import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
+
 /**
  * A persisted {@code partitionId → modelId} catalog (spec §10.5). Records which
  * model each partition belongs to so a partition can be re-registered with the
@@ -34,7 +36,7 @@ final class PartitionCatalog {
     private final ShardedSidecar sidecar;
 
     PartitionCatalog(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
+        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX, SidecarPackage.Literals.CATALOG_ENTRY);
     }
 
     /** Record that {@code partitionId} belongs to model {@code modelId}. */
@@ -48,7 +50,7 @@ final class PartitionCatalog {
 
     /** The model owning {@code partitionId}, or {@code null} if unknown. */
     String modelIdOf(String partitionId) {
-        return sidecar.get(partitionId);
+        return (String) sidecar.get(partitionId);
     }
 
     /**
@@ -61,7 +63,7 @@ final class PartitionCatalog {
      */
     Set<String> partitionsOf(String modelId) {
         Set<String> ids = new HashSet<>();
-        for (Map.Entry<String, String> entry : sidecar.entries().entrySet()) {
+        for (Map.Entry<String, Object> entry : sidecar.entries().entrySet()) {
             if (entry.getValue().equals(modelId)) {
                 ids.add(entry.getKey());
             }

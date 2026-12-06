@@ -13,10 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Properties;
 import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.resource.URIConverter;
 
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
@@ -64,6 +64,14 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
  * and still linear in the library. Sharding moves the constant; it does not change the shape. A store
  * that needs it to can raise {@link #SHARD_COUNT}, at the cost of reading the old layout (see below).
  *
+ * <p><b>Each shard is a {@link SidecarResource}</b> (ADR 0017, step 1): its entries are records of Tessera's stored
+ * sidecar model, one a partition, of the class the sidecar stores ({@code CatalogEntry}, {@code ReferenceEntry} or
+ * {@code LocationEntry}), found by the partition's ID. The resource reads and writes the shard's bytes, as
+ * {@code .properties}, the format before ADR 0017; this class decides which shards to read and write, keeps the log
+ * of this session's changes by record ID, and merges it over the store's copy at a save. Each shard read is checked
+ * by {@link SidecarValidator}; one that fails the check fails the read, as a shard that cannot be read does, and is
+ * read again next time.
+ *
  * <p><b>An existing store still opens.</b> A single unsharded {@code <prefix>.properties} written by
  * an earlier version is read on first access, its contents are spread across the shards, and every
  * shard is marked dirty so the next save writes the new layout and deletes the old file. That costs
@@ -84,18 +92,21 @@ final class ShardedSidecar {
     private final URIConverter converter;
     private final URI directory;
     private final String prefix;
+    /** The class of the entries this sidecar stores, one of the stored sidecar model's. */
+    private final EClass entryClass;
 
     /** Loaded shards, by shard name. A shard absent from here has not been read. */
-    private final Map<String, Map<String, String>> shards = new HashMap<>();
+    private final Map<String, SidecarResource> shards = new HashMap<>();
 
     /** Shards changed since the last save. */
     private final Set<String> dirty = new HashSet<>();
 
     /**
-     * What this session changed in each dirty shard since the last save: each key's new value, or {@code null} for
-     * a key removed. The save writes these, and only these, over the shard as the store holds it then.
+     * The log of what this session changed in each dirty shard since the last save, by record ID: each partition's new
+     * value, or {@code null} for an entry removed. The save replays these, and only these, over the shard as the store
+     * holds it then.
      */
-    private final Map<String, Map<String, String>> changes = new HashMap<>();
+    private final Map<String, Map<String, Object>> changes = new HashMap<>();
 
     /**
      * Shards whose last write or delete failed. What the store holds for one is not known: a write that failed part
@@ -107,10 +118,17 @@ final class ShardedSidecar {
     private boolean legacyChecked;
     private boolean everything;
 
-    ShardedSidecar(URIConverter converter, URI directory, String prefix) {
+    /**
+     * @param entryClass the class of the entries it stores: {@code CatalogEntry}, whose value is a model ID, as a
+     *                   {@code String}; or {@code ReferenceEntry} or {@code LocationEntry}, whose value is an
+     *                   {@link com.humanfactor.emf.partitioning.internal.IdList}
+     */
+    ShardedSidecar(URIConverter converter, URI directory, String prefix, EClass entryClass) {
         this.converter = converter;
         this.directory = directory;
         this.prefix = prefix;
+        this.entryClass = entryClass;
+        SidecarResource.valueAttribute(entryClass); // refuse a class that is not a sidecar entry, now
     }
 
     /** Whether anything persists at all; an in-memory sidecar has no converter or no directory. */
@@ -118,7 +136,8 @@ final class ShardedSidecar {
         return converter != null && directory != null;
     }
 
-    String get(String key) {
+    /** The value stored for {@code key}, or {@code null} if none is. */
+    Object get(String key) {
         return shardFor(key).get(key);
     }
 
@@ -127,21 +146,21 @@ final class ShardedSidecar {
      * re-states what the shard holds (a partition saved again, with its catalog entry and targets unchanged) writes
      * nothing, and so cannot overwrite what another host has since written to the shard.
      */
-    void put(String key, String value) {
+    void put(String key, Object value) {
         String name = shardName(key);
-        if (!value.equals(shard(name).put(key, value))) {
+        if (shard(name).put(key, value)) {
             changed(name, key, value);
         }
     }
 
     void remove(String key) {
         String name = shardName(key);
-        if (shard(name).remove(key) != null) {
+        if (shard(name).remove(key)) {
             changed(name, key, null);
         }
     }
 
-    private void changed(String name, String key, String value) {
+    private void changed(String name, String key, Object value) {
         dirty.add(name);
         changes.computeIfAbsent(name, n -> new HashMap<>()).put(key, value);
     }
@@ -157,11 +176,11 @@ final class ShardedSidecar {
         loadEverything();
     }
 
-    Map<String, String> entries() {
+    Map<String, Object> entries() {
         loadEverything();
-        Map<String, String> all = new LinkedHashMap<>();
-        for (Map<String, String> shard : shards.values()) {
-            all.putAll(shard);
+        Map<String, Object> all = new LinkedHashMap<>();
+        for (SidecarResource shard : shards.values()) {
+            shard.entries().forEach((key, entry) -> all.put(key, shard.valueOf(entry)));
         }
         return all;
     }
@@ -169,11 +188,12 @@ final class ShardedSidecar {
     /**
      * Writes the shards that changed, and nothing when none did.
      *
-     * <p><b>Merged on write.</b> A shard is written whole, and another session may have written it since this one
-     * read it: written back as this session holds it, the other session's entries would be lost. So each shard is
-     * read again from the store, this session's own changes are applied over it, key by key, and that is written,
-     * and kept as this session's copy. A key both sessions changed takes the value of the one that saves last; for
-     * the catalog and the indexes a key is a partition, whose own file the store's compare-and-set guards (§13.5).
+     * <p><b>Merged on write, by record ID.</b> A shard is written whole, and another session may have written it since
+     * this one read it: written back as this session holds it, the other session's entries would be lost. So each shard
+     * is read again from the store into a resource of its own, this session's log of changes is replayed over it,
+     * record by record, and that is written, and kept as this session's copy. A key both sessions changed takes the
+     * value of the one that saves last; for the catalog and the indexes a key is a partition, whose own file the
+     * store's compare-and-set guards (§13.5).
      * After a write of a shard fails, the store's copy of it is not trusted: the next save writes this session's whole
      * copy, as before. The cost is one read of each shard the save writes, just before it writes it; a save that
      * writes nothing reads nothing.
@@ -228,11 +248,11 @@ final class ShardedSidecar {
      *
      * @throws ConflictException if the shard changed in the store since it was read here
      */
-    private Map<String, String> saveShard(String name, URI file, boolean conditional) {
+    private SidecarResource saveShard(String name, URI file, boolean conditional) {
         String token = conditional ? token(file) : null;
-        Map<String, String> shard = unknown.contains(name)
-                ? new HashMap<>(shards.getOrDefault(name, Map.of())) // after a failed write: this session's copy
-                : read(file); // as the store holds it now, other sessions' writes included
+        SidecarResource shard = unknown.contains(name)
+                ? copyOf(name, file) // after a failed write: this session's copy
+                : read(file, shardNumber(name)); // as the store holds it now, other sessions' writes included
         if (conditional && !Objects.equals(token, token(file))) {
             throw new ConflictException("sidecar shard " + name + " changed while it was read");
         }
@@ -247,14 +267,12 @@ final class ShardedSidecar {
         if (shard.isEmpty()) {
             delete(file); // an emptied shard leaves no file behind
         } else {
-            Properties props = new Properties();
-            shard.forEach(props::setProperty);
             Map<String, Object> options = conditional
                     ? Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN,
                             token == null ? PartitionStoreUriHandler.ABSENT : token)
                     : Map.of();
             try (OutputStream out = converter.createOutputStream(file, options)) {
-                props.store(out, "Tessera " + prefix + " shard " + name);
+                shard.save(out, Map.of());
             } catch (IOException e) {
                 throw new UncheckedIOException("failed to save sidecar shard " + name, e);
             }
@@ -270,19 +288,35 @@ final class ShardedSidecar {
         return token == null ? null : token.toString();
     }
 
-    private Map<String, String> shardFor(String key) {
+    /** This session's copy of shard {@code name}, as a resource of its own: none read yet is an empty one. */
+    private SidecarResource copyOf(String name, URI file) {
+        SidecarResource held = shards.get(name);
+        return held != null ? held.copy() : newShard(file, name);
+    }
+
+    private SidecarResource shardFor(String key) {
         return shard(shardName(key));
     }
 
-    private Map<String, String> shard(String name) {
+    private SidecarResource shard(String name) {
         migrateLegacy();
-        Map<String, String> loaded = shards.get(name);
+        SidecarResource loaded = shards.get(name);
         if (loaded != null) {
             return loaded;
         }
-        Map<String, String> entries = read(directory == null ? null : directory.appendSegment(name));
-        shards.put(name, entries);
-        return entries;
+        SidecarResource read = read(directory == null ? null : directory.appendSegment(name), shardNumber(name));
+        shards.put(name, read);
+        return read;
+    }
+
+    private SidecarResource newShard(URI file, String name) {
+        return new SidecarResource(file != null ? file : URI.createURI(name), entryClass,
+                "Tessera " + prefix + " shard " + name);
+    }
+
+    /** The number of shard {@code name}, from the two hex digits that end it. */
+    private int shardNumber(String name) {
+        return Integer.parseInt(name.substring(prefix.length() + 1, prefix.length() + 3), 16);
     }
 
     private void loadEverything() {
@@ -315,33 +349,43 @@ final class ShardedSidecar {
         if (!converter.exists(legacy, Map.of())) {
             return;
         }
-        for (Map.Entry<String, String> entry : read(legacy).entrySet()) {
-            String name = shardName(entry.getKey());
-            shards.computeIfAbsent(name, n -> new HashMap<>()).put(entry.getKey(), entry.getValue());
-            changed(name, entry.getKey(), entry.getValue()); // written over whatever shard the store has
-        }
+        SidecarResource old = read(legacy, -1);
+        old.entries().forEach((key, entry) -> {
+            String name = shardName(key);
+            Object value = old.valueOf(entry);
+            shards.computeIfAbsent(name, n -> newShard(directory.appendSegment(n), n)).put(key, value);
+            changed(name, key, value); // written over whatever shard the store has
+        });
         // Every shard is now known from the legacy file, so none needs reading from the store.
         for (int i = 0; i < SHARD_COUNT; i++) {
-            shards.computeIfAbsent(String.format("%s-%02x.properties", prefix, i), n -> new HashMap<>());
+            shards.computeIfAbsent(String.format("%s-%02x.properties", prefix, i),
+                    n -> newShard(directory.appendSegment(n), n));
         }
         everything = true;
     }
 
-    private Map<String, String> read(URI file) {
-        Map<String, String> entries = new HashMap<>();
+    /**
+     * Read {@code file} into a shard resource of its own, and check it ({@link SidecarValidator}): its entries must
+     * belong to shard {@code shardNumber}, or to any for {@code -1}. A file that is not there is an empty shard.
+     *
+     * @throws UncheckedIOException if the file cannot be read, or what it holds fails the check
+     */
+    private SidecarResource read(URI file, int shardNumber) {
+        SidecarResource shard = newShard(file, file == null ? prefix : file.lastSegment());
         if (!persistent() || file == null || !converter.exists(file, Map.of())) {
-            return entries;
+            return shard;
         }
-        Properties props = new Properties();
         try (InputStream in = converter.createInputStream(file, Map.of())) {
-            props.load(in);
+            shard.load(in, Map.of());
         } catch (IOException e) {
             throw new UncheckedIOException("failed to load sidecar " + file.lastSegment(), e);
         }
-        for (String key : props.stringPropertyNames()) {
-            entries.put(key, props.getProperty(key));
+        List<String> violations = SidecarValidator.check(shard, shardNumber);
+        if (!violations.isEmpty()) {
+            throw new UncheckedIOException(new IOException("sidecar " + file.lastSegment() + " holds what it cannot: "
+                    + String.join("; ", violations)));
         }
-        return entries;
+        return shard;
     }
 
     /**
