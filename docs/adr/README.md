@@ -40,7 +40,8 @@ one (and update the old record's Status).
 | [0012](0012-split-and-merge-save.md) | A split or a merge is a save (2.0) | §14.8 |
 | [0013](0013-one-thread-at-a-time.md) | One thread at a time per manager, in operations (2.0) | §10.4, §10.5 |
 | [0014](0014-a-walk-that-evicts-behind-itself.md) | A walk that evicts behind itself | §7.3 |
-| [0015](0015-bookkeeping-as-an-emf-model.md) | Tessera's partition bookkeeping as an EMF model (proposed) | §6.4, §7.3, §9.4 |
+| [0015](0015-bookkeeping-as-an-emf-model.md) | Tessera's partition bookkeeping as an EMF model (proposed; superseded by 0016) | §6.4, §7.3, §9.4 |
+| [0016](0016-bookkeeping-is-an-emf-model.md) | Tessera's partition bookkeeping is an EMF model | §6.4, §7.3, §9.4 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as
