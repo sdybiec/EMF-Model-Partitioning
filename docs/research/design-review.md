@@ -1469,7 +1469,15 @@ applies this session's changes over it key by key, and writes the result. The wr
 URI handler maps EMF's `createOutputStream` to `openOutput`. Partition files, by contrast, use the store's conditional
 `openConditionalOutput(uri, expectedToken)`. So the moment between a shard's read and its write is open, as the
 class's own documentation says: two sessions saving one shard at that moment can lose one's entries. The store
-offers conditional writes per file, on S3 and on local files alike; the shards do not use them yet.
+offers conditional writes per file, on S3 and on local files alike; the shards did not use them.
+
+**Since 2026-12-06 they do**, as the first change of step 1 below. A shard in a store is read with its token, and
+written on condition of it, through a new option of the store's URI handler. A shard that changed while it was read,
+or before it was written, is read again, merged again and written again, up to five times; then the save fails with a
+conflict, and the shard is saved by the next one. A shard on a plain file URI, with no store installed, has no token
+and is overwritten as before; and an emptied shard is still deleted unconditionally, as the store has no conditional
+delete. `ConditionalShardWriteTest` races a second session into each moment, and, against the code before the
+change, finds entries lost.
 
 ### Options and considerations
 

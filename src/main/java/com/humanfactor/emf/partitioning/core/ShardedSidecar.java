@@ -12,11 +12,16 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.URIConverter;
+
+import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.store.PartitionStore;
+import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 
 /**
  * A {@code key -> value} sidecar spread over 256 shard files, loaded and written one shard at a time.
@@ -72,6 +77,9 @@ final class ShardedSidecar {
      * partition store uses for its own directories, so a human looking at both sees one scheme.
      */
     static final int SHARD_COUNT = 256;
+
+    /** How many times a save tries a shard that other sessions keep writing before it fails with a conflict. */
+    static final int ATTEMPTS = 5;
 
     private final URIConverter converter;
     private final URI directory;
@@ -166,10 +174,17 @@ final class ShardedSidecar {
      * read again from the store, this session's own changes are applied over it, key by key, and that is written,
      * and kept as this session's copy. A key both sessions changed takes the value of the one that saves last; for
      * the catalog and the indexes a key is a partition, whose own file the store's compare-and-set guards (§13.5).
-     * What this does not close is the moment between the read and the write: two sessions saving one shard at that
-     * moment can still lose one's entries. After a write of a shard fails, the store's copy of it is not trusted: the
-     * next save writes this session's whole copy, as before. The cost is one read of each shard the save writes, just before it writes
-     * it; a save that writes nothing reads nothing.
+     * After a write of a shard fails, the store's copy of it is not trusted: the next save writes this session's whole
+     * copy, as before. The cost is one read of each shard the save writes, just before it writes it; a save that
+     * writes nothing reads nothing.
+     *
+     * <p><b>Written conditionally</b> (ADR 0017), where the shard is in a {@link PartitionStore} with tokens: the
+     * shard's token is read with it, and the write succeeds only if the store still holds that token. So two sessions
+     * saving one shard at the same moment cannot lose one's entries: the second write conflicts, and that session
+     * reads the shard again, with the first one's entries, merges again, and writes again, up to
+     * {@value #ATTEMPTS} times; then the save fails with a {@link ConflictException}, and the shard stays changed for
+     * the next save. A shard on a plain file URI, with no store installed, has no token, and is overwritten as before.
+     * An emptied shard's file is deleted unconditionally: the store has no conditional delete.
      *
      * @return how many shard files were written, which is the figure the tests assert on. A count
      *         rather than a timestamp or a length: rewriting a shard with the same bytes changes
@@ -182,31 +197,22 @@ final class ShardedSidecar {
         int written = 0;
         for (String name : new ArrayList<>(dirty)) {
             URI file = directory.appendSegment(name);
-            Map<String, String> shard = unknown.contains(name)
-                    ? new HashMap<>(shards.getOrDefault(name, Map.of())) // after a failed write: this session's copy
-                    : read(file); // as the store holds it now, other sessions' writes included
-            changes.getOrDefault(name, Map.of()).forEach((key, value) -> {
-                if (value == null) {
-                    shard.remove(key);
-                } else {
-                    shard.put(key, value);
-                }
-            });
-            unknown.add(name); // until the write below is known to have succeeded
-            if (shard.isEmpty()) {
-                delete(file); // an emptied shard leaves no file behind
-            } else {
-                Properties props = new Properties();
-                shard.forEach(props::setProperty);
-                try (OutputStream out = converter.createOutputStream(file, Map.of())) {
-                    props.store(out, "Tessera " + prefix + " shard " + name);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("failed to save sidecar shard " + name, e);
+            boolean conditional = converter.getURIHandler(file) instanceof PartitionStoreUriHandler;
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    shards.put(name, saveShard(name, file, conditional));
+                    break;
+                } catch (ConflictException e) {
+                    // Another session wrote the shard since this one read it, and nothing was written: the store's
+                    // copy is whole, so read it again and merge again.
+                    unknown.remove(name);
+                    if (attempt == ATTEMPTS) {
+                        throw new ConflictException("sidecar shard " + name + " changed under " + ATTEMPTS
+                                + " attempts to save it: " + e.getMessage());
+                    }
                 }
             }
-            unknown.remove(name);
             written++; // a delete is a write to the store as much as a store is
-            shards.put(name, shard);
             changes.remove(name);
             dirty.remove(name);
         }
@@ -214,6 +220,54 @@ final class ShardedSidecar {
         // mid-migration leaves the old file to be read again rather than a store with neither.
         deleteQuietly(legacyFile());
         return written;
+    }
+
+    /**
+     * Write one shard: the store's copy, or after a failed write this session's own, with this session's changes over
+     * it; on condition of the token read with it, if {@code conditional}. Returns the shard as written.
+     *
+     * @throws ConflictException if the shard changed in the store since it was read here
+     */
+    private Map<String, String> saveShard(String name, URI file, boolean conditional) {
+        String token = conditional ? token(file) : null;
+        Map<String, String> shard = unknown.contains(name)
+                ? new HashMap<>(shards.getOrDefault(name, Map.of())) // after a failed write: this session's copy
+                : read(file); // as the store holds it now, other sessions' writes included
+        if (conditional && !Objects.equals(token, token(file))) {
+            throw new ConflictException("sidecar shard " + name + " changed while it was read");
+        }
+        changes.getOrDefault(name, Map.of()).forEach((key, value) -> {
+            if (value == null) {
+                shard.remove(key);
+            } else {
+                shard.put(key, value);
+            }
+        });
+        unknown.add(name); // until the write below is known to have succeeded
+        if (shard.isEmpty()) {
+            delete(file); // an emptied shard leaves no file behind
+        } else {
+            Properties props = new Properties();
+            shard.forEach(props::setProperty);
+            Map<String, Object> options = conditional
+                    ? Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN,
+                            token == null ? PartitionStoreUriHandler.ABSENT : token)
+                    : Map.of();
+            try (OutputStream out = converter.createOutputStream(file, options)) {
+                props.store(out, "Tessera " + prefix + " shard " + name);
+            } catch (IOException e) {
+                throw new UncheckedIOException("failed to save sidecar shard " + name, e);
+            }
+        }
+        unknown.remove(name);
+        return shard;
+    }
+
+    /** The store's token for {@code file}: its version, or {@code null} if nothing is there. */
+    private String token(URI file) {
+        Object token = converter.getAttributes(file, Map.of(URIConverter.OPTION_REQUESTED_ATTRIBUTES,
+                Set.of(PartitionStoreUriHandler.ATTRIBUTE_ETAG))).get(PartitionStoreUriHandler.ATTRIBUTE_ETAG);
+        return token == null ? null : token.toString();
     }
 
     private Map<String, String> shardFor(String key) {
