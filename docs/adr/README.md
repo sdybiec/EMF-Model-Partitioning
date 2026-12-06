@@ -42,7 +42,7 @@ one (and update the old record's Status).
 | [0014](0014-a-walk-that-evicts-behind-itself.md) | A walk that evicts behind itself | §7.3 |
 | [0015](0015-bookkeeping-as-an-emf-model.md) | Tessera's partition bookkeeping as an EMF model (proposed; superseded by 0016) | §6.4, §7.3, §9.4 |
 | [0016](0016-bookkeeping-is-an-emf-model.md) | Tessera's partition bookkeeping is an EMF model | §6.4, §7.3, §9.4 |
-| [0017](0017-sidecars-as-sharded-emf-resources.md) | The sidecars as sharded EMF resources (proposed) | §6.3, §9.4, §10.5, §13.6 |
+| [0017](0017-sidecars-as-sharded-emf-resources.md) | The sidecars as sharded EMF resources, stored as XMI (2.0) | §6.3, §9.4, §10.5, §13.6 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

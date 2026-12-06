@@ -98,24 +98,20 @@ class ExhaustiveScenarioTest {
         assertEquals("seed 1, 66 objects, ROOT, B = 4, S3, XMI_SIDECARS", ExhaustiveScenario.cell(xmi).toString());
         assertEquals("s3/plain", ExhaustiveScenario.variant(EquivalenceRun.Storage.S3, EquivalenceRun.Access.PLAIN,
                 EquivalenceRun.Bookkeeping.MAP_BOOKKEEPING, EquivalenceRun.Sidecars.PROPERTIES_SIDECARS));
-        assertEquals("s3/plain/emf/binary", ExhaustiveScenario.variant(EquivalenceRun.Storage.S3,
+        assertEquals("s3/plain/emf/xmi", ExhaustiveScenario.variant(EquivalenceRun.Storage.S3,
                 EquivalenceRun.Access.PLAIN, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING,
-                EquivalenceRun.Sidecars.BINARY_SIDECARS));
+                EquivalenceRun.Sidecars.XMI_SIDECARS));
         assertEquals(List.of(EquivalenceRun.Sidecars.PROPERTIES_SIDECARS), ExhaustiveScenario.sidecars(),
                 "properties alone, unless " + ExhaustiveScenario.SIDECARS_ENV + " names more");
     }
 
-    /** Every write and read failed in turn, in each of the other formats, as in .properties: no divergence. */
+    /** Every write and read failed in turn, with XMI sidecars, as in .properties: no divergence. */
     @Test
-    void theSequencesRunCleanWithSidecarsInEachOtherFormat() throws IOException {
-        for (EquivalenceRun.Sidecars format : List.of(EquivalenceRun.Sidecars.XMI_SIDECARS,
-                EquivalenceRun.Sidecars.BINARY_SIDECARS)) {
-            Map<String, Double> recorded = measure(objectStoreCell().withParam(ExhaustiveScenario.SIDECARS,
-                    format.name()));
-            assertEquals(0, recorded.get("divergences"), format + ": " + recorded);
-            assertTrue(recorded.get("fault_runs") > 0 && recorded.get("read_faults_injected") > 0, format + ": "
-                    + recorded);
-        }
+    void theSequencesRunCleanWithXmiSidecars() throws IOException {
+        Map<String, Double> recorded = measure(objectStoreCell().withParam(ExhaustiveScenario.SIDECARS,
+                EquivalenceRun.Sidecars.XMI_SIDECARS.name()));
+        assertEquals(0, recorded.get("divergences"), recorded.toString());
+        assertTrue(recorded.get("fault_runs") > 0 && recorded.get("read_faults_injected") > 0, recorded.toString());
     }
 
     /** Failing every read in turn replays each sequence once more per read, and under the EMF bookkeeping too. */

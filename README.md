@@ -137,6 +137,13 @@ Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; 
   and the refreshed partition's references to the objects it moved are pointed at where they are
   now, so the partition can be unsaved (`isDirty()`) right after a refresh. Before, such references
   were saved naming the old partition, and a refreshed split was stored twice.
+- **The sidecars are stored as XMI, and a 1.x store migrates one way.** The catalog and the two indexes
+  are written as XMI shards of Tessera's stored sidecar model (`<name>-<hh>.sxmi`), with a marker,
+  `sidecar-format.properties`, naming the format and the model's version. A store written by 1.x is
+  read as it is, and each of its `.properties` shards is rewritten as XMI the first time a save writes
+  it, its old file then deleted. Tessera 1.x does not read the XMI shards: once 2.0 has saved to a
+  store, open it with 2.0 or later only. Back up a 1.x store before 2.0 first saves to it. See
+  [ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md).
 
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the

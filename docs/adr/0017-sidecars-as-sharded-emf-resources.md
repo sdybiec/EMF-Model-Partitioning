@@ -1,7 +1,8 @@
 # 0017 — The sidecars as sharded EMF resources
 
-**Status:** Proposed (2026-12-06) · **Spec:** §6.3, §9.4, §10.5, §13.6 · **Builds on:**
-[0009](0009-sharded-sidecars.md), [0016](0016-bookkeeping-is-an-emf-model.md)
+**Status:** Accepted (2026-12-06) for steps 1 and 2, XMI the stored format from 2.0; step 3 proposed ·
+**Spec:** §6.3, §9.4, §10.5, §13.6 · **Builds on:** [0009](0009-sharded-sidecars.md),
+[0016](0016-bookkeeping-is-an-emf-model.md)
 
 ## Context
 
@@ -64,7 +65,8 @@ the shards kept in memory.**
        conditional writes, with nothing changed on disk and no migration.
     2. **XMI and binary resource factories behind the seam,** chosen by a store setting. A marker in the store names
        its format. Shards migrate lazily: one with no new file is read from its `.properties` file, written in the new
-       format at the next save, and its old file deleted after that save.
+       format at the next save, and its old file deleted after that save. **Decided on 2026-12-06: XMI is the
+       format from 2.0, and binary is dropped** (below).
     3. **A bounded cache of shard resources,** so that the sidecars' memory no longer grows with the model once warm.
 - **Unchanged:** the shard function, the files' place beside the partitions, and the commit. Shards are written apart
   from the partition files, as today.
@@ -76,7 +78,8 @@ the shards kept in memory.**
 - **No lost shard entries** between two sessions saving the same shard, from step 1 on.
 - **A version boundary at step 2.** An older Tessera finds no `.properties` shards and reads every sidecar as empty,
   so that a model delete finds none of its partitions. Step 2 needs one of: a major version with the migration
-  documented as one way; both formats written for a release; or an explicit migration command.
+  documented as one way; both formats written for a release; or an explicit migration command. **The first:** 2.0,
+  with the migration one way (below).
 - **Slower point operations at step 2**, by the factors above: within a few milliseconds each, sharded.
 - **More code:** a resource implementation, a stored metamodel and its generated code, and migration.
 - **Memory bounded at step 3**, where today a sidecar keeps every shard it has read.
@@ -102,4 +105,16 @@ As section 7 of the design review asks of every redesign:
     - the runner measuring each format against `.properties`, paired, in cold start, update and save, and the read
       mix, with the bytes and files a save writes.
 - **Then a decision on the default format, and on the version boundary,** reported with those numbers, not assumed.
+  **Decided on 2026-12-06:**
+    - **XMI is the stored format from 2.0.** A store with no marker is written in XMI, its `.properties` shards
+      migrating a shard at a time as they are saved, and EMF's parser pool reads them. Opening and writing cost
+      little in XMI; a session's first re-home, which reads both indexes whole, costs about twice what it does in
+      `.properties` (design review, section 20). A versioned stored model, readable in EMF's tools, is worth that.
+    - **Binary is dropped.** It saved no time, grew slower than XMI with the model, and cannot be read.
+    - **The version boundary is 2.0, one way.** A store 2.0 has saved to is for 2.0 and later: 1.x reads its
+      sidecars as empty, and a shard 1.x writes into it is not read. Migration from 1.x is not weighed further:
+      there is no migration command, and no release writes both formats. The README's upgrade notes say so.
+    - **`.properties` stays** for reading a 1.x store, and behind the internal switch
+      `-Dtessera.sidecars=properties` for the tests and measurements that compare the two.
+    - The read mix is measured before 2.0 is released.
 - **Step 3 measured** by the warm heap, with and without the bound.

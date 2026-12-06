@@ -73,13 +73,13 @@ class EquivalenceHarnessTest {
         assertEquals(xmi, EquivalenceRun.Cell.parse(xmi.toString()));
         EquivalenceRun.Cell all = new EquivalenceRun.Cell(6, 500, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.S3,
                 EquivalenceRun.Access.PLAIN, EquivalenceRun.Eviction.FAIR, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING,
-                EquivalenceRun.Sidecars.BINARY_SIDECARS);
-        assertEquals("seed 6, 500 objects, SHARDED, B = 4, S3, FAIR, EMF_BOOKKEEPING, BINARY_SIDECARS", all.toString());
+                EquivalenceRun.Sidecars.XMI_SIDECARS);
+        assertEquals("seed 6, 500 objects, SHARDED, B = 4, S3, FAIR, EMF_BOOKKEEPING, XMI_SIDECARS", all.toString());
         assertEquals(all, EquivalenceRun.Cell.parse(all.toString()));
         assertEquals(EquivalenceRun.Sidecars.PROPERTIES_SIDECARS,
                 EquivalenceRun.Cell.parse(cell(4).toString()).sidecars());
         assertEquals(EquivalenceRun.Sidecars.XMI_SIDECARS, EquivalenceRun.Sidecars.of("xmi"));
-        assertThrows(IllegalArgumentException.class, () -> EquivalenceRun.Sidecars.of("json"));
+        assertThrows(IllegalArgumentException.class, () -> EquivalenceRun.Sidecars.of("binary"));
     }
 
     /** A cell's managers write a new store's sidecars in its format, and the switch is put back after making each. */
@@ -99,7 +99,6 @@ class EquivalenceHarnessTest {
             String extension = switch (format) {
                 case PROPERTIES_SIDECARS -> ".properties";
                 case XMI_SIDECARS -> ".sxmi";
-                case BINARY_SIDECARS -> ".sbin";
             };
             assertFalse(shards.isEmpty(), format + ": the catalog is stored");
             assertTrue(shards.stream().allMatch(n -> n.endsWith(extension)), format + ": " + shards);
