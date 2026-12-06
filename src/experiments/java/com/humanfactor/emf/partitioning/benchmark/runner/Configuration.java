@@ -252,7 +252,11 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         return params.get(VARIANT_PARAM);
     }
 
-    /** The bookkeepings a Tessera cell can run under (ADR 0015): today's Java maps, or the EMF model. */
+    /**
+     * The bookkeepings a Tessera cell can run under: the Java maps, or the EMF model, Tessera's default since ADR 0016.
+     * A cell runs under the maps unless {@code --bookkeeping emf} asks for the model, so that a run's unlabelled Tessera
+     * rows mean the same as in every run before it.
+     */
     public static final List<String> BOOKKEEPINGS = List.of("map", "emf");
 
     /**

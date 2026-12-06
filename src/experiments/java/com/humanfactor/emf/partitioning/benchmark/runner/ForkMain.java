@@ -80,9 +80,9 @@ public final class ForkMain {
 
     private static void measure(Scenario scenario, Configuration config, Path cache, Path scratch, int fork,
                                 Path rowsFile, Path metaFile) throws Exception {
-        if (config.emfBookkeeping()) {
-            System.setProperty("tessera.bookkeeping", "emf"); // read as each manager is made; this JVM is the fork's
-        }
+        // Read as each manager is made; this JVM is the fork's. Set either way, as the cells under the maps must not
+        // take Tessera's default, which is the EMF model since ADR 0016.
+        System.setProperty("tessera.bookkeeping", config.emfBookkeeping() ? "emf" : "map");
         writeMeta(metaFile);
         Recorder recorder = new Recorder();
         int total = config.warmup() + config.iterations();

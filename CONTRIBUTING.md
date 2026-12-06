@@ -64,7 +64,7 @@ interfaces define contracts; `Default*` / `Local*` classes implement them.
 | `workload` | §12 | extended-library metamodel (`ExtendedLibraryMetamodel` ← `extlibrary.ecore`), `LibraryDataGenerator` (seeded, skewed), `WorkloadDriver` (concurrent multi-host op-mix), `LibraryVerifier` (correctness oracle), `WorkloadHarness` |
 | `examples` | [tutorial](docs/tutorial.md) | `examples.extlib` (generated typed model from `extlibrary.ecore`/`.genmodel`), `examples.tutorial` (`LibraryTutorial` + `AdvancedLibraryTutorial` Part 2, `SampleLibrary`, `IntegrateExistingModel`, `RepartitionWholeModel`). Regenerate with `mvn -Pcodegen generate-sources` (ModelForge; see *Regenerating the generated models*). |
 | `demo` | — | `TesseraDemo` (runnable end-to-end walkthrough) |
-| `internal.bookkeeping` | [ADR 0015](docs/adr/0015-bookkeeping-as-an-emf-model.md) | the bookkeeping model behind `-Dtessera.bookkeeping=emf`, generated from `tessera-bookkeeping.ecore`/`.genmodel` and never hand-edited; not public API, and left out of the Javadoc. Regenerate with `mvn -Pcodegen generate-sources`. |
+| `internal.bookkeeping` | [ADR 0016](docs/adr/0016-bookkeeping-is-an-emf-model.md) | Tessera's bookkeeping model, the default (`-Dtessera.bookkeeping=map` selects the maps until they are retired), generated from `tessera-bookkeeping.ecore`/`.genmodel` and never hand-edited; not public API, and left out of the Javadoc. Regenerate with `mvn -Pcodegen generate-sources`. |
 
 `DefaultPartitionManager` is the hub: it owns the `ResourceSet`, runs the migration walk,
 wires the plain maintenance path, and coordinates eviction, concurrency, and granularity.

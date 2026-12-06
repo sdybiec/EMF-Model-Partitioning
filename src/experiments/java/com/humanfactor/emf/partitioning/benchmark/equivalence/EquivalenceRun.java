@@ -197,9 +197,9 @@ public final class EquivalenceRun implements AutoCloseable {
      * {@code tessera.bookkeeping}; {@link #construct} sets the switch around making one.
      */
     public enum Bookkeeping {
-        /** {@code MapBookkeeping}: Java maps, the default. */
+        /** {@code MapBookkeeping}: Java maps, as Tessera kept it before ADR 0016. */
         MAP_BOOKKEEPING("map"),
-        /** {@code EmfBookkeeping}: an EMF model, ADR 0015's prototype. */
+        /** {@code EmfBookkeeping}: an EMF model, Tessera's default since ADR 0016. */
         EMF_BOOKKEEPING("emf");
 
         static final String SWITCH = "tessera.bookkeeping";

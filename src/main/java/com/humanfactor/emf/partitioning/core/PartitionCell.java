@@ -9,9 +9,9 @@ import org.eclipse.emf.ecore.EObject;
  * last seen, the store's token and the version stamp. The partition is a facade over its cell. Its identity (its ID,
  * model ID and resource) never changes, and stays on the partition.
  *
- * <p>Under {@link MapBookkeeping} the cell is a {@link Fields} object of the partition's own. Under
- * {@link EmfBookkeeping}, registering the partition moves its values into its record in the bookkeeping model, and
- * the record becomes its cell: the values are then held there alone.
+ * <p>A partition starts with a {@link Fields} object of its own. Under {@link EmfBookkeeping}, the default,
+ * registering the partition moves its values into its record in the bookkeeping model, and the record becomes its
+ * cell: the values are then held there alone. Under {@link MapBookkeeping} it keeps its fields.
  *
  * <p>Each accessor is safe from any thread: the state is read on unload, which may run without the manager's lock.
  */
