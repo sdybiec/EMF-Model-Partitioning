@@ -1625,3 +1625,40 @@ The heap is the entry object, its place in the resource's contents, and for an i
 string: about 140 bytes a partition once all three sidecars are held. Step 3's bounded cache of shards is what would
 bound it. Validating through EMF's `Diagnostician` for every entry first cost three times the time of reading every
 shard; asking the validator alone, as above, brought it to the figure in the table.
+
+### Step 2, part 1, as built (2026-12-06)
+
+The first part of step 2 puts XMI and EMF's binary format behind the seam, with the marker and the lazy migration,
+behind a switch. The default is unchanged: a store is written as before, byte for byte, and has no marker.
+
+- **The switch,** `-Dtessera.sidecars=properties|xmi|binary`, as `-Dtessera.bookkeeping` chooses the bookkeeping:
+  internal, kept until the default format and the version boundary are decided. It chooses the format of a store
+  that has no marker yet.
+- **The formats.** `SidecarResource` reads and writes XMI and binary through EMF's own `XMIResourceImpl` and
+  `BinaryResourceImpl`, over a resource set of its own that knows the stored model's package and no other. The entries
+  are written in the order of their IDs, so the same entries write the same bytes in every format. An `IdList` is the
+  string its data type converts it to, through the generated factory. A file holding entries of another class fails
+  its read. The shards' files end `.sxmi` and `.sbin`, not `.xmi`: tools, Tessera's own benchmarks, and a store laid out
+  as Tessera 1.1.1 and earlier laid it out, with partitions as `<id>.xmi` beside the sidecars, take an `.xmi` file for a
+  partition. The first run of the suite under the XMI switch found it, counting the shards as partitions.
+- **The marker,** `sidecar-format.properties` beside the shards (`SidecarStore`), names the store's format and the
+  stored model's namespace. A store without one is a `.properties` store. A session writing another format writes the
+  marker first, on condition that there is none yet. A store with a marker is written in the marker's format,
+  whatever a session's setting, so two sessions on one store write one format. A session that loses the race to mark
+  a new store goes on if the winner's marker names its format, and otherwise follows it from its next save. A marker
+  of another version of the stored model is refused.
+- **The migration,** a shard at a time. A shard with no file in the store's format is read from its `.properties`
+  file, if it has one, and logged as changed whole; the next save writes it in the store's format, and then deletes
+  its `.properties` file. Shards never read stay as they are. A shard with files in both formats is read from the
+  store's.
+- **Failures in a migration,** each tested (`SidecarFormatTest`): a failed write of the marker leaves the store as it
+  was, and the next save writes it; a failed write of a shard leaves its `.properties` file to read, and the next save
+  migrates it; a failed delete of the old file leaves the new one read, and the shard dirty, so that the next save
+  deletes the old one.
+- **The whole suite under each format.** With the switch set to `xmi`, then `binary`, every test that does not
+  depend on the `.properties` layout passes: the manager's tests, the regression cases and the equivalence
+  properties, over the new formats. The tests of the `.properties` layout itself build their sidecars in it.
+- **Not yet:** the harness's cells and the runner do not have the format as a dimension; those are the next parts of
+  step 2. Neither is the version boundary crossed: a Tessera before step 2 ignores the marker and reads a migrated
+  shard as empty, so the switch is for stores that only this version opens.
+

@@ -36,7 +36,12 @@ final class PartitionCatalog {
     private final ShardedSidecar sidecar;
 
     PartitionCatalog(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX, SidecarPackage.Literals.CATALOG_ENTRY);
+        this(SidecarStore.fromSwitch(converter, directory));
+    }
+
+    /** Stored in {@code store}, in its format (ADR 0017). */
+    PartitionCatalog(SidecarStore store) {
+        this.sidecar = new ShardedSidecar(store, SIDECAR_PREFIX, SidecarPackage.Literals.CATALOG_ENTRY);
     }
 
     /** Record that {@code partitionId} belongs to model {@code modelId}. */

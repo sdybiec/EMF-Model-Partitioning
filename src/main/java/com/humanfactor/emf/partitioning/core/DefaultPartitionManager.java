@@ -245,9 +245,11 @@ public final class DefaultPartitionManager implements PartitionManager {
         // Sidecars persist through the ResourceSet's URIConverter, so they live on whatever
         // store backs the model (filesystem or an installed object store, §13.3); lazy loading
         // tolerates the store handler being registered after construction.
-        this.referenceIndex = new ReverseReferenceIndex(resourceSet.getURIConverter(), baseUri);
-        this.catalog = new PartitionCatalog(resourceSet.getURIConverter(), baseUri);
-        this.locationIndex = new LocationIndex(resourceSet.getURIConverter(), baseUri);
+        // One store for the three, so one marker of their format (ADR 0017, step 2).
+        SidecarStore sidecars = SidecarStore.fromSwitch(resourceSet.getURIConverter(), baseUri);
+        this.referenceIndex = new ReverseReferenceIndex(sidecars);
+        this.catalog = new PartitionCatalog(sidecars);
+        this.locationIndex = new LocationIndex(sidecars);
         this.crossReferences = new CrossReferenceScanner(resourceSet, bookkeeping, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);

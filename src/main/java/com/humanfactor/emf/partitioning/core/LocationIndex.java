@@ -53,7 +53,12 @@ final class LocationIndex {
     private final Map<String, Set<String>> read = new HashMap<>();
 
     LocationIndex(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX, SidecarPackage.Literals.LOCATION_ENTRY);
+        this(SidecarStore.fromSwitch(converter, directory));
+    }
+
+    /** Stored in {@code store}, in its format (ADR 0017). */
+    LocationIndex(SidecarStore store) {
+        this.sidecar = new ShardedSidecar(store, SIDECAR_PREFIX, SidecarPackage.Literals.LOCATION_ENTRY);
     }
 
     /** Record that {@code partitionId}'s stored copy holds the objects {@code objectIds}, and no others. */
