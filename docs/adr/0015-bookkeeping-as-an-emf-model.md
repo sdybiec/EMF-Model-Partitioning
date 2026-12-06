@@ -264,7 +264,7 @@ ModelForge (`-Pcodegen`).
         - under an eviction budget, 0.1–0.2% more heap after the reads. (The heap the reads retained had shown 1%
           less: the model makes its records at open, before that scenario's first reading.)
         - the same plain and under EMF Transaction;
-        - in code, 765 hand-written lines and 1,635 generated ones, against the 303 of the maps they would
+        - in code, 765 hand-written lines and 1,635 generated ones, against the 180 of the maps they would
           replace. In return the bookkeeping's own rules become EMF constraints.
     - **Then the rest of the state.** Done (2026-12-05), after the cost above was judged acceptable:
         - each partition's state, root, store token and version, in its record, which is its `DefaultPartition`'s
