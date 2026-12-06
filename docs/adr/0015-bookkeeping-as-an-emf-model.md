@@ -1,6 +1,6 @@
 # 0015 — Tessera's partition bookkeeping as an EMF model
 
-**Status:** Proposed · **Spec:** §6.4, §7.3, §9.4 · **Revised** 2026-12-04 with measurements
+**Status:** Superseded by [0016](0016-bookkeeping-is-an-emf-model.md), which accepts it as built (2026-12-06) · **Spec:** §6.4, §7.3, §9.4 · **Revised** 2026-12-04 with measurements
 ([bookkeeping formats](../research/bookkeeping-formats.md)), and 2026-12-05 as the prototype builds it
 
 ## Context
