@@ -261,7 +261,8 @@ ModelForge (`-Pcodegen`).
           opening, reading, eviction under a budget, the read mix, and the update and save;
         - after a cold open, 80–95 bytes more heap per partition, 5.6% pooled, down from the prototype's 7.2%:
           generated classes save more than the moved state adds; 3.5–3.9% after reads;
-        - under an eviction budget, 1% *less* heap than the maps, not yet explained;
+        - under an eviction budget, 0.1–0.2% more heap after the reads. (The heap the reads retained had shown 1%
+          less: the model makes its records at open, before that scenario's first reading.)
         - the same plain and under EMF Transaction;
         - in code, 765 hand-written lines and 1,635 generated ones, against the 303 of the maps they would
           replace. In return the bookkeeping's own rules become EMF constraints.

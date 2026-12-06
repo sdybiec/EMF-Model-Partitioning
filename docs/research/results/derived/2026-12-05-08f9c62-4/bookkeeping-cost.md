@@ -65,66 +65,66 @@ ADR 0015's EMF bookkeeping (dynamic EMF) against today's maps, Tessera only, at 
 | plain | sharded | 99,994 | B = 64, W = 1107, uniform | 3 + 3 | 2,628.96 ms | 2,875.35 ms | 1.094 (0.840–1.156) |
 | plain | sharded | 99,994 | B = 64, W = 1107, zipf | 3 + 3 | 2,056.41 ms | 1,895.91 ms | 0.922 (0.846–1.137) |
 
-## eviction-budget: `heap_retained_delta`
+## eviction-budget: `heap_used_after`
 
 | Access | Hub | Objects | Cell | Forks | Maps | EMF | EMF / maps (95% CI) | EMF − maps |
 |---|---|--:|---|--:|--:|--:|--:|--:|
-| emf_transaction | root | 99,968 | B = 1, W = 1123, uniform | 3 + 3 | 11,077 KiB | 10,968 KiB | 0.990 (0.984–0.994) | -109 KiB |
-| emf_transaction | root | 99,968 | B = 1, W = 1123, zipf | 3 + 3 | 7,506 KiB | 7,407 KiB | 0.987 (0.976–0.996) | -99 KiB |
-| emf_transaction | root | 99,968 | B = 1024, W = 1123, uniform | 3 + 3 | 44,989 KiB | 44,851 KiB | 0.997 (0.995–0.997) | -138 KiB |
-| emf_transaction | root | 99,968 | B = 1024, W = 1123, zipf | 3 + 3 | 28,449 KiB | 28,476 KiB | 1.001 (0.994–1.003) | +27 KiB |
-| emf_transaction | root | 99,968 | B = 1124, W = 1123, uniform | 3 + 3 | 44,905 KiB | 44,897 KiB | 1.000 (0.999–1.001) | -7 KiB |
-| emf_transaction | root | 99,968 | B = 1124, W = 1123, zipf | 3 + 3 | 28,521 KiB | 28,417 KiB | 0.996 (0.995–1.000) | -104 KiB |
-| emf_transaction | root | 99,968 | B = 16, W = 1123, uniform | 3 + 3 | 11,639 KiB | 11,405 KiB | 0.980 (0.976–0.998) | -233 KiB |
-| emf_transaction | root | 99,968 | B = 16, W = 1123, zipf | 3 + 3 | 7,960 KiB | 7,855 KiB | 0.987 (0.983–0.992) | -105 KiB |
-| emf_transaction | root | 99,968 | B = 256, W = 1123, uniform | 3 + 3 | 20,643 KiB | 20,475 KiB | 0.992 (0.989–0.995) | -168 KiB |
-| emf_transaction | root | 99,968 | B = 256, W = 1123, zipf | 3 + 3 | 16,922 KiB | 16,935 KiB | 1.001 (0.996–1.007) | +13 KiB |
-| emf_transaction | root | 99,968 | B = 4, W = 1123, uniform | 3 + 3 | 11,129 KiB | 10,973 KiB | 0.986 (0.976–0.999) | -155 KiB |
-| emf_transaction | root | 99,968 | B = 4, W = 1123, zipf | 3 + 3 | 7,527 KiB | 7,441 KiB | 0.989 (0.983–0.989) | -86 KiB |
-| emf_transaction | root | 99,968 | B = 64, W = 1123, uniform | 3 + 3 | 13,396 KiB | 13,276 KiB | 0.991 (0.981–1.002) | -120 KiB |
-| emf_transaction | root | 99,968 | B = 64, W = 1123, zipf | 3 + 3 | 9,679 KiB | 9,572 KiB | 0.989 (0.982–0.996) | -107 KiB |
-| emf_transaction | sharded | 99,994 | B = 1, W = 1107, uniform | 3 + 3 | 11,512 KiB | 11,336 KiB | 0.985 (0.975–1.003) | -176 KiB |
-| emf_transaction | sharded | 99,994 | B = 1, W = 1107, zipf | 3 + 3 | 7,634 KiB | 7,547 KiB | 0.989 (0.978–0.996) | -87 KiB |
-| emf_transaction | sharded | 99,994 | B = 1024, W = 1107, uniform | 3 + 3 | 48,227 KiB | 48,194 KiB | 0.999 (0.993–1.001) | -32 KiB |
-| emf_transaction | sharded | 99,994 | B = 1024, W = 1107, zipf | 3 + 3 | 30,374 KiB | 30,299 KiB | 0.998 (0.995–1.001) | -75 KiB |
-| emf_transaction | sharded | 99,994 | B = 1178, W = 1107, uniform | 3 + 3 | 48,223 KiB | 48,141 KiB | 0.998 (0.993–1.001) | -82 KiB |
-| emf_transaction | sharded | 99,994 | B = 1178, W = 1107, zipf | 3 + 3 | 30,418 KiB | 30,396 KiB | 0.999 (0.998–1.000) | -22 KiB |
-| emf_transaction | sharded | 99,994 | B = 16, W = 1107, uniform | 3 + 3 | 12,014 KiB | 11,782 KiB | 0.981 (0.968–0.990) | -231 KiB |
-| emf_transaction | sharded | 99,994 | B = 16, W = 1107, zipf | 3 + 3 | 8,068 KiB | 7,967 KiB | 0.987 (0.983–0.990) | -101 KiB |
-| emf_transaction | sharded | 99,994 | B = 256, W = 1107, uniform | 3 + 3 | 21,015 KiB | 20,818 KiB | 0.991 (0.990–0.998) | -197 KiB |
-| emf_transaction | sharded | 99,994 | B = 256, W = 1107, zipf | 3 + 3 | 16,912 KiB | 16,724 KiB | 0.989 (0.986–0.999) | -189 KiB |
-| emf_transaction | sharded | 99,994 | B = 4, W = 1107, uniform | 3 + 3 | 11,489 KiB | 11,356 KiB | 0.988 (0.977–1.004) | -133 KiB |
-| emf_transaction | sharded | 99,994 | B = 4, W = 1107, zipf | 3 + 3 | 7,667 KiB | 7,510 KiB | 0.979 (0.975–0.989) | -158 KiB |
-| emf_transaction | sharded | 99,994 | B = 64, W = 1107, uniform | 3 + 3 | 13,899 KiB | 13,621 KiB | 0.980 (0.976–1.002) | -278 KiB |
-| emf_transaction | sharded | 99,994 | B = 64, W = 1107, zipf | 3 + 3 | 9,766 KiB | 9,718 KiB | 0.995 (0.983–1.001) | -48 KiB |
-| plain | root | 99,968 | B = 1, W = 1123, uniform | 3 + 3 | 11,136 KiB | 10,843 KiB | 0.974 (0.969–0.979) | -293 KiB |
-| plain | root | 99,968 | B = 1, W = 1123, zipf | 3 + 3 | 7,501 KiB | 7,334 KiB | 0.978 (0.973–0.981) | -167 KiB |
-| plain | root | 99,968 | B = 1024, W = 1123, uniform | 3 + 3 | 45,645 KiB | 45,495 KiB | 0.997 (0.996–1.001) | -150 KiB |
-| plain | root | 99,968 | B = 1024, W = 1123, zipf | 3 + 3 | 28,930 KiB | 28,888 KiB | 0.999 (0.993–1.001) | -43 KiB |
-| plain | root | 99,968 | B = 1124, W = 1123, uniform | 3 + 3 | 45,541 KiB | 45,357 KiB | 0.996 (0.993–0.998) | -184 KiB |
-| plain | root | 99,968 | B = 1124, W = 1123, zipf | 3 + 3 | 28,968 KiB | 28,822 KiB | 0.995 (0.992–0.998) | -146 KiB |
-| plain | root | 99,968 | B = 16, W = 1123, uniform | 3 + 3 | 11,574 KiB | 11,350 KiB | 0.981 (0.965–1.004) | -224 KiB |
-| plain | root | 99,968 | B = 16, W = 1123, zipf | 3 + 3 | 7,958 KiB | 7,771 KiB | 0.976 (0.973–0.982) | -187 KiB |
-| plain | root | 99,968 | B = 256, W = 1123, uniform | 3 + 3 | 20,319 KiB | 20,183 KiB | 0.993 (0.992–0.997) | -136 KiB |
-| plain | root | 99,968 | B = 256, W = 1123, zipf | 3 + 3 | 16,944 KiB | 16,761 KiB | 0.989 (0.984–0.996) | -183 KiB |
-| plain | root | 99,968 | B = 4, W = 1123, uniform | 3 + 3 | 11,161 KiB | 10,922 KiB | 0.979 (0.975–0.993) | -239 KiB |
-| plain | root | 99,968 | B = 4, W = 1123, zipf | 3 + 3 | 7,527 KiB | 7,366 KiB | 0.979 (0.973–0.992) | -161 KiB |
-| plain | root | 99,968 | B = 64, W = 1123, uniform | 3 + 3 | 13,378 KiB | 13,201 KiB | 0.987 (0.984–0.999) | -176 KiB |
-| plain | root | 99,968 | B = 64, W = 1123, zipf | 3 + 3 | 9,651 KiB | 9,521 KiB | 0.987 (0.975–0.992) | -130 KiB |
-| plain | sharded | 99,994 | B = 1, W = 1107, uniform | 3 + 3 | 11,456 KiB | 11,424 KiB | 0.997 (0.982–1.007) | -32 KiB |
-| plain | sharded | 99,994 | B = 1, W = 1107, zipf | 3 + 3 | 7,641 KiB | 7,535 KiB | 0.986 (0.977–0.992) | -107 KiB |
-| plain | sharded | 99,994 | B = 1024, W = 1107, uniform | 3 + 3 | 48,850 KiB | 48,839 KiB | 1.000 (0.996–1.001) | -10 KiB |
-| plain | sharded | 99,994 | B = 1024, W = 1107, zipf | 3 + 3 | 30,796 KiB | 30,763 KiB | 0.999 (0.995–1.001) | -33 KiB |
-| plain | sharded | 99,994 | B = 1178, W = 1107, uniform | 3 + 3 | 48,862 KiB | 48,833 KiB | 0.999 (0.997–1.001) | -29 KiB |
-| plain | sharded | 99,994 | B = 1178, W = 1107, zipf | 3 + 3 | 30,793 KiB | 30,699 KiB | 0.997 (0.997–0.999) | -94 KiB |
-| plain | sharded | 99,994 | B = 16, W = 1107, uniform | 3 + 3 | 12,005 KiB | 11,872 KiB | 0.989 (0.983–0.998) | -133 KiB |
-| plain | sharded | 99,994 | B = 16, W = 1107, zipf | 3 + 3 | 8,117 KiB | 7,993 KiB | 0.985 (0.982–1.018) | -125 KiB |
-| plain | sharded | 99,994 | B = 256, W = 1107, uniform | 3 + 3 | 20,767 KiB | 20,694 KiB | 0.996 (0.995–0.998) | -73 KiB |
-| plain | sharded | 99,994 | B = 256, W = 1107, zipf | 3 + 3 | 16,775 KiB | 16,714 KiB | 0.996 (0.990–1.003) | -61 KiB |
-| plain | sharded | 99,994 | B = 4, W = 1107, uniform | 3 + 3 | 11,555 KiB | 11,442 KiB | 0.990 (0.988–0.998) | -113 KiB |
-| plain | sharded | 99,994 | B = 4, W = 1107, zipf | 3 + 3 | 7,630 KiB | 7,581 KiB | 0.994 (0.984–1.013) | -49 KiB |
-| plain | sharded | 99,994 | B = 64, W = 1107, uniform | 3 + 3 | 13,803 KiB | 13,696 KiB | 0.992 (0.983–1.004) | -108 KiB |
-| plain | sharded | 99,994 | B = 64, W = 1107, zipf | 3 + 3 | 9,775 KiB | 9,641 KiB | 0.986 (0.977–0.997) | -135 KiB |
+| emf_transaction | root | 99,968 | B = 1, W = 1123, uniform | 3 + 3 | 20,728 KiB | 20,749 KiB | 1.001 (0.998–1.003) | +21 KiB |
+| emf_transaction | root | 99,968 | B = 1, W = 1123, zipf | 3 + 3 | 17,162 KiB | 17,191 KiB | 1.002 (0.997–1.006) | +29 KiB |
+| emf_transaction | root | 99,968 | B = 1024, W = 1123, uniform | 3 + 3 | 54,642 KiB | 54,639 KiB | 1.000 (0.998–1.000) | -3 KiB |
+| emf_transaction | root | 99,968 | B = 1024, W = 1123, zipf | 3 + 3 | 38,100 KiB | 38,260 KiB | 1.004 (0.999–1.006) | +161 KiB |
+| emf_transaction | root | 99,968 | B = 1124, W = 1123, uniform | 3 + 3 | 54,558 KiB | 54,682 KiB | 1.002 (1.002–1.003) | +125 KiB |
+| emf_transaction | root | 99,968 | B = 1124, W = 1123, zipf | 3 + 3 | 38,172 KiB | 38,200 KiB | 1.001 (0.999–1.004) | +29 KiB |
+| emf_transaction | root | 99,968 | B = 16, W = 1123, uniform | 3 + 3 | 21,295 KiB | 21,190 KiB | 0.995 (0.993–1.005) | -105 KiB |
+| emf_transaction | root | 99,968 | B = 16, W = 1123, zipf | 3 + 3 | 17,615 KiB | 17,643 KiB | 1.002 (1.000–1.004) | +28 KiB |
+| emf_transaction | root | 99,968 | B = 256, W = 1123, uniform | 3 + 3 | 30,294 KiB | 30,261 KiB | 0.999 (0.997–1.001) | -33 KiB |
+| emf_transaction | root | 99,968 | B = 256, W = 1123, zipf | 3 + 3 | 26,578 KiB | 26,719 KiB | 1.005 (1.002–1.010) | +140 KiB |
+| emf_transaction | root | 99,968 | B = 4, W = 1123, uniform | 3 + 3 | 20,782 KiB | 20,759 KiB | 0.999 (0.994–1.006) | -24 KiB |
+| emf_transaction | root | 99,968 | B = 4, W = 1123, zipf | 3 + 3 | 17,180 KiB | 17,224 KiB | 1.003 (1.000–1.003) | +44 KiB |
+| emf_transaction | root | 99,968 | B = 64, W = 1123, uniform | 3 + 3 | 23,051 KiB | 23,058 KiB | 1.000 (0.995–1.007) | +8 KiB |
+| emf_transaction | root | 99,968 | B = 64, W = 1123, zipf | 3 + 3 | 19,333 KiB | 19,359 KiB | 1.001 (0.998–1.005) | +26 KiB |
+| emf_transaction | sharded | 99,994 | B = 1, W = 1107, uniform | 3 + 3 | 19,514 KiB | 19,512 KiB | 1.000 (0.996–1.010) | -2 KiB |
+| emf_transaction | sharded | 99,994 | B = 1, W = 1107, zipf | 3 + 3 | 15,637 KiB | 15,721 KiB | 1.005 (1.000–1.009) | +84 KiB |
+| emf_transaction | sharded | 99,994 | B = 1024, W = 1107, uniform | 3 + 3 | 56,229 KiB | 56,370 KiB | 1.002 (0.997–1.004) | +140 KiB |
+| emf_transaction | sharded | 99,994 | B = 1024, W = 1107, zipf | 3 + 3 | 38,377 KiB | 38,504 KiB | 1.003 (1.001–1.005) | +127 KiB |
+| emf_transaction | sharded | 99,994 | B = 1178, W = 1107, uniform | 3 + 3 | 56,226 KiB | 56,360 KiB | 1.002 (0.997–1.004) | +134 KiB |
+| emf_transaction | sharded | 99,994 | B = 1178, W = 1107, zipf | 3 + 3 | 38,419 KiB | 38,570 KiB | 1.004 (1.003–1.005) | +151 KiB |
+| emf_transaction | sharded | 99,994 | B = 16, W = 1107, uniform | 3 + 3 | 20,015 KiB | 19,979 KiB | 0.998 (0.991–1.002) | -36 KiB |
+| emf_transaction | sharded | 99,994 | B = 16, W = 1107, zipf | 3 + 3 | 16,070 KiB | 16,142 KiB | 1.004 (1.002–1.006) | +71 KiB |
+| emf_transaction | sharded | 99,994 | B = 256, W = 1107, uniform | 3 + 3 | 29,018 KiB | 28,993 KiB | 0.999 (0.998–1.005) | -26 KiB |
+| emf_transaction | sharded | 99,994 | B = 256, W = 1107, zipf | 3 + 3 | 24,915 KiB | 24,943 KiB | 1.001 (0.999–1.006) | +28 KiB |
+| emf_transaction | sharded | 99,994 | B = 4, W = 1107, uniform | 3 + 3 | 19,489 KiB | 19,573 KiB | 1.004 (0.995–1.011) | +84 KiB |
+| emf_transaction | sharded | 99,994 | B = 4, W = 1107, zipf | 3 + 3 | 15,670 KiB | 15,727 KiB | 1.004 (1.001–1.006) | +57 KiB |
+| emf_transaction | sharded | 99,994 | B = 64, W = 1107, uniform | 3 + 3 | 21,899 KiB | 21,841 KiB | 0.997 (0.993–1.009) | -58 KiB |
+| emf_transaction | sharded | 99,994 | B = 64, W = 1107, zipf | 3 + 3 | 17,768 KiB | 17,894 KiB | 1.007 (1.001–1.010) | +125 KiB |
+| plain | root | 99,968 | B = 1, W = 1123, uniform | 3 + 3 | 20,296 KiB | 20,210 KiB | 0.996 (0.992–0.999) | -86 KiB |
+| plain | root | 99,968 | B = 1, W = 1123, zipf | 3 + 3 | 16,677 KiB | 16,700 KiB | 1.001 (0.999–1.003) | +23 KiB |
+| plain | root | 99,968 | B = 1024, W = 1123, uniform | 3 + 3 | 54,820 KiB | 54,861 KiB | 1.001 (1.000–1.003) | +41 KiB |
+| plain | root | 99,968 | B = 1024, W = 1123, zipf | 3 + 3 | 38,107 KiB | 38,240 KiB | 1.003 (1.000–1.005) | +133 KiB |
+| plain | root | 99,968 | B = 1124, W = 1123, uniform | 3 + 3 | 54,718 KiB | 54,724 KiB | 1.000 (0.998–1.002) | +7 KiB |
+| plain | root | 99,968 | B = 1124, W = 1123, zipf | 3 + 3 | 38,147 KiB | 38,191 KiB | 1.001 (0.999–1.003) | +44 KiB |
+| plain | root | 99,968 | B = 16, W = 1123, uniform | 3 + 3 | 20,751 KiB | 20,715 KiB | 0.998 (0.990–1.012) | -36 KiB |
+| plain | root | 99,968 | B = 16, W = 1123, zipf | 3 + 3 | 17,120 KiB | 17,135 KiB | 1.001 (0.998–1.002) | +15 KiB |
+| plain | root | 99,968 | B = 256, W = 1123, uniform | 3 + 3 | 29,483 KiB | 29,550 KiB | 1.002 (1.001–1.004) | +67 KiB |
+| plain | root | 99,968 | B = 256, W = 1123, zipf | 3 + 3 | 26,121 KiB | 26,128 KiB | 1.000 (0.997–1.005) | +7 KiB |
+| plain | root | 99,968 | B = 4, W = 1123, uniform | 3 + 3 | 20,338 KiB | 20,289 KiB | 0.998 (0.996–1.006) | -48 KiB |
+| plain | root | 99,968 | B = 4, W = 1123, zipf | 3 + 3 | 16,701 KiB | 16,735 KiB | 1.002 (1.000–1.008) | +33 KiB |
+| plain | root | 99,968 | B = 64, W = 1123, uniform | 3 + 3 | 22,557 KiB | 22,569 KiB | 1.001 (0.999–1.008) | +12 KiB |
+| plain | root | 99,968 | B = 64, W = 1123, zipf | 3 + 3 | 18,829 KiB | 18,889 KiB | 1.003 (0.998–1.006) | +60 KiB |
+| plain | sharded | 99,994 | B = 1, W = 1107, uniform | 3 + 3 | 19,005 KiB | 19,106 KiB | 1.005 (0.996–1.013) | +101 KiB |
+| plain | sharded | 99,994 | B = 1, W = 1107, zipf | 3 + 3 | 15,160 KiB | 15,217 KiB | 1.004 (0.997–1.005) | +57 KiB |
+| plain | sharded | 99,994 | B = 1024, W = 1107, uniform | 3 + 3 | 56,400 KiB | 56,494 KiB | 1.002 (0.999–1.003) | +94 KiB |
+| plain | sharded | 99,994 | B = 1024, W = 1107, zipf | 3 + 3 | 38,309 KiB | 38,444 KiB | 1.004 (1.000–1.005) | +135 KiB |
+| plain | sharded | 99,994 | B = 1178, W = 1107, uniform | 3 + 3 | 56,377 KiB | 56,515 KiB | 1.002 (1.000–1.003) | +139 KiB |
+| plain | sharded | 99,994 | B = 1178, W = 1107, zipf | 3 + 3 | 38,343 KiB | 38,381 KiB | 1.001 (1.001–1.003) | +38 KiB |
+| plain | sharded | 99,994 | B = 16, W = 1107, uniform | 3 + 3 | 19,547 KiB | 19,555 KiB | 1.000 (0.997–1.007) | +8 KiB |
+| plain | sharded | 99,994 | B = 16, W = 1107, zipf | 3 + 3 | 15,633 KiB | 15,674 KiB | 1.003 (0.998–1.018) | +42 KiB |
+| plain | sharded | 99,994 | B = 256, W = 1107, uniform | 3 + 3 | 28,315 KiB | 28,352 KiB | 1.001 (1.001–1.003) | +37 KiB |
+| plain | sharded | 99,994 | B = 256, W = 1107, zipf | 3 + 3 | 24,324 KiB | 24,388 KiB | 1.003 (1.000–1.007) | +64 KiB |
+| plain | sharded | 99,994 | B = 4, W = 1107, uniform | 3 + 3 | 19,104 KiB | 19,124 KiB | 1.001 (1.000–1.006) | +20 KiB |
+| plain | sharded | 99,994 | B = 4, W = 1107, zipf | 3 + 3 | 15,178 KiB | 15,262 KiB | 1.006 (1.001–1.013) | +84 KiB |
+| plain | sharded | 99,994 | B = 64, W = 1107, uniform | 3 + 3 | 21,351 KiB | 21,349 KiB | 1.000 (0.995–1.009) | -2 KiB |
+| plain | sharded | 99,994 | B = 64, W = 1107, zipf | 3 + 3 | 17,326 KiB | 17,324 KiB | 1.000 (0.994–1.006) | -1 KiB |
 
 ## Pooled over cells
 
@@ -134,5 +134,5 @@ The geometric mean of the cells' ratios, with a 95% bootstrap interval that resa
 |---|---|---|--:|--:|---|
 | eviction-budget | `read_time` | emf_transaction | 28 | 1.013 (0.995–1.051) | forks |
 | eviction-budget | `read_time` | plain | 28 | 1.020 (0.992–1.047) | forks |
-| eviction-budget | `heap_retained_delta` | emf_transaction | 28 | 0.991 (0.990–0.993) | forks |
-| eviction-budget | `heap_retained_delta` | plain | 28 | 0.990 (0.989–0.992) | forks |
+| eviction-budget | `heap_used_after` | emf_transaction | 28 | 1.002 (1.001–1.003) | forks |
+| eviction-budget | `heap_used_after` | plain | 28 | 1.001 (1.001–1.003) | forks |

@@ -23,8 +23,8 @@ second fork to resample. Its experiment's pooled interval then resamples the cel
 and says so.
 
 The scenarios and metrics: cold-start (open and first access; retained heap), update-save (update and save;
-save), cold-random-read (open and reads; retained heap), eviction-budget (reads; retained heap) and read-mix
-(the mix; retained heap). A cell is everything that tells two configurations apart: access mode, hub policy,
+save), cold-random-read (open and reads; retained heap), eviction-budget (reads; the heap after them, as its
+memory window opens after the cold open) and read-mix (the mix; retained heap). A cell is everything that tells two configurations apart: access mode, hub policy,
 size, change kind, eviction budget, working set, access distribution and locality.
 
 Standard library only:  python3 tools/research/bookkeeping_cost.py docs/research/results/raw/<run-id>
@@ -43,7 +43,10 @@ METRICS = {
     "cold-start": [("open_first_access_time", "time"), ("heap_retained_delta", "memory")],
     "update-save": [("update_save_time", "time"), ("save_time", "time")],  # the scenario records no heap
     "cold-random-read": [("open_read_time", "time"), ("heap_retained_delta", "memory")],
-    "eviction-budget": [("read_time", "time"), ("heap_retained_delta", "memory")],
+    # Its memory window opens after the cold open, so the retained delta leaves out what each bookkeeping builds
+    # at open. The EMF model makes a record for every partition the root names then, and the maps their registry
+    # entries only as each partition loads: the delta would flatter the model. The heap after the reads is whole.
+    "eviction-budget": [("read_time", "time"), ("heap_used_after", "memory")],
     "read-mix": [("read_mix_time", "time"), ("heap_retained_delta", "memory")],
 }
 # The fields of a cell beyond experiment, access mode, hub policy and size, as the table labels them.

@@ -1352,7 +1352,8 @@ performance scenarios. It is on commit `08f9c62`, which also has the fix for fin
 - **The read scenarios.** [`bookkeeping_cost.py`](../../tools/research/bookkeeping_cost.py) now pairs cold random
   read, eviction budget and the read mix too. A cell there is also told apart by its budget, working set, access
   distribution and locality. A read-mix cell has one fork a side, so it has no interval of its own, and the pooled
-  interval resamples the cells instead of their forks.
+  interval resamples the cells instead of their forks. For the eviction budget it compares the heap after the
+  reads, not the heap they retained: see below.
 
 The runs were made one at a time, on the 4-vCPU cloud VM with nothing else running on it, at the equal heap of 1 GiB.
 The caveat of section 16 stands: that VM failed the plan's timing gate, so the time ratios are less certain than the
@@ -1376,7 +1377,7 @@ No fork failed. Pooled over cells, EMF over maps, with 95% intervals:
 | update and save | save | 1.011 (0.980–1.043) | 1.002 (0.978–1.026) | 0.997 (0.965–1.043) |
 | cold random read | heap retained | 1.036 (1.034–1.037) | 1.034 (1.033–1.037) | not measured |
 | cold random read | open and reads | 1.029 (0.986–1.060) | 1.014 (0.968–1.057) | not measured |
-| eviction budget | heap retained | 0.990 (0.989–0.992) | 0.991 (0.990–0.993) | not measured |
+| eviction budget | heap after the reads | 1.001 (1.001–1.003) | 1.002 (1.001–1.003) | not measured |
 | eviction budget | reads | 1.020 (0.992–1.047) | 1.013 (0.995–1.051) | not measured |
 | read mix | heap retained | 1.039 (1.029–1.049) | 1.039 (1.029–1.049) | not measured |
 | read mix | the mix | 1.007 (0.979–1.035) | 1.004 (0.972–1.033) | not measured |
@@ -1405,12 +1406,21 @@ What it shows:
   ([measured](bookkeeping-formats.md#dynamic-emf-against-generated-classes)), and that saves more than the moved
   state adds. After cold random reads the difference is 3.5%, and after the read mix 3.9%: the same few bytes a
   partition, against a larger total.
-- **Under a budget, the model retains slightly less.** In the eviction-budget scenario, the EMF bookkeeping retains
-  1% less than the maps, pooled, with a tight interval. 32 of its 56 cells are significantly lower, by up to 2.6%
-  (−293 KiB, with the root hub, B = 1, uniform reads), and none is higher. This has not been explained. Something
-  the maps keep for an evicted partition, and the model does not, would fit it: the difference is largest at small
-  budgets, where most partitions have been evicted. It is a finding to trace before the numbers go into the paper,
-  not a reason for or against the decision.
+- **Under a budget, the same heap.** After the reads, the EMF bookkeeping holds 0.1–0.2% more than the maps:
+  +37 KiB in the median cell, from −105 to +161 KiB, on 15–55 MiB. The heap they *retained* had suggested the
+  opposite: 1% less, in 32 of 56 cells, by up to 293 KiB. That was the scenario's measuring window, not the
+  bookkeeping:
+    - **Where the window opens.** The eviction-budget scenario takes its first reading after the cold open,
+      because it times the reads alone. The other scenarios take it before the open.
+    - **What the open builds.** Loading the root partition records a containing-partition hint for every partition
+      its contents name, about 1,100 here. The EMF model keeps a hint as the reference `containedIn` between two
+      records, so it makes a record for each partition then: it starts the reads 190 KiB higher with the root hub,
+      and 133 KiB higher sharded, 120–170 bytes a partition. The maps keep a hint as one map entry.
+    - **What the reads build.** As each partition first loads, the maps add its registry entries: by resource, by
+      ID, by root. The EMF model fills in the record it already has. So the maps grow more during the reads, and
+      the retained heap, which counts only the reads, favoured the model by what it had spent before them.
+
+  The bookkeeping costs here, then, what it costs everywhere else: a little more heap, made at open.
 - **The same plain and under EMF Transaction**, as in section 16.
 
 **The code.** As built, both bookkeepings exist side by side, behind the `Bookkeeping` seam, so nothing has been
@@ -1436,5 +1446,6 @@ What it does not show:
   per-object indexes are still outside the model.
 
 **Reading.** On cost, nothing measured here argues against ADR 0015. Time does not change, and the heap cost is
-smaller than the prototype's: under 100 bytes a partition, 3–6% of what Tessera retains. What remains to weigh is
+smaller than the prototype's: under 100 bytes a partition, 3–6% of what Tessera retains after opening and reading,
+0.1–0.2% of its whole heap under an eviction budget. What remains to weigh is
 the code: more of it, partly generated, against rules that EMF checks itself.
