@@ -1743,9 +1743,29 @@ many small files in the new formats, not in writing one.
 
 **For the default format,** then: XMI and binary cost nothing that matters at rest or written, and a session's first
 whole-index read two to three times as much as `.properties`: at 10⁶ objects, about 115 ms more a session in XMI and
-180 to 190 ms more in binary. Three things could narrow that before the decision, none measured yet: EMF's parser pool for XMI
-(`XMLResource.OPTION_USE_PARSER_POOL`), which takes the parser's setup off each shard; reading only the shards a plan's
-re-homes need, rather than both indexes whole; and fewer, larger shards in the stored formats. The read mix, which
-the plan names too, has not been run: it is two hours or more, and its sessions are long, where the whole-index read
-is paid once. The decision on the default format and the version boundary is left with these numbers.
+180 to 190 ms more in binary. Three things could narrow that before the decision: EMF's parser pool for XMI
+(`XMLResource.OPTION_USE_PARSER_POOL`), which takes the parser's setup off each shard, tried below; reading only the
+shards a plan's re-homes need, rather than both indexes whole; and fewer, larger shards in the stored formats. The
+read mix, which the plan names too, has not been run: it is two hours or more, and its sessions are long, where the
+whole-index read is paid once. The decision on the default format and the version boundary is left with these
+numbers.
+
+**The parser pool.** XMI shards are now read with parsers from one `XMLParserPoolImpl`, shared by every manager in the
+JVM (346fb2d). Update and save, run again in `.properties` and XMI, 20 cells, 2 forks each, 25 minutes:
+[`2026-12-06-346fb2d`](results/derived/2026-12-06-346fb2d/variant-xmi_sidecars-cost.md). Binary is untouched by the
+pool, and not run again. XMI against `.properties`, the geometric mean of the cells' ratios, before the pool and with
+it:
+
+| Save time | Before | With the pool |
+|---|--:|--:|
+| all 20 cells | 2.645 (2.567–2.709) | **1.993 (1.926–2.054)** |
+| adding a loan (S), 10 cells | 3.47 | 2.31 |
+| changing an attribute (A), 10 cells | 2.01 | 1.72 |
+| XMI's extra time a save, S, median of the cells | 44 ms | 22 ms |
+
+The pool halves what XMI adds where shards are small, and does least where they are large: at 10⁴ to 3·10⁴ objects,
+adding a loan in XMI went from 42 to 52 ms to 20 to 27 ms, against 8 to 13 ms in `.properties`; at 10⁶ objects,
+from 170 and 178 ms to 162 and 147 ms, against 58 and 65 ms. What is left is the parse itself, which grows with what
+the indexes hold, and what each of up to 512 files still costs to open and read. Each run pairs its cells within
+itself; the two runs' `.properties` times agree to within about 3 ms, so the before and after compare. The two levers left, reading fewer shards and fewer, larger shards, act on what the pool does not.
 

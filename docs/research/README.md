@@ -260,7 +260,9 @@ The runs of 2026-12-06, in the cloud container
 ([design review, section 20](design-review.md#step-2-part-3-the-measurement-2026-12-06)):
 
 - [`2026-12-06-5b1cf7a`](results/derived/2026-12-06-5b1cf7a/variant-xmi_sidecars-cost.md): cold start;
-- [`2026-12-06-5b1cf7a-2`](results/derived/2026-12-06-5b1cf7a-2/variant-xmi_sidecars-cost.md): update and save.
+- [`2026-12-06-5b1cf7a-2`](results/derived/2026-12-06-5b1cf7a-2/variant-xmi_sidecars-cost.md): update and save;
+- [`2026-12-06-346fb2d`](results/derived/2026-12-06-346fb2d/variant-xmi_sidecars-cost.md): update and save again,
+  `.properties` and XMI only, with XMI shards read through EMF's parser pool.
 
 ## Dynamic against generated objects
 
