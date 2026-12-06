@@ -1,0 +1,8 @@
+# failed-split-after-two-merges.seq under SHARDED (finding 57): the same loss, found by depth 4 in the four
+# object-store cells with SHARDED and B = 4.
+cell: seed 1, 66 objects, SHARDED, B = 4, S3
+MERGE o1-m
+MERGE o1-v
+FAULT 1
+SPLIT o1-v
+REFRESH o1-m
