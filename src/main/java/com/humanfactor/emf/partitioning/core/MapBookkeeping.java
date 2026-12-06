@@ -14,7 +14,11 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 
-/** {@link Bookkeeping} in Java maps, as Tessera has kept it: the {@link PartitionRegistry} and two maps beside it. */
+/**
+ * {@link Bookkeeping} in Java maps, as Tessera kept it before ADR 0016: the {@link PartitionRegistry} and two maps
+ * beside it. Chosen by {@code -Dtessera.bookkeeping=map} ({@link Bookkeeping#create}), for the research comparisons,
+ * until it is retired.
+ */
 final class MapBookkeeping implements Bookkeeping {
 
     private final PartitionRegistry registry = new PartitionRegistry();

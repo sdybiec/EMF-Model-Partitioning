@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -230,10 +231,27 @@ class EmfBookkeepingTest {
 
     @Test
     void anUnknownImplementationIsRefused() {
+        withSwitch("neither", () -> assertThrows(IllegalStateException.class, Bookkeeping::create));
+    }
+
+    /** ADR 0016: the EMF model unless the switch asks for the maps. */
+    @Test
+    void theModelIsTheDefaultAndTheMapsAreChosenByName() {
+        withSwitch(null, () -> assertInstanceOf(EmfBookkeeping.class, Bookkeeping.create()));
+        withSwitch("emf", () -> assertInstanceOf(EmfBookkeeping.class, Bookkeeping.create()));
+        withSwitch("map", () -> assertInstanceOf(MapBookkeeping.class, Bookkeeping.create()));
+    }
+
+    /** Run {@code body} with {@code tessera.bookkeeping} set to {@code value} (cleared if null), then put it back. */
+    private static void withSwitch(String value, Runnable body) {
         String before = System.getProperty("tessera.bookkeeping");
-        System.setProperty("tessera.bookkeeping", "neither");
+        if (value == null) {
+            System.clearProperty("tessera.bookkeeping");
+        } else {
+            System.setProperty("tessera.bookkeeping", value);
+        }
         try {
-            assertThrows(IllegalStateException.class, Bookkeeping::create);
+            body.run();
         } finally {
             if (before == null) {
                 System.clearProperty("tessera.bookkeeping");

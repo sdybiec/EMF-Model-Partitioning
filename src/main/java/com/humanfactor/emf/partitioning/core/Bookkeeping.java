@@ -17,7 +17,8 @@ import com.humanfactor.emf.partitioning.eviction.EvictionMarks;
  * The partition-level bookkeeping a {@link DefaultPartitionManager} keeps (ADR 0015): its registry of partitions
  * (L6), the containing-partition hints (L9), and its queued deletes (L10). The manager and its parts read and write
  * these records only through this interface, so that another representation can be put behind it:
- * {@link MapBookkeeping}, today's maps, and {@link EmfBookkeeping}, the EMF model ADR 0015 proposes.
+ * {@link EmfBookkeeping}, the EMF model of ADR 0016, and {@link MapBookkeeping}, the Java maps it replaced, until they
+ * are retired.
  *
  * <p>Each {@link DefaultPartition} stands in front of what it holds of its own (its lifecycle state, root, store token
  * and version), in its {@link PartitionCell}: under {@link EmfBookkeeping}, the partition's record. The eviction
@@ -30,12 +31,12 @@ import com.humanfactor.emf.partitioning.eviction.EvictionMarks;
 interface Bookkeeping {
 
     /**
-     * The bookkeeping a new manager keeps: {@link MapBookkeeping}, or {@link EmfBookkeeping} under
-     * {@code -Dtessera.bookkeeping=emf}. An internal switch, so that every test can run under either while ADR 0015's
-     * prototype is evaluated; not an option for applications.
+     * The bookkeeping a new manager keeps: {@link EmfBookkeeping} (ADR 0016), or {@link MapBookkeeping} under
+     * {@code -Dtessera.bookkeeping=map}. An internal switch, kept until the maps are retired so that the research
+     * comparisons and any test can still run under them; not an option for applications.
      */
     static Bookkeeping create() {
-        String which = System.getProperty("tessera.bookkeeping", "map");
+        String which = System.getProperty("tessera.bookkeeping", "emf");
         return switch (which) {
             case "map" -> new MapBookkeeping();
             case "emf" -> new EmfBookkeeping();
