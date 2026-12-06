@@ -243,12 +243,13 @@ take many hours in every cell. Development runs three tiers of them:
    failed read or write is handled.** Depth 3, with every write failed up to depth 3 and every read up to
    depth 2, in two cells: `SHARDED` at B = 4 on files with plain access, and `SHARDED` at B = 4 on the
    object store under EMF Transaction. When the change touches the bookkeeping, add the second cell under
-   the EMF bookkeeping too. Run it with `tools/exhaustive.py`, which splits the cells into shards of a few
+   the EMF bookkeeping too; when it touches the sidecars' stored formats (ADR 0017), add the first cell with
+   XMI sidecars and the second with binary ones. Run it with `tools/exhaustive.py`, which splits the cells into shards of a few
    minutes, runs one on each core, and resumes where it stopped if it is interrupted. On four cores it
    takes about 20 minutes:
 
     ```bash
-    python3 tools/exhaustive.py run --tier 2                # or --tier 2-bookkeeping, for the third cell
+    python3 tools/exhaustive.py run --tier 2    # or --tier 2-bookkeeping, or --tier 2-sidecars, for the others
     ```
 
     Or run the **Exhaustive sequences** workflow from the Actions tab, on the branch to test. The run ends

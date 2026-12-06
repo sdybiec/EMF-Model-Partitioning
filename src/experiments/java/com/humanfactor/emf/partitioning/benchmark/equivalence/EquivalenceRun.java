@@ -54,9 +54,21 @@ public final class EquivalenceRun implements AutoCloseable {
      * @param access   Tessera's access strategy
      * @param eviction Tessera's eviction manager
      * @param bookkeeping how Tessera keeps its partition-level bookkeeping
+     * @param sidecars the format a store's sidecars are written in, when it is new
      */
     public record Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
-                       Eviction eviction, Bookkeeping bookkeeping) {
+                       Eviction eviction, Bookkeeping bookkeeping, Sidecars sidecars) {
+
+        /** A cell with {@code .properties} sidecars. */
+        public Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
+                    Eviction eviction, Bookkeeping bookkeeping) {
+            this(seed, objects, hub, budget, storage, access, eviction, bookkeeping, Sidecars.PROPERTIES_SIDECARS);
+        }
+
+        /** This cell with its sidecars in {@code format}. */
+        public Cell withSidecars(Sidecars format) {
+            return new Cell(seed, objects, hub, budget, storage, access, eviction, bookkeeping, format);
+        }
 
         /** A cell with the map bookkeeping. */
         public Cell(long seed, long objects, HubPolicy hub, int budget, Storage storage, Access access,
@@ -94,8 +106,9 @@ public final class EquivalenceRun implements AutoCloseable {
         static final int TINY_BRANCHES = 5;
 
         /**
-         * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy, eviction manager
-         * and bookkeeping when they are not the defaults: {@code , S3, EMF_TRANSACTION, FAIR, EMF_BOOKKEEPING}.
+         * As {@code seed 6, 500 objects, SHARDED, B = 4}, followed by the storage, access strategy, eviction manager,
+         * bookkeeping and sidecar format when they are not the defaults:
+         * {@code , S3, EMF_TRANSACTION, FAIR, EMF_BOOKKEEPING, XMI_SIDECARS}.
          */
         @Override
         public String toString() {
@@ -103,7 +116,8 @@ public final class EquivalenceRun implements AutoCloseable {
                     + (storage == Storage.FILE ? "" : ", " + storage)
                     + (access == Access.PLAIN ? "" : ", " + access)
                     + (eviction == Eviction.DEFAULT ? "" : ", " + eviction)
-                    + (bookkeeping == Bookkeeping.MAP_BOOKKEEPING ? "" : ", " + bookkeeping);
+                    + (bookkeeping == Bookkeeping.MAP_BOOKKEEPING ? "" : ", " + bookkeeping)
+                    + (sidecars == Sidecars.PROPERTIES_SIDECARS ? "" : ", " + sidecars);
         }
 
         /** Parse what {@link #toString} wrote; the optional parts in any order. */
@@ -113,6 +127,7 @@ public final class EquivalenceRun implements AutoCloseable {
             Access access = Access.PLAIN;
             Eviction eviction = Eviction.DEFAULT;
             Bookkeeping bookkeeping = Bookkeeping.MAP_BOOKKEEPING;
+            Sidecars sidecars = Sidecars.PROPERTIES_SIDECARS;
             for (int i = 8; i < parts.length; i++) {
                 String part = parts[i];
                 if (isConstant(Storage.class, part)) {
@@ -121,12 +136,14 @@ public final class EquivalenceRun implements AutoCloseable {
                     access = Access.valueOf(part);
                 } else if (isConstant(Bookkeeping.class, part)) {
                     bookkeeping = Bookkeeping.valueOf(part);
+                } else if (isConstant(Sidecars.class, part)) {
+                    sidecars = Sidecars.valueOf(part);
                 } else {
                     eviction = Eviction.valueOf(part);
                 }
             }
             return new Cell(Long.parseLong(parts[1]), Long.parseLong(parts[2]), HubPolicy.valueOf(parts[4]),
-                    Integer.parseInt(parts[7]), storage, access, eviction, bookkeeping);
+                    Integer.parseInt(parts[7]), storage, access, eviction, bookkeeping, sidecars);
         }
 
         private static <E extends Enum<E>> boolean isConstant(Class<E> type, String name) {
@@ -203,7 +220,7 @@ public final class EquivalenceRun implements AutoCloseable {
         EMF_BOOKKEEPING("emf");
 
         static final String SWITCH = "tessera.bookkeeping";
-        private static final Object LOCK = new Object();
+        static final Object LOCK = new Object(); // the sidecar format's switch is set under it too
 
         private final String value;
 
@@ -222,6 +239,57 @@ public final class EquivalenceRun implements AutoCloseable {
          */
         public <M> M construct(java.util.function.Supplier<M> make) {
             synchronized (LOCK) {
+                String before = System.setProperty(SWITCH, value);
+                try {
+                    return make.get();
+                } finally {
+                    if (before == null) {
+                        System.clearProperty(SWITCH);
+                    } else {
+                        System.setProperty(SWITCH, before);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The format Tessera writes a new store's sidecars in (ADR 0017, step 2): {@code .properties}, as before ADR 0017,
+     * or the stored sidecar model as XMI or as EMF's binary format. Tessera chooses it as a manager is made, by the
+     * internal switch {@code tessera.sidecars}; {@link #construct} sets the switch around making one. A store keeps the
+     * format it was first written in (its marker), so every manager of a cell writes the cell's.
+     */
+    public enum Sidecars {
+        PROPERTIES_SIDECARS("properties"),
+        XMI_SIDECARS("xmi"),
+        BINARY_SIDECARS("binary");
+
+        static final String SWITCH = "tessera.sidecars";
+
+        private final String value;
+
+        Sidecars(String value) {
+            this.value = value;
+        }
+
+        /** The switch's value for this format: {@code properties}, {@code xmi} or {@code binary}. */
+        public String value() {
+            return value;
+        }
+
+        /** The format the switch's value {@code value} names. */
+        public static Sidecars of(String value) {
+            for (Sidecars format : values()) {
+                if (format.value.equals(value)) {
+                    return format;
+                }
+            }
+            throw new IllegalArgumentException("not a sidecar format: " + value + " (properties, xmi or binary)");
+        }
+
+        /** A manager {@code make} makes, writing a new store's sidecars in this format; as {@link Bookkeeping#construct}. */
+        public <M> M construct(java.util.function.Supplier<M> make) {
+            synchronized (Bookkeeping.LOCK) {
                 String before = System.setProperty(SWITCH, value);
                 try {
                     return make.get();
@@ -358,7 +426,7 @@ public final class EquivalenceRun implements AutoCloseable {
         monolith = new Arm.Monolith(mm, work.resolve("monolith"), cell.model(),
                 cell.access() == Access.EMF_TRANSACTION ? UndoDriver.load() : null);
         tessera = new Arm.Tessera(mm, work.resolve("tessera"), cell.model(), cell.budget(), cell.storage(),
-                cell.access(), cell.eviction(), cell.bookkeeping());
+                cell.access(), cell.eviction(), cell.bookkeeping(), cell.sidecars());
         idPrefix = "n" + Long.toUnsignedString(cell.seed(), 36) + "-";
     }
 

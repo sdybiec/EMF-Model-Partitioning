@@ -92,6 +92,32 @@ class ExhaustiveScenarioTest {
                 ExhaustiveScenario.BOOKKEEPING, "MAP_BOOKKEEPING")).toString());
     }
 
+    @Test
+    void aCellNamesItsSidecarFormatAndTheVariantTooWhenItIsNotProperties() {
+        Configuration xmi = objectStoreCell().withParam(ExhaustiveScenario.SIDECARS, "XMI_SIDECARS");
+        assertEquals("seed 1, 66 objects, ROOT, B = 4, S3, XMI_SIDECARS", ExhaustiveScenario.cell(xmi).toString());
+        assertEquals("s3/plain", ExhaustiveScenario.variant(EquivalenceRun.Storage.S3, EquivalenceRun.Access.PLAIN,
+                EquivalenceRun.Bookkeeping.MAP_BOOKKEEPING, EquivalenceRun.Sidecars.PROPERTIES_SIDECARS));
+        assertEquals("s3/plain/emf/binary", ExhaustiveScenario.variant(EquivalenceRun.Storage.S3,
+                EquivalenceRun.Access.PLAIN, EquivalenceRun.Bookkeeping.EMF_BOOKKEEPING,
+                EquivalenceRun.Sidecars.BINARY_SIDECARS));
+        assertEquals(List.of(EquivalenceRun.Sidecars.PROPERTIES_SIDECARS), ExhaustiveScenario.sidecars(),
+                "properties alone, unless " + ExhaustiveScenario.SIDECARS_ENV + " names more");
+    }
+
+    /** Every write and read failed in turn, in each of the other formats, as in .properties: no divergence. */
+    @Test
+    void theSequencesRunCleanWithSidecarsInEachOtherFormat() throws IOException {
+        for (EquivalenceRun.Sidecars format : List.of(EquivalenceRun.Sidecars.XMI_SIDECARS,
+                EquivalenceRun.Sidecars.BINARY_SIDECARS)) {
+            Map<String, Double> recorded = measure(objectStoreCell().withParam(ExhaustiveScenario.SIDECARS,
+                    format.name()));
+            assertEquals(0, recorded.get("divergences"), format + ": " + recorded);
+            assertTrue(recorded.get("fault_runs") > 0 && recorded.get("read_faults_injected") > 0, format + ": "
+                    + recorded);
+        }
+    }
+
     /** Failing every read in turn replays each sequence once more per read, and under the EMF bookkeeping too. */
     @Test
     void readFaultsAddReplaysUnderEitherBookkeeping() throws IOException {

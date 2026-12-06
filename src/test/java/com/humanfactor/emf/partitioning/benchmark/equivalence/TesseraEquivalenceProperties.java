@@ -52,6 +52,9 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *       strategy (PLAIN or EMF_TRANSACTION) and its eviction manager (DEFAULT, FAIR or WEIGHTED), which
  *       otherwise vary across sequences (B = 4 or 64, the root counting 1). EMF_TRANSACTION is drawn only when
  *       {@code -Pemf-transaction} puts its strategy on the class path.</li>
+ *   <li>{@code equivalence.bookkeeping}, {@code equivalence.sidecars}: fix the bookkeeping (MAP_BOOKKEEPING or
+ *       EMF_BOOKKEEPING) and the format a new store's sidecars are written in ({@code properties}, {@code xmi} or
+ *       {@code binary}, ADR 0017), which otherwise vary too.</li>
  * </ul>
  */
 class TesseraEquivalenceProperties {
@@ -110,9 +113,12 @@ class TesseraEquivalenceProperties {
         Arbitrary<EquivalenceRun.Bookkeeping> bookkeepings = bookkeeping != null
                 ? Arbitraries.just(EquivalenceRun.Bookkeeping.valueOf(bookkeeping))
                 : Arbitraries.of(EquivalenceRun.Bookkeeping.class);
+        String sidecar = System.getProperty("equivalence.sidecars");
+        Arbitrary<EquivalenceRun.Sidecars> sidecars = sidecar != null
+                ? Arbitraries.just(EquivalenceRun.Sidecars.of(sidecar)) : Arbitraries.of(EquivalenceRun.Sidecars.class);
         return Combinators.combine(Arbitraries.longs().between(1, 1_000_000), hubs, budgets, storages, accesses, evictions,
-                        bookkeepings)
-                .as((seed, h, b, st, ac, ev, bk) -> new EquivalenceRun.Cell(seed, objects, h, b, st, ac, ev, bk))
+                        bookkeepings, sidecars)
+                .as((seed, h, b, st, ac, ev, bk, sc) -> new EquivalenceRun.Cell(seed, objects, h, b, st, ac, ev, bk, sc))
                 .dontShrink(); // shrinking the model would orphan the IDs the sequence names; shrink the sequence
     }
 

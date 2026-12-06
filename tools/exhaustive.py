@@ -51,10 +51,11 @@ LINE = re.compile(r"^exhaustive: (?P<cell>.*?)(?:, shard (?P<shard>\d+/\d+))?: d
                   r"(?P<fault_runs>\d+) with a failed write.*?, (?P<diverged>\d+) diverged, (?P<ms>\d+) ms")
 
 
-def cell(hub, budget, storage=False, transaction=False, emf_bookkeeping=False):
-    """A cell as a regression case's cell: line names it."""
+def cell(hub, budget, storage=False, transaction=False, emf_bookkeeping=False, sidecars=None):
+    """A cell as a regression case's cell: line names it. sidecars: None (.properties), "XMI" or "BINARY"."""
     return (f"{SEED_AND_SIZE}, {hub}, B = {budget}" + (", S3" if storage else "")
-            + (", EMF_TRANSACTION" if transaction else "") + (", EMF_BOOKKEEPING" if emf_bookkeeping else ""))
+            + (", EMF_TRANSACTION" if transaction else "") + (", EMF_BOOKKEEPING" if emf_bookkeeping else "")
+            + (f", {sidecars}_SIDECARS" if sidecars else ""))
 
 
 TIER_2 = [cell("SHARDED", 4), cell("SHARDED", 4, storage=True, transaction=True)]
@@ -63,6 +64,10 @@ TIERS = {
     "2": TIER_2,
     # The same, when the change touches the bookkeeping.
     "2-bookkeeping": TIER_2 + [cell("SHARDED", 4, storage=True, transaction=True, emf_bookkeeping=True)],
+    # The same, when the change touches the sidecars' stored formats (ADR 0017): tier 2's two cells, and each again
+    # with its sidecars in another format.
+    "2-sidecars": TIER_2 + [cell("SHARDED", 4, sidecars="XMI"),
+                            cell("SHARDED", 4, storage=True, transaction=True, sidecars="BINARY")],
     # Every cell: hub policy x budget x storage x access strategy x bookkeeping.
     "3": [cell(hub, budget, storage, transaction, bookkeeping)
           for transaction in (False, True) for bookkeeping in (False, True) for storage in (False, True)
@@ -386,7 +391,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run shards, skipping those already done")
     run.add_argument("--tier", choices=sorted(TIERS), default="2",
-                     help="the cells: 2, 2-bookkeeping or 3 (CONTRIBUTING.md); default 2")
+                     help="the cells: 2, 2-bookkeeping, 2-sidecars or 3 (CONTRIBUTING.md); default 2")
     run.add_argument("--cells", help="these cells instead, as regression cases name them, separated by ;")
     run.add_argument("--only", action="append", help="only the cells containing this text (repeatable)")
     run.add_argument("--depth", type=int, default=3, help="the longest sequence (default 3)")
