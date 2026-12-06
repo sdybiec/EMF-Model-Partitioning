@@ -98,6 +98,8 @@ As section 7 of the design review asks of every redesign:
       `-Dtessera.sidecars` ([design review, section 20](../research/design-review.md#step-2-part-1-as-built-2026-12-06));
     - the sidecar format as a dimension of the equivalence harness's cells;
     - the runner measuring each format against `.properties`, paired, in cold start, update and save, and the read
-      mix, with the bytes and files a save writes.
+      mix, with the bytes and files a save writes; **the runner's dimension and the paired report built on
+      2026-12-06** ([design review, section 20](../research/design-review.md#step-2-part-3-the-measurement-2026-12-06)),
+      the measurement to follow.
 - **Then a decision on the default format, and on the version boundary,** reported with those numbers, not assumed.
 - **Step 3 measured** by the warm heap, with and without the bound.

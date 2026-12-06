@@ -84,6 +84,31 @@ class BookkeepingVariantTest {
         assertEquals(List.of(micro), ExperimentRunner.inBookkeepings(List.of(micro), false, both));
     }
 
+    /** A sidecar format is a variant too, after the bookkeeping's, and its prepared store is its own (ADR 0017). */
+    @Test
+    void eachSidecarFormatIsAVariantWithAPreparedStoreOfItsOwn() {
+        Configuration tessera = cell(Configuration.TESSERA);
+        List<Configuration> planned = ExperimentRunner.inBookkeepings(List.of(tessera), true, options(
+                "--bookkeeping", "map", "--bookkeeping", "emf", "--sidecars", "properties", "--sidecars", "xmi"));
+        assertEquals(List.of(tessera,
+                tessera.withParam(Configuration.VARIANT_PARAM, "xmi_sidecars"),
+                tessera.withParam(Configuration.VARIANT_PARAM, Configuration.EMF_BOOKKEEPING),
+                tessera.withParam(Configuration.VARIANT_PARAM, "emf_bookkeeping+xmi_sidecars")), planned);
+        Configuration both = planned.get(3);
+        assertTrue(both.emfBookkeeping());
+        assertEquals("xmi", both.sidecars());
+        assertEquals("properties", tessera.sidecars());
+        assertEquals(List.of("emf_bookkeeping", "xmi_sidecars"), both.variantTokens());
+        assertEquals(both, Configuration.decode(both.encode()));
+        assertEquals(planned.get(1).cacheKey(), both.cacheKey(), "the bookkeepings share the XMI store");
+        assertNotEquals(tessera.cacheKey(), planned.get(1).cacheKey(), "the formats do not share a store");
+    }
+
+    @Test
+    void anUnknownSidecarFormatIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> options("--sidecars", "json"));
+    }
+
     @Test
     void anUnknownModeOrBookkeepingIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> options("--mode", "tesera"));

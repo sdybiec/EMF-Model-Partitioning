@@ -1662,3 +1662,22 @@ behind a switch. The default is unchanged: a store is written as before, byte fo
   step 2. Neither is the version boundary crossed: a Tessera before step 2 ignores the marker and reads a migrated
   shard as empty, so the switch is for stores that only this version opens.
 
+### Step 2, part 3: the measurement (2026-12-06)
+
+The last part of step 2 measures each format against `.properties`, as the decision on the default format needs.
+The runner has the format as a dimension of its performance scenarios:
+
+- **`--sidecars properties|xmi|binary`,** repeatable, as `--bookkeeping` is. A Tessera cell runs once in each format
+  named, in one run, its forks shuffled with the others. A cell in XMI or binary has the variant `xmi_sidecars` or
+  `binary_sidecars`, after any bookkeeping's, joined by `+`.
+- **A prepared store for each format.** The two bookkeepings share one prepared model, as the bookkeeping is not
+  stored. The format is, so it stays in the cache key, and the prepare phase runs under the format's switch: each
+  format is measured at rest, not as a store migrating.
+- **What a save writes.** `update-save` already counts the files and bytes a save writes, and the sidecars' share
+  apart, and counts every file that is not a partition's `.xmi` as a sidecar's, so `.sxmi` and `.sbin` with them.
+  `paired_cost.py` now reports those counts beside the times, and pairs a format against `.properties` with
+  `--by variant --baseline ""`.
+
+A smoke run in all three formats wrote one partition and one shard a save in each, and no other: each format is saved
+at rest. The measurement's runs, and what they say for the default format and the version boundary, follow.
+
