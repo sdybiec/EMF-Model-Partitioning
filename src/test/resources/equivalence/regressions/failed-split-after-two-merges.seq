@@ -1,4 +1,4 @@
-# Found by the exhaustive sequences at depth 4 (finding 57), in the four object-store cells with ROOT and B = 4.
+# Found by the exhaustive sequences at depth 4 (finding 57), in the eight object-store cells with B = 4.
 # Two branches are merged into the root, and the split of one back out fails at its save's first write: the cut is
 # changed in memory and not stored. A refresh of the root reloads its stored copy, which holds the branch's objects,
 # and drops the split. As the copy loaded, a writer's books, named by ID before the books themselves, were looked up in

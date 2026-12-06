@@ -1220,15 +1220,19 @@ replays with a failed write, none diverged.
     throws the `RollbackException` the veto would.
 
 57. **A refresh after a failed split resolved the reloaded copy's own references in the split.** Found on
-    2026-12-06 by depth 4 on `8bae8a1`, in the four object-store cells with `ROOT` and B = 4, plain and EMF
-    Transaction, under both bookkeepings: two branches merged into the root, the split of one back out failing at
+    2026-12-06 by depth 4 on `8bae8a1`, in all eight object-store cells, `ROOT` and `SHARDED` with B = 4, plain and
+    EMF Transaction, under both bookkeepings: two branches merged into the root, the split of one back out failing at
     its save's first write, then a refresh of the root. The failed save leaves the cut changed in memory and not
     stored, as ADR 0012 says, and the refresh reloads the root's stored copy, which holds the branch, and drops the
     split. As the copy loaded, a writer's books, named by ID before the books themselves, were looked up in the
     other loaded partitions, the fallback a proxy to a moved object needs, and found in the split's copies, with
     their author as opposite. The refresh dropped those copies, and the reloaded books lost their author. The same
-    sequence on files does not diverge. *Fix:* a partition that is loading resolves its own IDs in itself, as EMF
+    sequence on files does not diverge. All 48 diverged sequences, six a cell, were this one. *Fix:* a partition that is loading resolves its own IDs in itself, as EMF
     does at the end of the document; the fallback applies only once it is loaded.
+
+Depth 4 in the 16 cells with B = 4 on `8bae8a1`, every write failed to depth 4 and every read to depth 2, ran
+4,502,304 sequences and 28,410,176 replays with a failure. The 48 that diverged were all finding 57, and with its fix
+all 48 replay clean. The file-store cells, and every cell without the object store, were clean.
 
 The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
 
