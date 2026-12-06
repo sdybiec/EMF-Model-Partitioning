@@ -1,0 +1,12 @@
+# Found by the exhaustive sequences at depth 4 (finding 57), in the eight object-store cells with B = 4.
+# Two branches are merged into the root, and the split of one back out fails at its save's first write: the cut is
+# changed in memory and not stored. A refresh of the root reloads its stored copy, which holds the branch's objects,
+# and drops the split. As the copy loaded, a writer's books, named by ID before the books themselves, were looked up in
+# the other loaded partitions and found in the split, with their author as opposite. The refresh dropped those copies,
+# and the reloaded books lost their author. Fixed in Tessera: a partition loading resolves its own IDs in itself.
+cell: seed 1, 66 objects, ROOT, B = 4, S3
+MERGE o1-1
+MERGE o1-a
+FAULT 1
+SPLIT o1-1
+REFRESH o1-a

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+<!--
+  The sidecars as Tessera stores them (ADR 0017): one record per partition, keyed by the partition's ID, in 256
+  shards a sidecar. A stored schema of its own, small and versioned by its namespace URI, apart from the in-memory
+  bookkeeping (tessera-bookkeeping.ecore), whose state belongs to the session. Internal: never registered in EMF's
+  global package registry. Each shard is a SidecarResource whose contents are the shard's entries, of one class.
+-->
+<ecore:EPackage xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" name="sidecar"
+    nsURI="http://humanfactor.com/emf/partitioning/sidecar/1.0" nsPrefix="sidecar">
+  <eClassifiers xsi:type="ecore:EClass" name="SidecarEntry" abstract="true">
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="partition" lowerBound="1"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EString" iD="true"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EClass" name="CatalogEntry" eSuperTypes="#//SidecarEntry">
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="model" lowerBound="1"
+        eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EString"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EClass" name="ReferenceEntry" eSuperTypes="#//SidecarEntry">
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="targets" lowerBound="1" eType="#//IdList"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EClass" name="LocationEntry" eSuperTypes="#//SidecarEntry">
+    <eStructuralFeatures xsi:type="ecore:EAttribute" name="objects" lowerBound="1" eType="#//IdList"/>
+  </eClassifiers>
+  <eClassifiers xsi:type="ecore:EDataType" name="IdList" instanceClassName="com.humanfactor.emf.partitioning.internal.IdList"/>
+</ecore:EPackage>

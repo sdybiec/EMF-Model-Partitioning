@@ -55,8 +55,10 @@ the shards kept in memory.**
   and comes with step 2.
 - **Per-record dirtiness,** tracked by Tessera: a shard is written only when a stored value in it changed, never on
   a touch.
-- **Validated on read,** by an `EValidator` for the stored package: the catalog's side of R4, and well-formed IDs.
-  A shard that fails to read or to validate fails loudly and can be read again.
+- **Validated on read,** by an `EValidator` for the stored package: well-formed IDs, and each entry in the shard its
+  partition's ID belongs to. A shard that fails to read or to validate fails loudly and can be read again. The
+  catalog's side of R4 compares a record with the session's partitions, so it stays with the bookkeeping's validator,
+  where a partition is registered.
 - **The steps:**
     1. **A `Resource` over today's `.properties` files.** The seam, the merge by ID, the dirtiness and the
        conditional writes, with nothing changed on disk and no migration.
@@ -86,10 +88,14 @@ As section 7 of the design review asks of every redesign:
 - **Step 1 first, with no change in what is stored.** The sidecars' tests unchanged, and new ones: a merge with a
   second session writing the same shard; a conditional write that conflicts, and its retry; no write when no stored
   value changed. The equivalence harness and tier 2 of the exhaustive sequences, with shard reads and writes failed
-  in turn.
+  in turn. **Built on 2026-12-06,** in two changes: the conditional writes, in today's sidecar, then the resource
+  seam ([design review, section 20](../research/design-review.md#step-1-as-built-2026-12-06)). The seam costs
+  about 40 to 55 bytes more an entry held, and 1.2 to 1.6 times the time of a shard read or save.
 - **Then step 2, behind a setting,** with:
     - round trips in each format;
     - migration from a 2.x store, a store in both formats, and a write failed at each step of a migration;
+      **built on 2026-12-06**, with the formats, the marker and the lazy migration, behind the switch
+      `-Dtessera.sidecars` ([design review, section 20](../research/design-review.md#step-2-part-1-as-built-2026-12-06));
     - the sidecar format as a dimension of the equivalence harness's cells;
     - the runner measuring each format against `.properties`, paired, in cold start, update and save, and the read
       mix, with the bytes and files a save writes.

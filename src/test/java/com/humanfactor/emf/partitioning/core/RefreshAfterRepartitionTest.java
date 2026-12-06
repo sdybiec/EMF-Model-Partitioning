@@ -18,6 +18,7 @@ import java.util.Map;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl;
 import org.junit.jupiter.api.Test;
@@ -328,6 +329,41 @@ class RefreshAfterRepartitionTest {
         EObject related = mm.many(book(reopened, 0), mm.relatedBooks).get(0); // before B's partition is loaded
         assertFalse(related.eIsProxy(), "A's reference to B's book resolves");
         assertEquals("B", mm.getName(related));
+    }
+
+    /**
+     * Branch A gets a first book that cites the book after it, a reference with an opposite; A is merged into the
+     * root and saved, split out again, unsaved, and the root is refreshed. The root's stored copy names the later
+     * book from the first by its ID, which EMF resolves as it loads. Finding 57: the load looked that ID up in the
+     * other loaded partitions before it had read so far, found the copy in A's split, and pointed the reloaded book
+     * at it, and the opposite with it. The refresh then dropped the split, and the citation with it.
+     */
+    @Test
+    void aRefreshAfterAnUnsavedSplitResolvesTheReloadedCopysOwnReferences() {
+        mm = new LibraryMetamodel();
+        EReference cites = mm.addOppositeReferences(mm.book, "cites", mm.book, "citedBy"); // before any instance
+        URI base = URI.createFileURI(tmp.toString());
+        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        String rootId = persist(builder, base);
+        EObject built = builder.attachModel(rootId).root();
+        EObject later = book(built, 0);
+        EObject first = mm.create(mm.book);
+        mm.setName(first, "A0");
+        mm.many(later.eContainer(), mm.books).add(0, first);
+        mm.add(first, cites, later);
+        builder.save();
+        builder.inlinePartition(builder.partitionOf(mm.many(built, mm.branches).get(0))); // saves
+
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        session.promoteUnsaved(mm.many(root, mm.branches).get(0));
+        session.refresh(session.partitionById(rootId));
+
+        EObject reloaded = session.partitionById(rootId).root();
+        List<EObject> books = mm.many(mm.many(mm.many(reloaded, mm.branches).get(0), mm.shelves).get(0), mm.books);
+        assertEquals(List.of(books.get(1)), mm.many(books.get(0), cites), "the first book cites the later one");
+        assertEquals(List.of(books.get(0)), mm.many(books.get(1), cites.getEOpposite()), "and is cited by it");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
     }
 
     private String persist(URI base) {

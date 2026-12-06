@@ -89,7 +89,7 @@ class UnloadedReferrerTest {
     /** How many reverse-reference index shards exist on disk. */
     private int indexShards() {
         File[] files = tmp.toFile().listFiles(
-                (dir, name) -> name.startsWith("xref-index-") && name.endsWith(".properties"));
+                (dir, name) -> name.startsWith("xref-index-")); // in whichever format the store's sidecars are
         return files == null ? 0 : files.length;
     }
 }

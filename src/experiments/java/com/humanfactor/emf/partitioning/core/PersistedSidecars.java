@@ -2,7 +2,6 @@
 
 package com.humanfactor.emf.partitioning.core;
 
-import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -10,6 +9,8 @@ import java.util.TreeSet;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.URIConverter;
+
+import com.humanfactor.emf.partitioning.internal.IdList;
 
 /**
  * Read-only access to the sidecars Tessera has persisted, for the equivalence property's checks
@@ -30,9 +31,8 @@ public final class PersistedSidecars {
     /** The persisted reverse-reference index: per referring partition, the IDs it references elsewhere. */
     public static Map<String, Set<String>> indexTargets(URIConverter converter, URI base) {
         Map<String, Set<String>> targets = new TreeMap<>();
-        new ReverseReferenceIndex(converter, base).sidecarForTesting().entries().forEach((partition, csv) ->
-                targets.put(partition, csv == null || csv.isEmpty() ? Set.of()
-                        : new TreeSet<>(Arrays.asList(csv.split(",")))));
+        new ReverseReferenceIndex(converter, base).sidecarForTesting().entries().forEach((partition, ids) ->
+                targets.put(partition, new TreeSet<>(((IdList) ids).ids())));
         return targets;
     }
 }

@@ -2,7 +2,6 @@
 
 package com.humanfactor.emf.partitioning.core;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -11,6 +10,9 @@ import java.util.Set;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.URIConverter;
 
+import com.humanfactor.emf.partitioning.internal.IdList;
+import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
+
 /**
  * A persisted reverse-reference index (spec §9.4): maps each cross-referenced
  * object id to the partitions that reference it. When an object is re-homed to a
@@ -18,7 +20,8 @@ import org.eclipse.emf.ecore.resource.URIConverter;
  * <em>unloaded</em> — without loading the whole model — closing the gap left by
  * the loaded-only scan.
  *
- * <p>Persisted as {@code partitionId = comma-separated target ids} through the
+ * <p>Persisted as one {@code ReferenceEntry} a partition, its targets an {@link IdList}, stored as
+ * {@code partitionId = comma-separated target ids} through the
  * {@code ResourceSet}'s {@link URIConverter}, so it lives on whatever store backs the
  * model — the local filesystem for {@code file:} URIs, or an object store when one is
  * installed (§13.3). A {@code null} converter/URI makes it in-memory only.
@@ -49,7 +52,12 @@ final class ReverseReferenceIndex {
     private Map<String, Set<String>> referrersByTarget;
 
     ReverseReferenceIndex(URIConverter converter, URI directory) {
-        this.sidecar = new ShardedSidecar(converter, directory, SIDECAR_PREFIX);
+        this(SidecarStore.fromSwitch(converter, directory));
+    }
+
+    /** Stored in {@code store}, in its format (ADR 0017). */
+    ReverseReferenceIndex(SidecarStore store) {
+        this.sidecar = new ShardedSidecar(store, SIDECAR_PREFIX, SidecarPackage.Literals.REFERENCE_ENTRY);
     }
 
     /** Record the full set of inter-partition targets referenced by {@code partitionId}. */
@@ -61,7 +69,7 @@ final class ReverseReferenceIndex {
         if (targetIds.isEmpty()) {
             sidecar.remove(partitionId);
         } else {
-            sidecar.put(partitionId, String.join(",", targetIds));
+            sidecar.put(partitionId, IdList.of(targetIds));
         }
         if (referrersByTarget == null) {
             return; // no reverse map built, so nothing to keep in step
@@ -105,8 +113,8 @@ final class ReverseReferenceIndex {
     Set<String> referrers(String targetId) {
         if (referrersByTarget == null) {
             Map<String, Set<String>> built = new HashMap<>(); // kept only once whole: a shard read can fail
-            sidecar.entries().forEach((partitionId, csv) -> {
-                for (String target : split(csv)) {
+            sidecar.entries().forEach((partitionId, targets) -> {
+                for (String target : ((IdList) targets).ids()) {
                     built.computeIfAbsent(target, k -> new HashSet<>()).add(partitionId);
                 }
             });
@@ -128,12 +136,8 @@ final class ReverseReferenceIndex {
 
     /** The targets recorded for {@code partitionId}; empty if none. */
     Set<String> targetsOf(String partitionId) {
-        String csv = sidecar.get(partitionId);
-        return csv == null ? Set.of() : split(csv);
-    }
-
-    private static Set<String> split(String csv) {
-        return csv == null || csv.isEmpty() ? Set.of() : new HashSet<>(Arrays.asList(csv.split(",")));
+        IdList targets = (IdList) sidecar.get(partitionId);
+        return targets == null ? Set.of() : new HashSet<>(targets.ids());
     }
 
     ShardedSidecar sidecarForTesting() {

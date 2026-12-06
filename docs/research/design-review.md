@@ -1469,7 +1469,15 @@ applies this session's changes over it key by key, and writes the result. The wr
 URI handler maps EMF's `createOutputStream` to `openOutput`. Partition files, by contrast, use the store's conditional
 `openConditionalOutput(uri, expectedToken)`. So the moment between a shard's read and its write is open, as the
 class's own documentation says: two sessions saving one shard at that moment can lose one's entries. The store
-offers conditional writes per file, on S3 and on local files alike; the shards do not use them yet.
+offers conditional writes per file, on S3 and on local files alike; the shards did not use them.
+
+**Since 2026-12-06 they do**, as the first change of step 1 below. A shard in a store is read with its token, and
+written on condition of it, through a new option of the store's URI handler. A shard that changed while it was read,
+or before it was written, is read again, merged again and written again, up to five times; then the save fails with a
+conflict, and the shard is saved by the next one. A shard on a plain file URI, with no store installed, has no token
+and is overwritten as before; and an emptied shard is still deleted unconditionally, as the store has no conditional
+delete. `ConditionalShardWriteTest` races a second session into each moment, and, against the code before the
+change, finds entries lost.
 
 ### Options and considerations
 
@@ -1581,3 +1589,76 @@ again, as partition reads do since findings 48 to 55.
       as `bookkeeping_cost.py` pairs the bookkeepings;
     - the I/O counter, for the bytes and files a save writes;
     - the warm heap, with and without a bound on cached shards.
+
+### Step 1, as built (2026-12-06)
+
+Step 1 is built, in two changes: the conditional shard writes above, then the resource seam.
+
+- **The stored model,** `tessera-sidecar.ecore`, generated with ModelForge into `internal.sidecar` and checked against
+  a fresh generation as the bookkeeping's code is. An abstract `SidecarEntry` holds the partition's ID, EMF's ID
+  attribute. `CatalogEntry` adds the model's ID; `ReferenceEntry` and `LocationEntry` add an `IdList`. That is a data
+  type of Tessera's own, held as the one comma-separated string it is stored as, so a record does not cost a list.
+- **`SidecarResource`,** one a shard: its contents are the shard's entries, of one class. It reads and writes the
+  `.properties` bytes of before: the same keys and values, in key order and without the date line, so the same
+  entries write the same bytes, and either version reads what the other wrote. It finds an entry by ID through a map
+  of its own: EMF's ID lookup scans the whole resource on a miss, and a lookup of a partition a shard does not hold is
+  the common case.
+- **`ShardedSidecar`** holds shard resources, and logs this session's changes by record ID. A save reads the store's
+  copy into a resource of its own, replays the log over it, writes it on condition of its token, and keeps it.
+- **Validated on read** by `SidecarValidator`, an `EValidator` for the stored package: well-formed IDs, ID lists with
+  no empty ID, and each entry in its own shard. A shard that fails is not kept, and its read fails as a read that
+  cannot be done does, to be tried again. A shard that passes builds no diagnostics: each entry is asked only whether
+  it is valid.
+
+**What it costs,** measured once each on 200,000 entries in memory and on local files, against the code before
+(rough, not the runner's measurements):
+
+| | Before | Now | |
+|---|--:|--:|--:|
+| Heap per catalog entry held | 181 B | 218 B | +37 B |
+| Heap per location entry held | 213 B | 266 B | +53 B |
+| Reading all 256 shards | about 75 ms | about 110 ms | 1.45× |
+| Reading one shard | 553 µs | 639 µs | 1.16× |
+| Saving one changed shard | 1,037 µs | 1,662 µs | 1.6× |
+
+The heap is the entry object, its place in the resource's contents, and for an index the `IdList` that wraps its
+string: about 140 bytes a partition once all three sidecars are held. Step 3's bounded cache of shards is what would
+bound it. Validating through EMF's `Diagnostician` for every entry first cost three times the time of reading every
+shard; asking the validator alone, as above, brought it to the figure in the table.
+
+### Step 2, part 1, as built (2026-12-06)
+
+The first part of step 2 puts XMI and EMF's binary format behind the seam, with the marker and the lazy migration,
+behind a switch. The default is unchanged: a store is written as before, byte for byte, and has no marker.
+
+- **The switch,** `-Dtessera.sidecars=properties|xmi|binary`, as `-Dtessera.bookkeeping` chooses the bookkeeping:
+  internal, kept until the default format and the version boundary are decided. It chooses the format of a store
+  that has no marker yet.
+- **The formats.** `SidecarResource` reads and writes XMI and binary through EMF's own `XMIResourceImpl` and
+  `BinaryResourceImpl`, over a resource set of its own that knows the stored model's package and no other. The entries
+  are written in the order of their IDs, so the same entries write the same bytes in every format. An `IdList` is the
+  string its data type converts it to, through the generated factory. A file holding entries of another class fails
+  its read. The shards' files end `.sxmi` and `.sbin`, not `.xmi`: tools, Tessera's own benchmarks, and a store laid out
+  as Tessera 1.1.1 and earlier laid it out, with partitions as `<id>.xmi` beside the sidecars, take an `.xmi` file for a
+  partition. The first run of the suite under the XMI switch found it, counting the shards as partitions.
+- **The marker,** `sidecar-format.properties` beside the shards (`SidecarStore`), names the store's format and the
+  stored model's namespace. A store without one is a `.properties` store. A session writing another format writes the
+  marker first, on condition that there is none yet. A store with a marker is written in the marker's format,
+  whatever a session's setting, so two sessions on one store write one format. A session that loses the race to mark
+  a new store goes on if the winner's marker names its format, and otherwise follows it from its next save. A marker
+  of another version of the stored model is refused.
+- **The migration,** a shard at a time. A shard with no file in the store's format is read from its `.properties`
+  file, if it has one, and logged as changed whole; the next save writes it in the store's format, and then deletes
+  its `.properties` file. Shards never read stay as they are. A shard with files in both formats is read from the
+  store's.
+- **Failures in a migration,** each tested (`SidecarFormatTest`): a failed write of the marker leaves the store as it
+  was, and the next save writes it; a failed write of a shard leaves its `.properties` file to read, and the next save
+  migrates it; a failed delete of the old file leaves the new one read, and the shard dirty, so that the next save
+  deletes the old one.
+- **The whole suite under each format.** With the switch set to `xmi`, then `binary`, every test that does not
+  depend on the `.properties` layout passes: the manager's tests, the regression cases and the equivalence
+  properties, over the new formats. The tests of the `.properties` layout itself build their sidecars in it.
+- **Not yet:** the harness's cells and the runner do not have the format as a dimension; those are the next parts of
+  step 2. Neither is the version boundary crossed: a Tessera before step 2 ignores the marker and reads a migrated
+  shard as empty, so the switch is for stores that only this version opens.
+

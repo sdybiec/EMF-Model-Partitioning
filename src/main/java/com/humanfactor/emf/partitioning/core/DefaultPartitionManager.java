@@ -245,9 +245,11 @@ public final class DefaultPartitionManager implements PartitionManager {
         // Sidecars persist through the ResourceSet's URIConverter, so they live on whatever
         // store backs the model (filesystem or an installed object store, §13.3); lazy loading
         // tolerates the store handler being registered after construction.
-        this.referenceIndex = new ReverseReferenceIndex(resourceSet.getURIConverter(), baseUri);
-        this.catalog = new PartitionCatalog(resourceSet.getURIConverter(), baseUri);
-        this.locationIndex = new LocationIndex(resourceSet.getURIConverter(), baseUri);
+        // One store for the three, so one marker of their format (ADR 0017, step 2).
+        SidecarStore sidecars = SidecarStore.fromSwitch(resourceSet.getURIConverter(), baseUri);
+        this.referenceIndex = new ReverseReferenceIndex(sidecars);
+        this.catalog = new PartitionCatalog(sidecars);
+        this.locationIndex = new LocationIndex(sidecars);
         this.crossReferences = new CrossReferenceScanner(resourceSet, bookkeeping, resolver, referenceIndex);
         this.maintenanceCore = new DefaultMaintenanceCore(() -> strategy);
         this.access = accessStrategyFactory.apply(this.resourceSet);
@@ -1499,11 +1501,15 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * The object with ID {@code id}, which a proxy named in {@code from} and {@code from} does not hold: in a loaded
      * partition other than {@code from}; else in the partition the location index says stores it, loaded for it
-     * (design review, section 9, lever 2). {@code null} if neither has it. Never loads while {@code from} is itself
-     * loading: its own forward references are its own business.
+     * (design review, section 9, lever 2). {@code null} if neither has it.
+     *
+     * <p>{@code null} while {@code from} is itself loading. A stored copy's references among its own objects are
+     * IDs, and the one an object's ID names is in that copy, perhaps further down it: EMF resolves it at the end of
+     * the document. Looked up elsewhere first, it could be another copy of the same object, in a partition split out
+     * of this one in memory and not stored, which a refresh of this one then drops (finding 57).
      */
     EObject relocated(Resource from, String id) {
-        if (id == null || id.isEmpty()) {
+        if (id == null || id.isEmpty() || from instanceof ResourceImpl loading && loading.isLoading()) {
             return null;
         }
         for (Resource resource : List.copyOf(resourceSet.getResources())) {
@@ -1513,9 +1519,6 @@ public final class DefaultPartitionManager implements PartitionManager {
                     return object;
                 }
             }
-        }
-        if (from instanceof ResourceImpl loading && loading.isLoading()) {
-            return null;
         }
         String stored = locked(() -> locationIndex.partitionOf(id));
         if (stored == null) {

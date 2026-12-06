@@ -19,14 +19,35 @@ import org.eclipse.emf.ecore.resource.impl.URIHandlerImpl;
  * through to EMF's default handlers.
  *
  * <p>The store's native token is exposed via {@link #getAttributes} as the
- * {@code TIME_STAMP}-adjacent {@code ETag} attribute so it can back the §10.2 version stamp;
- * writes here are unconditional (plain save), and the optimistic compare-and-set is applied by
- * the concurrency layer / manifest commit (§13.5).
+ * {@code TIME_STAMP}-adjacent {@code ETag} attribute so it can back the §10.2 version stamp.
+ * A write here is unconditional (plain save) unless its options carry {@link #OPTION_EXPECTED_TOKEN}:
+ * then it is the store's compare-and-set (§13.5), as a sidecar shard's write is (ADR 0017).
  */
 public final class PartitionStoreUriHandler extends URIHandlerImpl {
 
     /** Attribute key carrying the store's native concurrency token (ETag / content hash). */
     public static final String ATTRIBUTE_ETAG = "tessera:etag";
+
+    /**
+     * Option of {@link #createOutputStream}: write only if the store still holds this token, the one read with the
+     * bytes being replaced ({@link PartitionStore#openConditionalOutput}), or, for {@link #ABSENT}, only if nothing
+     * is there. A write whose token is stale throws {@link com.humanfactor.emf.partitioning.concurrency.ConflictException}.
+     *
+     * @since 2.1
+     */
+    public static final String OPTION_EXPECTED_TOKEN = "tessera:expectedToken";
+
+    /**
+     * The value of {@link #OPTION_EXPECTED_TOKEN} for a write that requires nothing to be there yet.
+     *
+     * @since 2.1
+     */
+    public static final Object ABSENT = new Object() {
+        @Override
+        public String toString() {
+            return "ABSENT";
+        }
+    };
 
     private final String scheme;
     private final PartitionStore store;
@@ -48,6 +69,10 @@ public final class PartitionStoreUriHandler extends URIHandlerImpl {
 
     @Override
     public OutputStream createOutputStream(URI uri, Map<?, ?> options) {
+        if (options != null && options.containsKey(OPTION_EXPECTED_TOKEN)) {
+            Object expected = options.get(OPTION_EXPECTED_TOKEN);
+            return store.openConditionalOutput(uri, expected == ABSENT ? null : (String) expected);
+        }
         return store.openOutput(uri); // plain overwrite; XMI save expects overwrite semantics
     }
 
