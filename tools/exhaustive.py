@@ -69,8 +69,8 @@ TIERS = {
     # The same, when the change touches the sidecars' stored formats: tier 2's two cells, and each again with
     # .properties sidecars, the format a store written by Tessera 1.x is read in.
     "2-sidecars": TIER_2 + [cell("SHARDED", 4), cell("SHARDED", 4, storage=True, transaction=True)],
-    # Every cell: hub policy x budget x storage x access strategy x bookkeeping.
-    "3": [cell(hub, budget, storage, transaction, bookkeeping)
+    # Every cell: hub policy x budget x storage x access strategy x bookkeeping, with XMI sidecars, as tier 2.
+    "3": [cell(hub, budget, storage, transaction, bookkeeping, sidecars="XMI")
           for transaction in (False, True) for bookkeeping in (False, True) for storage in (False, True)
           for hub in ("ROOT", "SHARDED") for budget in (4, 64)],
 }

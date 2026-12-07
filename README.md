@@ -374,107 +374,55 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-Early implementation against the [specification](docs/emf-model-partitioning-spec.md)
-(see the [§16 plan](docs/emf-model-partitioning-spec.md#16-implementation-steps-plan)):
+**2.0.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+every component built and tested. What it does:
 
-- **All 9 component packages scaffolded** as interfaces with pseudo-code contracts.
-- **Implemented + tested:** `strategy` (boundary designation, §4), `uri` (self-describing
-  proxy URIs, §9), `core` (the migration walk + file-backed partitioning, §5), and the
-  plain-EMF `maintenance`/`access` path (§6, §11) — an `EContentAdapter` change source
-  feeding a `MaintenanceCore` so edits re-partition incrementally at save — `eviction`
-  (§7.3): LRU unloading to a resident budget with a configurable dirty policy — and
-  `concurrency` (§10): per-partition read/write locks and optimistic version stamps, so
-  `save()` persists only dirty partitions and bumps their version — `store` (§13): a
-  local-filesystem backend with content-hash CAS tokens plus an all-or-nothing manifest
-  commit for atomic multi-partition writes — and `granularity` (§14): an off-by-default,
-  cohesion-gated controller that splits a hot partition or merges a small one at runtime.
-  Runtime repartitioning is **incremental and live** (one partition at a time, on a
-  request-serving model, identity- and reference-preserving via stable ids + the reverse
-  index) — *not* a live wholesale re-fragmentation, which stays an offline rebuild. See the
-  [configuration guide §2.1](docs/configuration-guide.md) and [spec §14.8](docs/emf-model-partitioning-spec.md#148-implementation-status--live-model-semantics).
-- **All 9 component interfaces now have implementations** (225 tests default; 233 with the
-  transaction profile), plus a load-safe `observability` statistics/advisory-report slice (§12).
-- **Developer tutorial + generated-model support** (`examples` package, [tutorial](docs/tutorial.md)):
-  a doc-tested, step-by-step walkthrough of the core loop against a **generated** typed
-  extended-library model (generated from `extlibrary.ecore` via a checked-in genmodel; regenerate
-  with the `codegen` profile). Fragmenting a *generated* model requires cross-document containment
-  (`containmentProxies="true"` in the genmodel); the manager now **fails fast**, naming the feature
-  and the fix, if a fragmenting containment can't hold a cross-partition child — instead of silently
-  dropping the parent→child link. Dynamic models were already fine.
-- **Cross-host coordination** (§13.5-2): a `coordination` package adds TTL-bounded **lease locks**
-  for pessimistic locking when optimistic retries aren't enough — an in-memory service and an
-  `ObjectStoreLeaseLockService` that builds the lock on S3 itself via conditional PUT (no separate
-  etcd/ZooKeeper). `manager.lockPartition(id, ttl, wait)` brackets an exclusive edit. Eviction's
-  `SAVE_THEN_EVICT` is now also conditional, so it can't clobber a concurrent write.
-- **S3 object-store backend** (§13.7): `S3PartitionStore` + `S3ManifestCommit` give one object
-  per partition, ETag-as-version-stamp CAS, and an atomic `If-Match` manifest commit. The S3
-  client is **dependency-free** — JDK HTTP + SigV4 (`HttpS3Api`, validated against AWS's test
-  vector) — so it talks to AWS S3, MinIO, or a test server like ladon-s3-server with no AWS SDK.
-  `PartitionStoreUriHandler` + `manager.installStore(store)` wire it into the manager, so with an
-  `s3://` base URI **the manager partitions to and lazily loads from S3** — partitions *and* the
-  reverse-reference/catalog sidecars — so a fresh manager re-attaches models and resolves across
-  partitions entirely from S3. Saves use an **`If-Match` ETag CAS**, so two managers on different
-  hosts editing the same partition can't lose an update (the loser gets a `ConflictException`).
-  The loser recovers with `manager.refresh(partition)` — reload just the contended partition,
-  re-apply, and save again, no whole-model re-attach (a reload also refreshes the CAS token, so an
-  evicted-then-reloaded partition won't spuriously conflict). Verified with an in-memory S3, an
-  embedded S3 server over real sockets, end-to-end manager round-trips, a cross-host conflict test,
-  a refresh-and-retry recovery test, and an env-gated integration test.
-- **Automatic memory bounding** (§7.3): `installEviction` wires the eviction manager into the
-  manager's load path, so resident memory is capped on every load with no manual calls — with a
-  byte-budget (`EvictionEstimators.heapBytes`), a low-water mark for hysteresis, and any fair or
-  weighted policy. An **in-use model's root is protected automatically** (the navigation hub, so
-  evicting it under a live traversal thrashes) — no manual pin needed; scoped to in-use models, so
-  idle roots stay evictable and resident memory still tracks the working set, not the fleet
-  (`setProtectRoots(false)` opts out). See the [configuration guide](docs/configuration-guide.md).
-- **Robust as a multi-model server** (many domain models in one `ResourceSet`, §10.5): a
-  `multitenant` suite proves blast-radius isolation (one model's save/edit/on-disk fault never
-  touches another), namespace separation (distinct files; a colliding fragment-root id is
-  rejected fail-fast, not silently overwritten), manager thread-safety — many request threads
-  share one manager by running each unit of work in `manager.operation()`, which is exclusive:
-  one thread's operation at a time ([ADR 0013](docs/adr/0013-one-thread-at-a-time.md)) — **eviction
-  fairness** (`FairEvictionManager` gives each model a resident floor; `WeightedEvictionManager`
-  divides the budget by a per-model weight; both compose with a partition-count or byte budget,
-  §7.3), **leak-free lifecycle**
-  (`releaseModel` sheds an idle model from memory keeping its files, `deleteModel` removes one
-  permanently, both reclaiming every per-model structure so 200 add/use/remove cycles return to
-  a flat baseline), **metamodel heterogeneity** (different domain metamodels partitioned side by
-  side, each fragmenting on its own boundary), and **fleet-scale capacity** (resident memory
-  tracks the working set, not the fleet — experiment #9).
-- **Re-attach & concurrent edits.** A released or cold-reloaded model comes back under full
-  management the moment it is touched: a persisted `partitionId → modelId` catalog re-registers
-  each partition as it loads (register-on-load), `attachModel` revives a model lazily, and
-  `deleteModel` cleans even never-loaded partitions via the catalog. **Observing is lazy**: the
-  plain maintenance change source adapts *on resolve*, so `attachModel` loads only the root and each
-  partition is adapted as it is navigated — re-attaching to observe edits never force-loads the whole
-  model. Edits from many threads, each in an operation, are all reconciled at save without loss. The manager is **strategy-agnostic**: the same `DefaultPartitionManager`
-  runs under the plain strategy (default) or the EMF Transaction strategy — `mvn -Pemf-transaction
-  test` partitions, edits through a write transaction, and re-partitions from batched commit
-  deltas, against EMF Transaction 1.10 vendored in `lib/repo`. The default build uses the plain
-  strategy and never touches the profile.
-- **Realistic data + workload harness** (`workload` package, §12): the canonical EMF
-  **extended-library** metamodel — libraries, branches, writers, books, borrowers, loans — is
-  shipped as `extlibrary.ecore` and loaded dynamically (no codegen). A **seeded** generator
-  synthesizes a model at any scale with power-law access skew and tunable cross-partition
-  reference locality (`LibraryDataGenerator`, deterministic for a given seed). A concurrent,
-  multi-host `WorkloadDriver` drives a weighted realistic op-mix (point-read, browse, cross-partition
-  traverse, query, checkout, return, re-catalog) and reports per-operation **latency percentiles**,
-  throughput, and cross-host conflicts; a single manager is a single-threaded-access resource
-  (like a DB connection), so threads serialize per host and **parallelism comes from adding hosts**,
-  each coordinating through the store's CAS. A `LibraryVerifier` oracle then walks every branch to
-  prove no dangling cross-partition references and consistent `author ↔ books` opposites survived
-  the run. `WorkloadHarness` ties it together end-to-end on both the local filesystem (single host)
-  and an S3 store (multi-host), and is a runnable `main` for larger scales.
-- **Stable ids + a persisted reverse-reference index** keep cross-partition references valid
-  when an object is re-homed by a split/merge — even fixing referrers in *unloaded*
-  partitions, without loading the rest of the model.
-- **Verified end-to-end:** partition to files and resolve across a boundary after reload;
-  edit a model and see a new partition materialize on save; bound resident partitions and
-  transparently reload an evicted one; reject a stale save and run parallel writers;
-  compare-and-set writes and an atomic manifest commit; split a hot partition and merge a
-  small one at runtime; re-homing or reparenting a referenced object across partitions keeps
-  cross-partition references resolvable after reload, and removing a fragment root deletes
-  its partition.
+- **Partitioning.** A model is split into partition files at the boundaries a strategy names
+  (§4, §5), with references between them as self-describing proxy URIs (§9). Edits are
+  re-partitioned at the save, from EMF's notifications (§6), and splits and merges move a subtree
+  in or out of a partition of its own at runtime, each a save (§14,
+  [ADR 0012](docs/adr/0012-split-and-merge-save.md)). Stable IDs and a persisted reverse-reference
+  index keep every reference valid as objects move, in partitions that are not loaded too.
+- **Bounded memory.** Partitions load as they are navigated and leave memory under a budget, by
+  count or bytes, with fair and weighted policies for many models in one process (§7.3). Changed
+  partitions leave only between operations
+  ([ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md)), a walk
+  evicts behind itself ([ADR 0014](docs/adr/0014-a-walk-that-evicts-behind-itself.md)), and the
+  sidecars' own memory has a budget of its own
+  ([ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md)).
+- **Storage.** A local file system or any S3-compatible object store, the latter through a
+  dependency-free client, with compare-and-set writes and one atomic manifest commit per save
+  (§13, [ADR 0007](docs/adr/0007-manifest-single-cas-commit.md)). Two sessions on one store
+  never overwrite each other: the second's save fails with a `ConflictException`, and
+  `refresh` recovers ([ADR 0008](docs/adr/0008-optimistic-cas-no-last-write-wins.md)). Optional
+  lease locks give pessimistic locking across hosts (§13.5).
+- **Many models, many threads.** One manager serves many models, isolated from each other, and
+  many threads, one operation at a time ([ADR 0013](docs/adr/0013-one-thread-at-a-time.md));
+  `releaseModel`, `attachModel` and `deleteModel` manage each model's life (§10.5).
+- **Plain EMF or EMF Transaction.** The same manager runs under either access strategy, with undo
+  and redo through Tessera's command stack under EMF Transaction (§11).
+- **Its own state as EMF models.** The bookkeeping is an EMF model
+  ([ADR 0016](docs/adr/0016-bookkeeping-is-an-emf-model.md)), and the catalog and indexes are
+  stored as XMI ([ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md)). See
+  [how Tessera manages partitions](docs/partitions.md).
+- **Around it.** A [tutorial](docs/tutorial.md) on a generated model, which fails fast, naming the
+  feature and the fix, where a generated containment cannot hold a child in another partition;
+  statistics and an advisory report (§12); and a seeded workload harness with a verifier
+  (`workload` package).
+
+**How it is verified.** About 700 tests run in every build, 740 with EMF Transaction. They
+include an equivalence property that checks random sequences of edits, saves, reopens,
+evictions, splits, merges and a second session's commits against a monolith, every rule of
+`PartitionInvariants` after every operation, and every failure found so far replayed as a
+regression case. Exhaustive short sequences fail every write and read of every sequence of up to
+three operations, in 32 configurations, before a release (CONTRIBUTING.md, "How much of the
+equivalence testing to run"). The [compatibility matrix](docs/research/compatibility-matrix.md)
+says what an application written against plain EMF sees.
+
+**Research.** The [experiment plan](docs/research/experiment-plan.md) measures Tessera against a
+monolith and a hand-split model up to 10⁶ objects. Its pilots and exploratory runs are in the
+[research README](docs/research/README.md); the confirmatory runs, which will replace the
+benchmark figures above, are still to come.
 
 ## Contributing
 

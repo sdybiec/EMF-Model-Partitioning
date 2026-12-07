@@ -262,8 +262,10 @@ take many hours in every cell. Development runs three tiers of them:
     Or run the **Exhaustive sequences** workflow from the Actions tab, on the branch to test. The run ends
     with a table of the cells; a sequence that diverges is written as a regression case, and the exit code
     is not 0. [How the script works](docs/research/README.md#exhaustive-short-sequences).
-3. **For the research results, once the design settles.** Every cell under both bookkeepings at depth 3,
-   and the B = 4 cells at depth 4. The runner's `exhaustive` experiment runs them and records the totals
+3. **Before a release, and for the research results once the design settles.** Every cell under both
+   bookkeepings at depth 3, with XMI sidecars: `python3 tools/exhaustive.py run --tier 3`, or the workflow's
+   tier 3 on eight runners. For the research results, also the B = 4 cells at depth 4: the runner's
+   `exhaustive` experiment runs them and records the totals
    with the run ([the long run](docs/research/README.md#exhaustive-short-sequences)). These take many
    hours: `--parallel` runs one cell on each core you give it.
 
