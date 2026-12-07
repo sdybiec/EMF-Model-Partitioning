@@ -27,7 +27,7 @@ final class Summary {
             "eviction_budget", "metric", "unit", "count", "median", "p25", "p75", "min", "max",
             "ci95_low", "ci95_high", "hub_policy", "objects_per_partition", "implementation",
             "eviction_budget_unit", "working_set", "change_kind", "access_distribution", "locality", "heap_series",
-            "session_history", "application_held", "variant", "access_mode");
+            "session_history", "application_held", "variant", "access_mode", "changes", "session");
 
     private Summary() {
     }
@@ -37,7 +37,8 @@ final class Summary {
                        String metric, String unit, String hubPolicy, Integer objectsPerPartition,
                        String implementation, String budgetUnit, Integer workingSet, String changeKind,
                        String accessDistribution, String locality, String heapSeries, Integer sessionHistory,
-                       Integer applicationHeld, String variant, String accessMode) {
+                       Integer applicationHeld, String variant, String accessMode, Integer changes,
+                       String session) {
     }
 
     static List<List<String>> rows(List<MeasurementRow> measurements, long bootstrapSeed) {
@@ -47,7 +48,7 @@ final class Summary {
                     row.evictionBudget(), row.metric(), row.unit(), row.hubPolicy(), row.objectsPerPartition(),
                     row.implementation(), row.evictionBudgetUnit(), row.workingSet(), row.changeKind(),
                     row.accessDistribution(), row.locality(), row.heapSeries(), row.sessionHistory(),
-                    row.applicationHeld(), row.variant(), row.accessMode());
+                    row.applicationHeld(), row.variant(), row.accessMode(), row.changes(), row.session());
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(row.value());
         }
         Random random = new Random(bootstrapSeed);
@@ -65,7 +66,8 @@ final class Summary {
                     Configuration.cell(key.budgetUnit()), Configuration.cell(key.workingSet()),
                     Configuration.cell(key.changeKind()), Configuration.cell(key.accessDistribution()),
                     Configuration.cell(key.locality()), key.heapSeries(), Configuration.cell(key.sessionHistory()),
-                    Configuration.cell(key.applicationHeld()), Configuration.cell(key.variant()), key.accessMode()));
+                    Configuration.cell(key.applicationHeld()), Configuration.cell(key.variant()), key.accessMode(),
+                    Configuration.cell(key.changes()), Configuration.cell(key.session())));
         });
         return rows;
     }

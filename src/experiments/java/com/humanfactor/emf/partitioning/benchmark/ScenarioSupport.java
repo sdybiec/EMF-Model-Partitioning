@@ -327,7 +327,7 @@ final class ScenarioSupport {
      * loaded and (in Tessera) registered: the plan's <em>build-session</em>, where a cold-opened model is
      * the <em>cold-open</em> session.
      */
-    record Session(LibraryMetamodel mm, EObject root, BranchLayout layout, Runnable save) {
+    record Session(LibraryMetamodel mm, EObject root, BranchLayout layout, ResourceSet resourceSet, Runnable save) {
 
         /** Branch {@code b} of the root. */
         EObject branch(int b) {
@@ -343,7 +343,8 @@ final class ScenarioSupport {
             XMLResource resource = (XMLResource) UuidXmi.resourceSet(mm.pkg).createResource(monolithUri(directory));
             populate(config, mm, resource);
             saveMonolith(resource);
-            return new Session(mm, resource.getContents().get(0), layout, () -> saveMonolith(resource));
+            return new Session(mm, resource.getContents().get(0), layout, resource.getResourceSet(),
+                    () -> saveMonolith(resource));
         }
         if (config.mode().equals(Configuration.HAND_SPLIT)) {
             HandSplitModel model = handSplit(mm, directory, config.granularity());
@@ -352,14 +353,14 @@ final class ScenarioSupport {
             populate(config, mm, source);
             String rootId = model.split(source);
             return new Session(mm, model.resourceSet().getResource(model.resourceUri(rootId), false).getContents().get(0),
-                    layout, model::save);
+                    layout, model.resourceSet(), model::save);
         }
         DefaultPartitionManager manager = manager(base(directory), mm, config.granularity());
         XMLResource source = (XMLResource) manager.resourceSet()
                 .createResource(base(directory).appendSegment("source.xmi"));
         populate(config, mm, source);
         Partition root = manager.partition(source);
-        return new Session(mm, root.root(), layout, manager::save);
+        return new Session(mm, root.root(), layout, manager.resourceSet(), manager::save);
     }
 
     /** Save the monolith's one resource with the shared save options. */

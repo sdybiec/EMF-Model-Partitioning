@@ -286,9 +286,9 @@ export EXPERIMENT_ACCESS=PLAIN
 # H1: the read mix at W = 8, B = 64, SHARDED; 40 configurations, 5 forks each
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
   -Dexperiment.args="--experiment read-mix --implementation dynamic --implementation generated --only hub=sharded --only w=8 --forks 5"
-# H2: update and save, change A; 80 configurations, 5 forks of 20 iterations each
+# H2: update and save, change A, k = 1, cold open; 80 configurations, 5 forks of 20 iterations each
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
-  -Dexperiment.args="--experiment update-save --implementation dynamic --implementation generated --only change=A"
+  -Dexperiment.args="--experiment update-save --implementation dynamic --implementation generated --only change=A --only p.changes=1 --only p.session=cold_open"
 # H3: the partition-size sweep at N = 10^6; the longest, run it last
 mvn -q -Pexperiments test-compile exec:exec -Dexperiment.profile=full \
   -Dexperiment.args="--experiment partition-size-sweep --implementation dynamic --implementation generated --only size>=900000"
@@ -303,7 +303,7 @@ $env:EXPERIMENT_ACCESS = "PLAIN"
 mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
   "-Dexperiment.args=--experiment read-mix --implementation dynamic --implementation generated --only hub=sharded --only w=8 --forks 5"
 mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
-  "-Dexperiment.args=--experiment update-save --implementation dynamic --implementation generated --only change=A"
+  "-Dexperiment.args=--experiment update-save --implementation dynamic --implementation generated --only change=A --only p.changes=1 --only p.session=cold_open"
 mvn -q -Pexperiments test-compile exec:exec "-Dexperiment.profile=full" `
   "-Dexperiment.args=--experiment partition-size-sweep --implementation dynamic --implementation generated --only size>=900000"
 python tools/research/paired_cost.py docs/research/results/raw/<run-id>
@@ -666,12 +666,14 @@ One row per metric per measured iteration per fork. This is the raw data. Never 
 | `implementation` | `dynamic` or `generated` model objects |
 | `eviction_budget_unit` | `partitions` (a count) or `bytes` (on-disk bytes of the resident partitions other than the root; see [Partition-size sweep](#scenarios-and-their-metrics)); empty where there is no budget |
 | `working_set` | W: the hot branches the reads draw from (`read-mix`, `cold-random-read`, the sweep's read phase; every branch in `eviction-budget`); empty where the workload does not fix one |
-| `change_kind` | The plan's H2 change kind (`update-save`): `A`, an attribute edit, or `S`, a structural add; empty for workloads that change nothing |
+| `change_kind` | The plan's H2 change kind (`update-save`): `A`, an attribute edit; `X`, a cross-partition reference with no opposite; `O`, an opposite-maintaining edit across partitions; or `S`, a structural add; empty for workloads that change nothing |
 | `access_distribution` | How reads pick a hot branch: `uniform`, or `zipf` (probability ∝ 1/rank over the hot set's seeded order); empty for workloads that do not sample |
 | `locality` | The model's reference locality: `high`, `medium` or `low`, the share of a book's authors and a loan's items taken from the referrer's own partition (95%, 80% and 50%; cross-partition probability 0.05, 0.2 and 0.5). `intra_partition_reference_share` records the share realised over all references |
 | `heap_series` | `equal`, the heap every mode runs at, or `large`, the monolith's series at a heap large enough to complete |
 | `variant` | A dimension of a scenario's own cells that has no column: for `exhaustive`, the storage and access strategy, as `file/plain`, `s3/plain` or, with `-Pemf-transaction`, `file/emf_transaction` and `s3/emf_transaction`, with `/emf` after them under the EMF bookkeeping; for a Tessera cell run with `--bookkeeping emf`, `emf_bookkeeping`, and with `--sidecars xmi`, `xmi_sidecars`, joined by `+` when both (`emf_bookkeeping+xmi_sidecars`); empty otherwise |
-| `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. The last column. A file written before it has 22 columns, and its rows read as `plain` |
+| `access_mode` | How the workload reaches the model ([access modes](#running-experiments)): `plain`, or `emf_transaction`, in an EMF Transaction editing domain. `plain` for the equivalence and exhaustive runs, whose access strategy is in `variant`, and for the microbenchmarks. A file written before it has 22 columns, and its rows read as `plain` |
+| `changes` | k, the branches `update-save` changes before a save (its parameter `p.changes`); empty for the other scenarios |
+| `session` | `update-save`'s session (its parameter `p.session`): `cold_open`, the model opened cold, or `build_session`, the session that built it, every partition loaded and registered; empty for the other scenarios. The last column. A file written before `changes` and `session` has 23 columns |
 
 The columns after the first ten came later, so they are appended: a reader that takes the first ten
 columns by position still works.
@@ -719,7 +721,7 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera and hand-split `branch` at about 10, 89 (today's) and 1,000 objects a branch (smoke 10 and 89), and `book`; locality medium, and low and high at 10⁵ under `SHARDED` | Split modes, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁴, 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`, uniform) |
 | `eviction-budget` | `EvictionBudgetHarness` | monolith (the reference, no budget); Tessera and hand-split `branch`; `uniform` and `zipf` (smoke uniform) | full 1, 4, 16, 64, 256, 1,024 and all partitions; smoke 1 and all | 750 / 10⁵ | Reads only (smoke 40, full 2,000; seed 11) over every branch (W = all), after an untimed cold open |
 | `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
-| `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A` and `S` | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold and navigate (untimed); change branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A`, `X`, `O` and `S` at k = 1, cold open; `A` at k = 4, 16 and 64 (smoke 2), cold open; `A` at k = 1 and 16 (smoke 1 and 2) in the build session | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold or build (untimed), navigate (untimed); change k branches from branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 
 Every configuration is at medium locality unless the table says otherwise, and every monolith
 configuration also runs at the large heap.
@@ -738,20 +740,40 @@ configuration also runs at the large heap.
     - **Cells left out:** W above the model's branch count (W = 256 at 10⁴, which has 112 branches).
     - **The memory window** runs from just before the open to just after the operations, so
       `heap_retained_delta` is what the model holds in steady state.
-- **Update and save.** k = 1 changed partition in a cold-open session, so only what the change touches
-  is loaded. `A` edits the title of branch 2's first book; `S` adds a loan of that book to the
-  branch's first borrower, both in the branch, so one partition changes. Timed: `update_save_time`
-  (the change and the save) and `save_time` (the save alone). `files_written` and `bytes_written` come
-  from a counting `URIHandler` (`IoCounter`) at the front of the resource set's `URIConverter`, which
-  every mode writes through, Tessera's sidecars included; `sidecar_files_written` and
-  `sidecar_bytes_written` are the sidecars' share (files other than `.xmi`: the partition catalog and
-  reverse-index shards), and `files_deleted` the files the save removed. Tessera's local configuration
-  writes no manifest (its manifest commit is not wired into `DefaultPartitionManager`), so there is none
-  to count.
+- **Update and save.** H2's grid. The primary cells, `A` at k = 1 in a cold-open session, and `S` beside them,
+  run in both access modes at the warm fork floor (10). The rest is exploratory, at 5 forks: `X` and `O` at k = 1
+  in both access modes, and k above 1 and the build session with plain access.
+    - **Change kinds**, each made in each of the k branches: `A` edits the title of the branch's first book. `X`
+      makes the branch's first loan of one of its own books lend the next branch's first book instead
+      (`Loan.item`, no opposite): only the loan's partition changes. `O` gives the branch's first book by a
+      shared writer the next branch's first writer as its author (`Book.author`, whose opposite is
+      `Writer.books`): the book's partition, the new writer's and the shared writer's change, the root under
+      `ROOT`, the writer region under `SHARDED`. `S` adds a loan of the branch's first book to its first
+      borrower, in the branch. Looking for `X`'s loan and `O`'s book reads references without resolving them,
+      so finding them loads nothing more.
+    - **k** (`changes`): the changed branches are spread evenly over the model from branch 2; a change's "next
+      branch" is the one after it, which may be another changed branch. Under EMF Transaction each change is a
+      command of its own. Cells with k above the branch count are left out.
+    - **Sessions** (`session`): `cold_open` opens a fresh copy cold for each iteration, so only what the changes
+      touch is loaded and registered. `build_session` is the session that generated and wrote the model, so
+      every partition is loaded and, in Tessera, registered, which is what exposes a save's work over the
+      registered partitions. It is built once a fork, untimed, in the fork's scratch directory, and every
+      iteration changes and saves it again: `A`, `X` and `O` change back and forth, so each iteration changes as
+      much as the first. It runs with plain access only, and records no `intra_partition_reference_share`.
+    - **Timed:** `update_save_time` (the changes and the save) and `save_time` (the save alone). `files_written` and
+      `bytes_written` come from a counting `URIHandler` (`IoCounter`) at the front of the resource set's
+      `URIConverter`, which every mode writes through, Tessera's sidecars included; `sidecar_files_written` and
+      `sidecar_bytes_written` are the sidecars' share (files other than `.xmi`: the partition catalog and the
+      index shards), and `files_deleted` the files the save removed. Tessera's local configuration writes no
+      manifest (its manifest commit is not wired into `DefaultPartitionManager`), so there is none to count.
+    - **Cost:** about 520 configurations against the 160 of `A` and `S` alone, most at 5 forks: on the order of a
+      day on the workstation. `--only change=A --only p.changes=1 --only p.session=cold_open` runs H2's primary
+      cells alone, and `--only p.session=build_session` or `--only p.changes=4,16,64` a part of the rest.
 - **Write amplification:** `bytes_written` ÷ `logical_bytes_changed`, the UTF-8 size of the changed
   object's own XMI element after the change (its start tag with every attribute and cross-reference
-  set, references as bare IDs, no children). It is computed from the object, so it is the same in every
-  mode: the edited book for `A`, the new loan for `S`.
+  set, references as bare IDs, no children), summed over every object the changes alter: the book for `A`, the
+  loan for `X` and `S`, the book and both writers for `O`. It is computed from the objects, so it is the same in
+  every mode.
 - **Reads** (`cold-random-read`, the sweep's read phase, `eviction-budget`): each read picks a branch from
   a hot set of W branches drawn once (the reads' seed), uniformly or by Zipf (probability ∝ 1/rank,
   exponent 1), then one of its books or loans uniformly; it reads one attribute and **follows the

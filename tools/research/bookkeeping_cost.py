@@ -50,8 +50,8 @@ METRICS = {
     "read-mix": [("read_mix_time", "time"), ("heap_retained_delta", "memory")],
 }
 # The fields of a cell beyond experiment, access mode, hub policy and size, as the table labels them.
-EXTRA = [("change_kind", "change {}"), ("eviction_budget", "B = {}"), ("working_set", "W = {}"),
-         ("access_distribution", "{}"), ("locality", "locality {}")]
+EXTRA = [("change_kind", "change {}"), ("changes", "k = {}"), ("session", "{}"), ("eviction_budget", "B = {}"),
+         ("working_set", "W = {}"), ("access_distribution", "{}"), ("locality", "locality {}")]
 EMF = "emf_bookkeeping"
 RESAMPLES = 10_000
 POOLED_RESAMPLES = 2_000
@@ -102,7 +102,7 @@ def load(run):
             if row["variant"] not in ("", EMF):
                 continue
             cell = (row["experiment"], row["access_mode"], row["hub_policy"], int(row["model_size_objects"]),
-                    *(row[field] for field, _ in EXTRA))
+                    *(row.get(field, "") for field, _ in EXTRA))  # a file before a column has none
             side = "emf" if row["variant"] == EMF else "map"
             per_fork[(cell, side, row["metric"], row["fork"])].append(float(row["value"]))
     forks = defaultdict(list)  # (cell, side, metric) -> per-fork medians

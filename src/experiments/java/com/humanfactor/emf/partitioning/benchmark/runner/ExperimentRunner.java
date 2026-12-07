@@ -98,7 +98,7 @@ public final class ExperimentRunner {
             "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
             "implementation", "eviction_budget_unit", "working_set", "change_kind", "access_distribution",
             "locality", "heap_series", "xmx_mb", "error_class", "session_history", "application_held",
-            "variant", "access_mode");
+            "variant", "access_mode", "changes", "session");
 
     /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
     public static final String DATA_SEED_PARAM = "data_seed";
@@ -743,7 +743,8 @@ public final class ExperimentRunner {
                 Configuration.cell(config.locality()), config.heapSeries(),
                 xmx == null ? "" : Long.toString(megabytes(xmx)), outcome.errorClass(),
                 Configuration.cell(config.sessionHistory()), Configuration.cell(config.applicationHeld()),
-                Configuration.cell(config.variant()), config.accessMode());
+                Configuration.cell(config.variant()), config.accessMode(), Configuration.cell(config.changes()),
+                Configuration.cell(config.session()));
     }
 
     /** A JVM size such as {@code 1g}, {@code 512m} or {@code 1048576k}, in MiB. */
