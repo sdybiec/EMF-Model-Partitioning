@@ -334,6 +334,7 @@ final class ShardedSidecar {
         migrateLegacy();
         SidecarResource loaded = shards.get(name);
         if (loaded != null) {
+            loaded.lastUsed = store.tick();
             return loaded;
         }
         Stored stored = stored(name);
@@ -342,6 +343,7 @@ final class ShardedSidecar {
             dirty.add(name);
             read.entries().forEach((key, entry) -> changed(name, key, read.valueOf(entry)));
         }
+        read.lastUsed = store.tick();
         shards.put(name, read);
         return read;
     }
@@ -512,5 +514,40 @@ final class ShardedSidecar {
     /** Shard names that have been read, without an extension, for the tests that assert how little a lookup touches. */
     List<String> loadedShardsForTesting() {
         return new ArrayList<>(shards.keySet());
+    }
+
+    // --- the memory budget (ADR 0017, step 3) ------------------------------------------------------------------
+
+    /** A shard held in memory that a trim may drop: when it was last asked for, and the heap it holds. */
+    record Held(ShardedSidecar sidecar, String name, long lastUsed, long bytes) {
+    }
+
+    /** The heap the shards held in memory are estimated to hold ({@link SidecarResource#estimatedBytes}). */
+    long heldBytes() {
+        long bytes = 0;
+        for (SidecarResource shard : shards.values()) {
+            bytes += shard.estimatedBytes();
+        }
+        return bytes;
+    }
+
+    /**
+     * Add to {@code out} each shard held that can be dropped: one with no change of this session's waiting to be saved,
+     * and whose last write did not fail. Such a shard is a copy of the store's, which a later read gets again, with
+     * any other session's writes since; this session's changes are in the shards it keeps.
+     */
+    void droppable(List<Held> out) {
+        shards.forEach((name, shard) -> {
+            if (!dirty.contains(name) && !changes.containsKey(name) && !unknown.contains(name)) {
+                out.add(new Held(this, name, shard.lastUsed, shard.estimatedBytes()));
+            }
+        });
+    }
+
+    /** Drop shard {@code name} from memory: the next lookup in it reads it again. Only for one {@link #droppable}. */
+    void drop(String name) {
+        if (shards.remove(name) != null) {
+            everything = false; // what is held is no longer every shard
+        }
     }
 }

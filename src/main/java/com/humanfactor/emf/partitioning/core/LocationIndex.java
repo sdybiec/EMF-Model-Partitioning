@@ -119,6 +119,35 @@ final class LocationIndex {
         sidecar.readAll();
     }
 
+    /** The heap a map entry from an object to its partition holds: measured at about 93 bytes. */
+    static final long OBJECT_ENTRY_BYTES = 96;
+    /** The heap an object ID in a set {@link #objectsOf} keeps holds: its string and its place in the set. */
+    static final long READ_ID_BYTES = 100;
+    /** The heap one of those sets holds with nothing in it. */
+    static final long READ_SET_BYTES = 80;
+
+    ShardedSidecar sidecar() {
+        return sidecar;
+    }
+
+    /**
+     * An estimate of the heap held by what this index derives from its shards: the map from every object to its
+     * partition, once something has asked, and the sets {@link #objectsOf} keeps (ADR 0017, step 3).
+     */
+    long derivedBytes() {
+        long bytes = partitionByObject == null ? 0 : OBJECT_ENTRY_BYTES * partitionByObject.size();
+        for (Set<String> objects : read.values()) {
+            bytes += READ_SET_BYTES + READ_ID_BYTES * objects.size();
+        }
+        return bytes;
+    }
+
+    /** Drop what this index derives from its shards: each is built again from them when it is next asked for. */
+    void dropDerived() {
+        partitionByObject = null;
+        read.clear();
+    }
+
     /** Writes the shards that changed, and nothing at all when none did. */
     void save() {
         sidecar.save();

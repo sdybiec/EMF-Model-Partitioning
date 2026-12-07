@@ -75,6 +75,20 @@ final class SidecarResource extends ResourceImpl {
     /** The format the shard is read and written in: {@code .properties} unless {@link ShardedSidecar} sets another. */
     private SidecarFormat format = SidecarFormat.PROPERTIES;
 
+    /** When {@link ShardedSidecar} last asked for this shard, on its store's clock ({@link SidecarStore#tick}). */
+    long lastUsed;
+    /** {@link #estimatedBytes()}, once worked out; -1 until then, and again after a change. */
+    private long estimate = -1;
+
+    /**
+     * The heap an entry holds besides its two strings' characters: the entry object, its place in the contents and in
+     * the ID map, the strings' headers, and for an index the {@link IdList} that wraps its string. Measured at about
+     * 160 to 220 bytes; the larger is taken.
+     */
+    static final long ENTRY_BYTES = 220;
+    /** The heap a shard holds with no entries: the resource, its contents list and its ID map. */
+    static final long SHARD_BYTES = 2_048;
+
     /**
      * @param uri        the shard's file
      * @param entryClass the class of its entries, one of the stored sidecar model's
@@ -104,6 +118,22 @@ final class SidecarResource extends ResourceImpl {
         return found;
     }
 
+    /**
+     * An estimate of the heap this shard holds: {@link #SHARD_BYTES}, and for each entry {@link #ENTRY_BYTES} and its
+     * ID's and value's characters, one byte each, as Java stores a Latin-1 string. Worked out once, and again after a
+     * change; for the sidecars' memory budget (ADR 0017, step 3), which needs to be about right, not exact.
+     */
+    long estimatedBytes() {
+        if (estimate < 0) {
+            long bytes = SHARD_BYTES;
+            for (Map.Entry<String, SidecarEntry> entry : byId.entrySet()) {
+                bytes += ENTRY_BYTES + entry.getKey().length() + entry.getValue().eGet(value).toString().length();
+            }
+            estimate = bytes;
+        }
+        return estimate;
+    }
+
     /** Read and write the shard in {@code format} from now on. */
     void setFormat(SidecarFormat format) {
         this.format = format;
@@ -127,6 +157,7 @@ final class SidecarResource extends ResourceImpl {
                 return false;
             }
             entry.eSet(value, newValue);
+            estimate = -1;
             return true;
         }
         ((InternalEList<EObject>) getContents()).addUnique(entry(partition, newValue));
@@ -184,6 +215,7 @@ final class SidecarResource extends ResourceImpl {
         super.attached(eObject);
         if (eObject instanceof SidecarEntry entry) {
             byId.put(entry.getPartition(), entry);
+            estimate = -1;
         }
     }
 
@@ -192,6 +224,7 @@ final class SidecarResource extends ResourceImpl {
         super.detached(eObject);
         if (eObject instanceof SidecarEntry entry) {
             byId.remove(entry.getPartition(), entry);
+            estimate = -1;
         }
     }
 

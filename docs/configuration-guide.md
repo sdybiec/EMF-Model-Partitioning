@@ -311,6 +311,21 @@ An object the walk returned stays live while the walk is inside its partition. K
 `manager.hold(object)`. `walk.prune()` skips the contents of the object last returned, and loads none
 of them. A walk that runs to its end lets go of everything; close one you leave part way, as above.
 
+### 1.9 Bound what the sidecars keep
+
+The eviction budget counts partitions, not Tessera's sidecars: the catalog, the reverse-reference index and the
+location index. A session reads their shards as it needs them, and a save that moves objects
+between partitions reads both indexes whole: about 15 MB at 10⁶ objects. The location index also builds a map
+from every object to its partition when a reference is not where it was, about 93 MB at 10⁶ objects.
+
+`manager.setSidecarMemoryBudget(bytes)` bounds what they keep between operations, by estimate. As the
+outermost operation closes, if they hold more, Tessera drops those maps, then the least recently used shards
+that hold none of the session's unsaved changes. What it drops is read again from the store when it is next
+needed, with other sessions' writes since. The default, 16 MiB, keeps both indexes of a model of about 10⁶
+objects whole. A lower budget saves heap at the cost of reading again: at 10⁶ objects, the next save that moves
+objects reads each index in 75 to 110 ms. `Long.MAX_VALUE` keeps everything a session reads.
+`manager.sidecarMemoryHeld()` gives the estimate now.
+
 ---
 
 ## 2. Choosing partition granularity
@@ -748,6 +763,7 @@ an object store) or `PartitionStore` directly.
 | Dirty policy | `DefaultEvictionManager.setDirtyPolicy` | `SAVE_THEN_EVICT` | §1.5, §3 |
 | Protect in-use roots | `DefaultEvictionManager.setProtectRoots` | on | §1.5 |
 | Pinning | `EvictionManager.pin` / `unpin` | — | §1.5 |
+| Sidecar memory budget | `manager.setSidecarMemoryBudget` | 16 MiB | §1.9 |
 | Fair floor | `FairEvictionManager.setMinResidentPerGroup` | 0 | §3 |
 | Weighted quotas | `new WeightedEvictionManager(classifier, weightOf)` | — | §3 |
 | Transaction strategy | `-Pemf-transaction` / access-strategy factory | plain | §4 |

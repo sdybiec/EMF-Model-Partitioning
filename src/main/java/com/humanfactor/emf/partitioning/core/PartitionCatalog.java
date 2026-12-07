@@ -76,6 +76,10 @@ final class PartitionCatalog {
         return ids;
     }
 
+    ShardedSidecar sidecar() {
+        return sidecar;
+    }
+
     /** Writes the shards that changed, and nothing at all when none did. */
     void save() {
         sidecar.save();
