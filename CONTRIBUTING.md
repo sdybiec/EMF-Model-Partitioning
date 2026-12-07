@@ -238,13 +238,15 @@ take many hours in every cell. Development runs three tiers of them:
 
 1. **Every change.** `mvn test` and `mvn -Pemf-transaction test`. They run the equivalence property, every
    regression case in `src/test/resources/equivalence/regressions`, and the exhaustive sequences at depth 2
-   in the default cells. CI runs the same.
+   in the default cells, with XMI sidecars, the format Tessera writes from 2.0. A regression case found with
+   `.properties` sidecars runs in both: as found, and in XMI. CI runs the same.
 2. **Before a pull request that changes the save, eviction, undo, transactions, the bookkeeping, or how a
    failed read or write is handled.** Depth 3, with every write failed up to depth 3 and every read up to
    depth 2, in two cells: `SHARDED` at B = 4 on files with plain access, and `SHARDED` at B = 4 on the
-   object store under EMF Transaction. When the change touches the bookkeeping, add the second cell under
-   the EMF bookkeeping too; when it touches the sidecars' stored formats (ADR 0017), add the first cell with
-   XMI sidecars and the second with binary ones. Run it with `tools/exhaustive.py`, which splits the cells into shards of a few
+   object store under EMF Transaction, both with XMI sidecars, the format Tessera writes from 2.0. When the
+   change touches the bookkeeping, add the second cell under the EMF bookkeeping too; when it touches the
+   sidecars' stored formats (ADR 0017), add both cells again with `.properties` sidecars, the format a 1.x
+   store is read in. Run it with `tools/exhaustive.py`, which splits the cells into shards of a few
    minutes, runs one on each core, and resumes where it stopped if it is interrupted. On four cores it
    takes about 20 minutes:
 

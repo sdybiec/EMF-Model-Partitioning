@@ -52,22 +52,23 @@ LINE = re.compile(r"^exhaustive: (?P<cell>.*?)(?:, shard (?P<shard>\d+/\d+))?: d
 
 
 def cell(hub, budget, storage=False, transaction=False, emf_bookkeeping=False, sidecars=None):
-    """A cell as a regression case's cell: line names it. sidecars: None (.properties), "XMI" or "BINARY"."""
+    """A cell as a regression case's cell: line names it. sidecars: None (.properties) or "XMI"."""
     return (f"{SEED_AND_SIZE}, {hub}, B = {budget}" + (", S3" if storage else "")
             + (", EMF_TRANSACTION" if transaction else "") + (", EMF_BOOKKEEPING" if emf_bookkeeping else "")
             + (f", {sidecars}_SIDECARS" if sidecars else ""))
 
 
-TIER_2 = [cell("SHARDED", 4), cell("SHARDED", 4, storage=True, transaction=True)]
+# Tier 2's cells keep their sidecars in XMI, the format Tessera writes from 2.0 (ADR 0017).
+TIER_2 = [cell("SHARDED", 4, sidecars="XMI"), cell("SHARDED", 4, storage=True, transaction=True, sidecars="XMI")]
 TIERS = {
     # Before a pull request that changes the save, eviction, undo, transactions or failure handling.
     "2": TIER_2,
     # The same, when the change touches the bookkeeping.
-    "2-bookkeeping": TIER_2 + [cell("SHARDED", 4, storage=True, transaction=True, emf_bookkeeping=True)],
-    # The same, when the change touches the sidecars' stored formats (ADR 0017): tier 2's two cells, and each again
-    # with its sidecars in another format.
-    "2-sidecars": TIER_2 + [cell("SHARDED", 4, sidecars="XMI"),
-                            cell("SHARDED", 4, storage=True, transaction=True, sidecars="BINARY")],
+    "2-bookkeeping": TIER_2 + [cell("SHARDED", 4, storage=True, transaction=True, emf_bookkeeping=True,
+                                    sidecars="XMI")],
+    # The same, when the change touches the sidecars' stored formats: tier 2's two cells, and each again with
+    # .properties sidecars, the format a store written by Tessera 1.x is read in.
+    "2-sidecars": TIER_2 + [cell("SHARDED", 4), cell("SHARDED", 4, storage=True, transaction=True)],
     # Every cell: hub policy x budget x storage x access strategy x bookkeeping.
     "3": [cell(hub, budget, storage, transaction, bookkeeping)
           for transaction in (False, True) for bookkeeping in (False, True) for storage in (False, True)

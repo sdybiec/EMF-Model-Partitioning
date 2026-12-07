@@ -1683,3 +1683,111 @@ exhaustive sequences fail each shard read and write in turn in XMI and binary as
 - **What it found so far:** nothing. Every regression case, 62, replays clean in XMI and in binary, plain and under
   EMF Transaction, and depth 1 with every write and read failed in turn runs clean in both formats.
 
+### Step 2, part 3: the measurement (2026-12-06)
+
+The last part of step 2 measures each format against `.properties`, as the decision on the default format needs.
+The runner has the format as a dimension of its performance scenarios:
+
+- **`--sidecars properties|xmi|binary`,** repeatable, as `--bookkeeping` is. A Tessera cell runs once in each format
+  named, in one run, its forks shuffled with the others. A cell in XMI or binary has the variant `xmi_sidecars` or
+  `binary_sidecars`, after any bookkeeping's, joined by `+`.
+- **A prepared store for each format.** The two bookkeepings share one prepared model, as the bookkeeping is not
+  stored. The format is, so it stays in the cache key, and the prepare phase runs under the format's switch: each
+  format is measured at rest, not as a store migrating.
+- **What a save writes.** `update-save` already counts the files and bytes a save writes, and the sidecars' share
+  apart, and counts every file that is not a partition's `.xmi` as a sidecar's, so `.sxmi` and `.sbin` with them.
+  `paired_cost.py` now reports those counts beside the times, and pairs a format against `.properties` with
+  `--by variant --baseline ""`.
+
+A smoke run in all three formats wrote one partition and one shard a save in each, and no other: each format is saved
+at rest.
+
+**The runs.** Two, in the cloud container, Tessera under plain access, each cell in all three formats with its forks
+shuffled together; no configuration failed:
+
+| Experiment | Cells | Forks a format | Time |
+|---|--:|---|--:|
+| [cold start](results/derived/2026-12-06-5b1cf7a/variant-xmi_sidecars-cost.md) | 11 | 5 | 11 min |
+| [update and save](results/derived/2026-12-06-5b1cf7a-2/variant-xmi_sidecars-cost.md) | 20 | 2, of 20 iterations each | 44 min |
+
+Each run has a report for XMI and one for binary against `.properties` (`variant-xmi_sidecars-cost.md`,
+`variant-binary_sidecars-cost.md`). Pooled over the cells, the geometric mean of the ratios, with its 95% interval:
+
+| Metric | XMI | Binary |
+|---|--:|--:|
+| cold start: open and first access | 1.127 (1.014–1.222) | 1.033 (0.933–1.109) |
+| cold start: retained heap | 1.005 (1.004–1.009) | 1.020 (1.018–1.023) |
+| update and save: the save | **2.645 (2.567–2.709)** | **1.879 (1.840–1.917)** |
+| update and save: bytes written | 1.016 | 1.005 |
+| update and save: sidecar bytes written (change S) | 1.139 | 1.067 |
+| update and save: files written | 1.000 | 1.000 |
+
+- **Opening costs little.** Binary's open is within noise of `.properties`, XMI's up to a fifth slower; neither's
+  slope against model size differs. The heap retained is 0.5 % more in XMI and 2 % more in binary, a constant: its
+  ratio falls as the model grows.
+- **Writing costs little.** A save writes the same files in every format, one partition and, for a change that adds
+  a loan (S), one shard; the shard is 7 to 24 % larger in XMI, 1 to 16 % in binary, a few hundred bytes to 2 KB.
+- **Saving costs two to three times as long,** and that is not the writing. Adding a loan in XMI took 2.4 to 6.2
+  times as long, 57 ms against 170 ms at 10⁶ objects, and 247 ms in binary; and a save that writes no sidecar at all,
+  changing an attribute (A), still 1.6 to 2.4 times as long in XMI. Binary's cost grows with the model: its save's
+  slope against model size is 0.59 to 0.60 for S, against 0.33 to 0.34 for `.properties`.
+
+**Why: the save reads both indexes whole.** A flight recording of the small cell (9,989 objects, S, 300 iterations a
+format) puts 35 of the 44 samples taken inside an XMI save in `Repartitioner.readSidecars`, the reconcile before the
+save writing anything: a plan that re-homes or re-points reads the whole reverse index and the whole location index
+(`readAll`), up to 256 shard files each, so that a failed read stops the plan with nothing changed. It is
+once a session, and this experiment's every save is a session's first. A `.properties` shard reads in one
+`Properties.load`; an XMI shard builds a parser first (9 of those 35 samples) and then parses, and a binary shard
+decodes value by value, which is why binary's cost grows with the bytes the indexes hold. The cost is in reading
+many small files in the new formats, not in writing one.
+
+**For the default format,** then: XMI and binary cost nothing that matters at rest or written, and a session's first
+whole-index read two to three times as much as `.properties`: at 10⁶ objects, about 115 ms more a session in XMI and
+180 to 190 ms more in binary. Three things could narrow that before the decision: EMF's parser pool for XMI
+(`XMLResource.OPTION_USE_PARSER_POOL`), which takes the parser's setup off each shard, tried below; reading only the
+shards a plan's re-homes need, rather than both indexes whole; and fewer, larger shards in the stored formats. The
+read mix, which the plan names too, has not been run: it is two hours or more, and its sessions are long, where the
+whole-index read is paid once. The decision on the default format and the version boundary is left with these
+numbers.
+
+**The parser pool.** XMI shards are now read with parsers from one `XMLParserPoolImpl`, shared by every manager in the
+JVM (346fb2d). Update and save, run again in `.properties` and XMI, 20 cells, 2 forks each, 25 minutes:
+[`2026-12-06-346fb2d`](results/derived/2026-12-06-346fb2d/variant-xmi_sidecars-cost.md). Binary is untouched by the
+pool, and not run again. XMI against `.properties`, the geometric mean of the cells' ratios, before the pool and with
+it:
+
+| Save time | Before | With the pool |
+|---|--:|--:|
+| all 20 cells | 2.645 (2.567–2.709) | **1.993 (1.926–2.054)** |
+| adding a loan (S), 10 cells | 3.47 | 2.31 |
+| changing an attribute (A), 10 cells | 2.01 | 1.72 |
+| XMI's extra time a save, S, median of the cells | 44 ms | 22 ms |
+
+The pool halves what XMI adds where shards are small, and does least where they are large: at 10⁴ to 3·10⁴ objects,
+adding a loan in XMI went from 42 to 52 ms to 20 to 27 ms, against 8 to 13 ms in `.properties`; at 10⁶ objects,
+from 170 and 178 ms to 162 and 147 ms, against 58 and 65 ms. What is left is the parse itself, which grows with what
+the indexes hold, and what each of up to 512 files still costs to open and read. Each run pairs its cells within
+itself; the two runs' `.properties` times agree to within about 3 ms, so the before and after compare. The two
+levers left, reading fewer shards and fewer, larger shards, act on what the pool does not.
+
+**The read mix.** `.properties` against XMI with the parser pool, every read-mix cell, 1 fork of 20 iterations
+each, 63 minutes: [`2026-12-06-3af339a`](results/derived/2026-12-06-3af339a/variant-xmi_sidecars-cost.md).
+Pooled over the 38 cells, the interval resampling the cells, as each has one fork:
+
+| Metric | XMI against `.properties` |
+|---|--:|
+| the mix's time | 1.070 (1.027–1.117) |
+| an operation's 95th percentile | 1.086 (1.026–1.149) |
+| retained heap | 0.999 (0.998–1.000) |
+
+A long session pays the whole-index read once, so the save's factor of two does not show: the mix costs XMI 7 %
+more, and holds the same heap. A cell's ratio, from one fork, runs from 0.80 to 1.48, and the slopes against model
+size, from one fork too, differ by 0.12 at most, either way. By working set, the geometric mean is 1.05 at W = 1, 1.01 at W = 8, 1.15 at W = 64 and 1.07 at
+W = 256: most where the working set is the budget, 64, and partitions leave memory and are read again. That is not
+profiled; a partition read again looks up its catalog entry, and a shard first read in a session costs more in XMI.
+
+**The decision (2026-12-06).** XMI is the stored format from 2.0, and binary is dropped: it saved no time, grew
+slower than XMI with the model, and cannot be read. The migration from 1.x is one way, and not weighed further.
+Tier 2 of the exhaustive sequences, and CI's, run with XMI sidecars. Recorded in
+[ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md).
+

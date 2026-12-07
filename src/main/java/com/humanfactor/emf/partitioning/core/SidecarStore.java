@@ -22,11 +22,11 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
  * in, and the stored sidecar model's namespace, so that a later version of that model is refused rather than misread.
  *
  * <ul>
- *   <li><b>A store with no marker</b> is a {@code .properties} store, as every store before step 2 is. A session
- *       writes it in the format of its setting ({@link SidecarFormat#fromSwitch}). With the default,
- *       {@code properties}, it writes no marker, and nothing in the store changes.</li>
- *   <li><b>A session that writes another format</b> writes the marker first, before any shard, on condition that
- *       there is none yet. From then on the store is in that format.</li>
+ *   <li><b>A store with no marker</b> is a {@code .properties} store, as every store before 2.0 is, or a new one. A
+ *       session writes it in the format of its setting ({@link SidecarFormat#fromSwitch}), XMI by default. With the
+ *       internal setting {@code properties}, it writes no marker, and nothing in the store changes.</li>
+ *   <li><b>A session that writes XMI</b> writes the marker first, before any shard, on condition that there is none
+ *       yet. From then on the store is in XMI.</li>
  *   <li><b>A store with a marker</b> is written in the marker's format, whatever a session's setting: two sessions on
  *       one store write one format. Changing a marked store's format is not a side effect of a setting.</li>
  * </ul>
@@ -35,9 +35,9 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
  * which the next save of that shard writes in the store's format and then deletes ({@link ShardedSidecar}): a store
  * migrates a shard at a time, as it is used.
  *
- * <p><b>The version boundary is not crossed here.</b> A Tessera before step 2 reads only {@code .properties} shards,
- * and ignores the marker: it would read a migrated shard as empty. Which format becomes the default, and how a store
- * crosses that boundary, are decided after step 2's measurements (ADR 0017).
+ * <p><b>The migration is one way.</b> A Tessera before 2.0 reads only {@code .properties} shards and ignores the
+ * marker: it reads a migrated shard as empty, and a shard it writes into a marked store is not read, as the XMI file
+ * is read first. A store written by 2.0 is for 2.0 and later (ADR 0017).
  */
 final class SidecarStore {
 
@@ -92,11 +92,9 @@ final class SidecarStore {
     }
 
     /**
-     * Before a shard is written: if the store is to be written in a format other than {@code .properties} and has no
-     * marker yet, write one, on condition that there is still none.
-     *
-     * @throws ConflictException if another session wrote a marker first; the store's format is then that marker's,
-     *         which the next attempt writes in
+     * Before a shard is written: if the store is to be written in XMI and has no marker yet, write one, on condition
+     * that there is still none. If another session wrote one first, it names XMI too, the one format a marker names:
+     * this session reads it and goes on.
      */
     synchronized void beforeWrite() {
         SidecarFormat format = format();
@@ -114,12 +112,8 @@ final class SidecarStore {
             marker.store(out, "Tessera's sidecar format (ADR 0017)");
         } catch (ConflictException e) {
             read = false; // another session marked the store first: follow its marker
-            SidecarFormat theirs = format();
-            if (theirs == format) {
-                return; // in this session's format: nothing to do again
-            }
-            throw new ConflictException("another session marked the store's sidecars as " + theirs.id()
-                    + " while this one marked them as " + format.id() + ": " + e.getMessage());
+            format();
+            return;
         } catch (IOException e) {
             throw new UncheckedIOException("failed to write the sidecar format marker", e);
         }

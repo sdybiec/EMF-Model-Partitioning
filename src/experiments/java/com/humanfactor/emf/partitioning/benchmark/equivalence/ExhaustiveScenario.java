@@ -28,9 +28,9 @@ import com.humanfactor.emf.partitioning.benchmark.runner.Scenario;
  * objects, generated from the run's seed. Storage, access strategy and bookkeeping are a row's {@code variant},
  * as {@code s3/plain} under the maps and {@code s3/plain/emf} under the EMF model. {@value #BOOKKEEPING_ENV}
  * ({@code map}, {@code emf} or both, separated by commas) runs fewer bookkeepings, and {@value #BUDGETS_ENV}
- * ({@code 4}, {@code 64} or both) fewer budgets. {@value #SIDECARS_ENV} ({@code properties}, {@code xmi},
- * {@code binary}, separated by commas) runs the cells in more sidecar formats than {@code .properties} alone (ADR
- * 0017, step 2); another format adds {@code /xmi} or {@code /binary} to the variant.
+ * ({@code 4}, {@code 64} or both) fewer budgets. {@value #SIDECARS_ENV} ({@code properties}, {@code xmi} or both,
+ * separated by commas) runs the cells in XMI sidecars as well as, or instead of, {@code .properties} (ADR 0017, step
+ * 2); XMI adds {@code /xmi} to the variant.
  *
  * <p><b>Depth.</b> The full profile runs every sequence of up to {@value #FULL_DEPTH} operations, fails every
  * write of each, and every read of each sequence of up to {@value #FULL_READ_FAULT_DEPTH}; the smoke profile, of
@@ -73,7 +73,7 @@ public final class ExhaustiveScenario implements Scenario {
     /** The bookkeepings to run, {@code map} and {@code emf} separated by commas; both by default. */
     public static final String BOOKKEEPING_ENV = "EXHAUSTIVE_BOOKKEEPING";
     /**
-     * The sidecar formats to run, {@code properties}, {@code xmi} and {@code binary} separated by commas;
+     * The sidecar formats to run, {@code properties} and {@code xmi} separated by commas;
      * {@code properties} alone by default, so that a run costs what it did before ADR 0017's step 2.
      */
     public static final String SIDECARS_ENV = "EXHAUSTIVE_SIDECARS";
@@ -160,7 +160,7 @@ public final class ExhaustiveScenario implements Scenario {
             try {
                 wanted.add(EquivalenceRun.Sidecars.of(each.strip().toLowerCase(Locale.ROOT)));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(SIDECARS_ENV + " names properties, xmi or binary, not "
+                throw new IllegalArgumentException(SIDECARS_ENV + " names properties or xmi, not "
                         + each.strip(), e);
             }
         }
@@ -241,8 +241,8 @@ public final class ExhaustiveScenario implements Scenario {
 
     /**
      * A cell's storage, access strategy, bookkeeping and sidecar format as the {@code variant} column carries them:
-     * {@code s3/plain} under the maps, {@code s3/plain/emf} under the EMF model, and {@code /xmi} or {@code /binary}
-     * after either for sidecars in another format than {@code .properties}.
+     * {@code s3/plain} under the maps, {@code s3/plain/emf} under the EMF model, and {@code /xmi} after either for XMI
+     * sidecars.
      */
     static String variant(EquivalenceRun.Storage storage, EquivalenceRun.Access access,
                           EquivalenceRun.Bookkeeping bookkeeping, EquivalenceRun.Sidecars sidecars) {

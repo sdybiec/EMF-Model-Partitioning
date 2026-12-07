@@ -53,8 +53,8 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
  *       otherwise vary across sequences (B = 4 or 64, the root counting 1). EMF_TRANSACTION is drawn only when
  *       {@code -Pemf-transaction} puts its strategy on the class path.</li>
  *   <li>{@code equivalence.bookkeeping}, {@code equivalence.sidecars}: fix the bookkeeping (MAP_BOOKKEEPING or
- *       EMF_BOOKKEEPING) and the format a new store's sidecars are written in ({@code properties}, {@code xmi} or
- *       {@code binary}, ADR 0017), which otherwise vary too.</li>
+ *       EMF_BOOKKEEPING) and the format a new store's sidecars are written in ({@code properties} or {@code xmi},
+ *       ADR 0017), which otherwise vary too.</li>
  * </ul>
  */
 class TesseraEquivalenceProperties {

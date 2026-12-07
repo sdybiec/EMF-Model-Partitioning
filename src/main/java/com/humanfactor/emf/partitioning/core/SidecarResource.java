@@ -22,12 +22,13 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
-import org.eclipse.emf.ecore.resource.impl.BinaryResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.InternalEList;
+import org.eclipse.emf.ecore.xmi.XMLParserPool;
 import org.eclipse.emf.ecore.xmi.XMLResource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceImpl;
+import org.eclipse.emf.ecore.xmi.impl.XMLParserPoolImpl;
 
 import com.humanfactor.emf.partitioning.internal.IdList;
 import com.humanfactor.emf.partitioning.internal.sidecar.SidecarEntry;
@@ -45,10 +46,12 @@ import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
  *   <li>{@code .properties}, as before ADR 0017: one line a partition, its ID the key, its one value the value (a
  *       model ID, or an {@link IdList} as its comma-separated string). So a shard written here reads the same in an
  *       earlier Tessera, and one written there reads here.</li>
- *   <li>XMI or EMF's binary format (step 2): the entries as the stored sidecar model's objects, through EMF's own
- *       {@link XMIResourceImpl} and {@link BinaryResourceImpl}, over a resource set that knows only that model's
- *       package. An {@link IdList} is the string its data type converts it to. A file whose objects are not this
- *       shard's class of entry fails its read.</li>
+ *   <li>XMI (step 2, the default from 2.0): the entries as the stored sidecar model's objects, through EMF's own
+ *       {@link XMIResourceImpl}, over a resource set that knows only that model's package. An {@link IdList} is the
+ *       string its data type converts it to. A file whose objects are not this shard's class of entry fails its
+ *       read. XMI shards are read with parsers from one pool
+ *       ({@link #PARSER_POOL}): a session's first re-home reads two sidecars whole, up to 512 shards, and a parser
+ *       made for each costs as much as the read.</li>
  * </ul>
  * In every format the entries are written in the order of their partitions' IDs, with no date, so a shard whose
  * entries are the same is written as the same bytes.
@@ -200,7 +203,7 @@ final class SidecarResource extends ResourceImpl {
             return;
         }
         Resource stored = scratch();
-        stored.load(in, Map.of());
+        stored.load(in, XMI_LOAD_OPTIONS);
         List<EObject> entries = new ArrayList<>(stored.getContents());
         for (EObject entry : entries) {
             if (!entryClass.isInstance(entry)) {
@@ -223,20 +226,27 @@ final class SidecarResource extends ResourceImpl {
         List<EObject> entries = new ArrayList<>(byId.size());
         new TreeMap<>(byId).forEach((partition, entry) -> entries.add(entry(partition, entry.eGet(value))));
         ((InternalEList<EObject>) stored.getContents()).addAllUnique(entries); // copies: the values are shared
-        stored.save(out, format == SidecarFormat.XMI ? XMI_OPTIONS : Map.of());
+        stored.save(out, XMI_OPTIONS);
     }
 
     private static final Map<String, Object> XMI_OPTIONS = Map.of(XMLResource.OPTION_ENCODING, "UTF-8");
 
     /**
-     * An empty resource of EMF's for this shard's format, in a resource set of its own that knows the stored sidecar
-     * model's package, and no other: never the managed resource set, nor EMF's global registry.
+     * The SAX parsers XMI shards are read with, kept between reads, by every shard of every manager in the JVM, as
+     * EMF's pool is meant to be shared; it hands a parser to one read at a time.
+     */
+    private static final XMLParserPool PARSER_POOL = new XMLParserPoolImpl();
+
+    private static final Map<String, Object> XMI_LOAD_OPTIONS = Map.of(XMLResource.OPTION_USE_PARSER_POOL, PARSER_POOL);
+
+    /**
+     * An empty XMI resource of EMF's for this shard, in a resource set of its own that knows the stored sidecar model's
+     * package, and no other: never the managed resource set, nor EMF's global registry.
      */
     private Resource scratch() {
         ResourceSet set = new ResourceSetImpl();
         set.getPackageRegistry().put(SidecarPackage.eNS_URI, SidecarPackage.eINSTANCE);
-        Resource stored = format == SidecarFormat.XMI
-                ? new XMIResourceImpl(getURI()) : new BinaryResourceImpl(getURI());
+        Resource stored = new XMIResourceImpl(getURI());
         set.getResources().add(stored);
         return stored;
     }

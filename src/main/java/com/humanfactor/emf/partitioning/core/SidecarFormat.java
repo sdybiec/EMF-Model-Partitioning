@@ -5,25 +5,24 @@ package com.humanfactor.emf.partitioning.core;
 import java.util.Locale;
 
 /**
- * How a store holds its sidecar shards (ADR 0017, step 2): {@code .properties}, as every Tessera before ADR 0017
- * wrote them; or the stored sidecar model ({@code tessera-sidecar.ecore}) as EMF's XMI, or as EMF's binary format.
- * The format is the store's, named by its marker ({@link SidecarStore}); the shards' records and their merge are the
- * same in every format ({@link SidecarResource}).
+ * How a store holds its sidecar shards (ADR 0017, step 2): the stored sidecar model ({@code tessera-sidecar.ecore})
+ * as EMF's XMI, from 2.0 on; or {@code .properties}, as every Tessera before 2.0 wrote them. The format is the
+ * store's, named by its marker ({@link SidecarStore}); the shards' records and their merge are the same in both
+ * ({@link SidecarResource}).
  *
- * <p>Chosen by {@code -Dtessera.sidecars=properties|xmi|binary}, {@code properties} if not set, for a store that has
- * no marker yet. An internal switch, kept until step 2's measurements decide the default format and how a store
- * crosses the version boundary: an earlier Tessera reads only {@code .properties} shards.
+ * <p>A store that has no marker yet is written in XMI, and its {@code .properties} shards migrate as they are saved.
+ * The internal switch {@code -Dtessera.sidecars=properties} writes such a store as before instead, for the tests and
+ * measurements that compare the two. A Tessera before 2.0 reads only {@code .properties} shards: the migration is
+ * one way.
  */
 enum SidecarFormat {
 
     /** One {@code key=value} line a partition: the format before ADR 0017, read by every Tessera. */
     PROPERTIES("properties"),
-    /** The stored sidecar model as EMF's XMI: readable, and comparable in EMF's tools. */
-    XMI("sxmi"),
-    /** The stored sidecar model as EMF's binary format: compact, and not readable. */
-    BINARY("sbin");
+    /** The stored sidecar model as EMF's XMI: readable, and comparable in EMF's tools. The default. */
+    XMI("sxmi");
 
-    /** The system property that chooses the format of a store without a marker. */
+    /** The internal system property that chooses the format of a store without a marker. */
     static final String SWITCH = "tessera.sidecars";
 
     private final String extension;
@@ -41,14 +40,14 @@ enum SidecarFormat {
         return extension;
     }
 
-    /** The name the marker and the switch use: {@code properties}, {@code xmi} or {@code binary}. */
+    /** The name the marker and the switch use: {@code properties} or {@code xmi}. */
     String id() {
         return name().toLowerCase(Locale.ROOT);
     }
 
-    /** The format {@link #SWITCH} names; {@code properties} if it names none. */
+    /** The format {@link #SWITCH} names; {@code xmi} if it names none. */
     static SidecarFormat fromSwitch() {
-        return parse(System.getProperty(SWITCH, "properties"), SWITCH);
+        return parse(System.getProperty(SWITCH, "xmi"), SWITCH);
     }
 
     /**
@@ -62,6 +61,6 @@ enum SidecarFormat {
                 return format;
             }
         }
-        throw new IllegalStateException(where + " is '" + id + "': expected properties, xmi or binary");
+        throw new IllegalStateException(where + " is '" + id + "': expected properties or xmi");
     }
 }

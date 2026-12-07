@@ -646,9 +646,12 @@ The store is an interface (`PartitionStore` + `ManifestCommit`); two backends sh
 - **Local filesystem (default).** `LocalFileSystemStore` with content-hash CAS tokens and an
   all-or-nothing `LocalManifestCommit` for atomic multi-partition writes (§13).
 - **Layout.** Partitions live under `{base}/partitions/{id}.xmi`, the id written case-safely (`A` as `~a`, `~` as
-  `~~`, so ids that differ only in case stay two files on Windows and macOS; spec §9.1); sidecars `xref-index.properties`
-  (unloaded-referrer index, §9.4) and `partition-catalog.properties` (`partitionId → modelId`,
-  for re-attach, §10.5) sit next to them. Back these up with the partitions.
+  `~~`, so ids that differ only in case stay two files on Windows and macOS; spec §9.1). Three sidecars sit next to
+  them, each in 256 shards stored as XMI: `xref-index-<hh>.sxmi` (unloaded-referrer index, §9.4),
+  `partition-catalog-<hh>.sxmi` (`partitionId → modelId`, for re-attach, §10.5) and `location-index-<hh>.sxmi`
+  (which objects each partition holds), with `sidecar-format.properties`, the marker naming their format. A store
+  written by Tessera 1.x has `.properties` shards instead, each rewritten as XMI the first time a save writes it.
+  Back these up with the partitions.
 
 ### 7.1 Object store (S3)
 
