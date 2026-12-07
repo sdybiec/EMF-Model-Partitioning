@@ -56,9 +56,10 @@ tools/research/confirmatory.sh rehearse
 ```
 
 Every step in the smoke profile: tiny models, one fork, results under `target/`, nothing kept. It proves that
-the toolchain, the class path and every filter work on this machine before days of runs depend on them. Steps
-whose filters select only full-profile sizes (the H3 implementation pairing) say they have no smoke cells and
-are skipped. It must end with "Rehearsal passed".
+the toolchain, the class path and every filter work on this machine before days of runs depend on them. Two
+steps select only full-profile cells and say they have no smoke cells: `13-update-save-k` (k = 4 to 64) and
+`19-implementation-sweep` (10⁶ objects). It takes about ten minutes, and must end with "Rehearsal passed", every
+Tessera row carrying the variant `emf_bookkeeping+xmi_sidecars`.
 
 ## Step 2: preflight
 

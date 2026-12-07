@@ -117,7 +117,7 @@ run_step() {
   line="$(grep -E "measurement rows, [0-9]+ failed forks: " "$log" | tail -1)"
   rundir="${line##*: }"; failures="$(sed -n 's/.*rows, \([0-9]*\) failed forks.*/\1/p' <<<"$line")"
   if [[ "$PROFILE" == smoke ]] && grep -q -- "--only admits none" "$log"; then
-    echo "--- $name has no cells in the smoke profile (its filter selects full-profile sizes); skipped"; return 0
+    echo "--- $name has no cells in the smoke profile (its filter selects only full-profile cells); skipped"; return 0
   fi
   if [[ "$code" == 2 || -z "$line" ]]; then
     echo "!!! $name was refused or did not finish (exit $code); nothing recorded. See $log"; return 2
