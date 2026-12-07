@@ -38,4 +38,13 @@ public interface Scenario {
     default boolean timed() {
         return true;
     }
+
+    /**
+     * Whether a run can search this scenario's minimum heap ({@code --min-heap}, {@link MinHeapSearch}): whether its
+     * workload is one an application runs, whose heap need is a result. A scenario that only checks behaviour has
+     * none to report, nor has one whose forks take heap dumps.
+     */
+    default boolean minHeap() {
+        return timed();
+    }
 }

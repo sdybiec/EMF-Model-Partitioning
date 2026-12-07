@@ -88,6 +88,12 @@ public final class ExperimentRunner {
                                   bookkeeping's, joined by + (ADR 0017)
               --parallel N        run up to N forks at once (default 1); only for experiments that time
                                   nothing: equivalence and exhaustive
+              --min-heap          search each configuration's minimum heap instead of measuring it: the
+                                  smallest -Xmx at which its workload completes with GC time at most 25% of
+                                  its wall time, by bisection, 3 forks a probe (--forks changes it); writes
+                                  min-heap.csv, and min_heap rows to measurements.csv
+              --min-heap-floor MB, --min-heap-ceiling MB
+                                  the search's range (default 32 and 16384)
               --only FIELD=V[,V]  run only the configurations whose FIELD is one of the values, or with
                                   FIELD<=N or FIELD>=N a number in that range (repeatable; all must hold).
                                   FIELD is a configuration's field: size, hub, w, change, budget,
@@ -119,7 +125,7 @@ public final class ExperimentRunner {
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
                           List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
                           List<String> implementations, List<String> modes, List<String> bookkeepings, int parallel,
-                          List<Filter> only, List<String> sidecars) {
+                          List<Filter> only, List<String> sidecars, MinHeap minHeap) {
 
         public Options {
             if (!Configuration.IMPLEMENTATIONS.containsAll(implementations)) {
@@ -143,41 +149,48 @@ public final class ExperimentRunner {
             }
         }
 
+        /** This run as a minimum-heap search between {@code floorMb} and {@code ceilingMb}. */
+        public Options withMinHeap(long floorMb, long ceilingMb) {
+            return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, jvmArgs,
+                    largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes, bookkeepings, parallel,
+                    only, sidecars, new MinHeap(floorMb, ceilingMb));
+        }
+
         public static Options of(Profile profile) {
             return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
-                    false, List.of(), List.of(), List.of(), 1, List.of(), List.of());
+                    false, List.of(), List.of(), List.of(), 1, List.of(), List.of(), null);
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only, sidecars);
+                    bookkeepings, parallel, only, sidecars, minHeap);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only, sidecars);
+                    bookkeepings, parallel, only, sidecars, minHeap);
         }
 
         /** These flags for the equal-heap series (every mode), in place of the profile's. */
         public Options withJvmArgs(List<String> flags) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only, sidecars);
+                    bookkeepings, parallel, only, sidecars, minHeap);
         }
 
         /** Up to {@code lanes} forks at once. */
         public Options withParallel(int lanes) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes, bookkeepings, lanes,
-                    only, sidecars);
+                    only, sidecars, minHeap);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only, sidecars);
+                    bookkeepings, parallel, only, sidecars, minHeap);
         }
 
         public static Options parse(String[] args) {
@@ -200,6 +213,9 @@ public final class ExperimentRunner {
             List<String> bookkeepings = new ArrayList<>();
             List<String> sidecars = new ArrayList<>();
             int parallel = 1;
+            boolean minHeap = false;
+            long minHeapFloor = MinHeapSearch.FLOOR_MB;
+            long minHeapCeiling = MinHeapSearch.CEILING_MB;
             List<String> tokens = new ArrayList<>();
             for (String arg : args) {
                 if (arg != null && !arg.isBlank()) {
@@ -228,6 +244,9 @@ public final class ExperimentRunner {
                     case "--bookkeeping" -> bookkeepings.add(value(tokens, ++i, token));
                     case "--sidecars" -> sidecars.add(value(tokens, ++i, token));
                     case "--parallel" -> parallel = positive(value(tokens, ++i, token), token, 1);
+                    case "--min-heap" -> minHeap = true;
+                    case "--min-heap-floor" -> minHeapFloor = positive(value(tokens, ++i, token), token, 1);
+                    case "--min-heap-ceiling" -> minHeapCeiling = positive(value(tokens, ++i, token), token, 2);
                     default -> throw new IllegalArgumentException("unknown option " + token);
                 }
             }
@@ -236,7 +255,8 @@ public final class ExperimentRunner {
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
                     List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, List.copyOf(implementations),
-                    List.copyOf(modes), List.copyOf(bookkeepings), parallel, List.copyOf(only), List.copyOf(sidecars));
+                    List.copyOf(modes), List.copyOf(bookkeepings), parallel, List.copyOf(only), List.copyOf(sidecars),
+                    minHeap ? new MinHeap(minHeapFloor, minHeapCeiling) : null);
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -252,6 +272,20 @@ public final class ExperimentRunner {
                 throw new IllegalArgumentException(option + " must be at least " + minimum);
             }
             return parsed;
+        }
+    }
+
+    /**
+     * A minimum-heap run ({@code --min-heap}): instead of measuring, search each configuration's minimum heap between
+     * {@code floorMb} and {@code ceilingMb} ({@link MinHeapSearch}).
+     */
+    public record MinHeap(long floorMb, long ceilingMb) {
+
+        public MinHeap {
+            if (floorMb < 1 || ceilingMb <= floorMb) {
+                throw new IllegalArgumentException("--min-heap-floor must be at least 1 and below --min-heap-ceiling: "
+                        + floorMb + ", " + ceilingMb);
+            }
         }
     }
 
@@ -455,7 +489,12 @@ public final class ExperimentRunner {
                 // Forks at once share the machine, and one's time would be another's load.
                 throw new IllegalArgumentException("--parallel runs only experiments that time nothing (equivalence"
                         + " and exhaustive): " + name + " is timed");
-            }            if (scenario.isPresent() && !options.only().isEmpty()) {
+            }
+            if (options.minHeap() != null && (scenario.isEmpty() || !scenario.get().minHeap())) {
+                throw new IllegalArgumentException("--min-heap searches the minimum heap of a scenario's workload, and "
+                        + name + " has none to search: run it without --min-heap");
+            }
+            if (scenario.isPresent() && !options.only().isEmpty()) {
                 List<Configuration> designed = scenario.get().configurations(profile);
                 if (!designed.isEmpty() && planned(designed, true, options, options.seed()).isEmpty()) {
                     throw new IllegalArgumentException("--only admits none of " + name + "'s " + designed.size()
@@ -486,6 +525,14 @@ public final class ExperimentRunner {
             List<Configuration> designed = scenario.isPresent()
                     ? scenario.get().configurations(profile) : micro.configurations(profile);
             for (Configuration config : planned(designed, micro == null, options, runSeed)) {
+                if (options.minHeap() != null) {
+                    if (config.heapSeries().equals(Configuration.HEAP_LARGE)) {
+                        continue; // the heap is what the search varies, so the monolith's two series are one
+                    }
+                    // A probe runs the workload once, cold, unless the run asks for more.
+                    config = config.withIterations(options.warmup() == null ? 0 : options.warmup(),
+                            options.iterations() == null ? 1 : options.iterations());
+                }
                 plan.add(new Planned(config, micro != null));
             }
         }
@@ -524,97 +571,162 @@ public final class ExperimentRunner {
             }
         }
 
-        // One task per scenario fork, and one per microbenchmark configuration (its harness runs all of
-        // that configuration's forks); shuffled together.
-        List<Task> tasks = new ArrayList<>();
-        for (int i = 0; i < configs.size(); i++) {
-            if (plan.get(i).micro()) {
-                tasks.add(new Task(i, 0));
-            } else if (prepared.containsKey(i)) {
-                for (int fork = 1; fork <= forksOf[i]; fork++) {
-                    tasks.add(new Task(i, fork));
-                }
-            }
-        }
-        Collections.shuffle(tasks, new Random(orderSeed));
-
-        Map<Task, List<MeasurementRow>> collected = new HashMap<>();
-        Map<String, List<Properties>> metas = new HashMap<>();
-        Path rowsDir = Files.createDirectories(workDir.resolve("rows"));
-        AtomicInteger done = new AtomicInteger();
-        AtomicInteger forksSucceeded = new AtomicInteger();
-        Object results = new Object(); // guards collected, metas and failures while forks run at once
-        ExecutorService lanes = Executors.newFixedThreadPool(options.parallel());
-        List<Future<?>> running = new ArrayList<>();
-        for (Task task : tasks) {
-            running.add(lanes.submit(() -> {
-                Configuration config = configs.get(task.config());
-                boolean micro = plan.get(task.config()).micro();
-                int forks = forksOf[task.config()];
-                String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
-                Path rowsFile = rowsDir.resolve(name + ".csv");
-                Path metaFile = rowsDir.resolve(name + ".properties");
-                ForkLauncher.Outcome outcome;
-                List<String> flags = seriesFlags.get(config.heapSeries());
-                if (micro) {
-                    System.out.printf("[%d/%d] measure %s (%d forks)%n", done.incrementAndGet(), tasks.size(), config.label(), forks);
-                    outcome = launcher.run("measure-" + name, flags, List.of("jmh", config.encode(), Integer.toString(forks),
-                            rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
-                            timeout.multipliedBy(forks));
-                } else {
-                    System.out.printf("[%d/%d] measure %s fork %d%n", done.incrementAndGet(), tasks.size(), config.label(), task.fork());
-                    Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
-                    outcome = launcher.run("measure-" + name, flags, List.of("measure", config.encode(),
-                            prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
-                            rowsFile.toString(), metaFile.toString()), timeout);
-                    FileTrees.delete(scratch);
-                }
-                if (outcome.succeeded()) {
-                    List<MeasurementRow> rows = new ArrayList<>();
-                    for (List<String> cells : Csv.read(rowsFile)) {
-                        rows.add(MeasurementRow.parse(cells));
-                    }
-                    Properties meta = loadProperties(metaFile);
-                    synchronized (results) {
-                        collected.put(task, rows);
-                        metas.computeIfAbsent(config.heapSeries(), k -> new ArrayList<>()).add(meta);
-                    }
-                    forksSucceeded.addAndGet(micro ? forks : 1);
-                } else {
-                    List<String> failure = failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome, flags);
-                    synchronized (results) {
-                        failures.add(failure);
-                    }
-                }
-                return null;
-            }));
-        }
-        lanes.shutdown();
-        try {
-            for (Future<?> fork : running) {
-                fork.get();
-            }
-        } catch (ExecutionException e) {
-            lanes.shutdownNow();
-            if (e.getCause() instanceof IOException io) {
-                throw io;
-            }
-            if (e.getCause() instanceof InterruptedException interrupted) {
-                throw interrupted;
-            }
-            if (e.getCause() instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException(e.getCause());
-        }
-
         List<MeasurementRow> measurements = new ArrayList<>();
-        for (int i = 0; i < configs.size(); i++) {
-            if (plan.get(i).micro()) {
-                measurements.addAll(collected.getOrDefault(new Task(i, 0), List.of()));
-            } else {
-                for (int fork = 1; fork <= forksOf[i]; fork++) {
-                    measurements.addAll(collected.getOrDefault(new Task(i, fork), List.of()));
+        Map<String, List<Properties>> metas = new HashMap<>();
+        AtomicInteger forksSucceeded = new AtomicInteger();
+        List<List<String>> probeRows = new ArrayList<>();
+        Path rowsDir = Files.createDirectories(workDir.resolve("rows"));
+        if (options.minHeap() != null) {
+            int forksPerProbe = options.forks() != null ? options.forks()
+                    : profile == Profile.SMOKE ? 1 : MIN_HEAP_FORKS;
+            List<String> probeBase = withoutHeapSize(seriesFlags.get(Configuration.HEAP_EQUAL));
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < configs.size(); i++) {
+                if (prepared.containsKey(i)) {
+                    order.add(i);
+                }
+            }
+            Collections.shuffle(order, new Random(orderSeed));
+            int searched = 0;
+            for (int i : order) {
+                Configuration config = configs.get(i);
+                System.out.printf("[%d/%d] minimum heap of %s%n", ++searched, order.size(), config.label());
+                int index = i;
+                MinHeapSearch.Result found = MinHeapSearch.search(options.minHeap().floorMb(),
+                        options.minHeap().ceilingMb(), forksPerProbe, (xmxMb, fork) -> {
+                            String name = "c" + index + "-" + xmxMb + "m-f" + fork;
+                            Path resultFile = rowsDir.resolve(name + ".probe.properties");
+                            Path metaFile = rowsDir.resolve(name + ".properties");
+                            Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
+                            List<String> flags = new ArrayList<>(List.of("-Xms" + xmxMb + "m", "-Xmx" + xmxMb + "m"));
+                            flags.addAll(probeBase);
+                            ForkLauncher.Outcome outcome = launcher.run("probe-" + name, flags, List.of("probe",
+                                    config.encode(), prepared.get(index).toString(), scratch.toString(),
+                                    Integer.toString(fork), resultFile.toString(), metaFile.toString()), timeout);
+                            FileTrees.delete(scratch);
+                            MinHeapSearch.ProbeFork probe;
+                            if (outcome.succeeded()) {
+                                Properties result = loadProperties(resultFile);
+                                double wallMillis = Long.parseLong(result.getProperty("wall_nanos")) / 1e6;
+                                double pauseMillis = Long.parseLong(result.getProperty("gc_pause_millis"));
+                                probe = new MinHeapSearch.ProbeFork(xmxMb, fork, true,
+                                        wallMillis > 0 ? pauseMillis / wallMillis : 0, wallMillis / 1000, 0, "");
+                                metas.computeIfAbsent(Configuration.HEAP_EQUAL, k -> new ArrayList<>())
+                                        .add(withoutHeapSize(loadProperties(metaFile)));
+                                forksSucceeded.incrementAndGet();
+                            } else {
+                                probe = new MinHeapSearch.ProbeFork(xmxMb, fork, false, Double.NaN, Double.NaN,
+                                        outcome.exitCode(), outcome.errorClass());
+                            }
+                            System.out.printf("  %d MiB fork %d: %s%n", xmxMb, fork, probe.completed() ? "completed"
+                                    : probe.exited() ? String.format(Locale.ROOT, "GC %.0f%% of its time",
+                                    100 * probe.gcTimeFraction()) : probe.errorClass());
+                            return probe;
+                        });
+                for (MinHeapSearch.ProbeFork probe : found.forks()) {
+                    probeRows.add(probeRow(config, probe));
+                }
+                if (found.minHeapMb() == null) {
+                    MinHeapSearch.ProbeFork last = found.forks().get(found.forks().size() - 1);
+                    failures.add(failureRow(config, last.fork(), "min-heap", new ForkLauncher.Outcome(last.exitCode(),
+                            "no probe up to " + options.minHeap().ceilingMb() + " MiB completed",
+                            last.exited() ? "gc_time" : last.errorClass()), probeBase));
+                } else {
+                    measurements.add(MeasurementRow.of(config, 0, 1, "min_heap",
+                            found.minHeapMb() * 1024d * 1024d, "bytes"));
+                    measurements.add(MeasurementRow.of(config, 0, 1, "min_heap_at_floor", found.atFloor() ? 1 : 0,
+                            "flag"));
+                }
+            }
+        } else {
+            // One task per scenario fork, and one per microbenchmark configuration (its harness runs all of
+            // that configuration's forks); shuffled together.
+            List<Task> tasks = new ArrayList<>();
+            for (int i = 0; i < configs.size(); i++) {
+                if (plan.get(i).micro()) {
+                    tasks.add(new Task(i, 0));
+                } else if (prepared.containsKey(i)) {
+                    for (int fork = 1; fork <= forksOf[i]; fork++) {
+                        tasks.add(new Task(i, fork));
+                    }
+                }
+            }
+            Collections.shuffle(tasks, new Random(orderSeed));
+
+            Map<Task, List<MeasurementRow>> collected = new HashMap<>();
+            AtomicInteger done = new AtomicInteger();
+            Object results = new Object(); // guards collected, metas and failures while forks run at once
+            ExecutorService lanes = Executors.newFixedThreadPool(options.parallel());
+            List<Future<?>> running = new ArrayList<>();
+            for (Task task : tasks) {
+                running.add(lanes.submit(() -> {
+                    Configuration config = configs.get(task.config());
+                    boolean micro = plan.get(task.config()).micro();
+                    int forks = forksOf[task.config()];
+                    String name = "c" + task.config() + (micro ? "-jmh" : "-f" + task.fork());
+                    Path rowsFile = rowsDir.resolve(name + ".csv");
+                    Path metaFile = rowsDir.resolve(name + ".properties");
+                    ForkLauncher.Outcome outcome;
+                    List<String> flags = seriesFlags.get(config.heapSeries());
+                    if (micro) {
+                        System.out.printf("[%d/%d] measure %s (%d forks)%n", done.incrementAndGet(), tasks.size(), config.label(), forks);
+                        outcome = launcher.run("measure-" + name, flags, List.of("jmh", config.encode(), Integer.toString(forks),
+                                rowsFile.toString(), metaFile.toString(), logs.resolve(name + ".harness.log").toString()),
+                                timeout.multipliedBy(forks));
+                    } else {
+                        System.out.printf("[%d/%d] measure %s fork %d%n", done.incrementAndGet(), tasks.size(), config.label(), task.fork());
+                        Path scratch = Files.createDirectories(workDir.resolve("scratch").resolve(name));
+                        outcome = launcher.run("measure-" + name, flags, List.of("measure", config.encode(),
+                                prepared.get(task.config()).toString(), scratch.toString(), Integer.toString(task.fork()),
+                                rowsFile.toString(), metaFile.toString()), timeout);
+                        FileTrees.delete(scratch);
+                    }
+                    if (outcome.succeeded()) {
+                        List<MeasurementRow> rows = new ArrayList<>();
+                        for (List<String> cells : Csv.read(rowsFile)) {
+                            rows.add(MeasurementRow.parse(cells));
+                        }
+                        Properties meta = loadProperties(metaFile);
+                        synchronized (results) {
+                            collected.put(task, rows);
+                            metas.computeIfAbsent(config.heapSeries(), k -> new ArrayList<>()).add(meta);
+                        }
+                        forksSucceeded.addAndGet(micro ? forks : 1);
+                    } else {
+                        List<String> failure = failureRow(config, task.fork(), micro ? "jmh" : "measure", outcome, flags);
+                        synchronized (results) {
+                            failures.add(failure);
+                        }
+                    }
+                    return null;
+                }));
+            }
+            lanes.shutdown();
+            try {
+                for (Future<?> fork : running) {
+                    fork.get();
+                }
+            } catch (ExecutionException e) {
+                lanes.shutdownNow();
+                if (e.getCause() instanceof IOException io) {
+                    throw io;
+                }
+                if (e.getCause() instanceof InterruptedException interrupted) {
+                    throw interrupted;
+                }
+                if (e.getCause() instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new IllegalStateException(e.getCause());
+            }
+
+            for (int i = 0; i < configs.size(); i++) {
+                if (plan.get(i).micro()) {
+                    measurements.addAll(collected.getOrDefault(new Task(i, 0), List.of()));
+                } else {
+                    for (int fork = 1; fork <= forksOf[i]; fork++) {
+                        measurements.addAll(collected.getOrDefault(new Task(i, fork), List.of()));
+                    }
                 }
             }
         }
@@ -624,6 +736,11 @@ public final class ExperimentRunner {
         Csv.write(summaryFile, Summary.HEADER, Summary.rows(measurements, bootstrapSeed));
         Path failuresFile = runDir.resolve("failures.csv");
         Csv.write(failuresFile, FAILURE_HEADER, failures);
+        Path minHeapFile = null;
+        if (options.minHeap() != null) {
+            minHeapFile = runDir.resolve("min-heap.csv");
+            Csv.write(minHeapFile, MIN_HEAP_HEADER, probeRows);
+        }
 
         Instant end = Instant.now();
         Map<String, Object> environment = Json.object();
@@ -640,7 +757,9 @@ public final class ExperimentRunner {
         seeds.put("data", runSeed);
         environment.put("seeds", seeds);
         environment.put("jdk", EnvironmentInfo.jdk());
-        environment.put("jvm", jvmSection(seriesFlags, metas));
+        environment.put("jvm", jvmSection(options.minHeap() == null ? seriesFlags : Map.of(Configuration.HEAP_EQUAL,
+                withoutHeapSize(seriesFlags.get(Configuration.HEAP_EQUAL)), Configuration.HEAP_LARGE,
+                seriesFlags.get(Configuration.HEAP_LARGE)), metas));
         environment.put("host", EnvironmentInfo.host());
         Map<String, Object> storage = Json.object();
         storage.put("work_directory_filesystem", EnvironmentInfo.filesystemType(workDir));
@@ -665,6 +784,20 @@ public final class ExperimentRunner {
         runner.put("sidecars", options.sidecars().isEmpty() ? List.of("properties") : options.sidecars());
         runner.put("only", options.only().stream().map(f -> f.field() + f.operator() + String.join(",", f.values()))
                 .toList());
+        if (options.minHeap() != null) {
+            Map<String, Object> minHeap = Json.object();
+            minHeap.put("floor_mb", options.minHeap().floorMb());
+            minHeap.put("ceiling_mb", options.minHeap().ceilingMb());
+            minHeap.put("resolution", "the larger of " + MinHeapSearch.RESOLUTION_MB + " MiB and "
+                    + Math.round(MinHeapSearch.RESOLUTION_FRACTION * 100) + "% of the heap");
+            minHeap.put("forks_per_probe", options.forks() != null ? options.forks()
+                    : profile == Profile.SMOKE ? 1 : MIN_HEAP_FORKS);
+            minHeap.put("completed", "the fork exits normally and its pause collectors' time is at most "
+                    + Math.round(MinHeapSearch.GC_TIME_LIMIT * 100) + "% of its workload's wall time; a probe succeeds"
+                    + " if every fork completes, and stops at the first that does not");
+            minHeap.put("probe_flags", "-Xms = -Xmx = the probe's heap, then the equal series' other flags");
+            runner.put("min_heap", minHeap);
+        }
         runner.put("failures", failures.size());
         runner.put("measurement_rows", measurements.size());
         environment.put("runner", runner);
@@ -672,7 +805,11 @@ public final class ExperimentRunner {
         Files.writeString(environmentFile, Json.write(environment), StandardCharsets.UTF_8);
 
         List<List<String>> checksums = new ArrayList<>();
-        for (Path file : List.of(measurementsFile, summaryFile, failuresFile, environmentFile)) {
+        List<Path> written = new ArrayList<>(List.of(measurementsFile, summaryFile, failuresFile, environmentFile));
+        if (minHeapFile != null) {
+            written.add(minHeapFile);
+        }
+        for (Path file : written) {
             checksums.add(List.of(file.getFileName().toString(), sha256(file)));
         }
         Csv.write(runDir.resolve("sha256.csv"), List.of("file", "sha256"), checksums);
@@ -681,6 +818,53 @@ public final class ExperimentRunner {
             FileTrees.delete(workDir);
         }
         return new Result(runDir, measurements.size(), failures.size());
+    }
+
+    /** Forks a minimum-heap probe runs in the pilot and full profiles, unless {@code --forks} says otherwise. */
+    static final int MIN_HEAP_FORKS = 3;
+
+    /** The columns of {@code min-heap.csv}: the configuration's, then one probe fork's. */
+    static final List<String> MIN_HEAP_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
+            "eviction_budget", "hub_policy", "objects_per_partition", "implementation", "eviction_budget_unit",
+            "working_set", "change_kind", "access_distribution", "locality", "session_history", "application_held",
+            "variant", "access_mode", "changes", "session", "probe_xmx_mb", "fork", "completed", "gc_time_fraction",
+            "wall_seconds", "exit_code", "error_class");
+
+    private static List<String> probeRow(Configuration config, MinHeapSearch.ProbeFork probe) {
+        return List.of(config.experiment(), config.mode(), Long.toString(config.modelSizeObjects()),
+                config.granularity(), Configuration.cell(config.evictionBudget()), config.hubPolicy(),
+                Configuration.cell(config.objectsPerPartition()), config.implementation(),
+                Configuration.cell(config.evictionBudgetUnit()), Configuration.cell(config.workingSet()),
+                Configuration.cell(config.changeKind()), Configuration.cell(config.accessDistribution()),
+                Configuration.cell(config.locality()), Configuration.cell(config.sessionHistory()),
+                Configuration.cell(config.applicationHeld()), Configuration.cell(config.variant()),
+                config.accessMode(), Configuration.cell(config.changes()), Configuration.cell(config.session()),
+                Long.toString(probe.xmxMb()), Integer.toString(probe.fork()),
+                Boolean.toString(probe.completed()), probe.exited() ? Csv.number(probe.gcTimeFraction()) : "",
+                probe.exited() ? Csv.number(probe.wallSeconds()) : "", Integer.toString(probe.exitCode()),
+                probe.errorClass());
+    }
+
+    /** {@code flags} without their heap sizes, {@code -Xms} and {@code -Xmx}, which a probe sets itself. */
+    static List<String> withoutHeapSize(List<String> flags) {
+        return flags.stream().filter(flag -> !flag.startsWith("-Xms") && !flag.startsWith("-Xmx")).toList();
+    }
+
+    /** A fork's meta file without its heap sizes, so probes at different heaps compare as the same flags. */
+    private static Properties withoutHeapSize(Properties meta) {
+        List<String> arguments = withoutHeapSize(listProperty(meta, "argument", "arguments"));
+        Properties stripped = new Properties();
+        stripped.putAll(meta);
+        for (int i = 0; i < Integer.parseInt(meta.getProperty("arguments", "0")); i++) {
+            stripped.remove("argument." + i);
+        }
+        stripped.remove("heap.init"); // the probe's, which differs from probe to probe
+        stripped.remove("heap.max");
+        stripped.setProperty("arguments", Integer.toString(arguments.size()));
+        for (int i = 0; i < arguments.size(); i++) {
+            stripped.setProperty("argument." + i, arguments.get(i));
+        }
+        return stripped;
     }
 
     /** The scenario parameter by which a configuration sets its own fork count. */
@@ -807,7 +991,8 @@ public final class ExperimentRunner {
         }
         section.put("gc", gc == null ? "JVM default" : gc);
         section.put("collectors", metas.isEmpty() ? List.of() : listProperty(metas.get(0), "collector", "collectors"));
-        section.put("heap_max_bytes", metas.isEmpty() ? null : Long.valueOf(metas.get(0).getProperty("heap.max")));
+        String heapMax = metas.isEmpty() ? null : metas.get(0).getProperty("heap.max");
+        section.put("heap_max_bytes", heapMax == null ? null : Long.valueOf(heapMax)); // none in a min-heap run
         return section;
     }
 

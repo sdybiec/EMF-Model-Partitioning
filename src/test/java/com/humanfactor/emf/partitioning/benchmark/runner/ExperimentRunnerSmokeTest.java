@@ -284,6 +284,61 @@ class ExperimentRunnerSmokeTest {
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 
+    /**
+     * The fan-out traversal and the full traversal in one smoke run: every mode visits the same objects, and the same
+     * writers' books in the same partitions, and the split modes walk the whole model under their budget of 4,
+     * evicting as they go.
+     */
+    @Test
+    void traversalsVisitTheSameObjectsInEveryMode(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("fan-out", "full-traversal"))
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        for (String experiment : List.of("fan-out", "full-traversal")) {
+            List<MeasurementRow> forExperiment = rows.stream().filter(r -> r.experiment().equals(experiment)).toList();
+            assertEquals(Set.of("monolith", "tessera", "hand-split"), forExperiment.stream().map(MeasurementRow::mode)
+                    .collect(Collectors.toSet()), experiment + ": rows from every mode");
+            assertEquals(Set.of("equal", "large"), forExperiment.stream().filter(r -> r.mode().equals("monolith"))
+                    .map(MeasurementRow::heapSeries).collect(Collectors.toSet()), experiment + ": the monolith at both heaps");
+        }
+        Map<String, List<MeasurementRow>> cells = rows.stream()
+                .collect(Collectors.groupingBy(r -> r.experiment() + "|" + r.hubPolicy() + "|" + r.accessMode()));
+        for (Map.Entry<String, List<MeasurementRow>> cell : cells.entrySet()) {
+            List<MeasurementRow> forCell = cell.getValue();
+            if (cell.getKey().startsWith("full-traversal")) {
+                long size = forCell.get(0).modelSizeObjects();
+                assertEquals(Set.of(size - 1.0), metric(forCell, "objects_visited"),
+                        cell.getKey() + ": every object under the root, once, in every mode");
+                for (String split : SPLIT_MODES) {
+                    assertTrue(value(forCell, split, "branch", 89, 4, "partition_unloads") > 0, split + " evicted");
+                    double resident = value(forCell, split, "branch", 89, 4, "resident_resources");
+                    assertTrue(resident >= 1 && resident <= 4 + 2, split + " " + cell.getKey() + " resident " + resident);
+                    assertTrue(value(forCell, split, "branch", 89, 4, "heap_peak") > 0);
+                }
+            } else {
+                Set<Double> books = metric(forCell, "books_visited");
+                assertEquals(1, books.size(), cell.getKey() + ": the same books in every mode: " + books);
+                assertTrue(books.iterator().next() > 0, cell.getKey());
+                assertEquals(1.0, value(forCell, "monolith", "none", null, null, "partitions_touched"));
+                assertEquals(value(forCell, "tessera", "branch", 89, 4, "partitions_touched"),
+                        value(forCell, "hand-split", "branch", 89, 4, "partitions_touched"),
+                        cell.getKey() + ": the same partitions in both split modes");
+                assertTrue(value(forCell, "tessera", "branch", 89, 4, "partitions_touched") > 1,
+                        cell.getKey() + ": a shared writer's books span partitions");
+            }
+        }
+    }
+
+    private static Set<Double> metric(List<MeasurementRow> rows, String metric) {
+        return rows.stream().filter(r -> r.metric().equals(metric)).map(MeasurementRow::value).collect(Collectors.toSet());
+    }
+
     /** The heap breakdown's terms must sum to the settled used heap within this share of it. */
     static final double BREAKDOWN_TOLERANCE = 0.10;
 
@@ -394,6 +449,58 @@ class ExperimentRunnerSmokeTest {
         assertTrue(rows.stream().anyMatch(r -> r.variant().endsWith("/emf")), "the EMF bookkeeping's cells");
         assertTrue(Files.readString(result.runDirectory().resolve("environment.json")).contains("\"parallel_forks\": 4"),
                 "the run records how many forks ran at once");
+    }
+
+    /**
+     * {@code --min-heap} searches each configuration's minimum heap in probe forks, and records every probe fork in
+     * {@code min-heap.csv} and the heap found in {@code measurements.csv}: here cold start's smallest model, in a
+     * range low enough that the monolith runs out of heap in some probes.
+     */
+    @Test
+    void minHeapSearchesEachConfigurationsSmallestHeap(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.parse(new String[] {
+                "--profile", "smoke", "--experiment", "cold-start", "--min-heap", "--min-heap-floor", "2",
+                "--min-heap-ceiling", "64", "--mode", "monolith", "--mode", "tessera", "--only", "hub=sharded",
+                "--only", "access_mode=plain"}).withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
+        List<String> header = List.of(Files.readAllLines(run.resolve("min-heap.csv"), StandardCharsets.UTF_8).get(0)
+                .split(","));
+        assertEquals(ExperimentRunner.MIN_HEAP_HEADER, header);
+        List<List<String>> probes = Csv.read(run.resolve("min-heap.csv"));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        List<MeasurementRow> found = rows.stream().filter(r -> r.metric().equals("min_heap")).toList();
+        assertEquals(Set.of("monolith", "tessera"), found.stream().map(MeasurementRow::mode).collect(Collectors.toSet()),
+                "one minimum a configuration, the monolith's heap series one: " + found);
+        assertEquals(2, found.size());
+        int xmx = header.indexOf("probe_xmx_mb");
+        int completed = header.indexOf("completed");
+        for (MeasurementRow row : found) {
+            long mb = (long) (row.value() / (1024 * 1024));
+            assertEquals("equal", row.heapSeries());
+            List<List<String>> mine = probes.stream().filter(p -> p.get(1).equals(row.mode())).toList();
+            assertTrue(mine.stream().anyMatch(p -> Long.parseLong(p.get(xmx)) == mb && p.get(completed).equals("true")),
+                    "the minimum is a heap that completed: " + mine);
+            assertTrue(mine.stream().filter(p -> Long.parseLong(p.get(xmx)) < mb)
+                    .allMatch(p -> p.get(completed).equals("false")), "every smaller heap tried failed: " + mine);
+        }
+        assertTrue(probes.stream().anyMatch(p -> p.get(header.indexOf("error_class")).equals("OutOfMemoryError")),
+                "some probe ran out of heap: " + probes);
+        assertTrue(Files.readString(run.resolve("environment.json")).contains("\"min_heap\""));
+        assertTrue(Files.readString(run.resolve("sha256.csv")).contains("min-heap.csv"));
+    }
+
+    /** A scenario whose forks dump the heap has no minimum heap to search, and the run refuses it. */
+    @Test
+    void minHeapRefusesTheHeapBreakdown(@TempDir Path temp) {
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> ExperimentRunner.run(
+                ExperimentRunner.Options.of(Profile.SMOKE).withExperiments(List.of("heap-breakdown"))
+                        .withMinHeap(32, 64).withOut(temp.resolve("raw")).withWork(temp.resolve("work"))));
+        assertTrue(refused.getMessage().contains("heap-breakdown has none"), refused.getMessage());
+        assertFalse(Files.exists(temp.resolve("raw")), "nothing written");
     }
 
     /** A timed experiment's forks would load one another: {@code --parallel} refuses it before writing anything. */

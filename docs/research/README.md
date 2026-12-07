@@ -81,7 +81,7 @@ per access mode, the `access_mode` column (spec §12.4):
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `fan-out`, `full-traversal`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -99,6 +99,8 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--sidecars properties\|xmi` | Run each Tessera cell of the performance scenarios with its sidecars in this format ([ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md), step 2): `.properties`, as before 2.0, or the stored sidecar model as XMI, 2.0's (`-Dtessera.sidecars` in the fork, in its prepare and measure phases). Repeatable: the formats run side by side, in one run, each with a prepared store of its own, written in its format. A cell in XMI has the variant `xmi_sidecars`, after any bookkeeping's, joined by `+` ([sidecar format cost](#sidecar-format-cost)) | `properties` |
 | `--parallel N` | Run up to N forks at once; only for the experiments that time nothing, `equivalence` and `exhaustive`, and refused for any other | 1 |
 | `--only FIELD=V[,V]` | Run only the configurations whose field is one of the values, or, as `FIELD<=N` or `FIELD>=N`, a number in that range. Repeatable; every filter must hold. The fields are a configuration's: `size`, `hub`, `w`, `change`, `budget`, `access` (the access distribution), `locality`, `mode`, `heap`, `access_mode`, `implementation`, and an experiment's parameters as `p.`name. An unknown field is refused, with the list | all |
+| `--min-heap` | Search each configuration's minimum heap instead of measuring it ([minimum heap](#minimum-heap)) | off |
+| `--min-heap-floor MB`, `--min-heap-ceiling MB` | The search's range | 32 and 16384 |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -148,6 +150,51 @@ depends on `System.gc()`.
 - **Results:** every measured iteration of every fork becomes one row.
 
 See [Microbenchmarks](#microbenchmarks) below.
+
+## Minimum heap
+
+```bash
+# H1's primary cells: the read mix at W = 8, B = 64, SHARDED, in all three modes and both access modes
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment read-mix --min-heap --only hub=sharded --only w=8"
+```
+
+The plan's most reviewer-proof memory metric ([measurement methods](experiment-plan.md#measurement-methods)): the
+smallest `-Xmx` at which a configuration's workload completes, with its collectors' pause time at most 25% of the
+workload's wall time. It needs no attribution and no sampling. `--min-heap` turns a run into a search for it: each
+configuration is prepared as usual, and then, instead of its measurement forks, `MinHeapSearch` bisects between 32 MiB
+and 16 GiB (`--min-heap-floor`, `--min-heap-ceiling`) to a resolution of 8 MiB or 5% of the heap, whichever is larger.
+
+- **A probe** is one heap size, tried in 3 forks in the pilot and full profiles (1 in smoke; `--forks` changes it),
+  each at `-Xms` = `-Xmx` = the probe's size with the equal series' other flags. It succeeds only if every fork
+  completes, and stops at the first that does not: one that runs out of heap, times out, fails, or spends more than
+  25% of the workload's time in pause collections (G1's young and full collections; its concurrent cycles run beside
+  the application and are not counted).
+- **A probe fork** runs the workload as a measurement fork does, on a fresh copy of the prepared model, once (no
+  warmup, one iteration) unless `--warmup` or `--iterations` say otherwise, and records nothing of it. Its
+  settled-heap readings are reduced to a single reading each, so that the collections it counts are the workload's
+  own and not its readings' `System.gc()`. It times the workload, the copy of the model excluded.
+- **The bisection** is geometric, at the geometric mean of the heaps known to fail and to succeed, since the range
+  spans more than two decades: about seven probes. Its ends are tried only when the search reaches them. A workload
+  that completes at the floor is reported there, with `min_heap_at_floor` = 1: its true minimum is at most that. One
+  that does not complete at the ceiling has no minimum and is a row of `failures.csv`, phase `min-heap`.
+- **The monolith's two heap series** are one search, at the equal series (the heap is what the search varies).
+- **Not searchable:** `heap-breakdown`, whose forks dump the heap, the experiments that time nothing, and the JMH
+  microbenchmarks. The run refuses them.
+
+A search writes:
+
+- `min-heap.csv`: every probe fork, in order, with the configuration's columns, `probe_xmx_mb`, `fork`,
+  `completed`, `gc_time_fraction` and `wall_seconds` (empty for a fork that did not exit normally), `exit_code` and
+  `error_class` (as in `failures.csv`);
+- `measurements.csv`: per configuration, `min_heap` (bytes) and `min_heap_at_floor` (a flag), fork 0, iteration 1;
+- `environment.json`: the search's range, resolution, forks per probe and the test of a completed fork, under
+  `runner.min_heap`, and the probes' flags without their heap sizes.
+
+A search costs about 7 probes, a failing one usually a single fork, so 10 to 20 forks a configuration. Run it on the
+primary cells, not the whole grid. Like the timings, it wants an idle machine: GC time is a share of wall time, and a
+loaded machine stretches both. Each configuration gives one minimum, so H1's minimum-heap slope over N is fitted
+on the configurations' values, without an interval over forks.
 
 ## Pilot
 
@@ -722,6 +769,8 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `eviction-budget` | `EvictionBudgetHarness` | monolith (the reference, no budget); Tessera and hand-split `branch`; `uniform` and `zipf` (smoke uniform) | full 1, 4, 16, 64, 256, 1,024 and all partitions; smoke 1 and all | 750 / 10⁵ | Reads only (smoke 40, full 2,000; seed 11) over every branch (W = all), after an untimed cold open |
 | `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 | `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A`, `X`, `O` and `S` at k = 1, cold open; `A` at k = 4, 16 and 64 (smoke 2), cold open; `A` at k = 1 and 16 (smoke 1 and 2) in the build session | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold or build (untimed), navigate (untimed); change k branches from branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `fan-out` | New: the plan's fan-out traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then for each of 8 shared writers (smoke 2; seed 19) read the title of every book in its `books`, each writer one read |
+| `full-traversal` | New: the plan's full traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then visit every object under the root once, in one read |
 
 Every configuration is at medium locality unless the table says otherwise, and every monolith
 configuration also runs at the large heap.
@@ -769,6 +818,25 @@ configuration also runs at the large heap.
     - **Cost:** about 520 configurations against the 160 of `A` and `S` alone, most at 5 forks: on the order of a
       day on the workstation. `--only change=A --only p.changes=1 --only p.session=cold_open` runs H2's primary
       cells alone, and `--only p.session=build_session` or `--only p.changes=4,16,64` a part of the rest.
+- **Fan-out.** `WorkloadDriver`'s `TRAVERSE` through `author.books`, which the plan keeps out of the
+  fixed-W conditions: a shared writer's books are in many branches, so the working set is whatever the
+  writer's books span. The sample is 8 distinct shared writers drawn uniformly from a fixed seed, by
+  position, so choosing loads nothing: under `ROOT` among the root's 20, whose books spread over every
+  branch and grow in number with the model; under `SHARDED` among every region's, whose books stay in
+  their region's 16 branches. Each writer is one read (a read transaction under EMF Transaction), its
+  books read by index, since a load may evict and set proxies in the list. Recorded: `fan_out_time`,
+  `writer_time_p50` and `_max`, `books_visited`, `partitions_touched` (the distinct partitions the books
+  were in, the realised working set; 1 for the monolith), `partition_loads`, `partition_loads_distinct`
+  and `partition_unloads` during the traversal, the memory window from just before the open, and
+  residency.
+- **Full traversal.** Every object under the root, once, with eviction on: time grows with N in every
+  mode; the question is whether a split model's memory (`heap_peak`) stays bounded by B. Each mode walks
+  as its application would: the monolith and the hand-split with `root.eAllContents()` (the hand-split
+  loading each partition through EMF's containment proxies, its LRU evicting on every load), Tessera
+  with `manager.walk(root)`, its walk that lets each partition go as it leaves it (ADR 0014). The walk
+  is one read. Recorded: `traversal_time`, `objects_visited` (the same in every mode: the model's
+  objects but the root), the loads, distinct loads and unloads during the walk, the memory window from
+  just before the open, and residency.
 - **Write amplification:** `bytes_written` ÷ `logical_bytes_changed`, the UTF-8 size of the changed
   object's own XMI element after the change (its start tag with every attribute and cross-reference
   set, references as bare IDs, no children), summed over every object the changes alter: the book for `A`, the
