@@ -247,6 +247,28 @@ public record Configuration(String experiment, String mode, long modelSizeObject
      */
     public static final String VARIANT_PARAM = "variant";
 
+    /**
+     * The scenario parameter holding k, the branches {@code update-save} changes before a save, written to the
+     * {@code changes} column of every result file.
+     */
+    public static final String CHANGES_PARAM = "changes";
+
+    /**
+     * The scenario parameter holding {@code update-save}'s session type, {@code cold_open} or {@code build_session},
+     * written to the {@code session} column.
+     */
+    public static final String SESSION_PARAM = "session";
+
+    /** k ({@link #CHANGES_PARAM}), or {@code null} for the scenarios that change nothing. */
+    public Integer changes() {
+        return optionalInt(params.get(CHANGES_PARAM));
+    }
+
+    /** The session type ({@link #SESSION_PARAM}), or {@code null} for the scenarios that have none. */
+    public String session() {
+        return params.get(SESSION_PARAM);
+    }
+
     /** This configuration's variant ({@link #VARIANT_PARAM}), or {@code null}: most scenarios have none. */
     public String variant() {
         return params.get(VARIANT_PARAM);
@@ -314,6 +336,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
                 + (objectsPerPartition == null ? "" : "/s=" + objectsPerPartition)
                 + (evictionBudget == null ? "" : "/budget=" + evictionBudget + (BYTES.equals(evictionBudgetUnit) ? "B" : ""))
                 + (workingSet == null ? "" : "/W=" + workingSet) + (changeKind == null ? "" : "/change=" + changeKind)
+                + (changes() == null ? "" : "/k=" + changes()) + (session() == null ? "" : "/" + session())
                 + (accessDistribution == null ? "" : "/" + accessDistribution)
                 + (locality == null ? "" : "/locality=" + locality)
                 + (sessionHistory == null ? "" : "/H=" + sessionHistory)
@@ -326,9 +349,10 @@ public record Configuration(String experiment, String mode, long modelSizeObject
     /**
      * Identifies the prepared model on disk: everything except how often and at which heap it is
      * measured, how many forks measure it, how its reads are drawn, whether the workload runs in an
-     * EMF Transaction editing domain, and how Tessera keeps its bookkeeping. So a monolith's two heap series, a
-     * read workload's two access distributions, the two access modes and the two bookkeepings share one prepared
-     * model. The sidecar format stays in the key: it is how the prepared store is written.
+     * EMF Transaction editing domain, how Tessera keeps its bookkeeping, and what an update changes and in which
+     * session. So a monolith's two heap series, a read workload's two access distributions, the two access modes, the
+     * two bookkeepings and every change of {@code update-save} share one prepared model. The sidecar format stays in
+     * the key: it is how the prepared store is written.
      */
     public String cacheKey() {
         Map<String, String> fields = fields();
@@ -338,6 +362,9 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.remove("access");
         fields.remove("access_mode");
         fields.remove("p." + ExperimentRunner.FORKS_PARAM);
+        fields.remove("change");
+        fields.remove("p." + CHANGES_PARAM);
+        fields.remove("p." + SESSION_PARAM);
         if (emfBookkeeping()) {
             List<String> stored = variantTokens().stream().filter(t -> !t.equals(EMF_BOOKKEEPING)).toList();
             if (stored.isEmpty()) {

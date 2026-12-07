@@ -67,8 +67,12 @@ class AccessModeTest {
                     config -> config.withAccessMode(Configuration.PLAIN),
                     Collectors.mapping(Configuration::accessMode, Collectors.toSet())));
             byCell.forEach((config, measured) -> {
-                boolean persist = "persist".equals(config.params().get("phase"));
-                assertEquals(persist ? Set.of(Configuration.PLAIN) : Set.copyOf(modes), measured,
+                // Plain access only: the sweep's persist phase, and update-save's k above 1 and build session, which
+                // vary what the save does, not how the application reaches the model.
+                boolean plainOnly = "persist".equals(config.params().get("phase"))
+                        || (config.changes() != null && config.changes() > 1)
+                        || "build_session".equals(config.session());
+                assertEquals(plainOnly ? Set.of(Configuration.PLAIN) : Set.copyOf(modes), measured,
                         scenario.name() + ": " + config.label());
             });
             assertEquals(configs.size(), byCell.values().stream().mapToInt(Set::size).sum(), scenario.name());

@@ -104,7 +104,7 @@ public final class ExperimentRunner {
             "eviction_budget", "fork", "phase", "exit_code", "message", "hub_policy", "objects_per_partition",
             "implementation", "eviction_budget_unit", "working_set", "change_kind", "access_distribution",
             "locality", "heap_series", "xmx_mb", "error_class", "session_history", "application_held",
-            "variant", "access_mode");
+            "variant", "access_mode", "changes", "session");
 
     /** The scenario parameter carrying the run seed, from which scenarios generate their models. */
     public static final String DATA_SEED_PARAM = "data_seed";
@@ -827,8 +827,8 @@ public final class ExperimentRunner {
     static final List<String> MIN_HEAP_HEADER = List.of("experiment", "mode", "model_size_objects", "granularity",
             "eviction_budget", "hub_policy", "objects_per_partition", "implementation", "eviction_budget_unit",
             "working_set", "change_kind", "access_distribution", "locality", "session_history", "application_held",
-            "variant", "access_mode", "probe_xmx_mb", "fork", "completed", "gc_time_fraction", "wall_seconds",
-            "exit_code", "error_class");
+            "variant", "access_mode", "changes", "session", "probe_xmx_mb", "fork", "completed", "gc_time_fraction",
+            "wall_seconds", "exit_code", "error_class");
 
     private static List<String> probeRow(Configuration config, MinHeapSearch.ProbeFork probe) {
         return List.of(config.experiment(), config.mode(), Long.toString(config.modelSizeObjects()),
@@ -838,7 +838,8 @@ public final class ExperimentRunner {
                 Configuration.cell(config.changeKind()), Configuration.cell(config.accessDistribution()),
                 Configuration.cell(config.locality()), Configuration.cell(config.sessionHistory()),
                 Configuration.cell(config.applicationHeld()), Configuration.cell(config.variant()),
-                config.accessMode(), Long.toString(probe.xmxMb()), Integer.toString(probe.fork()),
+                config.accessMode(), Configuration.cell(config.changes()), Configuration.cell(config.session()),
+                Long.toString(probe.xmxMb()), Integer.toString(probe.fork()),
                 Boolean.toString(probe.completed()), probe.exited() ? Csv.number(probe.gcTimeFraction()) : "",
                 probe.exited() ? Csv.number(probe.wallSeconds()) : "", Integer.toString(probe.exitCode()),
                 probe.errorClass());
@@ -926,7 +927,8 @@ public final class ExperimentRunner {
                 Configuration.cell(config.locality()), config.heapSeries(),
                 xmx == null ? "" : Long.toString(megabytes(xmx)), outcome.errorClass(),
                 Configuration.cell(config.sessionHistory()), Configuration.cell(config.applicationHeld()),
-                Configuration.cell(config.variant()), config.accessMode());
+                Configuration.cell(config.variant()), config.accessMode(), Configuration.cell(config.changes()),
+                Configuration.cell(config.session()));
     }
 
     /** A JVM size such as {@code 1g}, {@code 512m} or {@code 1048576k}, in MiB. */
