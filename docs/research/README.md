@@ -227,6 +227,10 @@ every cell at 10⁶ has an interquartile range within 10.3% of its median. It me
 before the hand-split, the first equivalence suite's Tessera fixes and workstream 3, at a 4 GiB heap.
 It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
 
+The fourth, [`2026-12-07-9e58e25`](results/derived/2026-12-07-9e58e25/pilot.md), ran the pilot profile on the
+released 2.0.0 on the same workstation (6 h 22 min, 1,440 forks) and **passes the gate**: every cell at 10⁶ within
+8.6% of its median. It sets the confirmatory runs' fork counts: cold timings 20, warm timings 10, live heap 10.
+
 ## Bookkeeping cost
 
 ```bash
