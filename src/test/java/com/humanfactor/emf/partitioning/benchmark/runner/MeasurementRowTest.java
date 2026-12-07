@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.benchmark.runner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,19 +20,34 @@ class MeasurementRowTest {
     }
 
     @Test
-    void theAccessModeIsTheLastColumn() {
+    void theAccessModeThenTheUpdatesChangesAndSessionAreTheLastColumns() {
         MeasurementRow row = MeasurementRow.of(cell(Configuration.EMF_TRANSACTION), 1, 1, "open_first_access_time",
                 42, "ns");
-        assertEquals("access_mode", MeasurementRow.HEADER.get(MeasurementRow.HEADER.size() - 1));
+        assertEquals(List.of("access_mode", "changes", "session"),
+                MeasurementRow.HEADER.subList(MeasurementRow.HEADER.size() - 3, MeasurementRow.HEADER.size()));
         assertEquals(MeasurementRow.HEADER.size(), row.cells().size());
         assertEquals(row, MeasurementRow.parse(row.cells()));
+        assertNull(row.changes(), "only update-save fills them");
+        assertNull(row.session());
+
+        Configuration update = cell(Configuration.PLAIN).withParam(Configuration.CHANGES_PARAM, "16")
+                .withParam(Configuration.SESSION_PARAM, "build_session");
+        MeasurementRow changed = MeasurementRow.of(update, 1, 1, "save_time", 42, "ns");
+        assertEquals(16, changed.changes());
+        assertEquals("build_session", changed.session());
+        assertEquals(changed, MeasurementRow.parse(changed.cells()));
     }
 
     @Test
-    void aRowWrittenBeforeTheColumnParsesAsPlain() {
+    void rowsWrittenBeforeTheColumnsParse() {
         List<String> old = new ArrayList<>(MeasurementRow.of(cell(Configuration.PLAIN), 1, 1, "open_first_access_time",
                 42, "ns").cells());
         old.remove(old.size() - 1);
-        assertEquals(Configuration.PLAIN, MeasurementRow.parse(old).accessMode());
+        old.remove(old.size() - 1);
+        MeasurementRow beforeTheUpdates = MeasurementRow.parse(old);
+        assertEquals(Configuration.PLAIN, beforeTheUpdates.accessMode());
+        assertNull(beforeTheUpdates.changes());
+        old.remove(old.size() - 1);
+        assertEquals(Configuration.PLAIN, MeasurementRow.parse(old).accessMode(), "and before access_mode, plain");
     }
 }

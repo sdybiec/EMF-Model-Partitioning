@@ -226,26 +226,41 @@ class ExperimentRunnerSmokeTest {
         assertTrue(mix.stream().filter(r -> !r.mode().equals("monolith") && r.workingSet() == 8
                 && r.metric().equals("partition_unloads")).allMatch(r -> r.value() > 0), "W > B evicts");
 
-        // Update and save: the monolith rewrites its one file; the hand-split writes the changed branch only;
-        // Tessera writes it and its sidecars. Every change kind ran in every mode.
+        // Update and save: the monolith rewrites its one file; the hand-split writes the changed partitions only,
+        // k of them, or for O three (the book's, the new author's and the shared writer's, in the root or a region);
+        // Tessera writes those and its sidecars. Every change kind ran in every mode, at k = 1 in a cold-open session,
+        // and A at k = 2 there and in the build session too.
         List<MeasurementRow> updates = rows.stream().filter(r -> r.experiment().equals("update-save")).toList();
-        assertEquals(Set.of("A", "S"), updates.stream().map(MeasurementRow::changeKind).collect(Collectors.toSet()));
+        assertEquals(Set.of("A", "X", "O", "S"), updates.stream().map(MeasurementRow::changeKind)
+                .collect(Collectors.toSet()));
+        assertEquals(Set.of("A1cold_open", "X1cold_open", "O1cold_open", "S1cold_open", "A2cold_open",
+                        "A1build_session", "A2build_session"),
+                updates.stream().map(r -> r.changeKind() + r.changes() + r.session()).collect(Collectors.toSet()));
+        assertTrue(updates.stream().filter(r -> r.session().equals("build_session"))
+                .allMatch(r -> r.accessMode().equals("plain")), "the build session with plain access only");
         for (MeasurementRow r : updates) {
             if (r.metric().equals("files_written")) {
-                assertTrue(r.mode().equals("tessera") ? r.value() >= 1 : r.value() == 1, r.toString());
+                double partitions = r.changeKind().equals("O") ? 3 * r.changes() : r.changes();
+                assertTrue(switch (r.mode()) {
+                    case "monolith" -> r.value() == 1;
+                    case "hand-split" -> r.value() == partitions;
+                    default -> r.value() >= partitions;
+                }, r.toString());
             }
         }
         double monolithBytes = updates.stream().filter(r -> r.mode().equals("monolith") && r.metric().equals("bytes_written"))
                 .mapToDouble(MeasurementRow::value).min().orElseThrow();
         assertTrue(updates.stream().filter(r -> r.mode().equals("hand-split") && r.metric().equals("bytes_written"))
                 .allMatch(r -> r.value() < monolithBytes), "one branch is smaller than the whole model");
-        // The logical change is the same object in every mode, so the same size; writing it costs more.
-        for (String kind : List.of("A", "S")) {
-            Set<Double> logical = updates.stream().filter(r -> kind.equals(r.changeKind())
-                    && r.metric().equals("logical_bytes_changed")).map(MeasurementRow::value).collect(Collectors.toSet());
-            assertEquals(1, logical.size(), kind + ": one logical size across modes: " + logical);
-            assertTrue(logical.iterator().next() > 20, kind + ": " + logical);
-        }
+        // The logical change is the same objects in every mode, so the same size; writing it costs more. (In the build
+        // session, A's title changes back and forth, so each iteration has a size of its own.)
+        Map<String, Set<Double>> logical = updates.stream().filter(r -> r.metric().equals("logical_bytes_changed"))
+                .collect(Collectors.groupingBy(r -> r.changeKind() + r.changes() + r.session() + r.hubPolicy()
+                        + r.iteration(), Collectors.mapping(MeasurementRow::value, Collectors.toSet())));
+        logical.forEach((cell, sizes) -> {
+            assertEquals(1, sizes.size(), cell + ": one logical size across modes: " + sizes);
+            assertTrue(sizes.iterator().next() > 20, cell + ": " + sizes);
+        });
         assertTrue(updates.stream().filter(r -> r.metric().equals("write_amplification")).allMatch(r -> r.value() > 1));
         assertTrue(updates.stream().filter(r -> r.metric().equals("sidecar_bytes_written") && !r.mode().equals("tessera"))
                 .allMatch(r -> r.value() == 0), "only Tessera writes sidecars");
@@ -264,7 +279,8 @@ class ExperimentRunnerSmokeTest {
         long groups = rows.stream().map(r -> r.experiment() + "|" + r.mode() + "|" + r.modelSizeObjects() + "|"
                 + r.granularity() + "|" + r.evictionBudget() + "|" + r.hubPolicy() + "|" + r.objectsPerPartition()
                 + "|" + r.workingSet() + "|" + r.changeKind() + "|" + r.accessDistribution() + "|" + r.locality()
-                + "|" + r.heapSeries() + "|" + r.accessMode() + "|" + r.metric()).distinct().count();
+                + "|" + r.heapSeries() + "|" + r.accessMode() + "|" + r.changes() + "|" + r.session() + "|"
+                + r.metric()).distinct().count();
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 
