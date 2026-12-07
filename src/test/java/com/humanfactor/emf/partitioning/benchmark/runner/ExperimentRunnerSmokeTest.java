@@ -284,6 +284,61 @@ class ExperimentRunnerSmokeTest {
         assertEquals(groups, Files.readAllLines(run.resolve("summary.csv")).size() - 1);
     }
 
+    /**
+     * The fan-out traversal and the full traversal in one smoke run: every mode visits the same objects, and the same
+     * writers' books in the same partitions, and the split modes walk the whole model under their budget of 4,
+     * evicting as they go.
+     */
+    @Test
+    void traversalsVisitTheSameObjectsInEveryMode(@TempDir Path temp) throws Exception {
+        ExperimentRunner.Result result = ExperimentRunner.run(ExperimentRunner.Options.of(Profile.SMOKE)
+                .withExperiments(List.of("fan-out", "full-traversal"))
+                .withOut(temp.resolve("raw")).withWork(temp.resolve("work")));
+        Path run = result.runDirectory();
+        assertEquals(0, result.failures(), Files.readString(run.resolve("failures.csv")));
+        List<MeasurementRow> rows = new ArrayList<>();
+        for (List<String> cells : Csv.read(run.resolve("measurements.csv"))) {
+            rows.add(MeasurementRow.parse(cells));
+        }
+        for (String experiment : List.of("fan-out", "full-traversal")) {
+            List<MeasurementRow> forExperiment = rows.stream().filter(r -> r.experiment().equals(experiment)).toList();
+            assertEquals(Set.of("monolith", "tessera", "hand-split"), forExperiment.stream().map(MeasurementRow::mode)
+                    .collect(Collectors.toSet()), experiment + ": rows from every mode");
+            assertEquals(Set.of("equal", "large"), forExperiment.stream().filter(r -> r.mode().equals("monolith"))
+                    .map(MeasurementRow::heapSeries).collect(Collectors.toSet()), experiment + ": the monolith at both heaps");
+        }
+        Map<String, List<MeasurementRow>> cells = rows.stream()
+                .collect(Collectors.groupingBy(r -> r.experiment() + "|" + r.hubPolicy() + "|" + r.accessMode()));
+        for (Map.Entry<String, List<MeasurementRow>> cell : cells.entrySet()) {
+            List<MeasurementRow> forCell = cell.getValue();
+            if (cell.getKey().startsWith("full-traversal")) {
+                long size = forCell.get(0).modelSizeObjects();
+                assertEquals(Set.of(size - 1.0), metric(forCell, "objects_visited"),
+                        cell.getKey() + ": every object under the root, once, in every mode");
+                for (String split : SPLIT_MODES) {
+                    assertTrue(value(forCell, split, "branch", 89, 4, "partition_unloads") > 0, split + " evicted");
+                    double resident = value(forCell, split, "branch", 89, 4, "resident_resources");
+                    assertTrue(resident >= 1 && resident <= 4 + 2, split + " " + cell.getKey() + " resident " + resident);
+                    assertTrue(value(forCell, split, "branch", 89, 4, "heap_peak") > 0);
+                }
+            } else {
+                Set<Double> books = metric(forCell, "books_visited");
+                assertEquals(1, books.size(), cell.getKey() + ": the same books in every mode: " + books);
+                assertTrue(books.iterator().next() > 0, cell.getKey());
+                assertEquals(1.0, value(forCell, "monolith", "none", null, null, "partitions_touched"));
+                assertEquals(value(forCell, "tessera", "branch", 89, 4, "partitions_touched"),
+                        value(forCell, "hand-split", "branch", 89, 4, "partitions_touched"),
+                        cell.getKey() + ": the same partitions in both split modes");
+                assertTrue(value(forCell, "tessera", "branch", 89, 4, "partitions_touched") > 1,
+                        cell.getKey() + ": a shared writer's books span partitions");
+            }
+        }
+    }
+
+    private static Set<Double> metric(List<MeasurementRow> rows, String metric) {
+        return rows.stream().filter(r -> r.metric().equals(metric)).map(MeasurementRow::value).collect(Collectors.toSet());
+    }
+
     /** The heap breakdown's terms must sum to the settled used heap within this share of it. */
     static final double BREAKDOWN_TOLERANCE = 0.10;
 

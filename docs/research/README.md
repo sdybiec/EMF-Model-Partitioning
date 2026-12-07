@@ -81,7 +81,7 @@ per access mode, the `access_mode` column (spec §12.4):
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
+| `--experiment NAME` | Run only this experiment or microbenchmark; repeatable | all on the class path: `cold-start`, `cold-random-read`, `partition-size-sweep`, `eviction-budget`, `read-mix`, `update-save`, `fan-out`, `full-traversal`, `heap-breakdown`, `equivalence` and `exhaustive`, plus `small-update` and `reference-hop` with `-Pjmh` |
 | `--forks N` | Forks per configuration, for every configuration | the configuration's own count in the full profile (cold experiments 20, warm ones and microbenchmarks 10, exploratory cells 5); otherwise smoke 1, pilot 30, full 5 |
 | `--warmup N` | Unrecorded iterations per fork | the experiment's (cold start: 0) |
 | `--iterations N` | Recorded iterations per fork | the experiment's (cold start: 1) |
@@ -769,6 +769,8 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `eviction-budget` | `EvictionBudgetHarness` | monolith (the reference, no budget); Tessera and hand-split `branch`; `uniform` and `zipf` (smoke uniform) | full 1, 4, 16, 64, 256, 1,024 and all partitions; smoke 1 and all | 750 / 10⁵ | Reads only (smoke 40, full 2,000; seed 11) over every branch (W = all), after an untimed cold open |
 | `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 | `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A`, `X`, `O` and `S` at k = 1, cold open; `A` at k = 4, 16 and 64 (smoke 2), cold open; `A` at k = 1 and 16 (smoke 1 and 2) in the build session | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold or build (untimed), navigate (untimed); change k branches from branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `fan-out` | New: the plan's fan-out traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then for each of 8 shared writers (smoke 2; seed 19) read the title of every book in its `books`, each writer one read |
+| `full-traversal` | New: the plan's full traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then visit every object under the root once, in one read |
 
 Every configuration is at medium locality unless the table says otherwise, and every monolith
 configuration also runs at the large heap.
@@ -816,6 +818,25 @@ configuration also runs at the large heap.
     - **Cost:** about 520 configurations against the 160 of `A` and `S` alone, most at 5 forks: on the order of a
       day on the workstation. `--only change=A --only p.changes=1 --only p.session=cold_open` runs H2's primary
       cells alone, and `--only p.session=build_session` or `--only p.changes=4,16,64` a part of the rest.
+- **Fan-out.** `WorkloadDriver`'s `TRAVERSE` through `author.books`, which the plan keeps out of the
+  fixed-W conditions: a shared writer's books are in many branches, so the working set is whatever the
+  writer's books span. The sample is 8 distinct shared writers drawn uniformly from a fixed seed, by
+  position, so choosing loads nothing: under `ROOT` among the root's 20, whose books spread over every
+  branch and grow in number with the model; under `SHARDED` among every region's, whose books stay in
+  their region's 16 branches. Each writer is one read (a read transaction under EMF Transaction), its
+  books read by index, since a load may evict and set proxies in the list. Recorded: `fan_out_time`,
+  `writer_time_p50` and `_max`, `books_visited`, `partitions_touched` (the distinct partitions the books
+  were in, the realised working set; 1 for the monolith), `partition_loads`, `partition_loads_distinct`
+  and `partition_unloads` during the traversal, the memory window from just before the open, and
+  residency.
+- **Full traversal.** Every object under the root, once, with eviction on: time grows with N in every
+  mode; the question is whether a split model's memory (`heap_peak`) stays bounded by B. Each mode walks
+  as its application would: the monolith and the hand-split with `root.eAllContents()` (the hand-split
+  loading each partition through EMF's containment proxies, its LRU evicting on every load), Tessera
+  with `manager.walk(root)`, its walk that lets each partition go as it leaves it (ADR 0014). The walk
+  is one read. Recorded: `traversal_time`, `objects_visited` (the same in every mode: the model's
+  objects but the root), the loads, distinct loads and unloads during the walk, the memory window from
+  just before the open, and residency.
 - **Write amplification:** `bytes_written` ÷ `logical_bytes_changed`, the UTF-8 size of the changed
   object's own XMI element after the change (its start tag with every attribute and cross-reference
   set, references as bare IDs, no children), summed over every object the changes alter: the book for `A`, the
