@@ -196,6 +196,11 @@ primary cells, not the whole grid. Like the timings, it wants an idle machine: G
 loaded machine stretches both. Each configuration gives one minimum, so H1's minimum-heap slope over N is fitted
 on the configurations' values, without an interval over forks.
 
+## Confirmatory runs
+
+The plan's confirmatory measurements of Tessera 2.0, every step and its command, are in the
+[runbook](confirmatory-runs.md) and run by `tools/research/confirmatory.sh`.
+
 ## Pilot
 
 ```bash
