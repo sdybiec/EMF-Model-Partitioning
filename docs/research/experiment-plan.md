@@ -51,6 +51,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-07 | **Minimum heap built** ([how it runs](README.md#minimum-heap)): `--min-heap` searches each selected configuration's minimum heap instead of measuring it, by geometric bisection from 32 MiB to 16 GiB, 3 forks a probe, as above. Details the plan left open, fixed before any data: "GC time" is the pause collectors' time (G1's young and full collections, not its concurrent cycles) over the workload's wall time, the copy of the model excluded; a probe fork runs the workload once, cold, and its settled-heap readings take one reading without `System.gc()`, so the collections counted are the workload's; a probe stops at its first fork that does not complete; the ends of the range are tried only when the search reaches them, and a workload that completes at the floor is reported there, flagged as an upper bound; the monolith's two heap series are one search. `heap-breakdown`, the experiments that time nothing and the microbenchmarks are refused. Results: `min-heap.csv`, and `min_heap` rows in `measurements.csv`. |
 | 2026-12-07 | **Fan-out and full traversal built** ([how they run](README.md#scenarios-and-their-metrics)), the two exploratory H1 workloads of workstream 3, in all three modes, both hub policies and both access modes, at the five sizes, B = 64 for the split modes, 5 forks. `fan-out`: for 8 shared writers drawn from a fixed seed, read every book in `Writer.books`, recording the partitions the books span (`partitions_touched`), which grows with N under `ROOT` and is bounded by a writer region under `SHARDED`. `full-traversal`: every object under the root once, the monolith and the hand-split by `eAllContents()`, Tessera by `manager.walk(root)` (ADR 0014), as an application of each would walk, with `heap_peak` as the bound to read. In the smoke models every mode visits the same objects and the same books, and the two split modes make the same loads and unloads. |
 | 2026-12-07 | **Fourth pilot: Tessera 2.0 on the workstation** ([report](results/derived/2026-12-07-9e58e25/pilot.md), raw data in `results/raw/2026-12-07-9e58e25/`; 6 h 22 min for 1,440 forks). Commit `9e58e25`, the released 2.0.0, whose `src/main` is the confirmatory runs' too. The pilot profile's cells (`cold-start`, `cold-random-read` W = 64, B = 16, and `read-mix` W = 8, B = 64, at N = 10⁴ and 10⁶, both hub policies, three modes, the monolith at both heaps), 30 forks each, plain access, with Tessera under the runner's defaults then, the map bookkeeping and `.properties` sidecars, not 2.0's (the EMF bookkeeping and XMI sidecars, `--bookkeeping emf --sidecars xmi`; their time cost measured at 0–3%, [design review §19–20](design-review.md)). No fork failed; every heap reading settled. **The gate passes:** all 80 cells at 10⁶ within the 20% bound, the largest spread 8.6%. **Fork counts for the confirmatory runs:** cold timings 20, warm timings 10, live heap at most 10; only `rss_peak`, context and not a primary metric, would want more (up to the cap of 50 in two cells). `read-mix` sets no fork count of its own, so its confirmatory run takes `--forks 10`. **Exploratory results** (two sizes): the monolith's retained heap grows 99–102× from 10⁴ to 10⁶ objects (slope ≈ 1: the manipulation check's direction holds); the read mix's time is flat in every mode (0.97–1.02×). Tessera's retained heap in the read mix grows 20.7× under `SHARDED` (0.49 to 10.1 MiB, a log–log slope of about 0.66) and 40× under `ROOT`, as the hand-split's does (22.6× and 45.7×): the per-partition term of workstream 4, about 900 B a partition, 80% of it EMF's. By the 1.5× rule of H1 this fails, as the second pilot foresaw; how H1 is to be stated and judged ([Open questions](#open-questions) 2 and 5) is to be settled before the confirmatory runs. |
+| 2026-12-07 | **`SHARDED` is H1's headline, and H1b is added** ([deviations](deviations.md)), after the fourth pilot and before any confirmatory data. [Open question 2](#open-questions) is answered: the headline H1 claim uses `SHARDED`, and `ROOT` is reported beside it. H1 and its rule stay as written and are reported whatever they show; the pilot expects them to fail. H1b, a secondary pre-registered outcome, fits `heap_used` at the heap breakdown's `touched` checkpoint as a + b·N + c·P per mode and claims b ≈ 0 for Tessera (its interval's upper bound under 2% of the monolith's retained bytes per object), the growth being c, bytes per partition, which the hand-split pays too; Tessera's c against the hand-split's falls under workstream 1's 25% rule. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -477,7 +478,19 @@ written. For Tessera also resident partition count, resolves and resolve misses,
 **Primary outcomes.**
 
 - **H1:** the Tessera live-heap slope β over N ∈ [10⁴, 10⁶] at W = 8, B = 64, hub policy `SHARDED`,
-  steady-state read mix. Its minimum-heap slope is reported alongside.
+  steady-state read mix. Its minimum-heap slope is reported alongside. `SHARDED` is the headline
+  ([Open question 2](#open-questions), answered); `ROOT` is reported beside it as the measured cost of a
+  model whose hub aggregate grows with N.
+- **H1b** (secondary, pre-registered after the fourth pilot and before any confirmatory data;
+  [deviations](deviations.md)): **where the heap that grows with N goes.** From `heap-breakdown`, under
+  `SHARDED` at R = 0 and checkpoint `touched` (the W hot branches resident), `heap_used` is fitted per mode
+  as a + b·N + c·P over every cell, the N sweep at 89 objects a partition and the partition-size cells
+  (10, 89 and 1,000 objects a partition at N = 10⁵ and 10⁶), so that N and P vary apart
+  (`tools/heap_breakdown_report.py`, `per-object-partition.csv`, 95% bootstrap intervals over forks). It
+  claims: **b ≈ 0**, Tessera's heap at a fixed working set does not grow with the model's objects; what
+  grows is **c**, bytes per partition, a cost of splitting the model into P partitions, which the
+  hand-split pays too. Its outcomes are Tessera's b with its interval, and Tessera's c beside the
+  hand-split's.
 - **H2:** the Tessera save-time slope β over N at k = 1, change kind A, cold-open session.
 - **H3:** steady-state read-mix p95 latency and persist time against s, at N = 10⁶ and an equal byte
   budget.
@@ -524,6 +537,31 @@ timings 10 × (5 + 20).
     Under hub policy `ROOT` a positive slope is *predicted*, from the root aggregate. It does not count
     against H1 if workstream 4 attributes it to the root aggregate and the paper scopes the claim
     accordingly, and it must be reported either way.
+
+    H1 is judged by this rule as written, and its result is reported whatever it is. The fourth pilot
+    already shows the retained heap at fixed W growing about 20× from 10⁴ to 10⁶ under `SHARDED`, in
+    Tessera and the hand-split alike, so H1 is expected to fail; H1b says what the growth is made of.
+
+- **H1b.**
+    - Tessera's b has a 95% interval whose upper bound is above **2% of the monolith's retained bytes per
+      object** (the monolith's `heap_retained_delta` in the confirmatory `read-mix` at N = 10⁶, W = 8,
+      `SHARDED`, the equal heap, divided by N; about 335 B in the pilots, so about 7 B), **or**
+    - the fit leaves more than 10% of any cell's `heap_used` unexplained (the plan's breakdown residual
+      tolerance), so a + b·N + c·P is not an adequate description.
+
+    The rule was written before it was tried on any data. Tried afterwards on the archived rerun
+    `2026-12-01-cb34fcc` (code before 2.0, one fork a cell, `heap_used@touched`, `SHARDED`): b = −1.6 B per
+    object for Tessera and −0.2 for the hand-split, both about 0; c = 987 and 827 B per partition (Tessera's
+    19% above); the fit leaves at most 2.4% of a hand-split cell unexplained, but 13.2% of one of Tessera's
+    (N = 10⁶ with partitions of 1,000 objects: 8.72 MiB against the fit's 7.57), so that run would fail the
+    adequacy test. The rule is kept as written. `tools/heap_breakdown_report.py` reports each fit's largest
+    residual share (`max_residual_share`).
+
+    Tessera's c is compared with the hand-split's by workstream 1's rule: if Tessera's c exceeds the
+    hand-split's by more than 25%, Tessera's per-partition overhead is a headline finding, and the term
+    responsible is named from the breakdown's sub-terms. That is a finding about Tessera, not a test of
+    H1b. Under `ROOT`, b > 0 is predicted (the root writers' references to every book, about 17 B per
+    object in workstream 4's rerun) and reported.
 
 - **H2.**
     - The primary β's 95% CI lower bound is above 0.10, **or** bytes written per save grows with N at
@@ -1438,6 +1476,9 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
 2. **Hub policy as the headline.** Should the paper's headline H1 claim use the `SHARDED` hub policy,
    with `ROOT` reported as the measured cost of a model with a growing hub aggregate? Or should `ROOT`,
    today's generator behaviour, be the headline?
+
+    **Answered 2026-12-07: `SHARDED`**, with `ROOT` reported beside it as the measured cost of a model whose
+    hub aggregate grows with N.
 3. **Hardware.** A dedicated bare-metal machine, or a fixed-size non-burstable cloud instance? Will the
    runner have root, so the cold-page-cache condition can run?
 4. **Baseline review.** Who reviews the hand-split baseline for competence and fairness? Ideally an EMF
