@@ -94,13 +94,17 @@ public final class ReadMixScenario implements Scenario {
                     if (w > model.branches()) {
                         continue; // the model has fewer branches than the working set
                     }
-                    configs.add(ScenarioSupport.configuration(NAME, Configuration.MONOLITH, ScenarioSupport.NONE,
-                                    model, null, null, params)
-                            .withWorkingSet(w).withIterations(design.warmup(), design.iterations()));
+                    // The plan's warm-timing floor, 10 forks (workstream 2), which the fourth pilot confirmed; the full
+                    // profile's default of 5 is for memory-only cells.
+                    configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, Configuration.MONOLITH,
+                                    ScenarioSupport.NONE, model, null, null, params)
+                            .withWorkingSet(w).withIterations(design.warmup(), design.iterations()), profile,
+                            ScenarioSupport.WARM_FORKS));
                     for (String mode : ScenarioSupport.SPLIT_MODES) {
-                        configs.add(ScenarioSupport.configuration(NAME, mode, ScenarioSupport.BRANCH,
-                                        model, design.budget(), Configuration.PARTITIONS, params)
-                                .withWorkingSet(w).withIterations(design.warmup(), design.iterations()));
+                        configs.add(ScenarioSupport.forks(ScenarioSupport.configuration(NAME, mode,
+                                        ScenarioSupport.BRANCH, model, design.budget(), Configuration.PARTITIONS, params)
+                                .withWorkingSet(w).withIterations(design.warmup(), design.iterations()), profile,
+                                ScenarioSupport.WARM_FORKS));
                     }
                 }
             }
