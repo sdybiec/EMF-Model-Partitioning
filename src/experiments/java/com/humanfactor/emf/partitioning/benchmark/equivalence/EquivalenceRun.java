@@ -254,15 +254,14 @@ public final class EquivalenceRun implements AutoCloseable {
     }
 
     /**
-     * The format Tessera writes a new store's sidecars in (ADR 0017, step 2): {@code .properties}, as before ADR 0017,
-     * or the stored sidecar model as XMI or as EMF's binary format. Tessera chooses it as a manager is made, by the
-     * internal switch {@code tessera.sidecars}; {@link #construct} sets the switch around making one. A store keeps the
-     * format it was first written in (its marker), so every manager of a cell writes the cell's.
+     * The format Tessera writes a new store's sidecars in (ADR 0017, step 2): {@code .properties}, as before 2.0 and
+     * the cells' baseline, or the stored sidecar model as XMI, 2.0's default. Tessera chooses it as a manager is
+     * made, by the internal switch {@code tessera.sidecars}; {@link #construct} sets the switch around making one. A
+     * store keeps the format it was first written in (its marker), so every manager of a cell writes the cell's.
      */
     public enum Sidecars {
         PROPERTIES_SIDECARS("properties"),
-        XMI_SIDECARS("xmi"),
-        BINARY_SIDECARS("binary");
+        XMI_SIDECARS("xmi");
 
         static final String SWITCH = "tessera.sidecars";
 
@@ -272,7 +271,7 @@ public final class EquivalenceRun implements AutoCloseable {
             this.value = value;
         }
 
-        /** The switch's value for this format: {@code properties}, {@code xmi} or {@code binary}. */
+        /** The switch's value for this format: {@code properties} or {@code xmi}. */
         public String value() {
             return value;
         }
@@ -284,7 +283,7 @@ public final class EquivalenceRun implements AutoCloseable {
                     return format;
                 }
             }
-            throw new IllegalArgumentException("not a sidecar format: " + value + " (properties, xmi or binary)");
+            throw new IllegalArgumentException("not a sidecar format: " + value + " (properties or xmi)");
         }
 
         /** A manager {@code make} makes, writing a new store's sidecars in this format; as {@link Bookkeeping#construct}. */

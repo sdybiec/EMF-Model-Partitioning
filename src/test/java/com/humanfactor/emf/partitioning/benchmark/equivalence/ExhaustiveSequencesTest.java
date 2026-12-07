@@ -25,7 +25,8 @@ import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.
 /**
  * Every short sequence of the equivalence property's operations, with every failure point and every crash point
  * between operations ({@link ExhaustiveSequences}), at its CI size: every sequence of one or two operations, on a
- * tiny model, in a cell of each storage and access strategy.
+ * tiny model, in a cell of each storage and access strategy, with XMI sidecars, the format Tessera writes from 2.0
+ * (ADR 0017).
  *
  * <p>Deeper runs set {@code exhaustive.depth} (sequences), {@code exhaustive.faultDepth} (the sequences whose
  * every storage write is failed in turn), {@code exhaustive.cells} (cells as a regression case names them,
@@ -102,7 +103,7 @@ class ExhaustiveSequencesTest {
             cells.add(new EquivalenceRun.Cell(1, OBJECTS, HubPolicy.SHARDED, 4, EquivalenceRun.Storage.FILE,
                     EquivalenceRun.Access.EMF_TRANSACTION, EquivalenceRun.Eviction.DEFAULT));
         }
-        return cells;
+        return cells.stream().map(cell -> cell.withSidecars(EquivalenceRun.Sidecars.XMI_SIDECARS)).toList();
     }
 
     @Test

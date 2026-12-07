@@ -33,7 +33,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 import com.humanfactor.emf.partitioning.internal.IdList;
 import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
 import com.humanfactor.emf.partitioning.store.InMemoryS3Api;
@@ -41,7 +40,7 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 import com.humanfactor.emf.partitioning.store.S3PartitionStore;
 
 /**
- * The sidecars' stored formats (ADR 0017, step 2): {@code .properties}, XMI and EMF's binary format behind one seam;
+ * The sidecars' stored formats (ADR 0017, step 2): XMI, the default from 2.0, and {@code .properties} behind one seam;
  * the store's marker, which names its format; and the lazy migration of a {@code .properties} store, a shard at a
  * time, with a write failed at each step of it.
  */
@@ -141,7 +140,21 @@ class SidecarFormatTest {
     }
 
     @Test
-    void theDefaultWritesNoMarkerAndTheStoreAsBefore() throws IOException {
+    void theDefaultIsXmi() {
+        String before = System.clearProperty(SidecarFormat.SWITCH);
+        try {
+            assertEquals(SidecarFormat.XMI, SidecarFormat.fromSwitch());
+        } finally {
+            if (before != null) {
+                System.setProperty(SidecarFormat.SWITCH, before);
+            }
+        }
+        assertThrows(IllegalStateException.class, () -> SidecarFormat.parse("binary", SidecarStore.MARKER),
+                "binary was measured, and never released");
+    }
+
+    @Test
+    void thePropertiesSettingWritesNoMarkerAndTheStoreAsBefore() throws IOException {
         ShardedSidecar writing = sidecar(SidecarFormat.PROPERTIES);
         writing.put("p-1", ids("o-1"));
         writing.save();
@@ -150,9 +163,9 @@ class SidecarFormatTest {
         assertTrue(writing.shardName("p-1").endsWith(".properties"));
     }
 
-    @ParameterizedTest
-    @EnumSource(value = SidecarFormat.class, names = {"XMI", "BINARY"})
-    void aNewStoreIsMarkedAndWrittenInItsSettingsFormat(SidecarFormat format) throws IOException {
+    @Test
+    void aNewStoreIsMarkedAndWrittenInXmi() throws IOException {
+        SidecarFormat format = SidecarFormat.XMI;
         ShardedSidecar writing = sidecar(format);
         writing.put("p-1", ids("o-1", "o-2"));
         writing.save();
@@ -230,12 +243,12 @@ class SidecarFormatTest {
         ShardedSidecar before = sidecar(SidecarFormat.PROPERTIES);
         before.put("p-1", ids("o-1"));
         before.save();
-        ShardedSidecar migrating = sidecar(SidecarFormat.BINARY);
+        ShardedSidecar migrating = sidecar(SidecarFormat.XMI);
         migrating.put("p-1", ids("o-2"));
-        failing.fail(name -> name.endsWith(".sbin"));
+        failing.fail(name -> name.endsWith(".sxmi"));
 
         assertThrows(UncheckedIOException.class, migrating::save);
-        assertEquals("binary", marker().getProperty("format"), "the marker was written first");
+        assertEquals("xmi", marker().getProperty("format"), "the marker was written first");
         assertEquals(ids("o-1"), sidecar(SidecarFormat.PROPERTIES).get("p-1"), "read from its .properties file still");
 
         migrating.save();
@@ -292,29 +305,12 @@ class SidecarFormatTest {
         assertTrue(failed.getCause().getMessage().contains("CatalogEntry"), failed.getCause().getMessage());
     }
 
-    /** Two sessions mark a new store at once, through a store with conditional writes: the second follows the first. */
+    /**
+     * Two sessions mark a new store at once, through a store with conditional writes: the second's marker write
+     * conflicts, and it goes on, as the first's marker names the one format a marker names.
+     */
     @Test
-    void theSecondOfTwoSessionsToMarkAStoreFollowsTheFirst() {
-        InMemoryS3Api bucket = new InMemoryS3Api("bucket");
-        URI directory = URI.createURI("s3://bucket/model");
-        ShardedSidecar xmi = overStore(bucket, directory, SidecarFormat.XMI);
-        ShardedSidecar binary = overStore(bucket, directory, SidecarFormat.BINARY);
-        xmi.put("p-1", ids("o-1"));
-        binary.put("p-2", ids("o-2"));
-        binary.get("p-1"); // reads the store, unmarked yet, before the other session marks it
-        xmi.save();
-
-        assertThrows(ConflictException.class, binary::save, "the marker was written under it");
-        binary.save();
-        ShardedSidecar reading = overStore(bucket, directory, SidecarFormat.PROPERTIES);
-        assertEquals(ids("o-1"), reading.get("p-1"));
-        assertEquals(ids("o-2"), reading.get("p-2"), "written in the first session's format");
-        assertTrue(reading.shardName("p-2").endsWith(".sxmi"));
-    }
-
-    /** Two sessions mark a new store in the same format at once: the second goes on, with nothing to do again. */
-    @Test
-    void theSecondOfTwoSessionsToMarkAStoreInTheSameFormatGoesOn() {
+    void theSecondOfTwoSessionsToMarkAStoreGoesOn() {
         InMemoryS3Api bucket = new InMemoryS3Api("bucket");
         URI directory = URI.createURI("s3://bucket/model");
         ShardedSidecar first = overStore(bucket, directory, SidecarFormat.XMI);
