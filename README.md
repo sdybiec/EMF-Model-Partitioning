@@ -481,7 +481,8 @@ Early implementation against the [specification](docs/emf-model-partitioning-spe
 See [CONTRIBUTING.md](CONTRIBUTING.md) — it maps each package to its spec section, documents
 the build/test/demo/benchmark commands, and lists the design invariants to preserve. To understand
 the internals, start with the [guided code tour](docs/code-tour.md) and the
-[architecture guide](docs/architecture.md) (sequence diagrams of the core runtime flows), and read
+[architecture guide](docs/architecture.md) (sequence diagrams of the core runtime flows), with
+[how Tessera manages partitions](docs/partitions.md) (its records, lifecycle, files and rules), and read
 the [Architecture Decision Records](docs/adr/) for *why* the design is the way it is.
 
 Cutting a release: [RELEASING.md](RELEASING.md). It is two commands —
