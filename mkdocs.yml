@@ -75,6 +75,7 @@ nav:
       - Code tour: code-tour.md
   - Reference:
       - Architecture: architecture.md
+      - How Tessera manages partitions: partitions.md
       - Specification: emf-model-partitioning-spec.md
       - Decision records:
           - adr/README.md

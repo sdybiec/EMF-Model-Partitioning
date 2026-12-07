@@ -83,6 +83,10 @@ so the dependency is all you add: no repository entry, no token.
 
     The components and the five flows (partition, cold resolve, save, evict, promote), drawn.
 
+-   :material-state-machine: **[How Tessera manages partitions](partitions.md)**
+
+    The records Tessera keeps, a partition's lifecycle, the files and sidecars, and the rules it keeps.
+
 -   :material-file-document-outline: **[Specification](emf-model-partitioning-spec.md)**
 
     The full design, from the conceptual overview (§0) to the implementation (§1 onward).

@@ -13,6 +13,10 @@ explains the conventions.
    runtime lifecycle through the packages. The fastest way in for a new contributor.
 3. **[Architecture guide](docs/architecture.md)** — sequence diagrams of the core runtime flows
    (partition, cold resolve, save/reconcile, eviction, promote): who calls whom as it runs.
+   **[How Tessera manages partitions](docs/partitions.md)** is its companion: what those flows act on,
+   the bookkeeping's records, a partition's lifecycle, the files and sidecars, and the rules
+   (`PartitionInvariants`). Its diagrams are generated from the code; when one is out of date,
+   `PartitionsPageDiagramsTest` fails, and `-Ddocs.update=true` on that test writes it again.
 4. **[Architecture Decision Records](docs/adr/)** — *why* the internals are built the way they are,
    especially where the obvious approach is wrong. Read the relevant record before changing how
    maintenance, proxies, scans, or commits work — each names what breaks if reversed.
@@ -25,6 +29,7 @@ explains the conventions.
 docs/emf-model-partitioning-spec.md   the design spec (§0–§17)
 docs/code-tour.md                     guided reading path through the source
 docs/architecture.md                  runtime sequence diagrams of the core flows
+docs/partitions.md                    the records, the lifecycle, the files and the rules
 docs/adr/                             architecture decision records (the "why")
 docs/brand/                           Tessera logo + brand sheet
 pom.xml                               Maven build (Java 17, EMF from Maven Central)

@@ -82,3 +82,4 @@ Transaction ([design review, section 19](../research/design-review.md#19-the-gen
    `--bookkeeping map`.
 3. **Documented**: a reference page on how Tessera manages partitions
    ([design review, section 18](../research/design-review.md#18-documenting-how-partitions-are-managed-proposal-2026-12-05)).
+   **Done on 2026-12-07:** [how Tessera manages partitions](../partitions.md).

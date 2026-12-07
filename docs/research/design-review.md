@@ -1270,6 +1270,10 @@ the bytes; one string per partition costs what today's values do.
 
 ## 18. Documenting how partitions are managed (proposal, 2026-12-05)
 
+**Built on 2026-12-07** as recommended below, options 1, 2 and 3:
+[how Tessera manages partitions](../partitions.md), its lifecycle and class diagrams generated from the code and
+checked by `PartitionsPageDiagramsTest`, and `core`'s `package-info` pointing to it.
+
 Developers and maintainers need a conceptual picture of how Tessera manages partitions: its data model, its state
 model and its sidecars. This section is the plan for providing one. It is to be built once
 [ADR 0015](../adr/0015-bookkeeping-as-an-emf-model.md) is decided, so that the page describes the bookkeeping as it

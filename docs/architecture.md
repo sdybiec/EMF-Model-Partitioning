@@ -4,7 +4,8 @@ The [specification](emf-model-partitioning-spec.md) describes the design statica
 is) and the [code tour](code-tour.md) gives a reading path through the source. This guide is the
 **dynamic** companion: sequence diagrams of the handful of flows that matter, showing *who calls whom*
 as the framework runs. Read it once to build a mental model, then keep it beside the code tour when
-you trace a change.
+you trace a change. What the flows act on, the records, a partition's lifecycle, the files and the
+rules, is in [how Tessera manages partitions](partitions.md).
 
 Each flow lists the [ADRs](adr/) that govern it — the decisions that make the sequence look the way
 it does. Method names match `core/DefaultPartitionManager` unless noted.
