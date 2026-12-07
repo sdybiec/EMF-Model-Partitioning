@@ -127,6 +127,12 @@ public final class HeapBreakdownScenario implements Scenario {
         return NAME;
     }
 
+    /** Its forks dump the heap, and what it measures is how the heap divides, not how little the workload needs. */
+    @Override
+    public boolean minHeap() {
+        return false;
+    }
+
     /**
      * Tessera and the hand-split under both hub policies, in two factors:
      * <ul>

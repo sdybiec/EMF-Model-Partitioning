@@ -159,8 +159,21 @@ public final class MemoryProbe {
     public record ProcessMemory(OptionalLong rssBytes, OptionalLong peakRssBytes) {
     }
 
+    /**
+     * Set in a minimum-heap probe fork ({@link MinHeapSearch}): there {@link #settledHeap} reads the heap once and
+     * collects nothing, so the GC time the probe measures is the workload's own, not its readings'.
+     */
+    public static final String PROBE_PROPERTY = "benchmark.minHeapProbe";
+
+    /**
+     * The settled heap. In a minimum-heap probe fork ({@link #PROBE_PROPERTY}), whose readings are not recorded,
+     * a single unsettled reading instead.
+     */
     public static HeapReading settledHeap() {
         MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
+        if (Boolean.getBoolean(PROBE_PROPERTY)) {
+            return new HeapReading(memory.getHeapMemoryUsage().getUsed(), 0, false);
+        }
         long previous = -1;
         int stableReadings = 0;
         for (int round = 1; round <= MAX_ROUNDS; round++) {

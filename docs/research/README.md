@@ -99,6 +99,8 @@ per access mode, the `access_mode` column (spec §12.4):
 | `--sidecars properties\|xmi` | Run each Tessera cell of the performance scenarios with its sidecars in this format ([ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md), step 2): `.properties`, as before 2.0, or the stored sidecar model as XMI, 2.0's (`-Dtessera.sidecars` in the fork, in its prepare and measure phases). Repeatable: the formats run side by side, in one run, each with a prepared store of its own, written in its format. A cell in XMI has the variant `xmi_sidecars`, after any bookkeeping's, joined by `+` ([sidecar format cost](#sidecar-format-cost)) | `properties` |
 | `--parallel N` | Run up to N forks at once; only for the experiments that time nothing, `equivalence` and `exhaustive`, and refused for any other | 1 |
 | `--only FIELD=V[,V]` | Run only the configurations whose field is one of the values, or, as `FIELD<=N` or `FIELD>=N`, a number in that range. Repeatable; every filter must hold. The fields are a configuration's: `size`, `hub`, `w`, `change`, `budget`, `access` (the access distribution), `locality`, `mode`, `heap`, `access_mode`, `implementation`, and an experiment's parameters as `p.`name. An unknown field is refused, with the list | all |
+| `--min-heap` | Search each configuration's minimum heap instead of measuring it ([minimum heap](#minimum-heap)) | off |
+| `--min-heap-floor MB`, `--min-heap-ceiling MB` | The search's range | 32 and 16384 |
 
 **Dirty trees.** The full profile refuses to run when the working tree is dirty and exits with
 status 2, listing the changed paths. "Dirty" means any change to a tracked file, or any untracked
@@ -148,6 +150,51 @@ depends on `System.gc()`.
 - **Results:** every measured iteration of every fork becomes one row.
 
 See [Microbenchmarks](#microbenchmarks) below.
+
+## Minimum heap
+
+```bash
+# H1's primary cells: the read mix at W = 8, B = 64, SHARDED, in all three modes and both access modes
+mvn -q -Pexperiments,emf-transaction test-compile exec:exec -Dexperiment.profile=full \
+  -Dexperiment.args="--experiment read-mix --min-heap --only hub=sharded --only w=8"
+```
+
+The plan's most reviewer-proof memory metric ([measurement methods](experiment-plan.md#measurement-methods)): the
+smallest `-Xmx` at which a configuration's workload completes, with its collectors' pause time at most 25% of the
+workload's wall time. It needs no attribution and no sampling. `--min-heap` turns a run into a search for it: each
+configuration is prepared as usual, and then, instead of its measurement forks, `MinHeapSearch` bisects between 32 MiB
+and 16 GiB (`--min-heap-floor`, `--min-heap-ceiling`) to a resolution of 8 MiB or 5% of the heap, whichever is larger.
+
+- **A probe** is one heap size, tried in 3 forks in the pilot and full profiles (1 in smoke; `--forks` changes it),
+  each at `-Xms` = `-Xmx` = the probe's size with the equal series' other flags. It succeeds only if every fork
+  completes, and stops at the first that does not: one that runs out of heap, times out, fails, or spends more than
+  25% of the workload's time in pause collections (G1's young and full collections; its concurrent cycles run beside
+  the application and are not counted).
+- **A probe fork** runs the workload as a measurement fork does, on a fresh copy of the prepared model, once (no
+  warmup, one iteration) unless `--warmup` or `--iterations` say otherwise, and records nothing of it. Its
+  settled-heap readings are reduced to a single reading each, so that the collections it counts are the workload's
+  own and not its readings' `System.gc()`. It times the workload, the copy of the model excluded.
+- **The bisection** is geometric, at the geometric mean of the heaps known to fail and to succeed, since the range
+  spans more than two decades: about seven probes. Its ends are tried only when the search reaches them. A workload
+  that completes at the floor is reported there, with `min_heap_at_floor` = 1: its true minimum is at most that. One
+  that does not complete at the ceiling has no minimum and is a row of `failures.csv`, phase `min-heap`.
+- **The monolith's two heap series** are one search, at the equal series (the heap is what the search varies).
+- **Not searchable:** `heap-breakdown`, whose forks dump the heap, the experiments that time nothing, and the JMH
+  microbenchmarks. The run refuses them.
+
+A search writes:
+
+- `min-heap.csv`: every probe fork, in order, with the configuration's columns, `probe_xmx_mb`, `fork`,
+  `completed`, `gc_time_fraction` and `wall_seconds` (empty for a fork that did not exit normally), `exit_code` and
+  `error_class` (as in `failures.csv`);
+- `measurements.csv`: per configuration, `min_heap` (bytes) and `min_heap_at_floor` (a flag), fork 0, iteration 1;
+- `environment.json`: the search's range, resolution, forks per probe and the test of a completed fork, under
+  `runner.min_heap`, and the probes' flags without their heap sizes.
+
+A search costs about 7 probes, a failing one usually a single fork, so 10 to 20 forks a configuration. Run it on the
+primary cells, not the whole grid. Like the timings, it wants an idle machine: GC time is a share of wall time, and a
+loaded machine stretches both. Each configuration gives one minimum, so H1's minimum-heap slope over N is fitted
+on the configurations' values, without an interval over forks.
 
 ## Pilot
 
