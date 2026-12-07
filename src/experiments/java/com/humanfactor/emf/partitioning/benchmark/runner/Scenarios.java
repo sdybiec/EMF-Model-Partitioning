@@ -7,6 +7,8 @@ import java.util.List;
 import com.humanfactor.emf.partitioning.benchmark.ColdRandomReadScenario;
 import com.humanfactor.emf.partitioning.benchmark.ColdStartScenario;
 import com.humanfactor.emf.partitioning.benchmark.EvictionBudgetScenario;
+import com.humanfactor.emf.partitioning.benchmark.FanOutScenario;
+import com.humanfactor.emf.partitioning.benchmark.FullTraversalScenario;
 import com.humanfactor.emf.partitioning.benchmark.HeapBreakdownScenario;
 import com.humanfactor.emf.partitioning.benchmark.PartitionSizeSweepScenario;
 import com.humanfactor.emf.partitioning.benchmark.ReadMixScenario;
@@ -23,6 +25,7 @@ public final class Scenarios {
     public static List<Scenario> all() {
         return List.of(new ColdStartScenario(), new ColdRandomReadScenario(), new PartitionSizeSweepScenario(),
                 new EvictionBudgetScenario(), new ReadMixScenario(), new UpdateSaveScenario(),
+                new FanOutScenario(), new FullTraversalScenario(),
                 new HeapBreakdownScenario(), new EquivalenceScenario(), new ExhaustiveScenario());
     }
 
