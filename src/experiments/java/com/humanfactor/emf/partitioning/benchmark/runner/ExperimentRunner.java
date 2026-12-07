@@ -82,6 +82,10 @@ public final class ExperimentRunner {
               --bookkeeping map|emf
                                   run each Tessera scenario cell under this bookkeeping (repeatable; default
                                   map); emf cells carry the variant emf_bookkeeping (ADR 0015)
+              --sidecars properties|xmi
+                                  run each Tessera scenario cell with its sidecars in this format (repeatable;
+                                  default properties); xmi cells carry the variant xmi_sidecars, after any
+                                  bookkeeping's, joined by + (ADR 0017)
               --parallel N        run up to N forks at once (default 1); only for experiments that time
                                   nothing: equivalence and exhaustive
               --only FIELD=V[,V]  run only the configurations whose FIELD is one of the values, or with
@@ -115,7 +119,7 @@ public final class ExperimentRunner {
                           Integer iterations, Path out, Path work, long seed, List<String> jvmArgs,
                           List<String> largeJvmArgs, Duration timeout, boolean allowDirty, boolean keepWork,
                           List<String> implementations, List<String> modes, List<String> bookkeepings, int parallel,
-                          List<Filter> only) {
+                          List<Filter> only, List<String> sidecars) {
 
         public Options {
             if (!Configuration.IMPLEMENTATIONS.containsAll(implementations)) {
@@ -133,43 +137,47 @@ public final class ExperimentRunner {
             if (parallel < 1) {
                 throw new IllegalArgumentException("--parallel must be at least 1");
             }
+            if (!Configuration.SIDECAR_FORMATS.containsAll(sidecars)) {
+                throw new IllegalArgumentException("--sidecars must be one of "
+                        + String.join(", ", Configuration.SIDECAR_FORMATS));
+            }
         }
 
         public static Options of(Profile profile) {
             return new Options(profile, List.of(), null, null, null, null, null, 1L, List.of(), List.of(), null, false,
-                    false, List.of(), List.of(), List.of(), 1, List.of());
+                    false, List.of(), List.of(), List.of(), 1, List.of(), List.of());
         }
 
         public Options withOut(Path newOut) {
             return new Options(profile, experiments, forks, warmup, iterations, newOut, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only);
+                    bookkeepings, parallel, only, sidecars);
         }
 
         public Options withWork(Path newWork) {
             return new Options(profile, experiments, forks, warmup, iterations, out, newWork, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only);
+                    bookkeepings, parallel, only, sidecars);
         }
 
         /** These flags for the equal-heap series (every mode), in place of the profile's. */
         public Options withJvmArgs(List<String> flags) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, List.copyOf(flags),
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only);
+                    bookkeepings, parallel, only, sidecars);
         }
 
         /** Up to {@code lanes} forks at once. */
         public Options withParallel(int lanes) {
             return new Options(profile, experiments, forks, warmup, iterations, out, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes, bookkeepings, lanes,
-                    only);
+                    only, sidecars);
         }
 
         public Options withExperiments(List<String> names) {
             return new Options(profile, List.copyOf(names), forks, warmup, iterations, out, work, seed, jvmArgs,
                     largeJvmArgs, timeout, allowDirty, keepWork, implementations, modes,
-                    bookkeepings, parallel, only);
+                    bookkeepings, parallel, only, sidecars);
         }
 
         public static Options parse(String[] args) {
@@ -190,6 +198,7 @@ public final class ExperimentRunner {
             List<Filter> only = new ArrayList<>();
             List<String> modes = new ArrayList<>();
             List<String> bookkeepings = new ArrayList<>();
+            List<String> sidecars = new ArrayList<>();
             int parallel = 1;
             List<String> tokens = new ArrayList<>();
             for (String arg : args) {
@@ -217,6 +226,7 @@ public final class ExperimentRunner {
                     case "--only" -> only.add(Filter.parse(value(tokens, ++i, token)));
                     case "--mode" -> modes.add(value(tokens, ++i, token));
                     case "--bookkeeping" -> bookkeepings.add(value(tokens, ++i, token));
+                    case "--sidecars" -> sidecars.add(value(tokens, ++i, token));
                     case "--parallel" -> parallel = positive(value(tokens, ++i, token), token, 1);
                     default -> throw new IllegalArgumentException("unknown option " + token);
                 }
@@ -226,7 +236,7 @@ public final class ExperimentRunner {
             }
             return new Options(profile, List.copyOf(experiments), forks, warmup, iterations, out, work, seed,
                     List.copyOf(jvmArgs), List.copyOf(largeJvmArgs), timeout, allowDirty, keepWork, List.copyOf(implementations),
-                    List.copyOf(modes), List.copyOf(bookkeepings), parallel, List.copyOf(only));
+                    List.copyOf(modes), List.copyOf(bookkeepings), parallel, List.copyOf(only), List.copyOf(sidecars));
         }
 
         private static String value(List<String> tokens, int index, String option) {
@@ -247,8 +257,9 @@ public final class ExperimentRunner {
 
     /**
      * {@code designed} as the run asks for it: only the modes {@code --mode} names, and each Tessera scenario cell
-     * under each bookkeeping {@code --bookkeeping} names, side by side. A cell with a variant of its own (the
-     * equivalence runs, which have their own bookkeeping dimension) and a microbenchmark run once, as designed.
+     * under each bookkeeping {@code --bookkeeping} names and with its sidecars in each format {@code --sidecars}
+     * names, side by side. A cell with a variant of its own (the equivalence runs, which have their own bookkeeping
+     * and sidecar dimensions) and a microbenchmark run once, as designed.
      */
     public static List<Configuration> inBookkeepings(List<Configuration> designed, boolean scenario, Options options) {
         List<String> bookkeepings = options.bookkeepings().isEmpty() ? List.of("map") : options.bookkeepings();
@@ -261,9 +272,14 @@ public final class ExperimentRunner {
                 all.add(config);
                 continue;
             }
+            List<String> formats = options.sidecars().isEmpty() ? List.of("properties") : options.sidecars();
             for (String bookkeeping : bookkeepings) {
-                all.add(bookkeeping.equals("emf")
-                        ? config.withParam(Configuration.VARIANT_PARAM, Configuration.EMF_BOOKKEEPING) : config);
+                Configuration kept = bookkeeping.equals("emf")
+                        ? config.withVariantToken(Configuration.EMF_BOOKKEEPING) : config;
+                for (String format : formats) {
+                    all.add(format.equals("properties")
+                            ? kept : kept.withVariantToken(format + Configuration.SIDECARS_SUFFIX));
+                }
             }
         }
         return all;
@@ -645,6 +661,8 @@ public final class ExperimentRunner {
         runner.put("parallel_forks", options.parallel());
         runner.put("implementations", options.implementations().isEmpty()
                 ? List.of(Configuration.DYNAMIC) : options.implementations());
+        runner.put("bookkeepings", options.bookkeepings().isEmpty() ? List.of("map") : options.bookkeepings());
+        runner.put("sidecars", options.sidecars().isEmpty() ? List.of("properties") : options.sidecars());
         runner.put("only", options.only().stream().map(f -> f.field() + f.operator() + String.join(",", f.values()))
                 .toList());
         runner.put("failures", failures.size());

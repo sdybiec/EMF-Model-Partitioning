@@ -5,17 +5,21 @@
 Reads the raw output of a run in which every cell ran under two values of one column, side by side, as
 the runner's repeated --implementation dynamic --implementation generated gives them
 (docs/research/results/raw/<run-id>/), and writes docs/research/results/derived/<run-id>/<column>-cost.md
-and <column>-cost.csv.
+and <column>-cost.csv; with --other, <column>-<other>-cost.md and .csv, so one run can be paired several ways.
 
     python3 tools/research/paired_cost.py docs/research/results/raw/<run-id> \\
         --by implementation --baseline dynamic --other generated
+
+A cell's variant is a column too: --by variant --baseline "" --other xmi_sidecars pairs Tessera's sidecars in XMI
+against .properties (ADR 0017), which have no variant; an empty arm is shown as "none".
 
 For each cell, in every mode, and each metric of its experiment:
 
 - a fork's value is the median of its measured iterations, because iterations inside one JVM are not
   independent samples; each side's value is the median over its forks;
 - the ratio is the other arm over the baseline, with a 95% percentile bootstrap interval that resamples
-  each side's forks (10,000 resamples, seeded per cell); a side with one fork has no interval.
+  each side's forks (10,000 resamples, seeded per cell); a side with one fork has no interval, and a
+  baseline of 0, such as a save that writes no sidecar, no ratio.
 
 Then, per experiment, metric, mode and access mode, the ratios pooled over cells: their geometric mean, with a
 bootstrap interval that resamples every cell's forks, or the cells where a side has one fork (2,000 resamples).
@@ -42,7 +46,8 @@ METRICS = {
     "cold-start": [("open_first_access_time", "time"), ("heap_retained_delta", "memory")],
     "cold-random-read": [("open_read_time", "time"), ("heap_retained_delta", "memory")],
     "read-mix": [("op_time_p95", "time"), ("read_mix_time", "time"), ("heap_retained_delta", "memory")],
-    "update-save": [("save_time", "time"), ("update_save_time", "time")],
+    "update-save": [("save_time", "time"), ("update_save_time", "time"), ("bytes_written", "bytes"),
+                    ("files_written", "count"), ("sidecar_bytes_written", "bytes"), ("sidecar_files_written", "count")],
     "partition-size-sweep": [("persist_time", "time"), ("read_latency_p95", "time"),
                              ("heap_retained_delta", "memory")],
     "eviction-budget": [("read_time", "time"), ("heap_used_after", "memory")],
@@ -88,6 +93,8 @@ def bootstrap_ratio(other, base, seed):
     rng = random.Random(seed)
     ratios = sorted(median([rng.choice(other) for _ in other]) / m
                     for m in (median([rng.choice(base) for _ in base]) for _ in range(RESAMPLES)) if m)
+    if not ratios:  # a baseline of zero, e.g. no sidecar bytes written: a ratio has no meaning
+        return float("nan"), float("nan")
     return quantile(ratios, 0.025), quantile(ratios, 0.975)
 
 
@@ -134,7 +141,20 @@ def slope(per_size, seed):
 
 
 def fmt(value, kind):
-    return f"{value / 1024:,.0f} KiB" if kind == "memory" else f"{value / 1e6:,.2f} ms"
+    if kind == "memory":
+        return f"{value / 1024:,.0f} KiB"
+    if kind == "bytes":
+        return f"{value:,.0f} B"
+    if kind == "count":
+        return f"{value:,.1f}"
+    return f"{value / 1e6:,.2f} ms"
+
+
+def ratio_cell(row):
+    """The ratio and its interval; none where the baseline is 0, a save that writes no sidecar."""
+    if math.isnan(row["ratio"]):
+        return "– (baseline 0)"
+    return f"{row['ratio']:.3f} {interval(row['ratio_low'], row['ratio_high'])}"
 
 
 def interval(low, high):
@@ -146,9 +166,11 @@ def main():
     parser.add_argument("run", type=Path, help="docs/research/results/raw/<run-id>")
     parser.add_argument("--by", default="implementation", help="the column that tells the arms apart")
     parser.add_argument("--baseline", default="dynamic", help="the arm the other is divided by")
-    parser.add_argument("--other", default="generated", help="the other arm")
+    parser.add_argument("--other", help="the other arm (default: generated); named in the output files when given")
     args = parser.parse_args()
-    arms = (args.baseline, args.other)
+    arms = (args.baseline, args.other or "generated")
+    stem = f"{args.by}-cost" if args.other is None else f"{args.by}-{args.other}-cost"
+    shown = tuple(arm or "none" for arm in arms)
     forks, columns = load(args.run, args.by)
     col = {c: i for i, c in enumerate(columns)}
     cells = sorted({key[0] for key in forks})
@@ -176,15 +198,15 @@ def main():
         raise SystemExit(f"no cell ran under both {arms[0]} and {arms[1]} of {args.by}")
     out = args.run.parent.parent / "derived" / args.run.name
     out.mkdir(parents=True, exist_ok=True)
-    with open(out / f"{args.by}-cost.csv", "w", newline="") as f:
+    with open(out / f"{stem}.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         writer.writeheader()
         writer.writerows(rows)
 
     lines = ["<!-- SPDX-License-Identifier: EPL-2.0 -->", "",
-             f"# {args.by}: {arms[1]} against {arms[0]}, run `{args.run.name}`", "",
+             f"# {args.by}: {shown[1]} against {shown[0]}, run `{args.run.name}`", "",
              f"Each cell ran under both, side by side. A side's value is the median over forks of each fork's "
-             f"median; the ratio is {arms[1]} over {arms[0]}, with a 95% bootstrap interval. Written by "
+             f"median; the ratio is {shown[1]} over {shown[0]}, with a 95% bootstrap interval. Written by "
              f"`tools/research/paired_cost.py`.", ""]
     experiments = sorted({r["experiment"] for r in rows})
     for experiment in experiments:
@@ -193,7 +215,7 @@ def main():
             if not selected:
                 continue
             lines += [f"## {experiment}: `{metric}`", "",
-                      f"| Mode | Access | Objects | Cell | Forks | {arms[0]} | {arms[1]} | ratio (95% CI) |",
+                      f"| Mode | Access | Objects | Cell | Forks | {shown[0]} | {shown[1]} | ratio (95% CI) |",
                       "|---|---|--:|---|--:|--:|--:|--:|"]
             for r in selected:
                 cell = tuple(r[c] for c in columns)
@@ -203,18 +225,20 @@ def main():
                 lines.append(f"| {r['mode']}{' (' + r['heap_series'] + ' heap)' if r['mode'] == 'monolith' else ''} "
                              f"| {r['access_mode']} | {int(r[SIZE]):,} | {label(cell, experiment_cells)} | "
                              f"{r['forks_' + arms[0]]} + {r['forks_' + arms[1]]} | {fmt(r[arms[0]], kind)} | "
-                             f"{fmt(r[arms[1]], kind)} | {r['ratio']:.3f} {interval(r['ratio_low'], r['ratio_high'])} |")
+                             f"{fmt(r[arms[1]], kind)} | {ratio_cell(r)} |")
             lines.append("")
 
     lines += ["## Pooled over cells", "",
               "The geometric mean of the cells' ratios, with a 95% bootstrap interval over every cell's forks, or "
-              "over the cells where a side has one fork.", "",
+              "over the cells where a side has one fork. A cell whose value is 0 under either arm (a save that "
+              "writes no sidecar) has no ratio, and is left out.", "",
               "| Experiment | Metric | Mode | Access | Cells | ratio (95% CI) | Resampled |", "|---|---|---|---|--:|--:|---|"]
     for experiment in experiments:
         for metric, _ in METRICS[experiment]:
             groups = defaultdict(list)
             for c in cells:
-                if c[col["experiment"]] == experiment and all((c, arm, metric) in forks for arm in arms):
+                if c[col["experiment"]] == experiment and all((c, arm, metric) in forks for arm in arms) \
+                        and all(median(forks[(c, arm, metric)]) > 0 for arm in arms):
                     groups[(c[col["mode"]], c[col["access_mode"]])].append(c)
             for (mode, access), group in sorted(groups.items()):
                 est, low, high, over = pooled(group, forks, metric, arms,
@@ -251,10 +275,10 @@ def main():
         lines += ["## Slopes over model size", "",
                   "Theil–Sen slope of log value against log model size, per series of cells that differ only in "
                   "size, under each arm, with a 95% bootstrap interval over forks within each size.", "",
-                  f"| Experiment | Metric | Mode | Access | Series | {arms[0] or '(none)'} | {arms[1]} | difference |",
+                  f"| Experiment | Metric | Mode | Access | Series | {shown[0]} | {shown[1]} | difference |",
                   "|---|---|---|---|---|--:|--:|--:|"] + slope_lines + [""]
-    (out / f"{args.by}-cost.md").write_text("\n".join(lines))
-    print(out / f"{args.by}-cost.md")
+    (out / f"{stem}.md").write_text("\n".join(lines))
+    print(out / f"{stem}.md")
 
 
 if __name__ == "__main__":

@@ -64,6 +64,8 @@ public final class ForkMain {
         Path cache = Path.of(args[2]);
         switch (args[0]) {
             case "prepare" -> {
+                // The prepared store is written in the cell's sidecar format, and marked as such (ADR 0017).
+                System.setProperty("tessera.sidecars", config.sidecars());
                 Files.createDirectories(cache);
                 scenario.prepare(config, cache);
             }
@@ -83,6 +85,7 @@ public final class ForkMain {
         // Read as each manager is made; this JVM is the fork's. Set either way, as the cells under the maps must not
         // take Tessera's default, which is the EMF model since ADR 0016.
         System.setProperty("tessera.bookkeeping", config.emfBookkeeping() ? "emf" : "map");
+        System.setProperty("tessera.sidecars", config.sidecars()); // its store is marked so already; for a new one
         writeMeta(metaFile);
         Recorder recorder = new Recorder();
         int total = config.warmup() + config.iterations();

@@ -267,7 +267,45 @@ public record Configuration(String experiment, String mode, long modelSizeObject
 
     /** Whether this configuration's Tessera manager keeps its bookkeeping in the EMF model. */
     public boolean emfBookkeeping() {
-        return EMF_BOOKKEEPING.equals(variant());
+        return variantTokens().contains(EMF_BOOKKEEPING);
+    }
+
+    /**
+     * The formats a Tessera cell's sidecars can be stored in (ADR 0017, step 2): {@code .properties}, as before 2.0, or
+     * the stored sidecar model as XMI, 2.0's. A cell's sidecars are {@code .properties} unless {@code --sidecars} asks
+     * for XMI, so that a run's unlabelled Tessera rows mean the same as before.
+     */
+    public static final List<String> SIDECAR_FORMATS = List.of("properties", "xmi");
+
+    /** The suffix of the variant token that names a sidecar format other than {@code .properties}: {@code xmi_sidecars}. */
+    public static final String SIDECARS_SUFFIX = "_sidecars";
+
+    /**
+     * The format this configuration's Tessera store keeps its sidecars in ({@code -Dtessera.sidecars}): its variant's
+     * {@code <format>_sidecars} token, or {@code properties}.
+     */
+    public String sidecars() {
+        for (String token : variantTokens()) {
+            if (token.endsWith(SIDECARS_SUFFIX)) {
+                return token.substring(0, token.length() - SIDECARS_SUFFIX.length());
+            }
+        }
+        return "properties";
+    }
+
+    /**
+     * The variant's tokens: a Tessera cell's variant names each dimension it differs in from the defaults, its
+     * bookkeeping and its sidecar format, joined by {@code +}, as {@code emf_bookkeeping+xmi_sidecars}.
+     */
+    public List<String> variantTokens() {
+        String variant = variant();
+        return variant == null || variant.isEmpty() ? List.of() : List.of(variant.split("\\+"));
+    }
+
+    /** This configuration with {@code token} added to its variant ({@link #variantTokens}). */
+    public Configuration withVariantToken(String token) {
+        String variant = variant();
+        return withParam(VARIANT_PARAM, variant == null || variant.isEmpty() ? token : variant + "+" + token);
     }
 
     /** A short human-readable name for logs and failure rows. */
@@ -290,7 +328,7 @@ public record Configuration(String experiment, String mode, long modelSizeObject
      * measured, how many forks measure it, how its reads are drawn, whether the workload runs in an
      * EMF Transaction editing domain, and how Tessera keeps its bookkeeping. So a monolith's two heap series, a
      * read workload's two access distributions, the two access modes and the two bookkeepings share one prepared
-     * model.
+     * model. The sidecar format stays in the key: it is how the prepared store is written.
      */
     public String cacheKey() {
         Map<String, String> fields = fields();
@@ -301,7 +339,12 @@ public record Configuration(String experiment, String mode, long modelSizeObject
         fields.remove("access_mode");
         fields.remove("p." + ExperimentRunner.FORKS_PARAM);
         if (emfBookkeeping()) {
-            fields.remove("p." + VARIANT_PARAM);
+            List<String> stored = variantTokens().stream().filter(t -> !t.equals(EMF_BOOKKEEPING)).toList();
+            if (stored.isEmpty()) {
+                fields.remove("p." + VARIANT_PARAM);
+            } else {
+                fields.put("p." + VARIANT_PARAM, String.join("+", stored));
+            }
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(join(fields).getBytes(StandardCharsets.UTF_8));

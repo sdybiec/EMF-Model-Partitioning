@@ -103,7 +103,12 @@ As section 7 of the design review asks of every redesign:
       of its own for changes to the formats
       ([design review, section 20](../research/design-review.md#step-2-part-2-as-built-2026-12-06));
     - the runner measuring each format against `.properties`, paired, in cold start, update and save, and the read
-      mix, with the bytes and files a save writes.
+      mix, with the bytes and files a save writes; **the runner's dimension and the paired report built on
+      2026-12-06** ([design review, section 20](../research/design-review.md#step-2-part-3-the-measurement-2026-12-06));
+      **cold start and update and save measured on 2026-12-06**: opening and writing cost little in either format,
+      and a save 2.6 times as long in XMI and 1.9 in binary, from the whole-index read a session's first re-home
+      makes; with EMF's parser pool for XMI shards, 2.0 times in XMI; **the read mix measured on 2026-12-06**:
+      XMI 1.07 times the time of `.properties`, with the same heap.
 - **Then a decision on the default format, and on the version boundary,** reported with those numbers, not assumed.
   **Decided on 2026-12-06:**
     - **XMI is the stored format from 2.0.** A store with no marker is written in XMI, its `.properties` shards
@@ -116,5 +121,5 @@ As section 7 of the design review asks of every redesign:
       there is no migration command, and no release writes both formats. The README's upgrade notes say so.
     - **`.properties` stays** for reading a 1.x store, and behind the internal switch
       `-Dtessera.sidecars=properties` for the tests and measurements that compare the two.
-    - The read mix is measured before 2.0 is released.
+    - The read mix, measured since: 1.07 times the time of `.properties` in XMI, with the same heap.
 - **Step 3 measured** by the warm heap, with and without the bound.
