@@ -34,8 +34,16 @@ final class Repartitioner {
 
     private final DefaultPartitionManager m;
 
+    /** How many plans are being applied: while one is, the sidecars keep what it read ({@link SidecarBudget}). */
+    private int applying;
+
     Repartitioner(DefaultPartitionManager manager) {
         this.m = manager;
+    }
+
+    /** Whether a plan is being applied, on this thread or another, under the manager's lock. */
+    boolean applying() {
+        return applying > 0;
     }
 
     /**
@@ -219,6 +227,7 @@ final class Repartitioner {
     /** {@link #apply(Repartition)}; {@code unapplied} runs if a read fails before the plan has changed anything. */
     void apply(Repartition plan, Runnable unapplied) {
         List<AutoCloseable> held = new ArrayList<>();
+        applying++;
         try {
             Map<DefaultPartition, byte[]> stored;
             try {
@@ -230,6 +239,7 @@ final class Repartitioner {
             }
             applyRead(plan, stored);
         } finally {
+            applying--;
             for (AutoCloseable hold : held) {
                 try {
                     hold.close();

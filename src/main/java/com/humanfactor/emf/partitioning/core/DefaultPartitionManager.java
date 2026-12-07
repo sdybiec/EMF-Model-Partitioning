@@ -272,6 +272,48 @@ public final class DefaultPartitionManager implements PartitionManager {
         return staleWritePolicy;
     }
 
+    /** {@link #setSidecarMemoryBudget}: 16 MiB unless the internal switch {@code tessera.sidecarMemoryBudget} says. */
+    private volatile long sidecarMemoryBudget = SidecarBudget.fromSwitch();
+
+    /**
+     * How much heap, by estimate, the sidecars may keep between operations (ADR 0017, step 3): the partition catalog,
+     * the reverse-reference index and the location index, and the maps the two indexes derive from all of their
+     * entries. A session that re-homes reads both indexes whole, and at 10⁶ objects that is about 15 MB, and the map
+     * from every object to its partition, built when a reference is not where it was, about 93 MB more.
+     *
+     * <p>As the outermost operation closes, if they hold more than this, the derived maps are dropped, then the least
+     * recently used shards that hold none of this session's unsaved changes, until they hold less. What is dropped
+     * is read again when it is next needed, from the store, with any other session's writes since: at 10⁶ objects,
+     * a re-home after a trim reads each index again, in 75 to 110 ms. The default, 16 MiB, keeps both indexes of a
+     * model of about 10⁶ objects whole. {@code 0} keeps only the shards with changes of this session's; {@link
+     * Long#MAX_VALUE} keeps everything, as Tessera did before the budget.
+     *
+     * @param bytes 0 or more
+     */
+    public void setSidecarMemoryBudget(long bytes) {
+        if (bytes < 0) {
+            throw new IllegalArgumentException("a sidecar memory budget is 0 bytes or more, not " + bytes);
+        }
+        this.sidecarMemoryBudget = bytes;
+    }
+
+    /** {@link #setSidecarMemoryBudget}'s budget, in bytes. */
+    public long sidecarMemoryBudget() {
+        return sidecarMemoryBudget;
+    }
+
+    /** An estimate of the heap the sidecars hold now ({@link #setSidecarMemoryBudget}). */
+    public long sidecarMemoryHeld() {
+        return locked(() -> SidecarBudget.held(catalog, referenceIndex, locationIndex));
+    }
+
+    /** As the outermost operation closes: the sidecars within their budget, unless a plan is being applied. */
+    private void trimSidecars() {
+        if (!repartitioner.applying()) {
+            SidecarBudget.trim(sidecarMemoryBudget, catalog, referenceIndex, locationIndex);
+        }
+    }
+
     /**
      * The access strategy's change source, for {@link PartitionResource}'s loads to suspend; {@code null} while the
      * constructor has not made the strategy yet.
@@ -673,6 +715,9 @@ public final class DefaultPartitionManager implements PartitionManager {
                 }
                 if (inner != null) {
                     locked(inner::close); // its pass under the structural lock
+                }
+                if (depth[0] == 1) {
+                    locked(this::trimSidecars); // between operations, after the pass's save
                 }
             } catch (RuntimeException | Error e) {
                 if (failed != null) {

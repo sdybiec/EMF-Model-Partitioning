@@ -129,6 +129,26 @@ final class ReverseReferenceIndex {
         sidecar.readAll();
     }
 
+    /**
+     * The heap a target holds in the map from targets to their referrers: its string, its map entry, and a set of
+     * referrers, most of one or two.
+     */
+    static final long TARGET_BYTES = 200;
+
+    ShardedSidecar sidecar() {
+        return sidecar;
+    }
+
+    /** An estimate of the heap the map from targets to their referrers holds, once a re-home has built it. */
+    long derivedBytes() {
+        return referrersByTarget == null ? 0 : TARGET_BYTES * referrersByTarget.size();
+    }
+
+    /** Drop the map from targets to their referrers: the next re-home builds it again from the shards. */
+    void dropDerived() {
+        referrersByTarget = null;
+    }
+
     /** Writes the shards that changed, and nothing at all when none did. */
     void save() {
         sidecar.save();

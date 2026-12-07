@@ -1791,3 +1791,56 @@ slower than XMI with the model, and cannot be read. The migration from 1.x is on
 Tier 2 of the exhaustive sequences, and CI's, run with XMI sidecars. Recorded in
 [ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md).
 
+### Step 3, as built (2026-12-07)
+
+**What the sidecars hold, first.** Step 3 was to bound the sidecars' memory if it turned out to matter, so it was
+measured before anything was built, on `main` at 0a9ef99, at 10⁶ objects, with the EMF bookkeeping and XMI sidecars:
+
+- **A read-mostly session holds little.** The heap breakdown
+  ([`2026-12-07-0a9ef99`](results/raw/2026-12-07-0a9ef99/summary.csv)), after its reads and an eviction, puts
+  54 KB in the shards and 1.1 to 1.3 MB in the sets of object IDs the location index keeps for the partitions it
+  has read, against 15 to 130 MB resident and 2 to 10 MB of metadata, most of it the partition records.
+- **A re-home keeps both indexes whole.** A probe that adds a loan and saves, as update and save's change S does,
+  then forces a full collection, found the reverse index's 256 shards holding 3.9 MB and the location index's
+  10.6 MB, for the rest of the session.
+- **A missed location lookup keeps a map of every object.** When a reference is not where its proxy names and not
+  in a loaded partition, the location index builds a map from every object to its partition, and keeps it:
+  92.7 MB at 10⁶ objects, 93 bytes an object. The reverse index's map from targets to referrers is the same kind of
+  thing, built by a re-home that asks for referrers.
+
+**The budget.** `DefaultPartitionManager.setSidecarMemoryBudget(bytes)`, 16 MiB by default, or the internal switch
+`-Dtessera.sidecarMemoryBudget`, as the tests use. `SidecarBudget.trim` runs as the outermost operation closes,
+after the eviction pass and its save:
+
+- if what the three sidecars and the two derived maps hold is over the budget, by estimate, it drops the derived
+  maps, which each index builds again from its shards when next asked;
+- if still over, it drops shards, the least recently used first across all three sidecars, on a clock their shared
+  `SidecarStore` keeps;
+- it drops only a shard that is a copy of the store's: none with a change of this session's waiting, nor one whose
+  last write failed. Read again, a shard has any other session's writes since, where before a session kept its
+  first read for good;
+- never while a plan is applied (`Repartitioner.applying`): a plan reads the entries it needs before it changes
+  anything, and an operation can open and close inside one, as a load in a release does.
+
+The estimate is about 220 bytes an entry and its strings' characters, 96 bytes an object in the location map, and
+200 a target in the referrers map, each worked out from the heap measured above.
+
+**With and without the bound.** The probe again, at 10⁶ objects, the root hub, the heap the sidecars hold after a
+full collection, with the estimate in brackets:
+
+| Budget | After the re-homing save | Then after a missed location lookup |
+|---|--:|--:|
+| none (`Long.MAX_VALUE`) | 14.2 MB (15.8 MB) | 106.8 MB (111.8 MB) |
+| 16 MiB, the default | 14.2 MB (15.8 MB) | **14.2 MB** (15.8 MB) |
+| 0 | 0 | 0 |
+
+The estimate runs 5 to 12 % over what is held. Within the default, a model of 10⁶ objects keeps both indexes, so
+its next re-home reads nothing again; the object map, which would have taken the session to 107 MB, goes as the
+operation closes, and the next missed lookup builds it again, reading every location shard not held. At a budget
+of 0 every shard goes, and the next re-home reads each index again, 75 to 110 ms at 10⁶ objects.
+
+**Tests.** `SidecarBudgetTest`: within the budget nothing goes; over it the derived maps first, then the least
+recently used shards; a shard with a change of the session's stays whatever the budget, and goes once saved; a
+shard read again has another session's write; the manager trims as the outermost operation closes and not an
+inner one. Both suites pass at the default and at a budget of 0, where every operation drops all it can: 700 tests
+plain and 739 under EMF Transaction, with none failing.

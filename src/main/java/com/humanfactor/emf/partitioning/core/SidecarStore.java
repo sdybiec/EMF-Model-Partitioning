@@ -51,6 +51,8 @@ final class SidecarStore {
     private boolean read;
     /** The marker's format, or {@code null} if the store has no marker. */
     private SidecarFormat marked;
+    /** The clock {@link #tick} reads. */
+    private long clock;
 
     /**
      * @param setting the format to write a store in that has no marker yet
@@ -64,6 +66,15 @@ final class SidecarStore {
     /** As the switch ({@link SidecarFormat#fromSwitch}) sets it. */
     static SidecarStore fromSwitch(URIConverter converter, URI directory) {
         return new SidecarStore(converter, directory, SidecarFormat.fromSwitch());
+    }
+
+    /**
+     * The next tick of a clock the three sidecars on this store share, which orders their shards by when each was
+     * last asked for: the sidecars' memory budget drops the least recently used first (ADR 0017, step 3). Not
+     * synchronized: the manager's lock orders the sidecars' calls, and an order a little off costs only a re-read.
+     */
+    long tick() {
+        return ++clock;
     }
 
     URIConverter converter() {

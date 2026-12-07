@@ -144,6 +144,12 @@ Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; 
   it, its old file then deleted. Tessera 1.x does not read the XMI shards: once 2.0 has saved to a
   store, open it with 2.0 or later only. Back up a 1.x store before 2.0 first saves to it. See
   [ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md).
+- **The sidecars' memory is bounded, at 16 MiB by default.** As an operation closes, if the sidecars
+  hold more, Tessera drops what it can read again: the indexes' whole maps, then the least recently
+  used shards with none of the session's unsaved changes. A session no longer keeps every sidecar
+  shard it has read; one read again sees other sessions' writes since. Set
+  `manager.setSidecarMemoryBudget(Long.MAX_VALUE)` to keep everything, as 1.x did
+  ([configuration guide, §1.9](docs/configuration-guide.md)).
 
 Every release is also on GitHub Packages, which needs a token with `read:packages`
 even to read. [RELEASING.md](RELEASING.md) covers cutting a release: the
