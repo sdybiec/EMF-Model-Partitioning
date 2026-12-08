@@ -1,0 +1,8 @@
+# Found by the fourth full-profile run of the equivalence gate: the harness's, not Tessera's. This session sets a loan's
+# returned flag to false and does not save; another session sets it to true, as it is stored, so its edit changes
+# nothing and its save writes nothing. The harness made the edit on the monolith all the same, overwriting this
+# session's unsaved change, which Tessera, rightly, kept. Fixed in the harness: a commit that writes nothing is not
+# made on the monolith.
+cell: seed 3160, 2000 objects, SHARDED, B = 64, S3, FAIR, EMF_BOOKKEEPING
+SET_ATTRIBUTE o2fs-4z returned false
+OTHER SET_ATTRIBUTE o2fs-4z returned true

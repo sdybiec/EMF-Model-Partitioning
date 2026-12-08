@@ -853,6 +853,13 @@ public final class EquivalenceRun implements AutoCloseable {
         if (commit == null) {
             return; // not applied, to either arm
         }
+        if (commit.partitions().isEmpty() && commit.others().isEmpty()) {
+            // Its edit changed nothing the store holds: it set what was stored already. It committed nothing, so
+            // nothing this session holds changes, its own unsaved changes included; the monolith, which stands for
+            // what this session sees, must not take the edit either. It did, and overwrote this session's unsaved
+            // change, which Tessera, rightly, kept.
+            return;
+        }
         Map<String, List<String>> paths = paths(edit, clears);
         try {
             monolith.edit(() -> edit.apply(monolith, paths, clears));

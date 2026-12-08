@@ -1371,6 +1371,16 @@ kept: the unkept divergences of the round before do not recur.
     the history drops them all, as none of the others can be redone without the oldest. A test of the stack
     (`HistoryTrimTest`) and the regression case `history-trimmed-after-every-command-is-undone.seq`.
 
+**Sixteenth round, the gate a fourth time.** On `c0910c0`, the fix for 64, 2026-12-08
+([raw data](results/raw/2026-12-08-c0910c0/)): 19,999 sequences, 1,844,457 operations applied, 441,170 comparisons, about
+46,000 injected write faults and 7,600 read faults. Seven cells were clean. One sequence diverged, in plain `SHARDED`
+with B = 64 on the object store, and it was the harness's: this session set a loan's returned flag to false and did not
+save; another session set it to true, as it was stored, so its edit changed nothing and its save wrote nothing; and the
+harness made the edit on the monolith all the same, overwriting this session's unsaved change, which Tessera kept, as
+it should. *Fixed in the harness:* a commit that writes nothing is not made on the monolith. Regression case
+`other-session-sets-what-is-stored.seq`. **No divergence of Tessera's is left: the gate passes on `c0910c0`'s
+`src/main`**, the code 2.0.1 is to ship ([guardrail 6](#guardrails)).
+
 ## Guardrails
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
