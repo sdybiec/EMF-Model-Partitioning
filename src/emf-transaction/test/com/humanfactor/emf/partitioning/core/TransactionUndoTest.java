@@ -388,6 +388,35 @@ class TransactionUndoTest {
     }
 
     /**
+     * The same with the book's partition evicted after the branch was removed, so that the proxy in the removed
+     * branch is the one the eviction put there, which Tessera records as the partition's root. The save took that
+     * proxy for a partition it knew and deleted its file without loading it, and the undo again brought the branch
+     * back with a proxy to the deleted file (finding 58, found by the confirmatory equivalence gate).
+     */
+    @Test
+    void anUndoAfterTheSaveBringsBackAPartitionNestedInTheRemovedOneThatWasEvicted() {
+        com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager eviction =
+                new com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager();
+        eviction.setResidentBudget(64);
+        session.installEviction(eviction);
+        Partition own = session.promoteToPartition(book(B));
+        session.save();
+        EObject branch = read(() -> mm.many(root, mm.branches).get(B));
+        command("remove B", () -> mm.many(root, mm.branches).remove(branch));
+
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure(); // everything that may go, goes
+        eviction.setResidentBudget(64);
+        assertFalse(own.isLoaded(), "the book's partition was evicted: a proxy in the removed branch is its root");
+        session.save(); // deletes B's partition and its book's
+        stack.undo();
+        session.save();
+
+        assertEquals(List.of("B"), coldNames(B), "B is back with its book");
+        assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
+    }
+
+    /**
      * A command adds a branch and fills it, and the save that makes it a partition fails at a later write. The undo history must
      * hold the new partition all the same: it was told of a save's repartitioning only when the save succeeded, so
      * the partition, written and unheld, was evicted, and the undo changed a dead copy. EMF then rolled the undo

@@ -749,9 +749,10 @@ final class Repartitioner {
 
     /**
      * Every partition rooted inside {@code removed}'s subtree, which left the model with it, for the save to
-     * delete. Walks containment without resolving. A nested partition not loaded in this session is a proxy in
-     * the walk: it is loaded, which registers it (register-on-load, §10.5) so that it can be deleted with its
-     * catalog and index entries, and its own subtree walked. Runs inside {@code save()}, where eviction is
+     * delete. Walks containment without resolving. A nested partition not loaded, never in this session or
+     * evicted since, is a proxy in the walk: it is loaded in its place, which registers one never loaded
+     * (register-on-load, §10.5) so that it can be deleted with its catalog and index entries, and its own subtree
+     * walked. Runs inside {@code save()}, where eviction is
      * deferred, so nothing the walk has reached is unloaded under it.
      */
     private Collection<DefaultPartition> nestedPartitions(EObject removed) {
@@ -767,6 +768,13 @@ final class Repartitioner {
                     continue;
                 }
                 DefaultPartition partition = partitionRootedAt(object);
+                if (partition != null && object.eIsProxy()) {
+                    // Evicted: its root is this proxy, swapped in by the unload. Loaded in place like the others
+                    // below, or an undo would bring the subtree back holding a proxy to the file the save deletes.
+                    nested.putIfAbsent(partition.id(), partition);
+                    proxies.add(object);
+                    continue;
+                }
                 if (partition == null && object.eIsProxy()) {
                     URI uri = ((InternalEObject) object).eProxyURI().trimFragment();
                     String id = m.resolver.fragmentRootIdIfPartition(uri);

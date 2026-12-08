@@ -1,0 +1,14 @@
+# Found by the confirmatory equivalence gate (finding 58), with no fault injected. A book is split into a
+# partition of its own; its branch is removed, and before the next save (the second SPLIT) the book's partition is
+# evicted, which puts a fresh proxy in the removed branch and records it as the partition's root. The save deletes
+# the partitions in the removed subtree, loading each one not loaded in its place first, so that an undo brings the
+# subtree back whole; but it took this proxy for a partition it knew, and deleted the book's file without loading
+# it. The undo then put the branch back holding a proxy to the deleted file: the book was emptied. The SET_AUTHOR
+# only brings the eviction about. Fixed: a nested partition whose root is a proxy is loaded in place like any other.
+# Needs -Pemf-transaction.
+cell: seed 570414, 2000 objects, ROOT, B = 64, S3, EMF_TRANSACTION, FAIR, EMF_BOOKKEEPING, XMI_SIDECARS
+SET_AUTHOR oc84u-3d oc84u-1ii
+SPLIT oc84u-16e
+REMOVE_BRANCH oc84u-162
+SPLIT oc84u-1dv
+UNDO

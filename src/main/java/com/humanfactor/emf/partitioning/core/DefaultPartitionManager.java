@@ -725,9 +725,17 @@ public final class DefaultPartitionManager implements PartitionManager {
                 }
                 throw e;
             } finally {
-                depth[0]--;
-                if (exclusive) {
-                    structuralLock.unlock();
+                try {
+                    if (depth[0] == 1) {
+                        // A read that failed in the pass's save, inside its write transaction, was left loaded until
+                        // the transaction was over: it is now (findings 59 and 60).
+                        unloadFailedReads();
+                    }
+                } finally {
+                    depth[0]--;
+                    if (exclusive) {
+                        structuralLock.unlock();
+                    }
                 }
             }
             if (failed != null) {

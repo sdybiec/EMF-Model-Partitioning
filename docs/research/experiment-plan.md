@@ -1289,18 +1289,33 @@ strategy, each sequence drawing its bookkeeping, sidecar format, storage and evi
   harness:* a failed reopen is retried while a fault that had not fired fails it, at most once for each kind, and a
   write fault that interrupts the retry of an edit after its read failed is a failed save, as any other. Two cases are
   regression cases (`reopen-retry-meets-the-other-fault.seq`, `edit-retry-meets-a-pending-write-fault.seq`).
-- **3 are Tessera's, all under EMF Transaction**, open:
+- **3 are Tessera's, all under EMF Transaction**:
 
 58. **An undo after a save that deleted a removed branch's partitions restores the branch with a book emptied.** No
     fault at all: a book made a partition of its own (a split), its branch removed, another split (a save, which
     deletes the removed partitions' stored copies), then an undo of the removal. The monolith has the book whole;
-    Tessera has it with every attribute unset and no author. `ROOT`, B = 64, the object store.
+    Tessera has it with every attribute unset and no author. `ROOT`, B = 64, the object store; whatever the store,
+    eviction manager, bookkeeping and sidecar format. The book's partition was evicted after the branch was removed,
+    which put a fresh proxy in the removed branch and recorded it as the partition's root. The save loads each
+    partition nested in a removed subtree in its place before deleting it, so that an undo brings the subtree back
+    whole (finding 31), but it took this proxy for a partition it knew and deleted the book's file without loading
+    it: the undo put the branch back holding a proxy to the deleted file. Finding 31's fix covered a nested
+    partition never loaded, and an evicted one whose branch had been reloaded since, whose proxy is another object
+    than the root Tessera records. *Fix:* a nested partition whose root is a proxy is loaded in place like the
+    others. Regression case `undo-restores-a-removed-branch-whose-nested-partition-was-evicted.seq`.
 59. **A read that fails in the first edit after an undo leaves a partition `EVICTED` but loaded** (with 0 roots, and
-    not counted against the budget: R2, R6 and R10 broken). B = 4, `ROOT`, files.
-60. **The same, in an add** after a move, a save and an undo. B = 4, `ROOT`, files, the EMF bookkeeping.
+    not counted against the budget: R2, R6 and R10 broken). B = 4, `ROOT`, files. The edit commits; the eviction
+    pass that ends its operation saves, and the save's reconcile, in a write transaction, loads a referrer partition
+    first, whose read fails. A partition whose read fails inside a write transaction stays loaded, empty, until the
+    transaction is over, since a rollback would undo an unload made in it. The operation unloaded such partitions as
+    it ended, but before its eviction pass, not after, so the one the pass failed to read stayed. The undo matters
+    only in that it leaves the save a referrer to load. *Fix:* the outermost operation unloads them again once its
+    pass is done, whether or not the pass failed. Regression case `failed-read-in-the-eviction-save-after-an-undo.seq`.
+60. **The same, in an add** after a move, a save and an undo. B = 4, `ROOT`, files, the EMF bookkeeping. The same
+    cause, and fixed with 59. Regression case `failed-read-in-the-eviction-save-of-an-add-after-an-undo.seq`.
 
-Until 58–60 are fixed, the gate does not pass, and no confirmatory result may be published
-([guardrail 6](#guardrails)).
+With 58 to 60 fixed, the gate is to be run again, on the release that carries the fixes; until it passes, no
+confirmatory result may be published ([guardrail 6](#guardrails)).
 
 ## Guardrails
 
