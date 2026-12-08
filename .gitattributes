@@ -1,0 +1,10 @@
+# Line endings: LF in the repository and in every checkout, Windows included. Tests compare generated text
+# with files in the tree (docs/partitions.md's diagrams, for one), and a checkout converted to CRLF fails them.
+* text=auto eol=lf
+
+# Results are kept byte for byte as they were written, on every platform: raw runs carry sha256.csv checksums,
+# and derived tables written by Python's csv module end their lines with CRLF.
+docs/research/results/** -text
+
+*.png binary
+*.jar binary

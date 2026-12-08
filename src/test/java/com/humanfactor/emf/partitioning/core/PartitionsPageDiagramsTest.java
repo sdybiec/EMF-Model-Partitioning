@@ -155,7 +155,9 @@ class PartitionsPageDiagramsTest {
 
     @Test
     void thePagesDiagramsAreWhatTheCodeGenerates() throws IOException {
-        String page = Files.readString(PAGE, StandardCharsets.UTF_8);
+        // The repository's text is LF (.gitattributes), but a clone made before that, or with core.autocrlf on
+        // Windows, may hold the page with CRLF: compare, and rewrite, in LF either way.
+        String page = Files.readString(PAGE, StandardCharsets.UTF_8).replace("\r\n", "\n");
         Map<String, String> diagrams = generated();
         Matcher matcher = BLOCK.matcher(page);
         StringBuilder rewritten = new StringBuilder();
