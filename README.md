@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.0.1</version>
+  <version>2.1.0</version>
 </dependency>
 ```
 
@@ -374,7 +374,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.0.1** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.1.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names
@@ -395,7 +395,8 @@ every component built and tested. What it does:
   (§13, [ADR 0007](docs/adr/0007-manifest-single-cas-commit.md)). Two sessions on one store
   never overwrite each other: the second's save fails with a `ConflictException`, and
   `refresh` recovers ([ADR 0008](docs/adr/0008-optimistic-cas-no-last-write-wins.md)). Optional
-  lease locks give pessimistic locking across hosts (§13.5).
+  lease locks give pessimistic locking across hosts (§13.5). Either store lists what it holds, so
+  `storedPartitions()` finds every stored partition without loading any (2.1).
 - **Many models, many threads.** One manager serves many models, isolated from each other, and
   many threads, one operation at a time ([ADR 0013](docs/adr/0013-one-thread-at-a-time.md));
   `releaseModel`, `attachModel` and `deleteModel` manage each model's life (§10.5).
