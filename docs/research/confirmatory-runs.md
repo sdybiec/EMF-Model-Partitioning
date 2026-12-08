@@ -25,9 +25,11 @@ directory each step wrote.
 
 ## Before you start
 
-1. **Decide the plan's open questions** that are still open (Q4, the hand-split's external review; Q5, the
-   remaining thresholds; Q6, where heap dumps are archived). The plan is the pre-registration: decisions made
-   after confirmatory data exist are deviations.
+1. **The plan's open questions are settled** (2026-12-08) but one: Q4, the hand-split's external review, for
+   which no reviewer is named yet. The runs start without it, on the plan's written commitment to re-run every
+   hand-split cell that a change from the review can affect. The plan is the pre-registration: decisions made
+   after confirmatory data exist are deviations. Heap dumps are not archived (Q6): the heap
+   breakdown deletes each once it is classified, so step 11 needs disk only while it runs.
 2. **The equivalence gate has passed.** No result is published from a commit whose full-profile equivalence run
    has an unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). Its fourth run, on 2.0.1's
    `src/main`, left no divergence of Tessera's (the sixteenth round in the plan's
