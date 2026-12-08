@@ -1,0 +1,11 @@
+# Found by the confirmatory equivalence gate (finding 61), with no fault injected. A book is split into a partition of
+# its own, and its branch merged into the root's partition. Removing the branch, the harness first reads a loan's
+# item, the book, which loads the book's partition by its URI: its root has no container, while its containment proxy
+# is still in the branch. Then the branch is removed. The book's partition was recorded as held by the root's, which
+# no longer holds a proxy for it, and the invariant check R5 reported it detached from its model. It was not: its
+# proxy is in a subtree removed since the last save, which deletes the book's partition with it, as it did. Fixed in
+# the check: a partition loaded by its URI whose proxy a pending removal holds is the removal's.
+cell: seed 10135, 2000 objects, SHARDED, B = 64, S3, EMF_TRANSACTION, FAIR, XMI_SIDECARS
+SPLIT o7tj-90
+MERGE o7tj-81
+REMOVE_BRANCH o7tj-81
