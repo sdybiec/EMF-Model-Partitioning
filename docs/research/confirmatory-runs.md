@@ -14,9 +14,11 @@ directory each step wrote.
   those options the runner would measure the map bookkeeping and `.properties` sidecars, its defaults for
   continuity with earlier runs. The monolith and the hand-split have no bookkeeping or sidecars, and the JMH
   microbenchmarks run on Tessera's own defaults, which are 2.0's.
-- **The code.** Main, with the fourth pilot's changes merged (`read-mix` at 10 forks). Its `src/main` and
-  `pom.xml` are the released 2.0.0's; only experiment code has changed since the tag, so the runs measure
-  2.0.0 while carrying a newer commit in their directory names.
+- **The code.** The `v2.0.1` tag (`c6d3fa2`): the released 2.0.1, with the fourth pilot's experiment changes
+  (`read-mix` at 10 forks). The run directories carry its commit. Its `src/main` differs from 2.0.0's only by the
+  equivalence gate's fixes (findings 58 to 64 in the plan), on paths the timed workloads barely touch: failed
+  reads and saves, the undo history, and the build of the location index's map. The fourth pilot's verdict and
+  fork counts carry over. `check` warns if the checkout's `src/main` is not 2.0.1's.
 - **The host.** The workstation of the second, third and fourth pilots: Fedora, a 4-core i5-4670K, 23 GiB,
   JDK 21. The fourth pilot passed the variance gate there and set the fork counts the runs use: cold timings
   20, warm timings 10, memory 5 to 10.
@@ -26,9 +28,10 @@ directory each step wrote.
 1. **Decide the plan's open questions** that are still open (Q4, the hand-split's external review; Q5, the
    remaining thresholds; Q6, where heap dumps are archived). The plan is the pre-registration: decisions made
    after confirmatory data exist are deviations.
-2. **The equivalence gate.** No result is published from a commit whose full-profile equivalence run has an
-   unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). It times nothing and does not need
-   the workstation; it can run elsewhere while these do.
+2. **The equivalence gate has passed.** No result is published from a commit whose full-profile equivalence run
+   has an unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). Its fourth run, on 2.0.1's
+   `src/main`, left no divergence of Tessera's (the sixteenth round in the plan's
+   [findings](experiment-plan.md#findings)). Run it again only if the code under test changes.
 3. **The machine.**
     - Idle: no IDE, browser, Gradle or Maven daemons, backups, indexers or updates. Log out of the desktop
       session if you can, and run over SSH.
@@ -44,7 +47,8 @@ directory each step wrote.
 
 ```bash
 git fetch origin
-git switch --detach origin/main     # after the fourth pilot's PR merged
+git fetch origin tag v2.0.1
+git switch --detach v2.0.1          # the released 2.0.1
 git status                          # nothing to commit, working tree clean
 mvn -q -Pexperiments,emf-transaction,jmh -DskipTests test-compile   # fetch and compile everything once
 ```
@@ -68,7 +72,8 @@ tools/research/confirmatory.sh check
 ```
 
 `FAIL` lines stop a run (a dirty tree, a checkout without `read-mix`'s 10 forks). `WARN` lines are for you to
-judge: another Java process, a load average above 0.5, under 60 GB free, a JDK other than 21.
+judge: Tessera's code not the `v2.0.1` tag's, another Java process, a load average above 0.5, under 60 GB free, a
+JDK other than 21.
 
 ## Step 3: run
 

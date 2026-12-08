@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: EPL-2.0
 #
-# The confirmatory runs of the Tessera 2.0 experiment plan, one step at a time, resumable.
+# The confirmatory runs of the Tessera 2.0 experiment plan, on the 2.0.1 release, one step at a time, resumable.
 # Runbook: docs/research/confirmatory-runs.md.
 #
 #   tools/research/confirmatory.sh rehearse         every step in the smoke profile, minutes, to prove the pipeline
@@ -21,6 +21,7 @@ set -uo pipefail
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "run this inside the repository" >&2; exit 2; }
 cd "$REPO" || exit 2
 PROFILE="full"
+RELEASE="v2.0.1"                    # the release the runs measure; check warns if Tessera's code is not its
 STATE="target/confirmatory"
 if [[ "${1:-}" == "rehearse" ]]; then PROFILE="smoke"; STATE="target/confirmatory-rehearsal"; fi
 DONE="$STATE/done.tsv"
@@ -72,7 +73,14 @@ check() {
     echo "FAIL  the working tree is dirty (the full profile refuses it); commit or stash:"; git status --short | head; bad=1
   else echo "ok    clean tree at $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-60))"; fi
   if ! grep -q "WARM_FORKS" src/experiments/java/com/humanfactor/emf/partitioning/benchmark/ReadMixScenario.java; then
-    echo "FAIL  this checkout predates read-mix's 10 forks; check out main after it merged"; bad=1; fi
+    echo "FAIL  this checkout predates read-mix's 10 forks; check out the $RELEASE tag"; bad=1; fi
+  # The runs measure the release: Tessera's own code (src/main, and the EMF Transaction strategy) as tagged.
+  if ! git rev-parse -q --verify "$RELEASE^{commit}" >/dev/null; then
+    echo "WARN  no $RELEASE tag here (git fetch origin tag $RELEASE): cannot check the code is the release's"
+  elif ! git diff --quiet "$RELEASE" HEAD -- src/main src/emf-transaction/java pom.xml; then
+    echo "WARN  Tessera's code here differs from $RELEASE's: the runs would not measure the release"
+    echo "      (git switch --detach $RELEASE, or record why in the plan)"
+  else echo "ok    Tessera's code is $RELEASE's"; fi
   local jv; jv="$(mvn -v 2>/dev/null | sed -n 's/^Java version: \([0-9]*\).*/\1/p')"
   if [[ "$jv" == "21" ]]; then echo "ok    Maven runs on JDK 21 (the forks use the same JDK)"
   else echo "WARN  Maven runs on JDK ${jv:-unknown}; the pilots used 21 (set JAVA_HOME)"; fi
@@ -170,7 +178,7 @@ pack() {
   echo "Or commit and push the run directories (the raw data is never edited):"
   echo "  git switch -c confirmatory-runs"
   echo "  git add ${dirs[*]}"
-  echo "  git commit -m 'Confirmatory runs of Tessera 2.0'"
+  echo "  git commit -m 'Confirmatory runs of Tessera $RELEASE'"
   echo "  git push -u origin confirmatory-runs"
 }
 
