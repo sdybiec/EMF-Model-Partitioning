@@ -55,6 +55,83 @@ git status                          # nothing to commit, working tree clean
 mvn -q -Pexperiments,emf-transaction,jmh -DskipTests test-compile   # fetch and compile everything once
 ```
 
+## All the commands, in order
+
+The steps below explain each command; this is the same sequence to copy and paste, from a terminal on the
+workstation (over SSH if you can). `REPO` is where the clone is; change it if yours is elsewhere.
+
+**1. Check out the release and compile it (once).**
+
+```bash
+REPO=~/tessera-whitepaper-tests/EMF-Model-Partitioning
+cd "$REPO"
+git fetch origin
+git fetch origin tag v2.0.1
+git switch --detach v2.0.1          # if this refuses, see Troubleshooting
+git status                          # HEAD detached at v2.0.1; nothing to commit, working tree clean
+mvn -q -Pexperiments,emf-transaction,jmh -DskipTests test-compile
+```
+
+**2. Quiet the machine for the duration** (Fedora). Close the IDE, the browser and anything else first.
+
+```bash
+sudo systemctl stop dnf-makecache.timer packagekit.service
+systemctl is-active dnf-automatic.timer dnf-automatic-install.timer 2>/dev/null   # want: inactive, or not found
+pgrep -fa java                      # want: nothing; stop leftover Maven or Gradle daemons and IDEs
+```
+
+**3. Rehearse, then preflight** (about ten minutes).
+
+```bash
+tools/research/confirmatory.sh rehearse   # must end with "Rehearsal passed"
+tools/research/confirmatory.sh check      # no FAIL lines; "ok    Tessera's code is v2.0.1's"
+```
+
+**4. Start the runs** in `tmux`, so that logging out or closing the terminal does not stop them.
+
+```bash
+sudo dnf install -y tmux            # once, if it is not installed
+tmux new -s confirmatory
+```
+
+Inside the `tmux` session:
+
+```bash
+cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+mkdir -p target/confirmatory
+tools/research/confirmatory.sh run 2>&1 | tee -a target/confirmatory/run.out
+```
+
+Detach with `Ctrl-b` then `d`; reattach later with `tmux attach -t confirmatory`.
+
+Or, without `tmux`:
+
+```bash
+cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+mkdir -p target/confirmatory
+setsid nohup tools/research/confirmatory.sh run > target/confirmatory/run.out 2>&1 < /dev/null &
+echo "started, PID $!"
+```
+
+**5. Follow progress**, from any shell.
+
+```bash
+cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+tools/research/confirmatory.sh list       # which steps are done
+tools/research/confirmatory.sh status     # each step: exit status, failed forks, run directory, times
+tail -f target/confirmatory/run.out       # the whole run
+ls -t target/confirmatory/logs/ | head -1 # the step running now
+tail -f target/confirmatory/logs/STEP.log # that step's console (put its name for STEP)
+```
+
+**6. When it has finished** (four to seven days).
+
+```bash
+tools/research/confirmatory.sh status
+tools/research/confirmatory.sh pack       # a tarball, and the git commands to push the run directories
+sudo systemctl start dnf-makecache.timer packagekit.service
+```
+
 ## Step 1: rehearse (minutes)
 
 ```bash
@@ -85,8 +162,9 @@ tools/research/confirmatory.sh run 1 2 3 4    # or some, by number or name
 tools/research/confirmatory.sh list           # which are done
 ```
 
-Run it in `tmux` or `screen`, or with `nohup`, so that closing the terminal does not stop it. Each step's console
-output is in `target/confirmatory/logs/STEP.log`; `tail -f` it to follow a step.
+Run it in `tmux` or with `nohup`, so that closing the terminal does not stop it: the commands are in
+[All the commands, in order](#all-the-commands-in-order), item 4. Each step's console output is in
+`target/confirmatory/logs/STEP.log`; `tail -f` it to follow a step.
 
 | # | Step | What it gives | Configurations | Forks |
 |--:|---|---|--:|--:|
@@ -125,8 +203,9 @@ series completes). Anything else: stop the script (Ctrl-C), read the step's log 
 cause before going on; `redo STEP` runs a step again, keeping the earlier run directory beside the new one. A step
 the runner refuses or that does not finish stops the script, and nothing is recorded for it.
 
-**Interrupted?** Run `tools/research/confirmatory.sh run` again: done steps are skipped, and the interrupted step
-starts over. Its partial run directory, if it got one, is left beside the new one, unrecorded; delete it.
+**Interrupted?** Run `tools/research/confirmatory.sh run` again (item 4's command): done steps are skipped, and
+the interrupted step starts over. Its partial run directory, if it got one, is left beside the new one,
+unrecorded; delete it (see [Troubleshooting](#troubleshooting)).
 
 ## Step 4: hand the results over
 
@@ -138,6 +217,56 @@ tools/research/confirmatory.sh pack     # a tarball, and the git commands to pus
 Push the run directories on a branch (the commands `pack` prints), or share the tarball, which also holds
 `done.tsv` and the logs. The raw files are never edited: the analysis scripts read them and write
 `docs/research/results/derived/`.
+
+## Troubleshooting
+
+**`git switch --detach v2.0.1` refuses: "untracked working tree files would be overwritten".** Result
+directories from a run made on this machine before they were committed (the fourth pilot's, say) sit where the
+release has the committed copies. Move them aside, switch, and compare:
+
+```bash
+mkdir -p ~/tessera-local-results
+mv docs/research/results/raw/2026-12-07-9e58e25     ~/tessera-local-results/raw-2026-12-07-9e58e25
+mv docs/research/results/derived/2026-12-07-9e58e25 ~/tessera-local-results/derived-2026-12-07-9e58e25
+git switch --detach v2.0.1
+diff -r ~/tessera-local-results/raw-2026-12-07-9e58e25 docs/research/results/raw/2026-12-07-9e58e25 && echo identical
+```
+
+Name each directory the error lists. If the copies are identical, delete the ones you moved aside; if not, keep
+them and report what differs.
+
+**`git status` lists committed result files as `deleted`.** Files the release has are missing from the working
+tree. Nothing is lost: put them back from the commit.
+
+```bash
+git restore docs/research/results
+git status                          # nothing to commit, working tree clean
+```
+
+**`check` fails: "the working tree is dirty".** A file the repository does not track, or a change to one it does,
+outside `docs/research/results/` and `target/`: a script saved at the top of the clone, say. Move it out of the
+repository (`mv confirmatory-run.sh ~/`) rather than delete it, and restore any tracked file you did not mean to
+change (`git restore PATH`).
+
+**`check` warns: "Tessera's code here differs from v2.0.1's", or "no v2.0.1 tag here".** The checkout is not the
+release: `git fetch origin tag v2.0.1 && git switch --detach v2.0.1`.
+
+**`check` warns of another Java process.** `pgrep -fa java` names it. Close the IDE; stop a Gradle daemon with
+`gradle --stop`; end anything else that is not yours to keep with `kill PID`.
+
+**An interrupted step left a run directory behind.** `status` names the run directory each done step recorded;
+a directory under `docs/research/results/raw/` from the run's dates that it does not name is the interrupted
+step's, unrecorded. Delete that one, by its name:
+
+```bash
+tools/research/confirmatory.sh status
+ls -dt docs/research/results/raw/*/ | head -5
+rm -r docs/research/results/raw/YYYY-MM-DD-c6d3fa2    # the one status does not name
+```
+
+**The disk fills.** Prepared models, per-fork copies and the heap breakdown's dumps live under `target/`; dumps
+are deleted once classified, and a full run wants about 60 GB free (`df -h .`). Stop the script, free space
+outside the repository, and run item 4's command again.
 
 ## What the analysis then does
 
