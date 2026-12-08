@@ -407,6 +407,19 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
     private boolean trim() {
         boolean trimmed = false;
         while (!commandList.isEmpty() && heldPartitionIds().size() > partitionLimit) {
+            if (top < 0) {
+                // Every command left is undone, to redo, oldest first: the oldest is the next redo, and the others
+                // cannot be redone without it. Drop them all. Dropping the oldest alone took top below -1, and EMF's
+                // stack then failed on the next command (finding 64).
+                while (!commandList.isEmpty()) {
+                    drop(commandList.remove(commandList.size() - 1));
+                }
+                if (saveIndex > top) {
+                    saveIndex = -2; // the saved state was ahead, among the commands dropped
+                }
+                trimmed = true;
+                break;
+            }
             Command oldest = commandList.remove(0);
             top--;
             saveIndex = saveIndex > 0 ? saveIndex - 1 : -2; // -2: the saved state is gone, never equal to top

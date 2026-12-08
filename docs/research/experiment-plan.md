@@ -1358,6 +1358,19 @@ that operation's eviction pass may save and meet a write fault armed and not rea
 passes its 800 sequences: the divergence was the harness's. Whether the gate's other unkept divergences were too,
 its next run says.
 
+**Fifteenth round, the gate a third time (finding 64).** On `ea1a69e`, the fixes for 61–63 and the harness's,
+2026-12-08 ([raw data](results/raw/2026-12-08-ea1a69e/)): 19,999 sequences, about 46,400 injected write faults and
+7,500 read faults. Seven cells were clean. **One sequence diverged**, in EMF Transaction `SHARDED` with B = 4, and was
+kept: the unkept divergences of the round before do not recur.
+
+64. **Once every command was undone, trimming the undo history broke EMF's command stack.** No fault: two commands,
+    both undone, then a merge that moved their objects into more partitions. The history, holding those partitions
+    for the commands' undo and redo (finding 42), then held more than its limit, and dropped its oldest command,
+    moving EMF's index of the top command down with it. But every command left was undone, to redo, so the index went
+    below -1, and the next command failed in EMF's stack and rolled back. *Fix:* once every command left is to redo,
+    the history drops them all, as none of the others can be redone without the oldest. A test of the stack
+    (`HistoryTrimTest`) and the regression case `history-trimmed-after-every-command-is-undone.seq`.
+
 ## Guardrails
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
