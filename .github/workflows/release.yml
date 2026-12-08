@@ -61,9 +61,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # A release written by hand before the tag was pushed (a draft, or one already published) keeps its
+      # notes: the action, given generate_release_notes, rewrote an existing release's body with the list of
+      # merged pull requests, and the notes of 2.0.0 and 2.0.1 had to be pasted in again. Only a tag with no
+      # release yet gets one made here, with generated notes.
+      - name: Find an existing release for the tag
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create the GitHub Release
+        if: steps.existing.outputs.found != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           generate_release_notes: true
           files: target/*.jar
+
+      - name: Attach the jar to the existing release, leaving its notes as written
+        if: steps.existing.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: gh release upload "$TAG" target/*.jar --clobber --repo "$GITHUB_REPOSITORY"
