@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.0.0</version>
+  <version>2.0.1</version>
 </dependency>
 ```
 
@@ -374,7 +374,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.0.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.0.1** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names
