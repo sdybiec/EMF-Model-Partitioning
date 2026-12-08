@@ -97,6 +97,8 @@ nav:
           - adr/0016-bookkeeping-is-an-emf-model.md
           - adr/0017-sidecars-as-sharded-emf-resources.md
       - API reference (Javadoc): api/index.html
+  - Research:
+      - Experiment plan: research/experiment-plan.md
   - Project:
       - Contributing: contributing.md
       - Releasing: releasing.md
@@ -105,7 +107,6 @@ nav:
 not_in_nav: |
   diagrams/README.md
   research/README.md
-  research/experiment-plan.md
   research/deviations.md
   research/compatibility-matrix.md
   research/confirmatory-runs.md
