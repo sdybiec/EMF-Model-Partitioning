@@ -1,0 +1,10 @@
+# Found by the confirmatory equivalence gate (finding 60): finding 59 in an add, after a move, a save and an undo,
+# under the EMF bookkeeping. The read that fails is the eviction pass's, in its save's write transaction, as the add's
+# operation ends; the partition it could not read was left loaded and empty, EVICTED. Fixed with finding 59. Needs
+# -Pemf-transaction.
+cell: seed 113798, 2000 objects, ROOT, B = 4, EMF_TRANSACTION, EMF_BOOKKEEPING, XMI_SIDECARS
+MOVE_BOOK o2ft2-5w o2ft2-yn
+SAVE
+UNDO
+FAULT_READ 4
+ADD_LOAN o2ft2-r8 n2ft2-39x0 o2ft2-ub o2ft2-sx

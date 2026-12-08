@@ -1,0 +1,15 @@
+# Found by the confirmatory equivalence gate (finding 59). The first edit after an undo commits; the eviction pass that
+# ends its operation saves, and the save's reconcile, in a write transaction, must load a referrer partition first,
+# whose read fails. A read that fails inside a write transaction leaves the partition loaded, empty, until the
+# transaction is over, since a rollback would undo an unload made now. The operation unloaded such partitions as it
+# ended, but before its eviction pass, not after: this one stayed loaded with no roots, in the state EVICTED, and not
+# counted against the budget (R2, R6 and R10 broken). Fixed: the outermost operation unloads them again once its
+# pass is done, whether or not the pass failed. Needs -Pemf-transaction.
+cell: seed 21, 2000 objects, ROOT, B = 4, EMF_TRANSACTION, XMI_SIDECARS
+MOVE_BOOK ol-a6 ol-w6
+ADD_LOAN ol-ma nl-85x0 ol-po ol-nz
+MOVE_BOOK ol-a8 ol-0
+SET_ATTRIBUTE ol-t5 checkoutDate 1700000674371
+UNDO
+FAULT_READ 3
+SET_LOAN_ITEM ol-15u ol-z4

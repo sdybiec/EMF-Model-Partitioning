@@ -1304,11 +1304,18 @@ strategy, each sequence drawing its bookkeeping, sidecar format, storage and evi
     than the root Tessera records. *Fix:* a nested partition whose root is a proxy is loaded in place like the
     others. Regression case `undo-restores-a-removed-branch-whose-nested-partition-was-evicted.seq`.
 59. **A read that fails in the first edit after an undo leaves a partition `EVICTED` but loaded** (with 0 roots, and
-    not counted against the budget: R2, R6 and R10 broken). B = 4, `ROOT`, files.
-60. **The same, in an add** after a move, a save and an undo. B = 4, `ROOT`, files, the EMF bookkeeping.
+    not counted against the budget: R2, R6 and R10 broken). B = 4, `ROOT`, files. The edit commits; the eviction
+    pass that ends its operation saves, and the save's reconcile, in a write transaction, loads a referrer partition
+    first, whose read fails. A partition whose read fails inside a write transaction stays loaded, empty, until the
+    transaction is over, since a rollback would undo an unload made in it. The operation unloaded such partitions as
+    it ended, but before its eviction pass, not after, so the one the pass failed to read stayed. The undo matters
+    only in that it leaves the save a referrer to load. *Fix:* the outermost operation unloads them again once its
+    pass is done, whether or not the pass failed. Regression case `failed-read-in-the-eviction-save-after-an-undo.seq`.
+60. **The same, in an add** after a move, a save and an undo. B = 4, `ROOT`, files, the EMF bookkeeping. The same
+    cause, and fixed with 59. Regression case `failed-read-in-the-eviction-save-of-an-add-after-an-undo.seq`.
 
-Until 59 and 60 are fixed as well, the gate does not pass, and no confirmatory result may be published
-([guardrail 6](#guardrails)).
+With 58 to 60 fixed, the gate is to be run again, on the release that carries the fixes; until it passes, no
+confirmatory result may be published ([guardrail 6](#guardrails)).
 
 ## Guardrails
 
