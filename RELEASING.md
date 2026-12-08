@@ -61,6 +61,14 @@ than a script because a JDK is a build prerequisite here by definition, and a
 release gate that cannot run on a maintainer's machine is a gate that gets
 skipped on the one commit where being wrong cannot be undone.
 
+## Release notes
+
+Write them before the tag if you want to keep them: create the release on GitHub (Releases → Draft a new
+release, choosing the tag `vX.Y.Z` to be created on publish, or as a draft), and paste the notes. When the
+tag's `Release` workflow finds a release for its tag, a draft or one already published, it attaches the jar
+and leaves the notes as written. With no release for the tag, it makes one, with GitHub's generated list of
+the pull requests merged since the last release, which you can then edit.
+
 ## After the tag
 
 A published release version is immutable on GitHub Packages. If a release is
