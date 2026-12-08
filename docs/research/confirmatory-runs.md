@@ -30,8 +30,8 @@ directory each step wrote.
    after confirmatory data exist are deviations.
 2. **The equivalence gate has passed.** No result is published from a commit whose full-profile equivalence run
    has an unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). Its fourth run, on 2.0.1's
-   `src/main`, left no divergence of Tessera's (the sixteenth round in the plan's [findings](experiment-plan.md#findings)).
-   Run it again only if the code under test changes.
+   `src/main`, left no divergence of Tessera's (the sixteenth round in the plan's
+   [findings](experiment-plan.md#findings)). Run it again only if the code under test changes.
 3. **The machine.**
     - Idle: no IDE, browser, Gradle or Maven daemons, backups, indexers or updates. Log out of the desktop
       session if you can, and run over SSH.
