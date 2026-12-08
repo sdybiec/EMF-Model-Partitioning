@@ -1,0 +1,10 @@
+# Found by the confirmatory equivalence gate (finding 62). A book is split into a partition of its own and its branch
+# removed. The save loads the partitions nested in a removed subtree to delete them, and the book's read fails. The
+# save had taken the removal from maintenance before that read, and lost it: the branch's and the book's partitions
+# stayed, detached from their model (R5), and the next save would not have deleted them. Fixed: a failure while the
+# save's reconcile plans hands maintenance back what it took, as a failure applying the plan already did.
+cell: seed 4, 2000 objects, ROOT, B = 64, WEIGHTED, XMI_SIDECARS
+SPLIT o4-1dr
+REMOVE_BRANCH o4-1dh
+FAULT_READ 1
+SAVE
