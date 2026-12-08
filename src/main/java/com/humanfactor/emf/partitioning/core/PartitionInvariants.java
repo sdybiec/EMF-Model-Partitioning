@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.core;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -260,10 +261,12 @@ public final class PartitionInvariants {
                     return; // under a partition that is itself unlinked: its own check covers it
                 }
                 // Loaded by its URI (a referrer being re-homed, say), not through its parent, which links it when
-                // navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy.
+                // navigation resolves its proxy for it. Unless that parent is loaded and holds no such proxy, nor does
+                // a subtree removed since the last save, which the save deletes it with (finding 61).
                 String parentId = state.containingPartition().get(partition.id());
                 DefaultPartition parent = parentId == null ? null : state.bookkeeping().byId(parentId);
-                if (parent != null && parent.isLoaded() && !holdsProxyFor(parent, partition.id())) {
+                if (parent != null && parent.isLoaded() && !holdsProxyFor(parent.resource().getContents(), partition.id())
+                        && !holdsProxyFor(state.maintenance().pendingRemovals(), partition.id())) {
                     add("R5 partition " + partition.id() + " is detached from its model: its parent " + parentId
                             + " is loaded and holds neither it nor a proxy for it, and no removal is pending");
                 }
@@ -274,8 +277,9 @@ public final class PartitionInvariants {
     }
 
     /** Whether {@code parent} holds a containment proxy for partition {@code childId}'s root. Resolves nothing. */
-    private boolean holdsProxyFor(DefaultPartition parent, String childId) {
-        for (var it = EcoreUtil.getAllContents(parent.resource(), false); it.hasNext(); ) {
+    /** Whether {@code roots} or their content, walked without resolving, hold a proxy for partition {@code childId}. */
+    private boolean holdsProxyFor(Collection<? extends EObject> roots, String childId) {
+        for (var it = EcoreUtil.getAllContents(roots, false); it.hasNext(); ) {
             EObject object = (EObject) it.next();
             if (object.eIsProxy()) {
                 it.prune();

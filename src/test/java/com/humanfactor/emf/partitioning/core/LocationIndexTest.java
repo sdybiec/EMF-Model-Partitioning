@@ -51,6 +51,37 @@ class LocationIndexTest {
                 "the root's entry names only what the root's partition holds, not its children's objects");
     }
 
+    /**
+     * A save that fails part way leaves an object in two entries: the partition it moved to was written and its entry
+     * changed, the one it left not yet, and still lists it as stored. The changed entry is where it is, whichever the
+     * index read first. It took whichever it read last, and when the save after rewrote the entry the object left,
+     * dropped it from the reverse map altogether: a proxy naming its old partition then resolved nowhere (finding 63,
+     * found by the confirmatory equivalence gate).
+     */
+    @Test
+    void anObjectInTwoEntriesAfterAFailedSaveIsWhereThisSessionPutIt() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persist(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        EObject root = session.attachModel(rootId).root();
+        String bookB = DefaultPartitionManager.idOf(book(root, 1));
+        String a = session.partitionOf(book(root, 0)).id();
+        String b = session.partitionOf(book(root, 1)).id();
+        LocationIndex index = session.locationIndex;
+        index.dropDerived();
+
+        java.util.Set<String> movedTo = new java.util.LinkedHashSet<>(index.objectsOf(a));
+        movedTo.add(bookB);
+        index.setPartitionObjects(a, movedTo); // written; the write of b then failed
+        assertTrue(index.objectsOf(b).contains(bookB), "b's entry still lists the book, as stored");
+        assertEquals(a, index.partitionOf(bookB), "the entry this session changed is where it is");
+
+        java.util.Set<String> left = new java.util.LinkedHashSet<>(index.objectsOf(b));
+        left.remove(bookB);
+        index.setPartitionObjects(b, left); // the next save writes b
+        assertEquals(a, index.partitionOf(bookB), "and stays so once b's entry no longer lists it");
+    }
+
     @Test
     void aProxyThatNamesTheWrongPartitionResolvesThroughTheIndex() {
         URI base = URI.createFileURI(tmp.toString());

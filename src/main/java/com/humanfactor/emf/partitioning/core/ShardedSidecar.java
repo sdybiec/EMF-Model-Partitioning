@@ -174,6 +174,12 @@ final class ShardedSidecar {
         }
     }
 
+    /** Whether this session changed {@code key}'s entry since its shard was last written. */
+    boolean changedSinceSave(String key) {
+        Map<String, Object> log = changes.get(baseName(key));
+        return log != null && log.containsKey(key);
+    }
+
     private void changed(String name, String key, Object value) {
         dirty.add(name);
         changes.computeIfAbsent(name, n -> new HashMap<>()).put(key, value);

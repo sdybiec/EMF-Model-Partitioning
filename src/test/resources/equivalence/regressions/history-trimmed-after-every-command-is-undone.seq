@@ -1,0 +1,14 @@
+# Found by the confirmatory equivalence gate (finding 64), with no fault injected. Two commands, both undone; then a
+# merge moves their objects into more partitions, and the undo history, refreshed, holds more than its limit. It drops
+# its oldest commands then, moving EMF's index of the top command down with each: but every command left was undone,
+# to redo, and the index went below -1. The next command failed in EMF's stack and rolled back. Fixed: once every
+# command left is to redo, the history drops them all, as the others cannot be redone without the oldest. Needs
+# -Pemf-transaction.
+cell: seed 474913, 2000 objects, SHARDED, B = 4, S3, EMF_TRANSACTION, FAIR
+MERGE oa6g1-mv
+SET_LOAN_ITEM oa6g1-a1 oa6g1-nt
+SET_AUTHOR oa6g1-1d5 oa6g1-19w
+UNDO
+UNDO
+MERGE oa6g1-wr
+ADD_BORROWER oa6g1-cz na6g1-36x0 First-na6g1-36x0 Last-na6g1-36x0

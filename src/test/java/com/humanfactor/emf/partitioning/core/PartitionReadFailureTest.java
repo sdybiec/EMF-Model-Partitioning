@@ -40,13 +40,15 @@ class PartitionReadFailureTest {
     Path tmp;
 
     private final LibraryMetamodel mm = new LibraryMetamodel();
+    private URI base;
+    private String rootId;
     private DefaultPartitionManager session;
     private EObject root;
     private final AtomicBoolean failNextPartitionRead = new AtomicBoolean();
 
     @BeforeEach
     void persistModel() {
-        URI base = URI.createFileURI(tmp.toString());
+        base = URI.createFileURI(tmp.toString());
         DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
         Resource mono = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
         EObject library = mm.create(mm.library);
@@ -60,11 +62,16 @@ class PartitionReadFailureTest {
             mm.add(shelf, mm.books, book);
         }
         mono.getContents().add(library);
-        String rootId = builder.partition(mono).id();
+        rootId = builder.partition(mono).id();
         builder.save();
 
-        session = LibraryManagers.branchFragmenting(base, mm);
-        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+        session = failingReads(LibraryManagers.branchFragmenting(base, mm));
+        root = session.attachModel(rootId).root();
+    }
+
+    /** {@code manager}, with its next partition read failing once {@link #failNextPartitionRead} is set. */
+    private DefaultPartitionManager failingReads(DefaultPartitionManager manager) {
+        manager.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
             @Override
             public InputStream createInputStream(URI uri, Map<?, ?> options) throws IOException {
                 if (uri.lastSegment().endsWith(".xmi") && failNextPartitionRead.getAndSet(false)) {
@@ -73,7 +80,7 @@ class PartitionReadFailureTest {
                 return super.createInputStream(uri, options);
             }
         });
-        root = session.attachModel(rootId).root();
+        return manager;
     }
 
     @Test
@@ -109,6 +116,45 @@ class PartitionReadFailureTest {
         }
         assertEquals("B", mm.getName(mm.many(mm.many(mm.many(root, mm.branches).get(1), mm.shelves).get(0),
                 mm.books).get(0)), "and nothing else is affected");
+    }
+
+    /**
+     * Book A is a partition of its own; in a later session branch A is read, the book still a proxy in it, and the
+     * branch removed. The save loads the book's partition to delete it with the branch's, and that read fails: the
+     * save fails, and the next one must still delete both. It deleted neither: the save had taken the removal from
+     * maintenance before the read failed, and lost it, so the two partitions stayed, detached from their model
+     * (finding 62, found by the confirmatory equivalence gate).
+     */
+    @Test
+    void aSaveWhoseReadOfARemovedNestedPartitionFailsKeepsTheRemovalForTheNextSave() {
+        String bookPartition;
+        String branchPartition;
+        try (DefaultEvictionManager.Operation operation = session.operation()) {
+            EObject branch = mm.many(root, mm.branches).get(0);
+            branchPartition = session.partitionOf(branch).id();
+            bookPartition = session.promoteToPartition(mm.many(mm.many(branch, mm.shelves).get(0), mm.books).get(0)).id();
+        }
+        DefaultPartitionManager later = failingReads(LibraryManagers.branchFragmenting(base, mm));
+        EObject laterRoot = later.attachModel(rootId).root();
+        try (DefaultEvictionManager.Operation operation = later.operation()) {
+            EObject branch = mm.many(laterRoot, mm.branches).get(0); // its book: a proxy
+            mm.many(laterRoot, mm.branches).remove(branch);
+        }
+
+        failNextPartitionRead.set(true);
+        assertThrows(RuntimeException.class, later::save, "the save could not read the book's partition");
+        assertEquals(java.util.List.of(), PartitionInvariants.atRest(later, 5), "the removal is still pending");
+        later.save();
+
+        assertEquals(1, mm.many(LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root(), mm.branches)
+                .size(), "the branch is gone");
+        assertFalse(java.nio.file.Files.exists(partitionFile(branchPartition)), "and its partition");
+        assertFalse(java.nio.file.Files.exists(partitionFile(bookPartition)), "and its book's");
+    }
+
+    private Path partitionFile(String id) {
+        return Path.of(new com.humanfactor.emf.partitioning.uri.DefaultPartitionUriResolver(base)
+                .partitionResourceUri(id).toFileString());
     }
 
     @Test

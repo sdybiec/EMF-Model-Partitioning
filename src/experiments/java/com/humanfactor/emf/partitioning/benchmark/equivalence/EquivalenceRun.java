@@ -504,12 +504,27 @@ public final class EquivalenceRun implements AutoCloseable {
         return lastOperationReads;
     }
 
-    /** Whether Tessera holds a read failure to report: its next operation, opened and closed here, reports it. */
+    /**
+     * Whether Tessera holds a read failure to report: its next operation, opened and closed here, reports it. The
+     * close's eviction pass may save, and meet a write fault armed and not reached yet: a failed save, which both
+     * callers treat the step as already, with the held report suppressed in it.
+     */
     private boolean heldReport() {
         try (var next = tessera.manager().operation()) {
             return false; // nothing held, unless closing it reports one
         } catch (PartitionReadException held) {
             return true;
+        } catch (RuntimeException closing) {
+            if (!writeFault(closing)) {
+                throw closing;
+            }
+            Totals.FAULTS.incrementAndGet();
+            for (Throwable suppressed : closing.getSuppressed()) {
+                if (suppressed instanceof PartitionReadException) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -837,6 +852,13 @@ public final class EquivalenceRun implements AutoCloseable {
         }
         if (commit == null) {
             return; // not applied, to either arm
+        }
+        if (commit.partitions().isEmpty() && commit.others().isEmpty()) {
+            // Its edit changed nothing the store holds: it set what was stored already. It committed nothing, so
+            // nothing this session holds changes, its own unsaved changes included; the monolith, which stands for
+            // what this session sees, must not take the edit either. It did, and overwrote this session's unsaved
+            // change, which Tessera, rightly, kept.
+            return;
         }
         Map<String, List<String>> paths = paths(edit, clears);
         try {

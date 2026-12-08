@@ -1317,6 +1317,70 @@ strategy, each sequence drawing its bookkeeping, sidecar format, storage and evi
 With 58 to 60 fixed, the gate is to be run again, on the release that carries the fixes; until it passes, no
 confirmatory result may be published ([guardrail 6](#guardrails)).
 
+**Fourteenth round, the gate again (findings 61–63).** On `578e1ad`, the fixes for 58–60 (2.0.1's `src/main`),
+2026-12-08 ([raw data](results/raw/2026-12-08-578e1ad/)). Three cells were clean; **21 sequences diverged in the other
+five**: 1 each in plain `ROOT` with B = 64 and plain `SHARDED` with B = 4, 8 in EMF Transaction `ROOT` with B = 4, 10 (the
+cap) in EMF Transaction `SHARDED` with B = 4, and 1 in EMF Transaction `SHARDED` with B = 64. The run kept 3 minimal
+sequences: the property shrinks and writes a divergence only when it is a mismatch the harness reports, and the
+runner keeps no fork's console, where the others were printed. Each of the three replays on 2.0.0 too: none came
+with 58–60's fixes.
+
+61. **A partition loaded by its URI, under a removed branch, was reported detached from its model.** No fault: a
+    book split, its branch merged into the root's partition, then the branch removed, under `SHARDED` (plain or EMF
+    Transaction, files or the object store). Removing it, the harness reads a loan's item, the book, which loads the
+    book's partition by its URI, its root with no container while its containment proxy is in the branch. The root's
+    partition, recorded as holding the book's, then held no proxy for it, and R5 reported it. The model was right: the
+    proxy is in a subtree removed since the last save, which deletes the book's partition with it, and did. *Fix, in
+    the check:* a partition loaded by its URI whose proxy a pending removal holds is that removal's. Regression case
+    `loaded-by-uri-under-a-removed-merged-branch.seq`.
+62. **A save whose read of a removed nested partition failed lost the removal.** Plain access, `ROOT`, B = 64: a book
+    split, its branch removed, the save's read of the book's partition failing. The save's reconcile takes the
+    removals from maintenance, then loads the partitions nested in each removed subtree to delete them (finding 31);
+    a failure there escaped before the plan, whose own failures hand maintenance back what it took. The two partitions
+    stayed, detached (R5), and no later save would have deleted them. *Fix:* a failure while the reconcile plans hands
+    maintenance back what it took, too. A core test (`PartitionReadFailureTest`) and the regression case
+    `failed-read-of-a-removed-nested-partition-keeps-the-removal.seq`.
+63. **After a save that failed part way, a moved book could drop out of the location index's map.** EMF Transaction or
+    plain, `ROOT`, B = 4: a book moved, and the eviction pass's save wrote the partition it moved to and failed writing
+    the one it left. The index then lists the book in both entries, the changed one and the stored one, until the next
+    save. Its map from object to partition, built in between, took whichever entry it read last, and when the next save
+    rewrote the entry the book left, removed the book from the map. A writer's stored reference to the book's old
+    partition, deleted later with its branch, then resolved nowhere (S2). *Fix:* building the map, the entry this
+    session changed wins. A core test (`LocationIndexTest`) and the regression case
+    `failed-save-leaves-a-moved-book-in-two-index-entries.seq`.
+
+The 18 divergences the run did not keep, all but 3 in the two `SHARDED` cells with B = 4, were not written because
+their shrinking failed. Run again directly, with its console kept, the EMF Transaction `SHARDED` cell with B = 4
+diverged once in 800 sequences, on the fixes for 61–63, and its shrinking stopped on a gap in the harness: after a
+read failure that Tessera holds for its next operation, the harness opens and closes one to collect the report, and
+that operation's eviction pass may save and meet a write fault armed and not reached yet, which escaped the harness.
+*Fixed in the harness:* that is a failed save, as anywhere else, with the held report in it. The same seed then
+passes its 800 sequences: the divergence was the harness's. Whether the gate's other unkept divergences were too,
+its next run says.
+
+**Fifteenth round, the gate a third time (finding 64).** On `ea1a69e`, the fixes for 61–63 and the harness's,
+2026-12-08 ([raw data](results/raw/2026-12-08-ea1a69e/)): 19,999 sequences, about 46,400 injected write faults and
+7,500 read faults. Seven cells were clean. **One sequence diverged**, in EMF Transaction `SHARDED` with B = 4, and was
+kept: the unkept divergences of the round before do not recur.
+
+64. **Once every command was undone, trimming the undo history broke EMF's command stack.** No fault: two commands,
+    both undone, then a merge that moved their objects into more partitions. The history, holding those partitions
+    for the commands' undo and redo (finding 42), then held more than its limit, and dropped its oldest command,
+    moving EMF's index of the top command down with it. But every command left was undone, to redo, so the index went
+    below -1, and the next command failed in EMF's stack and rolled back. *Fix:* once every command left is to redo,
+    the history drops them all, as none of the others can be redone without the oldest. A test of the stack
+    (`HistoryTrimTest`) and the regression case `history-trimmed-after-every-command-is-undone.seq`.
+
+**Sixteenth round, the gate a fourth time.** On `c0910c0`, the fix for 64, 2026-12-08
+([raw data](results/raw/2026-12-08-c0910c0/)): 19,999 sequences, 1,844,457 operations applied, 441,170 comparisons, about
+46,000 injected write faults and 7,600 read faults. Seven cells were clean. One sequence diverged, in plain `SHARDED`
+with B = 64 on the object store, and it was the harness's: this session set a loan's returned flag to false and did not
+save; another session set it to true, as it was stored, so its edit changed nothing and its save wrote nothing; and the
+harness made the edit on the monolith all the same, overwriting this session's unsaved change, which Tessera kept, as
+it should. *Fixed in the harness:* a commit that writes nothing is not made on the monolith. Regression case
+`other-session-sets-what-is-stored.seq`. **No divergence of Tessera's is left: the gate passes on `c0910c0`'s
+`src/main`**, the code 2.0.1 is to ship ([guardrail 6](#guardrails)).
+
 ## Guardrails
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes

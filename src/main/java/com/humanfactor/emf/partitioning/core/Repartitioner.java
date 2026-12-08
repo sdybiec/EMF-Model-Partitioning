@@ -75,6 +75,21 @@ final class Repartitioner {
         ModelMembership membership = m.membership(); // before the removals are drained
         List<EObject> removals = m.maintenanceCore.drainRemovals();
         List<EObject> referenceUpdates = m.maintenanceCore.drainReferenceUpdates();
+        try {
+            plan(plan, membership, removals, referenceUpdates);
+        } catch (RuntimeException | Error failed) {
+            // Planning reads too: the partitions nested in a removed subtree are loaded to be deleted. One that fails
+            // to load stops the save before it changed anything, and maintenance keeps what it drained (finding 62).
+            m.maintenanceCore.requeue(newRoots, removals, referenceUpdates);
+            throw failed;
+        }
+        // A plan stopped before it changed anything (a read failed) acts on none of this: maintenance keeps it.
+        apply(plan, () -> m.maintenanceCore.requeue(newRoots, removals, referenceUpdates));
+    }
+
+    /** The removals' and reparents' part of {@link #reconcile}'s plan. */
+    private void plan(Repartition plan, ModelMembership membership, List<EObject> removals,
+            List<EObject> referenceUpdates) {
         for (EObject removed : removals) {
             // EMF signals a move as a removal and an add. A moved object is still in the model: it may
             // root a partition now (promoted after the move), which must not be taken for an orphan.
@@ -107,8 +122,6 @@ final class Repartitioner {
             }
             plan.reparented.add(reparented);
         }
-        // A plan stopped before it changed anything (a read failed) acts on none of this: maintenance keeps it.
-        apply(plan, () -> m.maintenanceCore.requeue(newRoots, removals, referenceUpdates));
     }
 
     /**

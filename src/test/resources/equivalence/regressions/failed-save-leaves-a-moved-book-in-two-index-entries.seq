@@ -1,0 +1,15 @@
+# Found by the confirmatory equivalence gate (finding 63). A book moves to another branch, and the save that follows
+# (the eviction pass's) writes the partition it moved to and fails writing the one it left. The location index then
+# lists the book in both entries: the changed one, and the one it left as stored. The index's map from object to
+# partition, built then, took whichever entry it read last; when the next save rewrote the entry the book left, it
+# dropped the book from the map altogether. A writer whose stored reference still names the book's old partition,
+# deleted with its branch, then resolved nowhere (S2). Fixed: the entry this session changed wins.
+cell: seed 1000000, 2000 objects, ROOT, B = 4, EMF_TRANSACTION, WEIGHTED, EMF_BOOKKEEPING, XMI_SIDECARS
+SAVE
+REORDER olfls-ev books 15 24
+FAULT 5
+SET_ATTRIBUTE olfls-ne copies 8
+SET_ATTRIBUTE olfls-11j copies 4
+MOVE_BOOK olfls-pv olfls-9x
+ADD_BRANCH nlfls-18x0 Branch-nlfls-18x0
+REMOVE_BRANCH olfls-or

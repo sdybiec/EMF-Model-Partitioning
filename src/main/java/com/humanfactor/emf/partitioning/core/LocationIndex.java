@@ -2,8 +2,10 @@
 
 package com.humanfactor.emf.partitioning.core;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -103,15 +105,28 @@ final class LocationIndex {
     String partitionOf(String objectId) {
         if (partitionByObject == null) {
             partitionByObject = new HashMap<>();
+            // An object is in one partition's entry, except after a save that failed part way: the partition it
+            // moved to was written and its entry changed, the one it left not yet, and still lists it as stored. The
+            // entry this session changed is the current one, whatever the order (finding 63).
+            List<Map.Entry<String, Object>> changed = new ArrayList<>();
             sidecar.entries().forEach((partitionId, objects) -> {
-                for (String object : ((IdList) objects).ids()) {
-                    if (!object.isEmpty()) {
-                        partitionByObject.put(object, partitionId);
-                    }
+                if (sidecar.changedSinceSave(partitionId)) {
+                    changed.add(Map.entry(partitionId, objects));
+                } else {
+                    map(partitionId, objects);
                 }
             });
+            changed.forEach(entry -> map(entry.getKey(), entry.getValue()));
         }
         return partitionByObject.get(objectId);
+    }
+
+    private void map(String partitionId, Object objects) {
+        for (String object : ((IdList) objects).ids()) {
+            if (!object.isEmpty()) {
+                partitionByObject.put(object, partitionId);
+            }
+        }
     }
 
     /** Read every shard not read yet: what a plan that re-homes may look up, read before it changes anything. */
