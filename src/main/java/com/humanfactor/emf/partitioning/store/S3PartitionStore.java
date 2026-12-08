@@ -6,6 +6,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import org.eclipse.emf.common.util.URI;
@@ -63,6 +65,25 @@ public final class S3PartitionStore implements PartitionStore {
     @Override
     public String versionToken(URI resource) {
         return s3.head(keyOf(resource)).orElse(null); // ETag, or null if absent (§13.2)
+    }
+
+    /**
+     * The objects whose keys are {@code directory}'s key, a {@code /}, and a name without one, as
+     * {@code s3://bucket/key} URIs. An upload in progress is not an object yet, so it is not listed.
+     */
+    @Override
+    public List<URI> list(URI directory) {
+        String key = keyOf(directory);
+        String prefix = key.isEmpty() || key.endsWith("/") ? key : key + "/";
+        List<URI> objects = new ArrayList<>();
+        for (String child : s3.list(prefix)) {
+            String name = child.substring(prefix.length());
+            if (!name.isEmpty() && name.indexOf('/') < 0) {
+                objects.add(URI.createURI("s3://" + s3.bucket() + "/" + child));
+            }
+        }
+        objects.sort(java.util.Comparator.comparing(URI::toString));
+        return objects;
     }
 
     /** {@code s3://bucket/partitions/id.xmi} → key {@code partitions/id.xmi} (§13.3). */

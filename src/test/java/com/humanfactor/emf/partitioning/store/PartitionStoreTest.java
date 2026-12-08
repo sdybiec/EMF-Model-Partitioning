@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.store;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -61,5 +62,20 @@ class PartitionStoreTest {
         try (OutputStream out = store.openConditionalOutput(uri, expectedToken)) {
             out.write(content.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    @Test
+    void listsTheFilesDirectlyInADirectoryWithoutWritesInProgress() throws Exception {
+        URI dir = URI.createFileURI(tmp.toString());
+        write(dir.appendSegment("b.xmi"), null, "b");
+        write(dir.appendSegment("a.xmi"), null, "a");
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+        write(URI.createFileURI(tmp.resolve("sub").resolve("c.xmi").toString()), null, "c");
+        OutputStream unfinished = store.openOutput(dir.appendSegment("d.xmi")); // its temp file only, so far
+
+        assertEquals(java.util.List.of(dir.appendSegment("a.xmi"), dir.appendSegment("b.xmi")), store.list(dir));
+        unfinished.close();
+        assertEquals(3, store.list(dir).size());
+        assertEquals(java.util.List.of(), store.list(dir.appendSegment("absent")));
     }
 }

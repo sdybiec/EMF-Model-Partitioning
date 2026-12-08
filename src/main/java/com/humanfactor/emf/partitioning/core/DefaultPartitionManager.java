@@ -1261,6 +1261,40 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(() -> bookkeeping.byId(id));
     }
 
+    /**
+     * The partitions stored in this manager's partition directory, loaded or not, as the URIs of their
+     * resources, sorted: listed through the installed {@link PartitionStore}, or, with none and a
+     * {@code file:} base URI, from the file system. Unlike {@link #partitions()}, which knows only what
+     * this manager has loaded or attached, it finds every partition of every model stored under the base
+     * URI, without loading any. The directory is where the URI resolver puts a partition, so a resolver
+     * that spreads partitions over several directories lists only one of them.
+     *
+     * @throws UnsupportedOperationException if the installed store cannot list, or there is none and
+     *         the base URI is not a {@code file:} URI
+     * @since 2.1.0
+     */
+    public List<URI> storedPartitions() {
+        URI probe = resolver.partitionResourceUri("probe");
+        URI directory = probe.trimSegments(1);
+        String extension = probe.fileExtension();
+        PartitionStore lister = locked(() -> this.store);
+        if (lister == null) {
+            if (!directory.isFile()) {
+                throw new UnsupportedOperationException("no PartitionStore is installed to list the partitions in "
+                        + directory + ", which is not on the file system");
+            }
+            lister = new com.humanfactor.emf.partitioning.store.LocalFileSystemStore();
+        }
+        List<URI> partitions = new ArrayList<>();
+        for (URI resource : lister.list(directory)) {
+            if (extension == null || extension.equals(resource.fileExtension())) {
+                partitions.add(resource);
+            }
+        }
+        partitions.sort(java.util.Comparator.comparing(URI::toString));
+        return partitions;
+    }
+
     /** All partitions currently known to this manager (a snapshot). */
     public Collection<Partition> partitions() {
         return locked(() -> List.copyOf(bookkeeping.all()));

@@ -3,6 +3,7 @@
 package com.humanfactor.emf.partitioning.store;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -77,5 +78,17 @@ class S3PartitionStoreTest {
         try (OutputStream out = store.openConditionalOutput(uri, expectedToken)) {
             out.write(content.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    @Test
+    void listsTheObjectsDirectlyUnderAKey() throws Exception {
+        write(uri("models/lib/partitions/b.xmi"), null, "b");
+        write(uri("models/lib/partitions/a.xmi"), null, "a");
+        write(uri("models/lib/partitions/nested/c.xmi"), null, "c");
+        write(uri("models/lib/partitions-other/d.xmi"), null, "d");
+
+        assertEquals(java.util.List.of(uri("models/lib/partitions/a.xmi"), uri("models/lib/partitions/b.xmi")),
+                store.list(uri("models/lib/partitions")));
+        assertEquals(java.util.List.of(), store.list(uri("models/absent")));
     }
 }

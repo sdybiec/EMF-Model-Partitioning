@@ -667,6 +667,12 @@ The store is an interface (`PartitionStore` + `ManifestCommit`); two backends sh
   (which objects each partition holds), with `sidecar-format.properties`, the marker naming their format. A store
   written by Tessera 1.x has `.properties` shards instead, each rewritten as XMI the first time a save writes it.
   Back these up with the partitions.
+- **Listing (2.1).** `PartitionStore.list(directory)` returns the resources directly in a directory, leaving out
+  writes in progress; both backends implement it. `manager.storedPartitions()` uses it to return every partition
+  stored under the base URI, loaded or not, without loading any: through the installed store, or the file system
+  when there is none. A tool that must find all of a model's partitions, such as a migration that runs as they
+  load, uses it instead of listing a directory itself, so it works on an object store too. A `PartitionStore`
+  written before 2.1 inherits a `list` that throws `UnsupportedOperationException`; implement it to list.
 
 ### 7.1 Object store (S3)
 

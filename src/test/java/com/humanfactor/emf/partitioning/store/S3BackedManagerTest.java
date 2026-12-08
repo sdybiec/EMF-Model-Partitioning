@@ -76,6 +76,13 @@ class S3BackedManagerTest {
         // Partition objects landed in S3 (root + 2 branches), and nowhere on the local disk.
         List<String> keys = s3.list("models/lib/partitions/");
         assertEquals(3, keys.size(), "root + 2 branch partitions persisted to S3: " + keys);
+        // A fresh manager over the store finds all three without loading any, as a tool would.
+        DefaultPartitionManager lister = managerOverStore();
+        List<URI> stored = lister.storedPartitions();
+        assertEquals(3, stored.size(), stored.toString());
+        assertTrue(stored.contains(new DefaultPartitionUriResolver(base).partitionResourceUri(rootId)),
+                stored.toString());
+        assertTrue(lister.resourceSet().getResources().isEmpty(), "listing loads nothing");
 
         // --- reload in a FRESH manager over the same S3 store ---
         DefaultPartitionManager reloaded = managerOverStore();
