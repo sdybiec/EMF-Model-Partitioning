@@ -504,12 +504,27 @@ public final class EquivalenceRun implements AutoCloseable {
         return lastOperationReads;
     }
 
-    /** Whether Tessera holds a read failure to report: its next operation, opened and closed here, reports it. */
+    /**
+     * Whether Tessera holds a read failure to report: its next operation, opened and closed here, reports it. The
+     * close's eviction pass may save, and meet a write fault armed and not reached yet: a failed save, which both
+     * callers treat the step as already, with the held report suppressed in it.
+     */
     private boolean heldReport() {
         try (var next = tessera.manager().operation()) {
             return false; // nothing held, unless closing it reports one
         } catch (PartitionReadException held) {
             return true;
+        } catch (RuntimeException closing) {
+            if (!writeFault(closing)) {
+                throw closing;
+            }
+            Totals.FAULTS.incrementAndGet();
+            for (Throwable suppressed : closing.getSuppressed()) {
+                if (suppressed instanceof PartitionReadException) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

@@ -1349,7 +1349,14 @@ with 58–60's fixes.
     session changed wins. A core test (`LocationIndexTest`) and the regression case
     `failed-save-leaves-a-moved-book-in-two-index-entries.seq`.
 
-The 18 divergences the run did not keep, all but 3 in the two `SHARDED` cells with B = 4, are not explained yet.
+The 18 divergences the run did not keep, all but 3 in the two `SHARDED` cells with B = 4, were not written because
+their shrinking failed. Run again directly, with its console kept, the EMF Transaction `SHARDED` cell with B = 4
+diverged once in 800 sequences, on the fixes for 61–63, and its shrinking stopped on a gap in the harness: after a
+read failure that Tessera holds for its next operation, the harness opens and closes one to collect the report, and
+that operation's eviction pass may save and meet a write fault armed and not reached yet, which escaped the harness.
+*Fixed in the harness:* that is a failed save, as anywhere else, with the held report in it. The same seed then
+passes its 800 sequences: the divergence was the harness's. Whether the gate's other unkept divergences were too,
+its next run says.
 
 ## Guardrails
 
