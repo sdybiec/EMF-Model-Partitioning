@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.store;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
 
@@ -45,4 +46,19 @@ public interface PartitionStore {
 
     /** The store's native concurrency token (ETag / version) for {@code resource}. */
     String versionToken(URI resource);
+
+    /**
+     * The resources directly in {@code directory}, not in its subdirectories, as URIs that
+     * {@link #openInput} reads, in no particular order; empty if there are none. A store lists what it
+     * holds, so a tool can find a model's partitions without a catalog, as a directory listing would.
+     * Resources a write has not finished (a temporary file, an upload in progress) are not listed.
+     *
+     * <p>The default refuses, for a store written before this method existed: implement it to list.
+     *
+     * @throws UnsupportedOperationException if this store cannot list its resources
+     * @since 2.1.0
+     */
+    default List<URI> list(URI directory) {
+        throw new UnsupportedOperationException(getClass().getName() + " cannot list its resources");
+    }
 }
