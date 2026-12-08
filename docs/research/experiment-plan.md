@@ -52,6 +52,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-07 | **Fan-out and full traversal built** ([how they run](README.md#scenarios-and-their-metrics)), the two exploratory H1 workloads of workstream 3, in all three modes, both hub policies and both access modes, at the five sizes, B = 64 for the split modes, 5 forks. `fan-out`: for 8 shared writers drawn from a fixed seed, read every book in `Writer.books`, recording the partitions the books span (`partitions_touched`), which grows with N under `ROOT` and is bounded by a writer region under `SHARDED`. `full-traversal`: every object under the root once, the monolith and the hand-split by `eAllContents()`, Tessera by `manager.walk(root)` (ADR 0014), as an application of each would walk, with `heap_peak` as the bound to read. In the smoke models every mode visits the same objects and the same books, and the two split modes make the same loads and unloads. |
 | 2026-12-07 | **Fourth pilot: Tessera 2.0 on the workstation** ([report](results/derived/2026-12-07-9e58e25/pilot.md), raw data in `results/raw/2026-12-07-9e58e25/`; 6 h 22 min for 1,440 forks). Commit `9e58e25`, the released 2.0.0, whose `src/main` is the confirmatory runs' too. The pilot profile's cells (`cold-start`, `cold-random-read` W = 64, B = 16, and `read-mix` W = 8, B = 64, at N = 10⁴ and 10⁶, both hub policies, three modes, the monolith at both heaps), 30 forks each, plain access, with Tessera under the runner's defaults then, the map bookkeeping and `.properties` sidecars, not 2.0's (the EMF bookkeeping and XMI sidecars, `--bookkeeping emf --sidecars xmi`; their time cost measured at 0–3%, [design review §19–20](design-review.md)). No fork failed; every heap reading settled. **The gate passes:** all 80 cells at 10⁶ within the 20% bound, the largest spread 8.6%. **Fork counts for the confirmatory runs:** cold timings 20, warm timings 10, live heap at most 10; only `rss_peak`, context and not a primary metric, would want more (up to the cap of 50 in two cells). `read-mix` set no fork count of its own, so the full profile gave it 5; it now sets the warm floor, 10. **Exploratory results** (two sizes): the monolith's retained heap grows 99–102× from 10⁴ to 10⁶ objects (slope ≈ 1: the manipulation check's direction holds); the read mix's time is flat in every mode (0.97–1.02×). Tessera's retained heap in the read mix grows 20.7× under `SHARDED` (0.49 to 10.1 MiB, a log–log slope of about 0.66) and 40× under `ROOT`, as the hand-split's does (22.6× and 45.7×): the per-partition term of workstream 4, about 900 B a partition, 80% of it EMF's. By the 1.5× rule of H1 this fails, as the second pilot foresaw; how H1 is to be stated and judged ([Open questions](#open-questions) 2 and 5) is to be settled before the confirmatory runs. |
 | 2026-12-07 | **`SHARDED` is H1's headline, and H1b is added** ([deviations](deviations.md)), after the fourth pilot and before any confirmatory data. [Open question 2](#open-questions) is answered: the headline H1 claim uses `SHARDED`, and `ROOT` is reported beside it. H1 and its rule stay as written and are reported whatever they show; the pilot expects them to fail. H1b, a secondary pre-registered outcome, fits `heap_used` at the heap breakdown's `touched` checkpoint as a + b·N + c·P per mode and claims b ≈ 0 for Tessera (its interval's upper bound under 2% of the monolith's retained bytes per object), the growth being c, bytes per partition, which the hand-split pays too; Tessera's c against the hand-split's falls under workstream 1's 25% rule. |
+| 2026-12-07 | **The equivalence gate's first full-profile run fails** ([findings 58–60](#findings), raw data in `results/raw/2026-12-07-1b4ac23/`). Every cell diverged, in 70 minimal sequences: 67 were a gap in the harness's retry after an injected failure, when a write fault and a read fault were armed together, fixed; 3 are Tessera bugs under EMF Transaction, one of them (finding 58, an undo after a save) with no fault injected. Guardrail 6 holds the confirmatory results until they are fixed and the gate passes. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1277,7 +1278,29 @@ Depth 4 in the 16 cells with B = 4 on `8bae8a1`, every write failed to depth 4 a
 4,502,304 sequences and 28,410,176 replays with a failure. The 48 that diverged were all finding 57, and with its fix
 all 48 replay clean. The file-store cells, and every cell without the object store, were clean.
 
-The long run is still to do; it gates the confirmatory results ([guardrail 6](#guardrails)).
+**Thirteenth round, the first full-profile long run (findings 58–60).** The gate itself, on `1b4ac23` (2.0.0's
+`src/main`), 2026-12-07 ([raw data](results/raw/2026-12-07-1b4ac23/)): the 8 cells of hub policy, budget and access
+strategy, each sequence drawing its bookkeeping, sidecar format, storage and eviction manager. **Every cell diverged**,
+4 to 10 times (a cell stops at 10), in 70 minimal sequences. Replayed one by one:
+
+- **67 were the harness's.** A `FAULT` and a `FAULT_READ` armed together: the operation failed on one, and the
+  harness's single retry met the other, firing for the first time, which Tessera reported as it should. The random
+  property is the first to arm both: the exhaustive sequences fail one storage operation at a time. *Fixed in the
+  harness:* a failed reopen is retried while a fault that had not fired fails it, at most once for each kind, and a
+  write fault that interrupts the retry of an edit after its read failed is a failed save, as any other. Two cases are
+  regression cases (`reopen-retry-meets-the-other-fault.seq`, `edit-retry-meets-a-pending-write-fault.seq`).
+- **3 are Tessera's, all under EMF Transaction**, open:
+
+58. **An undo after a save that deleted a removed branch's partitions restores the branch with a book emptied.** No
+    fault at all: a book made a partition of its own (a split), its branch removed, another split (a save, which
+    deletes the removed partitions' stored copies), then an undo of the removal. The monolith has the book whole;
+    Tessera has it with every attribute unset and no author. `ROOT`, B = 64, the object store.
+59. **A read that fails in the first edit after an undo leaves a partition `EVICTED` but loaded** (with 0 roots, and
+    not counted against the budget: R2, R6 and R10 broken). B = 4, `ROOT`, files.
+60. **The same, in an add** after a move, a save and an undo. B = 4, `ROOT`, files, the EMF bookkeeping.
+
+Until 58–60 are fixed, the gate does not pass, and no confirmatory result may be published
+([guardrail 6](#guardrails)).
 
 ## Guardrails
 

@@ -534,12 +534,21 @@ public final class EquivalenceRun implements AutoCloseable {
         return false;
     }
 
-    private void retryAfterReadFailure(Op op, Runnable attempt) {
+    /**
+     * Make {@code op} again after an injected read failure rolled it back, as the application would. Returns whether an
+     * injected <em>write</em> fault interrupted the retry: one armed before and not yet reached when the read failed, so
+     * it fires now, in the save the retry makes (the one that ends the operation to evict, say). That is a failed save,
+     * which the caller treats as any other.
+     */
+    private boolean retryAfterReadFailure(Op op, Runnable attempt) {
         Totals.READ_FAULTS.incrementAndGet();
         checkInvariants(false, "right after an injected read failure interrupted " + describe(op));
         try {
             attempt.run(); // the fault has fired: this read succeeds
         } catch (RuntimeException again) {
+            if (writeFault(again)) {
+                return true;
+            }
             // A failure the application saw first as a symptom (an unresolved proxy where it navigated, outside any
             // operation) Tessera reports at the next operation's close: once, then the retry must succeed.
             if (!(again instanceof PartitionReadException) && !(again.getCause() instanceof PartitionReadException)) {
@@ -549,10 +558,19 @@ public final class EquivalenceRun implements AutoCloseable {
             try {
                 attempt.run();
             } catch (RuntimeException third) {
+                if (writeFault(third)) {
+                    return true;
+                }
                 throw mismatch("Tessera threw retrying " + describe(op) + " again after an injected read failure: "
                         + third, third);
             }
         }
+        return false;
+    }
+
+    /** Whether {@code thrown} is an injected write or delete failure, not a read one. */
+    private static boolean writeFault(Throwable thrown) {
+        return FaultInjector.causedBy(thrown) && !FaultInjector.causedByRead(thrown);
     }
 
     /**
@@ -626,8 +644,13 @@ public final class EquivalenceRun implements AutoCloseable {
                     // as Tessera's report or as an unresolved proxy where it navigated, and makes the edit again. One
                     // that committed, a read failing after it (in the save that eviction makes as the operation
                     // ends), stands: that is a failed save, below.
-                    retryAfterReadFailure(op, attempt);
                     retried = true;
+                    if (retryAfterReadFailure(op, attempt)) {
+                        // The retry's save failed on a write fault that had not fired yet: a failed save, as below.
+                        failed = true;
+                        storeInconsistent = "an injected failure interrupted " + describe(op);
+                        Totals.FAULTS.incrementAndGet();
+                    }
                 } else if (!readFailed && !FaultInjector.causedBy(e)) {
                     throw mismatch("Tessera threw on " + describe(op) + ": " + e, e);
                 } else {
@@ -644,13 +667,32 @@ public final class EquivalenceRun implements AutoCloseable {
                     Totals.FAULTS.incrementAndGet();
                     if (op.type() == Op.Type.REOPEN) {
                         // The monolith has reopened; Tessera's save failed, so it kept its session (and its undo
-                        // history). An application whose close failed tries again: the fault has fired, so this one
-                        // must succeed.
-                        try {
-                            tessera.reopen();
-                        } catch (RuntimeException again) {
-                            throw mismatch("Tessera threw retrying " + describe(op) + " after an injected failure: "
-                                    + again, again);
+                        // history). An application whose close failed tries again, until it succeeds. Each injected
+                        // fault fires once, but a write fault and a read fault can both be armed, and the one that
+                        // interrupted the first try may have come before the other was reached: the read fault the
+                        // reopen's reads met, say, before the save's write that the write fault was waiting for. So
+                        // a try may fail on a fault that had not fired yet, at most one for each kind; once both have
+                        // fired, the reopen must succeed.
+                        for (int tries = 1; ; tries++) {
+                            try {
+                                tessera.reopen();
+                                break;
+                            } catch (RuntimeException again) {
+                                if (tries < 2 && FaultInjector.causedBy(again)) {
+                                    if (FaultInjector.causedByRead(again)) {
+                                        // Reported, as the try's failure: no held report is owed for it.
+                                        retried = true;
+                                        Totals.READ_FAULTS.incrementAndGet();
+                                        checkInvariants(false, "right after an injected read failure interrupted a"
+                                                + " retry of " + describe(op));
+                                    } else {
+                                        Totals.FAULTS.incrementAndGet();
+                                    }
+                                    continue; // the other armed fault fired: try again
+                                }
+                                throw mismatch("Tessera threw retrying " + describe(op) + " after an injected failure"
+                                        + (tries > 1 ? " (try " + (tries + 1) + ")" : "") + ": " + again, again);
+                            }
                         }
                     }
                 }
