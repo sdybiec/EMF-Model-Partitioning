@@ -196,6 +196,11 @@ primary cells, not the whole grid. Like the timings, it wants an idle machine: G
 loaded machine stretches both. Each configuration gives one minimum, so H1's minimum-heap slope over N is fitted
 on the configurations' values, without an interval over forks.
 
+## Confirmatory runs
+
+The plan's confirmatory measurements of Tessera 2.0, every step and its command, are in the
+[runbook](confirmatory-runs.md) and run by `tools/research/confirmatory.sh`.
+
 ## Pilot
 
 ```bash
@@ -226,6 +231,10 @@ plus `read-mix` on a dedicated workstation (4-core i5-4670K, 23 GiB, JDK 21) and
 every cell at 10⁶ has an interquartile range within 10.3% of its median. It measured commit `d2a04d8`,
 before the hand-split, the first equivalence suite's Tessera fixes and workstream 3, at a 4 GiB heap.
 It took 3 h 23 min: 720 forks of 24 configurations, about 17 s a fork.
+
+The fourth, [`2026-12-07-9e58e25`](results/derived/2026-12-07-9e58e25/pilot.md), ran the pilot profile on the
+released 2.0.0 on the same workstation (6 h 22 min, 1,440 forks) and **passes the gate**: every cell at 10⁶ within
+8.6% of its median. It sets the confirmatory runs' fork counts: cold timings 20, warm timings 10, live heap 10.
 
 ## Bookkeeping cost
 
@@ -767,7 +776,7 @@ Sizes are targets: each configuration takes the whole number of branches that co
 | `cold-random-read` | `BenchmarkHarness` (monolith and coarse rows) | monolith; Tessera and hand-split `branch`; `uniform` and `zipf`; locality medium, and low and high at 10⁶ under `SHARDED` | 16 partitions (smoke 4; split modes) | 500 / 10⁴ … 10⁶ (5 sizes), and 3·10⁶ (`SHARDED`, 5 forks) | Open the model, then K = 200 reads (smoke 50; seed 7) over a hot set of W = 64 branches, timed separately and together |
 | `partition-size-sweep` | `BenchmarkHarness` (granularity sweep), redesigned for H3 | monolith; Tessera and hand-split `branch` at about 10, 89 (today's) and 1,000 objects a branch (smoke 10 and 89), and `book`; locality medium, and low and high at 10⁵ under `SHARDED` | Split modes, read phase: **bytes**, smoke 32 KiB, full 512 KiB, at every level | 1,000 / 10⁴, 10⁵ and 10⁶ | Two phases, each in its own forks: **persist** (write the model generated in memory) and **read** (as `cold-random-read`, uniform) |
 | `eviction-budget` | `EvictionBudgetHarness` | monolith (the reference, no budget); Tessera and hand-split `branch`; `uniform` and `zipf` (smoke uniform) | full 1, 4, 16, 64, 256, 1,024 and all partitions; smoke 1 and all | 750 / 10⁵ | Reads only (smoke 40, full 2,000; seed 11) over every branch (W = all), after an untimed cold open |
-| `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2) |
+| `read-mix` | New: the plan's steady-state read mix (H1) | monolith; Tessera and hand-split `branch`; W = 1, 8, 64, 256 (smoke 1, 8) | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes) | 10,000 operations (smoke 500) over the hot set, after an untimed open and priming; 5 warmup + 20 measured iterations (smoke 1 + 2); 10 forks |
 | `update-save` | New: the plan's small update and save (H2) | monolith; Tessera and hand-split `branch`; change kinds `A`, `X`, `O` and `S` at k = 1, cold open; `A` at k = 4, 16 and 64 (smoke 2), cold open; `A` at k = 1 and 16 (smoke 1 and 2) in the build session | none | 500 / 10⁴ … 10⁶ (5 sizes) | Open cold or build (untimed), navigate (untimed); change k branches from branch 2 and save; 5 warmup + 20 measured iterations (smoke 1 + 2) |
 | `fan-out` | New: the plan's fan-out traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then for each of 8 shared writers (smoke 2; seed 19) read the title of every book in its `books`, each writer one read |
 | `full-traversal` | New: the plan's full traversal (H1, exploratory) | monolith; Tessera and hand-split `branch` | Split modes: 64 partitions (smoke 4) | 2,000 / 10⁴ … 10⁶ (5 sizes), 5 forks | Open the model (untimed), then visit every object under the root once, in one read |

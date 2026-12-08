@@ -210,6 +210,10 @@ def fits(values, rng):
                 coef = fit_abc([(n, p, statistics.median(forks)) for n, p, forks in data])
                 if coef is None:
                     continue
+                # How well a + b*N + c*P describes the cells: the largest share of a cell's median it leaves
+                # unexplained (H1b's adequacy test, docs/research/experiment-plan.md).
+                residual = max(abs(statistics.median(forks) - (coef[0] + coef[1] * n + coef[2] * p))
+                               / abs(statistics.median(forks)) for n, p, forks in data if statistics.median(forks))
                 if all(len(forks) == 1 for _, _, forks in data):
                     blo = bhi = coef[1]
                     clo = chi = coef[2]
@@ -226,9 +230,9 @@ def fits(values, rng):
                     cs.sort()
                     blo, bhi, clo, chi = quantile(bs, 0.025), quantile(bs, 0.975), quantile(cs, 0.025), quantile(cs, 0.975)
                 print(f"  {term}@{at}".ljust(44) + f"{coef[1]:7.1f} [{blo:7.1f}, {bhi:7.1f}]   "
-                      f"{coef[2]:9.1f} [{clo:9.1f}, {chi:9.1f}]")
+                      f"{coef[2]:9.1f} [{clo:9.1f}, {chi:9.1f}]   residual <= {residual:.1%}")
                 out.append([mode, hub, at, term, len(data), f"{coef[0]:.0f}", f"{coef[1]:.2f}", f"{blo:.2f}",
-                            f"{bhi:.2f}", f"{coef[2]:.1f}", f"{clo:.1f}", f"{chi:.1f}"])
+                            f"{bhi:.2f}", f"{coef[2]:.1f}", f"{clo:.1f}", f"{chi:.1f}", f"{residual:.4f}"])
     return out
 
 
@@ -374,7 +378,7 @@ def main(argv):
     with open(out / "per-object-partition.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["mode", "hub_policy", "checkpoint", "term", "cells", "a_bytes", "b_bytes_per_object",
-                    "b_lo95", "b_hi95", "c_bytes_per_partition", "c_lo95", "c_hi95"])
+                    "b_lo95", "b_hi95", "c_bytes_per_partition", "c_lo95", "c_hi95", "max_residual_share"])
         w.writerows(fit_rows)
     for mode in sorted({k[0] for k in values}):
         figure(values, mode, out / f"heap-breakdown-{mode}.svg")

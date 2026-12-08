@@ -85,6 +85,17 @@ class ReadMixScenarioTest {
         assertTrue(pilot.stream().allMatch(c -> c.workingSet() == 8));
     }
 
+    /** The read mix is a warm timing: the plan's floor is 10 forks a cell in the full profile, not its default 5. */
+    @Test
+    void theFullProfileRunsTheWarmFloorOfForks() {
+        List<Configuration> full = new ReadMixScenario().configurations(Profile.FULL);
+        assertFalse(full.isEmpty());
+        assertTrue(full.stream().allMatch(c -> "10".equals(c.params().get(ExperimentRunner.FORKS_PARAM))),
+                "every read-mix cell sets 10 forks");
+        assertTrue(new ReadMixScenario().configurations(Profile.PILOT).stream()
+                .noneMatch(c -> c.params().containsKey(ExperimentRunner.FORKS_PARAM)), "the pilot keeps its 30");
+    }
+
     @Test
     void theHotSetIsDistinctInRangeAndSeeded() {
         int[] hot = ReadMixScenario.hotSet(112, 64, 13);

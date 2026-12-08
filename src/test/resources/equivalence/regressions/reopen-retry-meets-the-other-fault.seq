@@ -1,0 +1,11 @@
+# Found by the full-profile equivalence gate of 2026-12-07 on 1b4ac23 (2.0.0's src/main): a harness gap, not Tessera's.
+# A write fault (FAULT 3) and a read fault (FAULT_READ 6) were both armed. The reopen's reads met the read fault
+# before its save reached the write the write fault was waiting for, so the reopen failed on the read; the harness
+# retried it once, as an application would, assuming the fault that failed it was the only one, and the retry met
+# the write fault, firing now for the first time, which Tessera reported as it should. Fixed in the harness: a failed
+# reopen is retried while a fault that had not fired yet fails it, at most once for each kind.
+cell: seed 204, 2000 objects, ROOT, B = 4, WEIGHTED
+FAULT 3
+ADD_BRANCH n5o-77x0 Branch-n5o-77x0
+FAULT_READ 6
+REOPEN

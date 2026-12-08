@@ -1,0 +1,9 @@
+# Found by the full-profile equivalence gate of 2026-12-07 on 1b4ac23 (2.0.0's src/main): a harness gap, not Tessera's.
+# Under EMF Transaction, the edit's read failed and its command rolled back; the harness made the edit again, and the
+# save that ends the operation (to evict) met the write fault armed before, not yet reached when the read failed.
+# Tessera reported the failed save as it should, and the harness took the report for a divergence. Fixed in the
+# harness: a write fault that interrupts the retry is a failed save, as any other. Needs -Pemf-transaction.
+cell: seed 15, 2000 objects, SHARDED, B = 4, EMF_TRANSACTION, WEIGHTED
+FAULT 6
+FAULT_READ 3
+SET_AUTHOR of-qn of-14n
