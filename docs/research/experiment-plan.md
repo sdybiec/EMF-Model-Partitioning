@@ -54,6 +54,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-07 | **`SHARDED` is H1's headline, and H1b is added** ([deviations](deviations.md)), after the fourth pilot and before any confirmatory data. [Open question 2](#open-questions) is answered: the headline H1 claim uses `SHARDED`, and `ROOT` is reported beside it. H1 and its rule stay as written and are reported whatever they show; the pilot expects them to fail. H1b, a secondary pre-registered outcome, fits `heap_used` at the heap breakdown's `touched` checkpoint as a + b·N + c·P per mode and claims b ≈ 0 for Tessera (its interval's upper bound under 2% of the monolith's retained bytes per object), the growth being c, bytes per partition, which the hand-split pays too; Tessera's c against the hand-split's falls under workstream 1's 25% rule. |
 | 2026-12-07 | **The equivalence gate's first full-profile run fails** ([findings 58–60](#findings), raw data in `results/raw/2026-12-07-1b4ac23/`). Every cell diverged, in 70 minimal sequences: 67 were a gap in the harness's retry after an injected failure, when a write fault and a read fault were armed together, fixed; 3 are Tessera bugs under EMF Transaction, one of them (finding 58, an undo after a save) with no fault injected. Guardrail 6 holds the confirmatory results until they are fixed and the gate passes. |
 | 2026-12-08 | **Open questions 3, 5, 6, 7 and 8 answered**, before any confirmatory data ([open questions](#open-questions), [deviations](deviations.md)). The host is the pilots' dedicated workstation (an i5-4670K, 23 GiB, Fedora 43, JDK 21); only the warm page-cache condition is reported. The thresholds are accepted with two changes: H1b's adequacy test allows a residual of 15%, not 10%, and H2's bytes-written condition gets a tolerance, a log–log slope whose CI lower bound is at most 0.10. Heap dumps are not archived. The plan is linked from the docs site's navigation. Scope (7) is answered as the grid is built: EMF Transaction is a factor, both access modes measured in workstreams 1 to 4; the object store is left to a follow-up. Open question 4 remains, no reviewer of the hand-split being named yet; the runs start without the review, on a written commitment to re-run every hand-split cell a change from it can affect. The primary outcomes are judged under plain access, the headline, with EMF Transaction reported beside them. |
+| 2026-12-08 | **The equivalence gate passes on 2.1.0** ([findings](#findings), seventeenth round; raw data in `results/raw/2026-12-08-96ec048/`): 20,000 sequences in all eight cells, no divergence. The confirmatory runs stay on 2.0.1, whose gate passed in the sixteenth round. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1396,6 +1397,13 @@ harness made the edit on the monolith all the same, overwriting this session's u
 it should. *Fixed in the harness:* a commit that writes nothing is not made on the monolith. Regression case
 `other-session-sets-what-is-stored.seq`. **No divergence of Tessera's is left: the gate passes on `c0910c0`'s
 `src/main`**, the code 2.0.1 is to ship ([guardrail 6](#guardrails)).
+
+**Seventeenth round, the gate on 2.1.0.** On `96ec048`, whose `src/main` is 2.1.0's: 2.0.1's and the stores'
+listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`), 2026-12-08
+([raw data](results/raw/2026-12-08-96ec048/)). **Every cell clean**: 20,000 sequences, 1,847,135 operations
+applied, 439,369 comparisons, about 46,300 injected write faults and 7,500 read faults, no divergence and no
+failed fork. The confirmatory runs measure 2.0.1 (the `v2.0.1` tag), whose gate is the sixteenth round's; this
+one is the release's own.
 
 ## Guardrails
 
