@@ -58,8 +58,10 @@ jobs:
 
       # A version on GitHub Packages is immutable, so a second run for a tag whose version is already there
       # (a tag pushed again, or a run started again after a later step failed) used to stop here with HTTP 409,
-      # before the release got its jar; that is how v2.1.0 was left without one. Only a 200 for the version's
-      # POM counts as published: anything else (404, or a status the check cannot read) deploys as before.
+      # before the release got its jar; that is how v2.1.0 was left without one. GitHub Packages answers a file
+      # it has with a redirect to its storage (302), so the check follows it: only a final 200 for the version's
+      # POM counts as published, and anything else (404, or a status the check cannot read) deploys as before.
+      # curl does not send the Authorization header on to the storage host.
       - name: Check whether GitHub Packages already has the version
         id: package
         env:
@@ -69,8 +71,9 @@ jobs:
           VERSION="${{ steps.ver.outputs.tag }}"
           VERSION="${VERSION#v}"
           URL="https://maven.pkg.github.com/$GITHUB_REPOSITORY/${GROUP//.//}/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.pom"
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" "$URL")
-          echo "$URL: HTTP $CODE"
+          read -r CODE REDIRECTS < <(curl -sL --max-redirs 3 -o /dev/null -w '%{http_code} %{num_redirects}\n' \
+            -H "Authorization: Bearer $GITHUB_TOKEN" "$URL")
+          echo "$URL: HTTP $CODE after $REDIRECTS redirect(s)"
           if [ "$CODE" = "200" ]; then
             echo "published=true" >> "$GITHUB_OUTPUT"
             echo "::notice::$GROUP:$ARTIFACT:$VERSION is already on GitHub Packages; building and testing without deploying."
