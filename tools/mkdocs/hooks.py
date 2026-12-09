@@ -200,6 +200,12 @@ def on_files(files, config):
 
 def on_page_markdown(markdown, page, config, files):
     src_uri = page.file.src_uri
+    if markdown.startswith("---\n"):
+        # MkDocs takes the YAML block off the top of a page before this hook runs; one still here did not
+        # parse, and the page would render it as text. The home page shipped that way for five days after a
+        # list reformat indented the block's closing "---".
+        log.warning("%s: the YAML front matter at the top does not parse (is its closing --- at the start "
+                    "of a line?), so the page would show it as text", src_uri)
     _state.page_src_uri = src_uri
     _state.page_repo_path = _repo_path(src_uri)
     if _state.page_repo_path != f"{_state.docs_rel}/{src_uri}":

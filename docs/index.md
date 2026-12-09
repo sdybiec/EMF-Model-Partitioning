@@ -3,10 +3,9 @@
 title: Large EMF models, one tile at a time
 description: Large EMF models, one tile at a time.
 hide:
-
-- navigation
-- toc
-  ---
+  - navigation
+  - toc
+---
 
 <!-- The docs site's home page (mkdocs.yml). The rest of docs/ reads on GitHub as well; this page is
      written for the site, which fills in {{ tessera_version }} from pom.xml. -->
