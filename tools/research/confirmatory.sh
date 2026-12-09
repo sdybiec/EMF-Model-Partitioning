@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: EPL-2.0
 #
-# The confirmatory runs of the Tessera 2.0 experiment plan, on the 2.0.1 release, one step at a time, resumable.
+# The confirmatory runs of the Tessera 2.0 experiment plan, on the 2.1.0 release, one step at a time, resumable.
 # Runbook: docs/research/confirmatory-runs.md.
 #
 #   tools/research/confirmatory.sh rehearse         every step in the smoke profile, minutes, to prove the pipeline
@@ -21,7 +21,7 @@ set -uo pipefail
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "run this inside the repository" >&2; exit 2; }
 cd "$REPO" || exit 2
 PROFILE="full"
-RELEASE="v2.0.1"                    # the release the runs measure; check warns if Tessera's code is not its
+RELEASE="v2.1.0"                    # the release the runs measure; check warns if Tessera's code is not its
 STATE="target/confirmatory"
 if [[ "${1:-}" == "rehearse" ]]; then PROFILE="smoke"; STATE="target/confirmatory-rehearsal"; fi
 DONE="$STATE/done.tsv"
