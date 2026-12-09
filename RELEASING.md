@@ -74,6 +74,12 @@ the pull requests merged since the last release, which you can then edit.
 A published release version is immutable on GitHub Packages. If a release is
 wrong, the fix is `X.Y.Z+1`, never a re-push of `X.Y.Z`.
 
+A second run for a version that is already on GitHub Packages (the tag pushed
+again, or the run started again after a later step failed) skips the deploy,
+builds and tests, and still attaches the jar to the release. The run's log says
+so in a notice. The package already there is the one people resolve, so a second
+run is only for the jar and the release, never for changed code.
+
 ## Publish to Maven Central
 
 Once the Release workflow has published a tag, the same version can go to **Maven

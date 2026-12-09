@@ -56,10 +56,37 @@ jobs:
           java tools/VersionGate.java --self-test
           java tools/VersionGate.java --tag "${{ steps.ver.outputs.tag }}"
 
+      # A version on GitHub Packages is immutable, so a second run for a tag whose version is already there
+      # (a tag pushed again, or a run started again after a later step failed) used to stop here with HTTP 409,
+      # before the release got its jar; that is how v2.1.0 was left without one. Only a 200 for the version's
+      # POM counts as published: anything else (404, or a status the check cannot read) deploys as before.
+      - name: Check whether GitHub Packages already has the version
+        id: package
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          read -r GROUP ARTIFACT < <(python3 -c 'import xml.etree.ElementTree as E; n={"m": "http://maven.apache.org/POM/4.0.0"}; r=E.parse("pom.xml").getroot(); print(r.findtext("m:groupId", namespaces=n), r.findtext("m:artifactId", namespaces=n))')
+          VERSION="${{ steps.ver.outputs.tag }}"
+          VERSION="${VERSION#v}"
+          URL="https://maven.pkg.github.com/$GITHUB_REPOSITORY/${GROUP//.//}/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.pom"
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" "$URL")
+          echo "$URL: HTTP $CODE"
+          if [ "$CODE" = "200" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GROUP:$ARTIFACT:$VERSION is already on GitHub Packages; building and testing without deploying."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build, test, and publish to GitHub Packages
+        if: steps.package.outputs.published != 'true'
         run: mvn -B deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and test (the version is already on GitHub Packages)
+        if: steps.package.outputs.published == 'true'
+        run: mvn -B verify
 
       # A release written by hand before the tag was pushed (a draft, or one already published) keeps its
       # notes: the action, given generate_release_notes, rewrote an existing release's body with the list of
