@@ -14,11 +14,13 @@ directory each step wrote.
   those options the runner would measure the map bookkeeping and `.properties` sidecars, its defaults for
   continuity with earlier runs. The monolith and the hand-split have no bookkeeping or sidecars, and the JMH
   microbenchmarks run on Tessera's own defaults, which are 2.0's.
-- **The code.** The `v2.0.1` tag (`c6d3fa2`): the released 2.0.1, with the fourth pilot's experiment changes
-  (`read-mix` at 10 forks). The run directories carry its commit. Its `src/main` differs from 2.0.0's only by the
+- **The code.** The `v2.1.0` tag (`b1ea4c5`): the released 2.1.0, with the fourth pilot's experiment changes
+  (`read-mix` at 10 forks). The run directories carry its commit. Its `src/main` differs from 2.0.0's by the
   equivalence gate's fixes (findings 58 to 64 in the plan), on paths the timed workloads barely touch: failed
-  reads and saves, the undo history, and the build of the location index's map. The fourth pilot's verdict and
-  fork counts carry over. `check` warns if the checkout's `src/main` is not 2.0.1's.
+  reads and saves, the undo history, and the build of the location index's map. From 2.0.1's it differs only by
+  the stores' listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`): new methods that no
+  workload calls, with no existing path changed. The fourth pilot's verdict and fork counts carry over. `check`
+  warns if the checkout's `src/main` is not 2.1.0's.
 - **The host.** The workstation of the second, third and fourth pilots: Fedora, a 4-core i5-4670K, 23 GiB,
   JDK 21. The fourth pilot passed the variance gate there and set the fork counts the runs use: cold timings
   20, warm timings 10, memory 5 to 10.
@@ -31,8 +33,8 @@ directory each step wrote.
    after confirmatory data exist are deviations. Heap dumps are not archived (Q6): the heap
    breakdown deletes each once it is classified, so step 11 needs disk only while it runs.
 2. **The equivalence gate has passed.** No result is published from a commit whose full-profile equivalence run
-   has an unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). Its fourth run, on 2.0.1's
-   `src/main`, left no divergence of Tessera's (the sixteenth round in the plan's
+   has an unexplained divergence ([guardrail 6](experiment-plan.md#guardrails)). Its run on 2.1.0's
+   `src/main` left no divergence (the seventeenth round in the plan's
    [findings](experiment-plan.md#findings)). Run it again only if the code under test changes.
 3. **The machine.**
     - Idle: no IDE, browser, Gradle or Maven daemons, backups, indexers or updates. Log out of the desktop
@@ -49,11 +51,18 @@ directory each step wrote.
 
 ```bash
 git fetch origin
-git fetch origin tag v2.0.1
-git switch --detach v2.0.1          # the released 2.0.1
+git fetch origin tag v2.1.0
+git switch --detach v2.1.0          # the released 2.1.0
 git status                          # nothing to commit, working tree clean
+git show origin/main:tools/research/confirmatory.sh > ~/confirmatory.sh && chmod +x ~/confirmatory.sh
 mvn -q -Pexperiments,emf-transaction,jmh -DskipTests test-compile   # fetch and compile everything once
 ```
+
+**The script comes from `main`, the code from the tag.** The `v2.1.0` tag's own copy of
+`tools/research/confirmatory.sh` predates the switch to 2.1.0: it would warn that Tessera's code is not 2.0.1's,
+and `pack` would label the results 2.0.1. The copy from `main` differs from it only in naming 2.1.0. It works
+on the checkout it is run from, so the commands below run `~/confirmatory.sh` from the repository, and the tree
+stays the tag's, clean. Keep it outside the repository: a file at the top of the checkout makes the tree dirty.
 
 ## All the commands, in order
 
@@ -66,9 +75,10 @@ workstation (over SSH if you can). `REPO` is where the clone is; change it if yo
 REPO=~/tessera-whitepaper-tests/EMF-Model-Partitioning
 cd "$REPO"
 git fetch origin
-git fetch origin tag v2.0.1
-git switch --detach v2.0.1          # if this refuses, see Troubleshooting
-git status                          # HEAD detached at v2.0.1; nothing to commit, working tree clean
+git fetch origin tag v2.1.0
+git switch --detach v2.1.0          # if this refuses, see Troubleshooting
+git status                          # HEAD detached at v2.1.0; nothing to commit, working tree clean
+git show origin/main:tools/research/confirmatory.sh > ~/confirmatory.sh && chmod +x ~/confirmatory.sh
 mvn -q -Pexperiments,emf-transaction,jmh -DskipTests test-compile
 ```
 
@@ -83,8 +93,8 @@ pgrep -fa java                      # want: nothing; stop leftover Maven or Grad
 **3. Rehearse, then preflight** (about ten minutes).
 
 ```bash
-tools/research/confirmatory.sh rehearse   # must end with "Rehearsal passed"
-tools/research/confirmatory.sh check      # no FAIL lines; "ok    Tessera's code is v2.0.1's"
+~/confirmatory.sh rehearse   # must end with "Rehearsal passed"
+~/confirmatory.sh check      # no FAIL lines; "ok    Tessera's code is v2.1.0's"
 ```
 
 **4. Start the runs** in `tmux`, so that logging out or closing the terminal does not stop them.
@@ -99,7 +109,7 @@ Inside the `tmux` session:
 ```bash
 cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
 mkdir -p target/confirmatory
-tools/research/confirmatory.sh run 2>&1 | tee -a target/confirmatory/run.out
+~/confirmatory.sh run 2>&1 | tee -a target/confirmatory/run.out
 ```
 
 Detach with `Ctrl-b` then `d`; reattach later with `tmux attach -t confirmatory`.
@@ -109,7 +119,7 @@ Or, without `tmux`:
 ```bash
 cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
 mkdir -p target/confirmatory
-setsid nohup tools/research/confirmatory.sh run > target/confirmatory/run.out 2>&1 < /dev/null &
+setsid nohup ~/confirmatory.sh run > target/confirmatory/run.out 2>&1 < /dev/null &
 echo "started, PID $!"
 ```
 
@@ -117,8 +127,8 @@ echo "started, PID $!"
 
 ```bash
 cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
-tools/research/confirmatory.sh list       # which steps are done
-tools/research/confirmatory.sh status     # each step: exit status, failed forks, run directory, times
+~/confirmatory.sh list       # which steps are done
+~/confirmatory.sh status     # each step: exit status, failed forks, run directory, times
 tail -f target/confirmatory/run.out       # the whole run
 ls -t target/confirmatory/logs/ | head -1 # the step running now
 tail -f target/confirmatory/logs/STEP.log # that step's console (put its name for STEP)
@@ -127,15 +137,15 @@ tail -f target/confirmatory/logs/STEP.log # that step's console (put its name fo
 **6. When it has finished** (four to seven days).
 
 ```bash
-tools/research/confirmatory.sh status
-tools/research/confirmatory.sh pack       # a tarball, and the git commands to push the run directories
+~/confirmatory.sh status
+~/confirmatory.sh pack       # a tarball, and the git commands to push the run directories
 sudo systemctl start dnf-makecache.timer packagekit.service
 ```
 
 ## Step 1: rehearse (minutes)
 
 ```bash
-tools/research/confirmatory.sh rehearse
+~/confirmatory.sh rehearse
 ```
 
 Every step in the smoke profile: tiny models, one fork, results under `target/`, nothing kept. It proves that
@@ -147,19 +157,19 @@ Tessera row carrying the variant `emf_bookkeeping+xmi_sidecars`.
 ## Step 2: preflight
 
 ```bash
-tools/research/confirmatory.sh check
+~/confirmatory.sh check
 ```
 
 `FAIL` lines stop a run (a dirty tree, a checkout without `read-mix`'s 10 forks). `WARN` lines are for you to
-judge: Tessera's code not the `v2.0.1` tag's, another Java process, a load average above 0.5, under 60 GB free, a
+judge: Tessera's code not the `v2.1.0` tag's, another Java process, a load average above 0.5, under 60 GB free, a
 JDK other than 21.
 
 ## Step 3: run
 
 ```bash
-tools/research/confirmatory.sh run            # every step not yet done, in order
-tools/research/confirmatory.sh run 1 2 3 4    # or some, by number or name
-tools/research/confirmatory.sh list           # which are done
+~/confirmatory.sh run            # every step not yet done, in order
+~/confirmatory.sh run 1 2 3 4    # or some, by number or name
+~/confirmatory.sh list           # which are done
 ```
 
 Run it in `tmux` or with `nohup`, so that closing the terminal does not stop it: the commands are in
@@ -203,15 +213,15 @@ series completes). Anything else: stop the script (Ctrl-C), read the step's log 
 cause before going on; `redo STEP` runs a step again, keeping the earlier run directory beside the new one. A step
 the runner refuses or that does not finish stops the script, and nothing is recorded for it.
 
-**Interrupted?** Run `tools/research/confirmatory.sh run` again (item 4's command): done steps are skipped, and
+**Interrupted?** Run `~/confirmatory.sh run` again (item 4's command): done steps are skipped, and
 the interrupted step starts over. Its partial run directory, if it got one, is left beside the new one,
 unrecorded; delete it (see [Troubleshooting](#troubleshooting)).
 
 ## Step 4: hand the results over
 
 ```bash
-tools/research/confirmatory.sh status   # each step: exit status, failed forks, run directory, times
-tools/research/confirmatory.sh pack     # a tarball, and the git commands to push the run directories
+~/confirmatory.sh status   # each step: exit status, failed forks, run directory, times
+~/confirmatory.sh pack     # a tarball, and the git commands to push the run directories
 ```
 
 Push the run directories on a branch (the commands `pack` prints), or share the tarball, which also holds
@@ -220,7 +230,7 @@ Push the run directories on a branch (the commands `pack` prints), or share the 
 
 ## Troubleshooting
 
-**`git switch --detach v2.0.1` refuses: "untracked working tree files would be overwritten".** Result
+**`git switch --detach v2.1.0` refuses: "untracked working tree files would be overwritten".** Result
 directories from a run made on this machine before they were committed (the fourth pilot's, say) sit where the
 release has the committed copies. Move them aside, switch, and compare:
 
@@ -228,7 +238,7 @@ release has the committed copies. Move them aside, switch, and compare:
 mkdir -p ~/tessera-local-results
 mv docs/research/results/raw/2026-12-07-9e58e25     ~/tessera-local-results/raw-2026-12-07-9e58e25
 mv docs/research/results/derived/2026-12-07-9e58e25 ~/tessera-local-results/derived-2026-12-07-9e58e25
-git switch --detach v2.0.1
+git switch --detach v2.1.0
 diff -r ~/tessera-local-results/raw-2026-12-07-9e58e25 docs/research/results/raw/2026-12-07-9e58e25 && echo identical
 ```
 
@@ -248,8 +258,8 @@ outside `docs/research/results/` and `target/`: a script saved at the top of the
 repository (`mv confirmatory-run.sh ~/`) rather than delete it, and restore any tracked file you did not mean to
 change (`git restore PATH`).
 
-**`check` warns: "Tessera's code here differs from v2.0.1's", or "no v2.0.1 tag here".** The checkout is not the
-release: `git fetch origin tag v2.0.1 && git switch --detach v2.0.1`.
+**`check` warns: "Tessera's code here differs from v2.1.0's", or "no v2.1.0 tag here".** The checkout is not the
+release: `git fetch origin tag v2.1.0 && git switch --detach v2.1.0`.
 
 **`check` warns of another Java process.** `pgrep -fa java` names it. Close the IDE; stop a Gradle daemon with
 `gradle --stop`; end anything else that is not yours to keep with `kill PID`.
@@ -259,9 +269,9 @@ a directory under `docs/research/results/raw/` from the run's dates that it does
 step's, unrecorded. Delete that one, by its name:
 
 ```bash
-tools/research/confirmatory.sh status
+~/confirmatory.sh status
 ls -dt docs/research/results/raw/*/ | head -5
-rm -r docs/research/results/raw/YYYY-MM-DD-c6d3fa2    # the one status does not name
+rm -r docs/research/results/raw/YYYY-MM-DD-b1ea4c5    # the one status does not name
 ```
 
 **The disk fills.** Prepared models, per-fork copies and the heap breakdown's dumps live under `target/`; dumps
