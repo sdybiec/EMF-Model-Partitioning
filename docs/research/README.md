@@ -201,6 +201,15 @@ on the configurations' values, without an interval over forks.
 The plan's confirmatory measurements of Tessera 2.0, every step and its command, are in the
 [runbook](confirmatory-runs.md) and run by `tools/research/confirmatory.sh`.
 
+The runs of 2026-12-08 to 2026-12-11 (on 2.0.1) are judged in the plan's
+[Confirmatory results](experiment-plan.md#confirmatory-results), from the report
+`tools/research/confirmatory_report.py` generates:
+
+```bash
+python3 tools/research/confirmatory_report.py docs/research/results/raw/*-c6d3fa2* \
+    --out docs/research/results/derived/2026-12-11-c6d3fa2-confirmatory --readme README.md
+```
+
 ## Pilot
 
 ```bash

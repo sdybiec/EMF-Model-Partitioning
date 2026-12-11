@@ -196,112 +196,85 @@ java -cp "target/classes:$(cat cp.txt)" com.humanfactor.emf.partitioning.demo.Te
   Visited all 5 branches with budget 2 -> resident: 2 (bounded, not 6).
 ```
 
-## Benchmark
+## Measured results
 
-A harness (`benchmark` package, spec §12) compares monolithic XMI against Tessera on a
-cold random-access read. The headline metric is resident heap: the monolith must load the
-whole model to touch any part of it, so its footprint grows with size; the partitioned
-model loads only touched partitions and evicts to a budget, so it stays bounded.
+<!-- confirmatory:start -->
+Measured on Tessera 2.0.1 (`c6d3fa2`; 2.1.0 adds only the stores' listing, which none of these paths calls), on the
+dedicated workstation of the [experiment plan](docs/research/experiment-plan.md): the median over forks, plain access,
+hub policy `SHARDED`, the equal 1 GiB heap. Each mode is a forked JVM; the hand-split is plain EMF split by hand into
+the same partitions, the baseline that tells what partitioning buys from what Tessera adds. Intervals, both hub
+policies, EMF Transaction and the verdicts: [the confirmatory
+report](docs/research/results/derived/2026-12-11-c6d3fa2-confirmatory/confirmatory.md). This section is written by
+`tools/research/confirmatory_report.py`; do not edit it by hand.
 
-Monolith heap grows ~linearly with model size; partitioned heap stays bounded by the
-eviction budget — a ~5.5× smaller footprint at 36k objects, widening with scale:
+**Memory at a fixed working set** (the steady-state read mix over W = 8 hot branches; split modes keep B = 64
+partitions resident). Retained heap:
 
-| mode | objects | peak heap |
-|---|--:|--:|
-| monolith | 2,251 → 9,001 → 36,001 | 0.57 → 1.43 → **5.72 MB** |
-| partitioned (coarse) | 2,251 → 9,001 → 36,001 | 0.62 → 0.87 → **1.03 MB** |
+| objects | monolith | hand-split | Tessera |
+|--:|--:|--:|--:|
+| 10,027 | 3.16 MiB | 0.38 MiB | 0.50 MiB |
+| 99,994 | 34.20 MiB | 1.15 MiB | 1.47 MiB |
+| 1,000,051 | 320.05 MiB | 8.53 MiB | 11.12 MiB |
 
-**Granularity sweep** (§12.4) — the harness also fragments at three levels (coarse = branch
-per partition, medium = shelf, fine = book). At 36,001 objects:
+The heap a workload needs to run at all (minimum heap, by bisection) is at most 32 MiB, the search's floor, for
+Tessera and the hand-split at every size; the monolith needs 490 MiB at 1,000,051 objects. The retained heap still
+grows with N in both split modes, by about 811 B (hand-split) and 1,502 B (Tessera) per partition (the heap
+breakdown's fit): the cost of having P partitions at all, not of the objects in them.
 
-| granularity | peak heap | persist ms | read ms | files |
-|---|--:|--:|--:|--:|
-| monolith | 5.71 MB | 15 | 49 | 1 |
-| coarse | 1.03 MB | 536 | 35 | 801 |
-| medium | 1.00 MB | 1,616 | 105 | 4,001 |
-| fine | 1.13 MB | 5,768 | 241 | 36,001 |
+**Saving one changed object** (an attribute edit in one branch, then save; a session that opened the model cold):
 
-All granularities bound heap to ~1 MB, but persist and read cost climb sharply as fragments
-shrink — per-file overhead dominates. **Coarse (larger aggregates) is the sweet spot:**
-bounded memory *and* lowest overhead, confirming the spec's core hypothesis that operations
-scale better when resources map to larger domain aggregates.
+| objects | monolith | hand-split | Tessera | Tessera, bytes written |
+|--:|--:|--:|--:|--:|
+| 10,027 | 15.04 ms | 1.46 ms | 4.94 ms | 9.6 KiB |
+| 99,994 | 136.62 ms | 1.41 ms | 5.82 ms | 9.6 KiB |
+| 1,000,051 | 1,605.28 ms | 1.30 ms | 9.17 ms | 9.6 KiB |
 
-**Plain vs. EMF Transaction** (§12.4) — the same manager run under both access strategies
-(`mvn -Pemf-transaction`, `TransactionComparisonHarness`), 9,001 objects, 25 edits:
+**Partition size** at 10⁶ objects (s objects a partition; reads under an equal 512 KiB budget):
 
-| strategy | migrate ms | edit+save ms |
-|---|--:|--:|
-| plain | 72 | 40 |
-| transaction | 84 | 45 |
+| s | hand-split p95 read | Tessera p95 read | hand-split persist | Tessera persist |
+|--:|--:|--:|--:|--:|
+| 10 | 2.5 ms | 16.3 ms | 13.3 s | 85.0 s |
+| 89 | 6.5 ms | 13.7 ms | 6.2 s | 8.2 s |
+| 1,000 | 21.3 ms | 24.1 ms | 5.2 s | 6.3 s |
 
-The EMF Transaction path costs ~10–20% more — the tax for wrapping each edit in an atomic,
-rollback-able, batched transaction — confirming that the plain path carries no transaction
-overhead (§11.4). Run it:
+**Cold start to first access** (open a saved model, touch one object):
 
-```bash
-mvn -q compile dependency:build-classpath -Dmdep.outputFile=cp.txt
-java -Xmx1g -cp "target/classes:$(cat cp.txt)" \
-  com.humanfactor.emf.partitioning.benchmark.BenchmarkHarness
+| objects | monolith | hand-split | Tessera | Tessera, retained heap |
+|--:|--:|--:|--:|--:|
+| 10,027 | 197 ms | 46 ms | 67 ms | 0.32 MiB |
+| 99,994 | 667 ms | 118 ms | 145 ms | 1.29 MiB |
+| 1,000,051 | 3,711 ms | 293 ms | 374 ms | 10.82 MiB |
 
-# plain vs. EMF Transaction (needs the profile)
-mvn -q -Pemf-transaction compile dependency:build-classpath -Dmdep.outputFile=cp-tx.txt
-java -cp "target/classes:$(cat cp-tx.txt)" \
-  com.humanfactor.emf.partitioning.benchmark.TransactionComparisonHarness
-```
+**Eviction budget** (10⁵ objects, 2,000 reads over every branch, uniform; B partitions kept resident):
 
-(Lightweight in-process harness — forced GC + used-heap sampling — so treat the numbers as
-indicative, not JMH-grade.)
+| B | hand-split | Tessera |
+|--:|--:|--:|
+| 1 | 3,034 ms | 3,621 ms |
+| 4 | 2,995 ms | 3,675 ms |
+| 16 | 2,963 ms | 3,582 ms |
+| 64 | 2,893 ms | 3,542 ms |
+| 256 | 2,677 ms | 3,264 ms |
+| 1,024 | 1,872 ms | 2,351 ms |
+| 1,178 (all) | 1,819 ms | 2,288 ms |
+<!-- confirmatory:end -->
+
+How these were measured, and how to run them again: the [experiment plan](docs/research/experiment-plan.md) and
+its [runbook](docs/research/confirmatory-runs.md).
 
 ## Experiments
 
 A series of focused experiments (in the `benchmark` package, each a runnable `*Harness`
 main with a smoke test) answers specific questions.
 
-> **Being replaced by the experiment runner.** `BenchmarkHarness`, `ColdStartHarness`,
-> `EvictionBudgetHarness`, `SmallUpdateHarness` and `ReferenceCostHarness` are deprecated. Their
-> experiments now run through the [experiment runner](docs/research/README.md), which measures the
-> monolith, a hand-split plain-EMF baseline and Tessera in forked JVMs, several forks per cell, at
-> 10⁴–10⁶ objects ([experiment plan](docs/research/experiment-plan.md), workstream 3). The numbers
-> on this page still come from the old harnesses; they will be replaced from the runner's full
-> results once those exist.
-
-**#4 — Small-update save cost** (edit one object + save; µs). A monolith re-serializes the
-whole document; a partitioned model re-saves only the one dirty partition:
-
-| objects | monolith | partitioned |
-|--:|--:|--:|
-| 2,251 | 2,875 | 822 |
-| 9,001 | 10,994 | 1,101 |
-| 36,001 | 12,662 | **1,080** |
-
-Partitioned small-update stays **flat (~1 ms)** while the monolith grows with model size
-(~12× faster at 36k) — the transactional-update win (§1.1).
-
-**#5 — Cold-start to first access** (open a saved model, touch one object). A monolith loads
-the whole document; a partitioned model loads only the root + one partition:
-
-| objects | monolith heap | partitioned heap |
-|--:|--:|--:|
-| 2,251 | 0.56 MB | 0.04 MB |
-| 9,001 | 1.43 MB | 0.09 MB |
-| 36,001 | 5.72 MB | **0.30 MB** |
-
-~19× less resident heap at 36k, and faster to first access — the partial-load win (§1.1).
+> **Indicative only.** These come from the old in-process harnesses (`*Harness`, deprecated), one JVM,
+> forced GC and used-heap sampling. Where the [experiment runner](docs/research/README.md) has measured the same
+> thing (memory, small-update saves, cold start, the eviction budget, partition size), the numbers are in
+> [Measured results](#measured-results) and the old tables are gone; the experiments below have no confirmatory
+> counterpart yet.
 
 **#3 — Soak / leak** (2000 add-branch → save → remove-branch → save cycles). Partition count
 returns to baseline (6 → 6) and resident heap stays flat (5.36 → 5.57 MB across 2000 cycles):
 no leak in the partition maps, change adapter, or reverse-reference index.
-
-**#6 — Eviction budget vs. I/O** (64 partitions, 400 random reads). More resident budget buys
-faster reads (fewer reloads); the steepest gains are at low budgets, then diminishing returns:
-
-| budget (resident) | read ms |
-|--:|--:|
-| 1 | 593 |
-| 2 | 297 |
-| 4 | 213 |
-| 16 | 137 |
-| 64 (all) | 26 |
 
 **#7 — Concurrency** (parallel writers on distinct partitions, 4 cores). Per-partition locks
 let writers proceed without contention; throughput scales with threads up to the core count:
@@ -422,8 +395,9 @@ says what an application written against plain EMF sees.
 
 **Research.** The [experiment plan](docs/research/experiment-plan.md) measures Tessera against a
 monolith and a hand-split model up to 10⁶ objects. Its pilots and exploratory runs are in the
-[research README](docs/research/README.md); the confirmatory runs, which will replace the
-benchmark figures above, are still to come.
+[research README](docs/research/README.md), and its confirmatory results, judged by the plan's
+pre-registered rules, in [Measured results](#measured-results) and the plan's
+[Confirmatory results](docs/research/experiment-plan.md#confirmatory-results).
 
 ## Contributing
 

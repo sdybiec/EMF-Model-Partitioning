@@ -20,8 +20,12 @@ The rules are the plan's ("What counts against the hypotheses", "Primary outcome
 - The plan names hub policy SHARDED for H1's primary outcome and no hub policy for H2's or H3's, so H2 and
   H3 are judged under each hub policy and both verdicts are reported.
 
+With --readme README.md it also rewrites the README's results section, the lines between
+"<!-- confirmatory:start -->" and "<!-- confirmatory:end -->", from the same runs, so its numbers are
+derived and never retyped (the plan's guardrail 7).
+
 Standard library only:
-    python3 tools/research/confirmatory_report.py RUN-DIR... --out DIR
+    python3 tools/research/confirmatory_report.py RUN-DIR... --out DIR [--readme README.md]
 """
 import contextlib
 import csv
@@ -31,6 +35,7 @@ import math
 import random
 import statistics
 import sys
+import textwrap
 from collections import defaultdict
 from pathlib import Path
 
@@ -322,6 +327,7 @@ def h1b_section(rep, runs, out, monolith_per_object):
            f"{': above 25%, a headline finding' if excess > OVERHEAD else ''}. The sub-terms responsible are in "
            f"`h1b-plain/per-object-partition.csv`.")
     rep.md()
+    return fitted
 
 
 def save_slopes(rep, runs, rng, section, metric, label, steps, kinds_ks, sessions):
@@ -567,10 +573,130 @@ def overhead_section(rep, runs, rng):
     rep.md()
 
 
+def readme_section(runs, report_link, fitted):
+    """The README's results section: medians over forks, plain access, SHARDED, the equal heap."""
+    out = []
+
+    def md(line):
+        # Prose is wrapped at the docs' 118 columns; tables and blank lines are kept as they are.
+        out.append(line if not line or line.startswith("|") else textwrap.fill(line, 118, break_long_words=False,
+                                                                                    break_on_hyphens=False))
+
+    def median_at(run, metric, n_pick, **where):
+        per_size = run.forks(metric, **where)
+        if not per_size:
+            return None
+        n = n_pick(sorted(per_size))
+        return statistics.median(per_size[n])
+
+    first, last = (lambda ns: ns[0]), (lambda ns: ns[-1])
+    middle = (lambda ns: ns[len(ns) // 2])
+    md("Measured on Tessera 2.0.1 (`c6d3fa2`; 2.1.0 adds only the stores' listing, which none of these paths "
+       "calls), on the dedicated workstation of the [experiment plan](docs/research/experiment-plan.md): "
+       "the median over forks, plain access, hub policy `SHARDED`, the equal 1 GiB heap. Each mode is a forked JVM; "
+       "the hand-split is plain EMF split by hand into the same partitions, the baseline that tells what partitioning "
+       f"buys from what Tessera adds. Intervals, both hub policies, EMF Transaction and the verdicts: {report_link}. "
+       "This section is written by `tools/research/confirmatory_report.py`; do not edit it by hand.")
+    md("")
+    mix = Run(find(runs, "read-mix", "access_mode=plain", "hub=sharded"), {"heap_retained_delta"})
+    md("**Memory at a fixed working set** (the steady-state read mix over W = 8 hot branches; split modes keep "
+       "B = 64 partitions resident). Retained heap:")
+    md("")
+    md("| objects | monolith | hand-split | Tessera |")
+    md("|--:|--:|--:|--:|")
+    w = dict(experiment="read-mix", working_set="8", hub_policy="sharded", access_mode="plain", heap_series="equal",
+             locality="medium", implementation="dynamic")
+    for pick in (first, middle, last):
+        vals = [median_at(mix, "heap_retained_delta", pick, mode=m, **w,
+                          **({} if m == "monolith" else {"eviction_budget": "64"})) for m in reversed(MODES)]
+        n = pick(sorted(mix.forks("heap_retained_delta", mode="tessera", eviction_budget="64", **w)))
+        md(f"| {n:,} | " + " | ".join(mib(v) for v in vals) + " |")
+    mh = Run(find(runs, "read-mix", "hub=sharded", "w=8", min_heap=True), {"min_heap"})
+    mono = mh.forks("min_heap", experiment="read-mix", mode="monolith", working_set="8", hub_policy="sharded",
+                    access_mode="plain", locality="medium", implementation="dynamic")
+    nmax = max(mono)
+    md("")
+    md(f"The heap a workload needs to run at all (minimum heap, by bisection) is at most 32 MiB, the search's floor, "
+       f"for Tessera and the hand-split at every size; the monolith needs {statistics.median(mono[nmax]) / 2**20:.0f} "
+       f"MiB at {nmax:,} objects. The retained heap still grows with N in both split modes, by about "
+       f"{fitted[('plain', 'hand-split')][3]:,.0f} B (hand-split) and {fitted[('plain', 'tessera')][3]:,.0f} B (Tessera) "
+       "per partition (the heap breakdown's fit): the cost of having P partitions at all, not of the objects in "
+       "them.")
+    md("")
+    save = Run(find(runs, "update-save", "change=A,S", "p.changes=1", "p.session=cold_open"),
+               {"save_time", "bytes_written"})
+    md("**Saving one changed object** (an attribute edit in one branch, then save; a session that opened the model "
+       "cold):")
+    md("")
+    md("| objects | monolith | hand-split | Tessera | Tessera, bytes written |")
+    md("|--:|--:|--:|--:|--:|")
+    w = dict(experiment="update-save", hub_policy="sharded", access_mode="plain", heap_series="equal",
+             locality="medium", implementation="dynamic", change_kind="A", changes="1", session="cold_open")
+    for pick in (first, middle, last):
+        vals = [median_at(save, "save_time", pick, mode=m, **w) for m in reversed(MODES)]
+        b = median_at(save, "bytes_written", pick, mode="tessera", **w)
+        n = pick(sorted(save.forks("save_time", mode="tessera", **w)))
+        md(f"| {n:,} | " + " | ".join(f"{v / 1e6:,.2f} ms" for v in vals) + f" | {b / 1024:.1f} KiB |")
+    md("")
+    sweep = Run(find(runs, "partition-size-sweep"), {"read_latency_p95", "persist_time"})
+    md("**Partition size** at 10⁶ objects (s objects a partition; reads under an equal 512 KiB budget):")
+    md("")
+    md("| s | hand-split p95 read | Tessera p95 read | hand-split persist | Tessera persist |")
+    md("|--:|--:|--:|--:|--:|")
+    for size in ("10", "89", "1000"):
+        w = dict(experiment="partition-size-sweep", hub_policy="sharded", access_mode="plain", locality="medium",
+                 objects_per_partition=size)
+        lat = [median_at(sweep, "read_latency_p95", last, mode=m, **w) for m in ("hand-split", "tessera")]
+        per = [median_at(sweep, "persist_time", last, mode=m, **w) for m in ("hand-split", "tessera")]
+        md(f"| {int(size):,} | {lat[0] / 1e6:.1f} ms | {lat[1] / 1e6:.1f} ms | {per[0] / 1e9:.1f} s | "
+           f"{per[1] / 1e9:.1f} s |")
+    md("")
+    cold = Run(find(runs, "cold-start"), {"open_first_access_time", "heap_retained_delta"})
+    md("**Cold start to first access** (open a saved model, touch one object):")
+    md("")
+    md("| objects | monolith | hand-split | Tessera | Tessera, retained heap |")
+    md("|--:|--:|--:|--:|--:|")
+    w = dict(experiment="cold-start", hub_policy="sharded", access_mode="plain", heap_series="equal",
+             locality="medium", implementation="dynamic")
+    for pick in (first, middle, last):
+        vals = [median_at(cold, "open_first_access_time", pick, mode=m, **w) for m in reversed(MODES)]
+        h = median_at(cold, "heap_retained_delta", pick, mode="tessera", **w)
+        n = pick(sorted(cold.forks("open_first_access_time", mode="tessera", **w)))
+        md(f"| {n:,} | " + " | ".join("n/a" if v is None else f"{v / 1e6:,.0f} ms" for v in vals)
+           + f" | {mib(h)} |")
+    md("")
+    budget = Run(find(runs, "eviction-budget"), {"read_time"})
+    md("**Eviction budget** (10⁵ objects, 2,000 reads over every branch, uniform; B partitions kept resident):")
+    md("")
+    md("| B | hand-split | Tessera |")
+    md("|--:|--:|--:|")
+    budgets = sorted({dict(zip(KEY, k))["eviction_budget"] for (k, m) in budget.cells if m == "read_time"} - {""},
+                     key=int)
+    for b in budgets:
+        w = dict(experiment="eviction-budget", hub_policy="sharded", access_mode="plain", heap_series="equal",
+                 access_distribution="uniform", eviction_budget=b)
+        vals = [median_at(budget, "read_time", last, mode=m, **w) for m in ("hand-split", "tessera")]
+        if None in vals:
+            continue
+        label = f"{int(b):,} (all)" if b == budgets[-1] else f"{int(b):,}"
+        md(f"| {label} | {vals[0] / 1e6:,.0f} ms | {vals[1] / 1e6:,.0f} ms |")
+    md("")
+    return "\n".join(out)
+
+
+def write_readme(readme, section):
+    text = readme.read_text()
+    start, end = "<!-- confirmatory:start -->", "<!-- confirmatory:end -->"
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise SystemExit(f"{readme}: expected one {start} and one {end}")
+    head, rest = text.split(start)
+    _, tail = rest.split(end)
+    readme.write_text(head + start + "\n" + section + end + tail)
+
+
 def main(argv):
     out = Path(argv[argv.index("--out") + 1])
-    runs = [Path(a) for a in argv[1:] if a != "--out" and Path(a).is_dir() and (Path(a) / "environment.json").exists()
-            and Path(a) != out]
+    runs = [Path(a) for a in argv[1:] if Path(a).is_dir() and (Path(a) / "environment.json").exists()]
     commits = {json.loads((r / "environment.json").read_text())["git"]["commit"][:7] for r in runs}
     rng = random.Random(SEED)
     rep = Report()
@@ -581,11 +707,14 @@ def main(argv):
     rep.md()
     out.mkdir(parents=True, exist_ok=True)
     monolith_per_object = h1_section(rep, runs, rng)
-    h1b_section(rep, runs, out, monolith_per_object)
+    fitted = h1b_section(rep, runs, out, monolith_per_object)
     h2_section(rep, runs, rng)
     h3_section(rep, runs, rng)
     overhead_section(rep, runs, rng)
     (out / "confirmatory.md").write_text("\n".join(rep.lines).rstrip() + "\n")
+    section = readme_section(runs, f"[the confirmatory report]({out.as_posix()}/confirmatory.md)", fitted)
+    if "--readme" in argv:
+        write_readme(Path(argv[argv.index("--readme") + 1]), section)
     with open(out / "confirmatory.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["section", "outcome", "mode", "hub_policy", "access_mode", "estimate", "lo95", "hi95", "note"])
