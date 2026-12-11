@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1214 644" width="1214" height="644" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif">
+<style>
+:root{--surface:#ffffff;--ink:#191919;--ink2:#666666;--grid:#e7e7e7}
+.l0{fill:#257de0}.l1{fill:#f47230}.l2{fill:#00b894}.l3{fill:#f2a600}.l4{fill:#ee7fac}.l5{fill:#008a17}.l6{fill:#6a4ce2}
+@media (prefers-color-scheme: dark){:root{--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030}.l0{fill:#338ced}.l1{fill:#e76624}.l2{fill:#00a888}.l3{fill:#d28e05}.l4{fill:#e24d8b}.l5{fill:#0aac23}.l6{fill:#9887ef}}
+text{fill:var(--ink)} .s{fill:var(--ink2);font-size:11px} .g{stroke:var(--grid);stroke-width:1}
+.band{stroke:var(--surface);stroke-width:1.5;stroke-linejoin:round}
+</style>
+<rect width="1214" height="644" fill="var(--surface)"/>
+<title id="t">Heap terms against model size, hand-split</title>
+<desc id="d">Stacked areas of the heap terms (MiB) against model size N on a log scale, 89 objects a partition, R = 0, per hub policy and checkpoint.</desc>
+<text x="64" y="24" font-size="16" font-weight="600">Heap by term against model size: hand-split</text>
+<text x="64" y="42" class="s">MiB, stacked; N on a log scale; 89 objects a partition, R = 0; medians over forks</text>
+<line class="g" x1="64" x2="364" y1="294.0" y2="294.0"/>
+<text class="s" x="58" y="298.0" text-anchor="end">0</text>
+<line class="g" x1="64" x2="364" y1="241.5" y2="241.5"/>
+<text class="s" x="58" y="245.5" text-anchor="end">25</text>
+<line class="g" x1="64" x2="364" y1="189.0" y2="189.0"/>
+<text class="s" x="58" y="193.0" text-anchor="end">50</text>
+<line class="g" x1="64" x2="364" y1="136.5" y2="136.5"/>
+<text class="s" x="58" y="140.5" text-anchor="end">75</text>
+<line class="g" x1="64" x2="364" y1="84.0" y2="84.0"/>
+<text class="s" x="58" y="88.0" text-anchor="end">100</text>
+<polygon class="l0 band" points="64.0,280.9 185.1,280.9 306.2,280.9 364.0,280.9 364.0,294.0 306.2,294.0 185.1,294.0 64.0,294.0"><title>Runtime (cold, root): N=9,989: 6.26 MiB; N=99,968: 6.25 MiB; N=1,000,025: 6.26 MiB; N=3,000,033: 6.26 MiB</title></polygon>
+<polygon class="l1 band" points="64.0,280.9 185.1,280.9 306.2,280.9 364.0,280.9 364.0,280.9 306.2,280.9 185.1,280.9 64.0,280.9"><title>Metadata (cold, root): N=9,989: 0.01 MiB; N=99,968: 0.01 MiB; N=1,000,025: 0.01 MiB; N=3,000,033: 0.01 MiB</title></polygon>
+<polygon class="l2 band" points="64.0,280.8 185.1,280.4 306.2,276.7 364.0,268.1 364.0,280.9 306.2,280.9 185.1,280.9 64.0,280.9"><title>Resident objects (cold, root): N=9,989: 0.03 MiB; N=99,968: 0.21 MiB; N=1,000,025: 1.96 MiB; N=3,000,033: 6.06 MiB</title></polygon>
+<polygon class="l3 band" points="64.0,280.4 185.1,276.0 306.2,232.9 364.0,136.9 364.0,268.1 306.2,276.7 185.1,280.4 64.0,280.8"><title>Proxy stubs (cold, root): N=9,989: 0.20 MiB; N=99,968: 2.09 MiB; N=1,000,025: 20.86 MiB; N=3,000,033: 62.49 MiB</title></polygon>
+<polygon class="l5 band" points="64.0,280.4 185.1,276.0 306.2,232.9 364.0,136.9 364.0,136.9 306.2,232.9 185.1,276.0 64.0,280.4"><title>Application-held (cold, root): N=9,989: 0.00 MiB; N=99,968: 0.00 MiB; N=1,000,025: 0.00 MiB; N=3,000,033: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="64.0,279.9 185.1,275.3 306.2,227.8 364.0,125.1 364.0,136.9 306.2,232.9 185.1,276.0 64.0,280.4"><title>Residual (cold, root): N=9,989: 0.21 MiB; N=99,968: 0.37 MiB; N=1,000,025: 2.44 MiB; N=3,000,033: 5.61 MiB</title></polygon>
+<text class="s" x="64.0" y="310" text-anchor="middle">10k</text>
+<text class="s" x="185.1" y="310" text-anchor="middle">100k</text>
+<text class="s" x="306.2" y="310" text-anchor="middle">1M</text>
+<text class="s" x="364.0" y="310" text-anchor="middle">3M</text>
+<text x="64" y="74" font-size="13" font-weight="600">root, cold</text>
+<line class="g" x1="404" x2="704" y1="294.0" y2="294.0"/>
+<line class="g" x1="404" x2="704" y1="241.5" y2="241.5"/>
+<line class="g" x1="404" x2="704" y1="189.0" y2="189.0"/>
+<line class="g" x1="404" x2="704" y1="136.5" y2="136.5"/>
+<line class="g" x1="404" x2="704" y1="84.0" y2="84.0"/>
+<polygon class="l0 band" points="404.0,280.9 525.1,280.9 646.2,280.9 704.0,280.9 704.0,294.0 646.2,294.0 525.1,294.0 404.0,294.0"><title>Runtime (touched, root): N=9,989: 6.26 MiB; N=99,968: 6.25 MiB; N=1,000,025: 6.26 MiB; N=3,000,033: 6.26 MiB</title></polygon>
+<polygon class="l1 band" points="404.0,280.8 525.1,280.8 646.2,280.8 704.0,280.8 704.0,280.9 646.2,280.9 525.1,280.9 404.0,280.9"><title>Metadata (touched, root): N=9,989: 0.01 MiB; N=99,968: 0.01 MiB; N=1,000,025: 0.01 MiB; N=3,000,033: 0.01 MiB</title></polygon>
+<polygon class="l2 band" points="404.0,276.1 525.1,275.7 646.2,272.0 704.0,263.4 704.0,280.8 646.2,280.8 525.1,280.8 404.0,280.8"><title>Resident objects (touched, root): N=9,989: 2.27 MiB; N=99,968: 2.45 MiB; N=1,000,025: 4.20 MiB; N=3,000,033: 8.30 MiB</title></polygon>
+<polygon class="l3 band" points="404.0,275.3 525.1,271.0 646.2,227.9 704.0,131.9 704.0,263.4 646.2,272.0 525.1,275.7 404.0,276.1"><title>Proxy stubs (touched, root): N=9,989: 0.36 MiB; N=99,968: 2.25 MiB; N=1,000,025: 21.03 MiB; N=3,000,033: 62.64 MiB</title></polygon>
+<polygon class="l5 band" points="404.0,275.3 525.1,271.0 646.2,227.9 704.0,131.9 704.0,131.9 646.2,227.9 525.1,271.0 404.0,275.3"><title>Application-held (touched, root): N=9,989: 0.00 MiB; N=99,968: 0.00 MiB; N=1,000,025: 0.00 MiB; N=3,000,033: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="404.0,274.6 525.1,269.9 646.2,222.9 704.0,119.8 704.0,131.9 646.2,227.9 525.1,271.0 404.0,275.3"><title>Residual (touched, root): N=9,989: 0.35 MiB; N=99,968: 0.51 MiB; N=1,000,025: 2.36 MiB; N=3,000,033: 5.74 MiB</title></polygon>
+<text class="s" x="404.0" y="310" text-anchor="middle">10k</text>
+<text class="s" x="525.1" y="310" text-anchor="middle">100k</text>
+<text class="s" x="646.2" y="310" text-anchor="middle">1M</text>
+<text class="s" x="704.0" y="310" text-anchor="middle">3M</text>
+<text x="404" y="74" font-size="13" font-weight="600">root, touched</text>
+<line class="g" x1="744" x2="1044" y1="294.0" y2="294.0"/>
+<line class="g" x1="744" x2="1044" y1="241.5" y2="241.5"/>
+<line class="g" x1="744" x2="1044" y1="189.0" y2="189.0"/>
+<line class="g" x1="744" x2="1044" y1="136.5" y2="136.5"/>
+<line class="g" x1="744" x2="1044" y1="84.0" y2="84.0"/>
+<polygon class="l0 band" points="744.0,280.9 865.1,280.9 986.2,280.9 1044.0,280.9 1044.0,294.0 986.2,294.0 865.1,294.0 744.0,294.0"><title>Runtime (evicted, root): N=9,989: 6.26 MiB; N=99,968: 6.25 MiB; N=1,000,025: 6.26 MiB; N=3,000,033: 6.26 MiB</title></polygon>
+<polygon class="l1 band" points="744.0,280.7 865.1,280.6 986.2,280.6 1044.0,280.6 1044.0,280.9 986.2,280.9 865.1,280.9 744.0,280.9"><title>Metadata (evicted, root): N=9,989: 0.09 MiB; N=99,968: 0.11 MiB; N=1,000,025: 0.11 MiB; N=3,000,033: 0.11 MiB</title></polygon>
+<polygon class="l2 band" points="744.0,275.9 865.1,275.5 986.2,271.8 1044.0,263.2 1044.0,280.6 986.2,280.6 865.1,280.6 744.0,280.7"><title>Resident objects (evicted, root): N=9,989: 2.27 MiB; N=99,968: 2.45 MiB; N=1,000,025: 4.20 MiB; N=3,000,033: 8.30 MiB</title></polygon>
+<polygon class="l3 band" points="744.0,275.2 865.1,270.8 986.2,227.7 1044.0,131.6 1044.0,263.2 986.2,271.8 865.1,275.5 744.0,275.9"><title>Proxy stubs (evicted, root): N=9,989: 0.35 MiB; N=99,968: 2.25 MiB; N=1,000,025: 21.02 MiB; N=3,000,033: 62.64 MiB</title></polygon>
+<polygon class="l5 band" points="744.0,275.2 865.1,270.8 986.2,227.7 1044.0,131.6 1044.0,131.6 986.2,227.7 865.1,270.8 744.0,275.2"><title>Application-held (evicted, root): N=9,989: 0.00 MiB; N=99,968: 0.00 MiB; N=1,000,025: 0.00 MiB; N=3,000,033: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="744.0,273.5 865.1,268.4 986.2,221.7 1044.0,118.3 1044.0,131.6 986.2,227.7 865.1,270.8 744.0,275.2"><title>Residual (evicted, root): N=9,989: 0.81 MiB; N=99,968: 1.11 MiB; N=1,000,025: 2.85 MiB; N=3,000,033: 6.35 MiB</title></polygon>
+<text class="s" x="744.0" y="310" text-anchor="middle">10k</text>
+<text class="s" x="865.1" y="310" text-anchor="middle">100k</text>
+<text class="s" x="986.2" y="310" text-anchor="middle">1M</text>
+<text class="s" x="1044.0" y="310" text-anchor="middle">3M</text>
+<text x="744" y="74" font-size="13" font-weight="600">root, evicted</text>
+<line class="g" x1="64" x2="364" y1="574.0" y2="574.0"/>
+<text class="s" x="58" y="578.0" text-anchor="end">0</text>
+<line class="g" x1="64" x2="364" y1="521.5" y2="521.5"/>
+<text class="s" x="58" y="525.5" text-anchor="end">12.5</text>
+<line class="g" x1="64" x2="364" y1="469.0" y2="469.0"/>
+<text class="s" x="58" y="473.0" text-anchor="end">25</text>
+<line class="g" x1="64" x2="364" y1="416.5" y2="416.5"/>
+<text class="s" x="58" y="420.5" text-anchor="end">37.5</text>
+<line class="g" x1="64" x2="364" y1="364.0" y2="364.0"/>
+<text class="s" x="58" y="368.0" text-anchor="end">50</text>
+<polygon class="l0 band" points="64.0,547.7 185.0,547.7 306.2,547.7 364.0,547.7 364.0,574.0 306.2,574.0 185.0,574.0 64.0,574.0"><title>Runtime (cold, sharded): N=10,027: 6.25 MiB; N=99,994: 6.26 MiB; N=1,000,051: 6.26 MiB; N=3,000,020: 6.25 MiB</title></polygon>
+<polygon class="l1 band" points="64.0,547.7 185.0,547.7 306.2,547.7 364.0,547.7 364.0,547.7 306.2,547.7 185.0,547.7 64.0,547.7"><title>Metadata (cold, sharded): N=10,027: 0.01 MiB; N=99,994: 0.01 MiB; N=1,000,051: 0.01 MiB; N=3,000,020: 0.01 MiB</title></polygon>
+<polygon class="l2 band" points="64.0,547.6 185.0,547.0 306.2,540.8 364.0,526.9 364.0,547.7 306.2,547.7 185.0,547.7 64.0,547.7"><title>Resident objects (cold, sharded): N=10,027: 0.02 MiB; N=99,994: 0.17 MiB; N=1,000,051: 1.63 MiB; N=3,000,020: 4.96 MiB</title></polygon>
+<polygon class="l3 band" points="64.0,547.4 185.0,544.8 306.2,518.6 364.0,460.1 364.0,526.9 306.2,540.8 185.0,547.0 64.0,547.6"><title>Proxy stubs (cold, sharded): N=10,027: 0.05 MiB; N=99,994: 0.53 MiB; N=1,000,051: 5.30 MiB; N=3,000,020: 15.89 MiB</title></polygon>
+<polygon class="l5 band" points="64.0,547.4 185.0,544.8 306.2,518.6 364.0,460.1 364.0,460.1 306.2,518.6 185.0,544.8 64.0,547.4"><title>Application-held (cold, sharded): N=10,027: 0.00 MiB; N=99,994: 0.00 MiB; N=1,000,051: 0.00 MiB; N=3,000,020: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="64.0,546.5 185.0,543.2 306.2,511.0 364.0,436.5 364.0,460.1 306.2,518.6 185.0,544.8 64.0,547.4"><title>Residual (cold, sharded): N=10,027: 0.21 MiB; N=99,994: 0.37 MiB; N=1,000,051: 1.82 MiB; N=3,000,020: 5.63 MiB</title></polygon>
+<text class="s" x="64.0" y="590" text-anchor="middle">10k</text>
+<text class="s" x="185.0" y="590" text-anchor="middle">100k</text>
+<text class="s" x="306.2" y="590" text-anchor="middle">1M</text>
+<text class="s" x="364.0" y="590" text-anchor="middle">3M</text>
+<text x="64" y="354" font-size="13" font-weight="600">sharded, cold</text>
+<line class="g" x1="404" x2="704" y1="574.0" y2="574.0"/>
+<line class="g" x1="404" x2="704" y1="521.5" y2="521.5"/>
+<line class="g" x1="404" x2="704" y1="469.0" y2="469.0"/>
+<line class="g" x1="404" x2="704" y1="416.5" y2="416.5"/>
+<line class="g" x1="404" x2="704" y1="364.0" y2="364.0"/>
+<polygon class="l0 band" points="404.0,547.7 525.0,547.7 646.2,547.7 704.0,547.7 704.0,574.0 646.2,574.0 525.0,574.0 404.0,574.0"><title>Runtime (touched, sharded): N=10,027: 6.25 MiB; N=99,994: 6.26 MiB; N=1,000,051: 6.26 MiB; N=3,000,020: 6.25 MiB</title></polygon>
+<polygon class="l1 band" points="404.0,547.7 525.0,547.7 646.2,547.7 704.0,547.7 704.0,547.7 646.2,547.7 525.0,547.7 404.0,547.7"><title>Metadata (touched, sharded): N=10,027: 0.01 MiB; N=99,994: 0.01 MiB; N=1,000,051: 0.01 MiB; N=3,000,020: 0.01 MiB</title></polygon>
+<polygon class="l2 band" points="404.0,538.2 525.0,537.5 646.2,531.4 704.0,517.4 704.0,547.7 646.2,547.7 525.0,547.7 404.0,547.7"><title>Resident objects (touched, sharded): N=10,027: 2.26 MiB; N=99,994: 2.42 MiB; N=1,000,051: 3.88 MiB; N=3,000,020: 7.21 MiB</title></polygon>
+<polygon class="l3 band" points="404.0,537.3 525.0,534.7 646.2,508.5 704.0,450.0 704.0,517.4 646.2,531.4 525.0,537.5 404.0,538.2"><title>Proxy stubs (touched, sharded): N=10,027: 0.21 MiB; N=99,994: 0.69 MiB; N=1,000,051: 5.45 MiB; N=3,000,020: 16.04 MiB</title></polygon>
+<polygon class="l5 band" points="404.0,537.3 525.0,534.7 646.2,508.5 704.0,450.0 704.0,450.0 646.2,508.5 525.0,534.7 404.0,537.3"><title>Application-held (touched, sharded): N=10,027: 0.00 MiB; N=99,994: 0.00 MiB; N=1,000,051: 0.00 MiB; N=3,000,020: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="404.0,535.8 525.0,532.5 646.2,500.3 704.0,425.7 704.0,450.0 646.2,508.5 525.0,534.7 404.0,537.3"><title>Residual (touched, sharded): N=10,027: 0.35 MiB; N=99,994: 0.52 MiB; N=1,000,051: 1.95 MiB; N=3,000,020: 5.78 MiB</title></polygon>
+<text class="s" x="404.0" y="590" text-anchor="middle">10k</text>
+<text class="s" x="525.0" y="590" text-anchor="middle">100k</text>
+<text class="s" x="646.2" y="590" text-anchor="middle">1M</text>
+<text class="s" x="704.0" y="590" text-anchor="middle">3M</text>
+<text x="404" y="354" font-size="13" font-weight="600">sharded, touched</text>
+<line class="g" x1="744" x2="1044" y1="574.0" y2="574.0"/>
+<line class="g" x1="744" x2="1044" y1="521.5" y2="521.5"/>
+<line class="g" x1="744" x2="1044" y1="469.0" y2="469.0"/>
+<line class="g" x1="744" x2="1044" y1="416.5" y2="416.5"/>
+<line class="g" x1="744" x2="1044" y1="364.0" y2="364.0"/>
+<polygon class="l0 band" points="744.0,547.7 865.0,547.7 986.2,547.7 1044.0,547.7 1044.0,574.0 986.2,574.0 865.0,574.0 744.0,574.0"><title>Runtime (evicted, sharded): N=10,027: 6.25 MiB; N=99,994: 6.26 MiB; N=1,000,051: 6.26 MiB; N=3,000,020: 6.25 MiB</title></polygon>
+<polygon class="l1 band" points="744.0,547.4 865.0,547.3 986.2,547.3 1044.0,547.3 1044.0,547.7 986.2,547.7 865.0,547.7 744.0,547.7"><title>Metadata (evicted, sharded): N=10,027: 0.08 MiB; N=99,994: 0.11 MiB; N=1,000,051: 0.11 MiB; N=3,000,020: 0.11 MiB</title></polygon>
+<polygon class="l2 band" points="744.0,537.9 865.0,537.1 986.2,531.0 1044.0,517.0 1044.0,547.3 986.2,547.3 865.0,547.3 744.0,547.4"><title>Resident objects (evicted, sharded): N=10,027: 2.26 MiB; N=99,994: 2.42 MiB; N=1,000,051: 3.88 MiB; N=3,000,020: 7.21 MiB</title></polygon>
+<polygon class="l3 band" points="744.0,537.0 865.0,534.2 986.2,508.1 1044.0,449.7 1044.0,517.0 986.2,531.0 865.0,537.1 744.0,537.9"><title>Proxy stubs (evicted, sharded): N=10,027: 0.21 MiB; N=99,994: 0.69 MiB; N=1,000,051: 5.45 MiB; N=3,000,020: 16.03 MiB</title></polygon>
+<polygon class="l5 band" points="744.0,537.0 865.0,534.2 986.2,508.1 1044.0,449.7 1044.0,449.7 986.2,508.1 865.0,534.2 744.0,537.0"><title>Application-held (evicted, sharded): N=10,027: 0.00 MiB; N=99,994: 0.00 MiB; N=1,000,051: 0.00 MiB; N=3,000,020: 0.00 MiB</title></polygon>
+<polygon class="l6 band" points="744.0,533.6 865.0,529.5 986.2,497.4 1044.0,422.8 1044.0,449.7 986.2,508.1 865.0,534.2 744.0,537.0"><title>Residual (evicted, sharded): N=10,027: 0.80 MiB; N=99,994: 1.12 MiB; N=1,000,051: 2.55 MiB; N=3,000,020: 6.40 MiB</title></polygon>
+<text class="s" x="744.0" y="590" text-anchor="middle">10k</text>
+<text class="s" x="865.0" y="590" text-anchor="middle">100k</text>
+<text class="s" x="986.2" y="590" text-anchor="middle">1M</text>
+<text class="s" x="1044.0" y="590" text-anchor="middle">3M</text>
+<text x="744" y="354" font-size="13" font-weight="600">sharded, evicted</text>
+<rect class="l6" x="1068" y="90" width="14" height="14" rx="3"/>
+<text x="1088" y="102" font-size="12">Residual</text>
+<rect class="l5" x="1068" y="112" width="14" height="14" rx="3"/>
+<text x="1088" y="124" font-size="12">Application-held</text>
+<rect class="l4" x="1068" y="134" width="14" height="14" rx="3"/>
+<text x="1088" y="146" font-size="12">Evicted trees</text>
+<rect class="l3" x="1068" y="156" width="14" height="14" rx="3"/>
+<text x="1088" y="168" font-size="12">Proxy stubs</text>
+<rect class="l2" x="1068" y="178" width="14" height="14" rx="3"/>
+<text x="1088" y="190" font-size="12">Resident objects</text>
+<rect class="l1" x="1068" y="200" width="14" height="14" rx="3"/>
+<text x="1088" y="212" font-size="12">Metadata</text>
+<rect class="l0" x="1068" y="222" width="14" height="14" rx="3"/>
+<text x="1088" y="234" font-size="12">Runtime</text>
+<text class="s" x="64" y="630">A negative residual is drawn as 0. Runtime is the settled heap before the model opens.</text>
+</svg>
