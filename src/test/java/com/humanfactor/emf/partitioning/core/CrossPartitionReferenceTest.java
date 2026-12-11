@@ -71,6 +71,11 @@ class CrossPartitionReferenceTest {
         // Reload in a fresh manager and follow branch A's cross-reference.
         DefaultPartitionManager reloaded = new DefaultPartitionManager(base);
         reloaded.resourceSet().getPackageRegistry().put(mm.pkg.getNsURI(), mm.pkg);
+        // With no store, it lists the partition files on disk, the new one among them, loading none.
+        assertEquals(countPartitionFiles(), reloaded.storedPartitions().size(), reloaded.storedPartitions().toString());
+        assertTrue(reloaded.storedPartitions().contains(new DefaultPartitionUriResolver(base).partitionResourceUri(
+                branchAId)));
+        assertTrue(reloaded.resourceSet().getResources().isEmpty(), "listing loads nothing");
         PartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
         Resource branchAResource = reloaded.resourceSet()
                 .getResource(resolver.partitionResourceUri(branchAId), true);

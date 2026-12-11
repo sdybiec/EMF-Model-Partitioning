@@ -11,8 +11,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
 
@@ -24,6 +27,10 @@ import com.humanfactor.emf.partitioning.concurrency.ConflictException;
  * compare-and-set (§13.5) and publishes atomically via a temp-file rename.
  */
 public final class LocalFileSystemStore implements PartitionStore {
+
+    /** How the temporary file of a write in progress is named, before its rename publishes it. */
+    private static final String TEMP_PREFIX = ".tessera";
+    private static final String TEMP_SUFFIX = ".tmp";
 
     @Override
     public boolean exists(URI resource) {
@@ -71,6 +78,26 @@ public final class LocalFileSystemStore implements PartitionStore {
         }
     }
 
+    /** The regular files in {@code directory}, without the temporary files of writes in progress. */
+    @Override
+    public List<URI> list(URI directory) {
+        Path path = toPath(directory);
+        if (!Files.isDirectory(path)) {
+            return List.of();
+        }
+        List<URI> files = new ArrayList<>();
+        try (Stream<Path> children = Files.list(path)) {
+            children.filter(Files::isRegularFile)
+                    .map(child -> child.getFileName().toString())
+                    .filter(name -> !(name.startsWith(TEMP_PREFIX) && name.endsWith(TEMP_SUFFIX)))
+                    .sorted()
+                    .forEach(name -> files.add(directory.appendSegment(name)));
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to list " + directory, e);
+        }
+        return files;
+    }
+
     @Override
     public String versionToken(URI resource) {
         Path path = toPath(resource);
@@ -112,7 +139,7 @@ public final class LocalFileSystemStore implements PartitionStore {
             this.target = target;
             Path parent = target.toAbsolutePath().getParent();
             Files.createDirectories(parent);
-            this.temp = Files.createTempFile(parent, ".tessera", ".tmp");
+            this.temp = Files.createTempFile(parent, TEMP_PREFIX, TEMP_SUFFIX);
             this.delegate = Files.newOutputStream(temp);
         }
 

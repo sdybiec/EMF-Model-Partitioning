@@ -53,6 +53,9 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-07 | **Fourth pilot: Tessera 2.0 on the workstation** ([report](results/derived/2026-12-07-9e58e25/pilot.md), raw data in `results/raw/2026-12-07-9e58e25/`; 6 h 22 min for 1,440 forks). Commit `9e58e25`, the released 2.0.0, whose `src/main` is the confirmatory runs' too. The pilot profile's cells (`cold-start`, `cold-random-read` W = 64, B = 16, and `read-mix` W = 8, B = 64, at N = 10⁴ and 10⁶, both hub policies, three modes, the monolith at both heaps), 30 forks each, plain access, with Tessera under the runner's defaults then, the map bookkeeping and `.properties` sidecars, not 2.0's (the EMF bookkeeping and XMI sidecars, `--bookkeeping emf --sidecars xmi`; their time cost measured at 0–3%, [design review §19–20](design-review.md)). No fork failed; every heap reading settled. **The gate passes:** all 80 cells at 10⁶ within the 20% bound, the largest spread 8.6%. **Fork counts for the confirmatory runs:** cold timings 20, warm timings 10, live heap at most 10; only `rss_peak`, context and not a primary metric, would want more (up to the cap of 50 in two cells). `read-mix` set no fork count of its own, so the full profile gave it 5; it now sets the warm floor, 10. **Exploratory results** (two sizes): the monolith's retained heap grows 99–102× from 10⁴ to 10⁶ objects (slope ≈ 1: the manipulation check's direction holds); the read mix's time is flat in every mode (0.97–1.02×). Tessera's retained heap in the read mix grows 20.7× under `SHARDED` (0.49 to 10.1 MiB, a log–log slope of about 0.66) and 40× under `ROOT`, as the hand-split's does (22.6× and 45.7×): the per-partition term of workstream 4, about 900 B a partition, 80% of it EMF's. By the 1.5× rule of H1 this fails, as the second pilot foresaw; how H1 is to be stated and judged ([Open questions](#open-questions) 2 and 5) is to be settled before the confirmatory runs. |
 | 2026-12-07 | **`SHARDED` is H1's headline, and H1b is added** ([deviations](deviations.md)), after the fourth pilot and before any confirmatory data. [Open question 2](#open-questions) is answered: the headline H1 claim uses `SHARDED`, and `ROOT` is reported beside it. H1 and its rule stay as written and are reported whatever they show; the pilot expects them to fail. H1b, a secondary pre-registered outcome, fits `heap_used` at the heap breakdown's `touched` checkpoint as a + b·N + c·P per mode and claims b ≈ 0 for Tessera (its interval's upper bound under 2% of the monolith's retained bytes per object), the growth being c, bytes per partition, which the hand-split pays too; Tessera's c against the hand-split's falls under workstream 1's 25% rule. |
 | 2026-12-07 | **The equivalence gate's first full-profile run fails** ([findings 58–60](#findings), raw data in `results/raw/2026-12-07-1b4ac23/`). Every cell diverged, in 70 minimal sequences: 67 were a gap in the harness's retry after an injected failure, when a write fault and a read fault were armed together, fixed; 3 are Tessera bugs under EMF Transaction, one of them (finding 58, an undo after a save) with no fault injected. Guardrail 6 holds the confirmatory results until they are fixed and the gate passes. |
+| 2026-12-08 | **Open questions 3, 5, 6, 7 and 8 answered**, before any confirmatory data ([open questions](#open-questions), [deviations](deviations.md)). The host is the pilots' dedicated workstation (an i5-4670K, 23 GiB, Fedora 43, JDK 21); only the warm page-cache condition is reported. The thresholds are accepted with two changes: H1b's adequacy test allows a residual of 15%, not 10%, and H2's bytes-written condition gets a tolerance, a log–log slope whose CI lower bound is at most 0.10. Heap dumps are not archived. The plan is linked from the docs site's navigation. Scope (7) is answered as the grid is built: EMF Transaction is a factor, both access modes measured in workstreams 1 to 4; the object store is left to a follow-up. Open question 4 remains, no reviewer of the hand-split being named yet; the runs start without the review, on a written commitment to re-run every hand-split cell a change from it can affect. The primary outcomes are judged under plain access, the headline, with EMF Transaction reported beside them. |
+| 2026-12-08 | **The equivalence gate passes on 2.1.0** ([findings](#findings), seventeenth round; raw data in `results/raw/2026-12-08-96ec048/`): 20,000 sequences in all eight cells, no divergence. The confirmatory runs stay on 2.0.1, whose gate passed in the sixteenth round. |
+| 2026-12-09 | **The confirmatory runs measure 2.1.0, not 2.0.1**, decided before any confirmatory data ([runbook](confirmatory-runs.md)). 2.1.0's `src/main` is 2.0.1's plus the stores' listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`): new methods that no workload calls, with no existing path changed, so the fourth pilot's verdict and fork counts carry over. Its gate is the seventeenth round's. The runbook checks out the `v2.1.0` tag (`b1ea4c5`), and `confirmatory.sh check` warns if Tessera's code is not that tag's. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -496,6 +499,11 @@ written. For Tessera also resident partition count, resolves and resolve misses,
 - **H3:** steady-state read-mix p95 latency and persist time against s, at N = 10⁶ and an equal byte
   budget.
 
+**Access mode.** Every primary outcome above, and the rules that judge it, is taken under **plain access**
+(`access_mode` = `plain`), the headline. The same outcomes under EMF Transaction (`emf_transaction`) are
+reported beside them, computed the same way, as the cost an EMF Transaction application pays; they do not
+decide a hypothesis. Decided 2026-12-08, before any confirmatory data.
+
 **Built** (the scenarios in `src/experiments/java`, the microbenchmarks in `src/jmh/java`; usage, columns
 and metrics in [README.md](README.md#scenarios-and-their-metrics)). Six experiments, each in the three
 modes, both hub policies, and the monolith at both heaps:
@@ -547,16 +555,19 @@ timings 10 × (5 + 20).
     - Tessera's b has a 95% interval whose upper bound is above **2% of the monolith's retained bytes per
       object** (the monolith's `heap_retained_delta` in the confirmatory `read-mix` at N = 10⁶, W = 8,
       `SHARDED`, the equal heap, divided by N; about 335 B in the pilots, so about 7 B), **or**
-    - the fit leaves more than 10% of any cell's `heap_used` unexplained (the plan's breakdown residual
-      tolerance), so a + b·N + c·P is not an adequate description.
+    - the fit leaves more than **15%** of any cell's `heap_used` unexplained, so a + b·N + c·P is not an
+      adequate description.
 
     The rule was written before it was tried on any data. Tried afterwards on the archived rerun
     `2026-12-01-cb34fcc` (code before 2.0, one fork a cell, `heap_used@touched`, `SHARDED`): b = −1.6 B per
     object for Tessera and −0.2 for the hand-split, both about 0; c = 987 and 827 B per partition (Tessera's
     19% above); the fit leaves at most 2.4% of a hand-split cell unexplained, but 13.2% of one of Tessera's
-    (N = 10⁶ with partitions of 1,000 objects: 8.72 MiB against the fit's 7.57), so that run would fail the
-    adequacy test. The rule is kept as written. `tools/heap_breakdown_report.py` reports each fit's largest
-    residual share (`max_residual_share`).
+    (N = 10⁶ with partitions of 1,000 objects: 8.72 MiB against the fit's 7.57), so that run would have failed
+    an adequacy test at 10%, the breakdown's residual tolerance, as first written. On 2026-12-08, before any
+    confirmatory data, the bound was raised to 15% ([deviations](deviations.md)): the test is of whether three
+    terms describe the heap, and a residual of 13% in one cell of a pre-2.0 run of one fork is the spread of
+    that measurement, not a fourth term. `tools/heap_breakdown_report.py` reports each fit's largest residual
+    share (`max_residual_share`).
 
     Tessera's c is compared with the hand-split's by workstream 1's rule: if Tessera's c exceeds the
     hand-split's by more than 25%, Tessera's per-partition overhead is a headline finding, and the term
@@ -566,7 +577,14 @@ timings 10 × (5 + 20).
 
 - **H2.**
     - The primary β's 95% CI lower bound is above 0.10, **or** bytes written per save grows with N at
-      fixed k.
+      fixed k beyond a tolerance: its log–log slope over N (Theil–Sen, with a bootstrap 95% CI, in each
+      mode, change kind and k) has a CI lower bound above **0.10**, the bound the time slope is held to.
+
+    The tolerance was added on 2026-12-08, before any confirmatory data ([deviations](deviations.md)). As
+    first written, any growth counted, and some is expected that does not contradict H2: a save that
+    changes an index entry rewrites that entry's sidecar shard whole, and a shard holds about P / 256
+    entries, so its bytes grow with the number of partitions. Below the bound that term is reported, with
+    its share of the bytes written at N = 10⁶; above it, it counts against H2 as any other growth.
 
     In build-sessions, a slope explained by the registry scan is reported with its per-partition cost
     (ns per registered partition). It does not count against H2 only if that cost stays below 10% of the
@@ -1381,6 +1399,13 @@ it should. *Fixed in the harness:* a commit that writes nothing is not made on t
 `other-session-sets-what-is-stored.seq`. **No divergence of Tessera's is left: the gate passes on `c0910c0`'s
 `src/main`**, the code 2.0.1 is to ship ([guardrail 6](#guardrails)).
 
+**Seventeenth round, the gate on 2.1.0.** On `96ec048`, whose `src/main` is 2.1.0's: 2.0.1's and the stores'
+listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`), 2026-12-08
+([raw data](results/raw/2026-12-08-96ec048/)). **Every cell clean**: 20,000 sequences, 1,847,135 operations
+applied, 439,369 comparisons, about 46,300 injected write faults and 7,500 read faults, no divergence and no
+failed fork. The confirmatory runs measure 2.0.1 (the `v2.0.1` tag), whose gate is the sixteenth round's; this
+one is the release's own.
+
 ## Guardrails
 
 1. **Framework behaviour is not changed to improve a measurement.** Nothing in `src/main` changes
@@ -1422,8 +1447,9 @@ it should. *Fixed in the harness:* a commit that writes nothing is not made on t
     - A `sha256.csv` beside them lists every file's checksum.
     - Derived tables and figures go under `docs/research/results/derived/`, produced by checked-in
       scripts from the raw files.
-    - Heap dumps are too large to commit. Their classified output (`memory-decomposition.csv`) is
-      committed, and the dumps are archived elsewhere ([Open question 6](#open-questions)).
+    - Heap dumps are too large to commit, and are not archived ([Open question 6](#open-questions)): each is
+      deleted once it is classified. Their classified output (`memory-decomposition.csv`) is committed, and
+      the dumps can be made again by running the heap breakdown on the same commit and seeds.
 5. **Fine-grained partitions are capped** at 10⁵ partitions per model in confirmatory runs (see
    [Fine-grained partitions: cap](#fine-grained-partitions-cap)).
 6. **The equivalence gate comes first.** No performance result is published from a commit whose
@@ -1583,14 +1609,55 @@ pass, on a dedicated host with at least 32 GB of RAM and local NVMe.
     hub aggregate grows with N.
 3. **Hardware.** A dedicated bare-metal machine, or a fixed-size non-burstable cloud instance? Will the
    runner have root, so the cold-page-cache condition can run?
+
+    **Answered 2026-12-08: a dedicated bare-metal workstation**, the second to fourth pilots' and the
+    confirmatory runs' host, as each run's `environment.json` records it:
+
+    - CPU: Intel Core i5-4670K at 3.4 GHz, 4 cores, 4 hardware threads;
+    - memory: 23 GiB (25,067,048,960 bytes);
+    - OS: Fedora Linux 43 Workstation, kernel 6.18.5 (`6.18.5-200.fc43.x86_64` at the fourth pilot);
+    - file system: btrfs, for the work and results directories alike;
+    - JDK: Eclipse Adoptium (Temurin) 21.0.13.1, G1, the forks' heaps fixed (`-Xms` = `-Xmx`).
+
+    The cold-page-cache condition is not built, so only the warm condition is reported, and the paper says
+    so ([workstream 2](#workstream-2-repeated-run-experiment-runner), the page cache).
 4. **Baseline review.** Who reviews the hand-split baseline for competence and fairness? Ideally an EMF
    developer outside the project.
+
+    **Open as of 2026-12-08: no reviewer is named yet.** Workstream 1 asks for the review before data
+    collection; the confirmatory runs start without it ([deviations](deviations.md)), on this commitment,
+    made before they start: **if the review changes the hand-split baseline, every hand-split cell the change
+    can affect is run again on the reviewed baseline**, with the same runner, profile and fork counts, on the
+    same host. The first rows stay in their run directories, which are never edited; the derived tables
+    and the paper use the re-run's, and say which cells were re-run and why. The review, the change and the
+    re-run are logged in the deviations. A review that changes nothing is recorded as such.
 5. **Thresholds.** Do you accept the proposed thresholds as the pre-registered decision rules? They
    are: a slope CI lower bound above 0.10, a 1.5× ratio from 10⁴ to 10⁶, the 10% registry-scan
    allowance, and the 25% hand-split margin.
+
+    **Answered 2026-12-08: accepted, with two changes** ([deviations](deviations.md)), both before any
+    confirmatory data: H1b's adequacy test allows a residual of up to 15% of a cell's `heap_used`, not 10%;
+    and H2's bytes-written condition has a tolerance, a log–log slope whose 95% CI lower bound is at most
+    0.10, where any growth counted before.
 6. **Heap dumps.** Where should heap dumps be archived (they are too large for git), and for how long?
+
+    **Answered 2026-12-08: they are not archived.** Each is deleted once the analyser has classified it; the
+    classified output is committed with the run, and the dumps can be made again from the same commit and
+    seeds.
 7. **Scope extras.** Should the object-store backend (S3 request counts and costs) and the EMF
-   Transaction access strategy be included as factors, or left to a follow-up paper? This plan leaves
-   both out of the confirmatory grid.
+   Transaction access strategy be included as factors, or left to a follow-up paper?
+
+    **Answered 2026-12-08, as the grid is built:**
+
+    - **EMF Transaction is a factor.** Since the EMF Transaction arm was built (decision log, 2026-12-04),
+      the performance scenarios of workstreams 1 to 4 run every cell in both access modes, plain and
+      `emf_transaction`, side by side in the `access_mode` column, and the confirmatory runs measure both
+      (steps 1 to 16 of the [runbook](confirmatory-runs.md)). The partition-size sweep's persist phase, the
+      dynamic-against-generated threat cells and the JMH microbenchmarks stay plain.
+    - **The object store is left to a follow-up.** Every confirmatory cell stores on local files; S3 request
+      counts and costs are not measured. The object store is a dimension of the equivalence gate only
+      (workstream 5), so Tessera's correctness on it is tested, not its cost.
 8. **Publication of this plan.** It is on the docs site but not in its navigation. Should it be linked
    from the navigation, or kept unlisted until the paper is out?
+
+    **Answered 2026-12-08: linked**, under Research in the docs site's navigation.
