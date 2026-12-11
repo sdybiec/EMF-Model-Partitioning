@@ -9,8 +9,11 @@ name: CI
 #
 # Not for documentation alone. A change that touches only the paths below builds nothing here: the
 # build reads none of them (the version gate reads the POMs), and the Docs workflow checks them,
-# with the snippets synced from tested code and the strict site build. A change to anything else
-# runs the whole build, whatever docs it also touches.
+# with the snippets synced from tested code and the strict site build. The research analysis scripts
+# (tools/research/, tools/heap_breakdown_report.py) are among them: they read results the runs wrote,
+# and nothing in the build or its tests runs them. tools/VersionGate.java and tools/exhaustive.py are
+# not: the build runs the one and its own workflow the other. A change to anything else runs the
+# whole build, whatever docs it also touches.
 on:
   push:
     branches: [main]
@@ -19,6 +22,8 @@ on:
       - '**/*.md'
       - 'mkdocs.yml'
       - 'tools/mkdocs/**'
+      - 'tools/research/**'
+      - 'tools/heap_breakdown_report.py'
       - '.github/workflows/docs.yml'
   pull_request:
     paths-ignore: # documentation alone: keep in step with push's
@@ -26,6 +31,8 @@ on:
       - '**/*.md'
       - 'mkdocs.yml'
       - 'tools/mkdocs/**'
+      - 'tools/research/**'
+      - 'tools/heap_breakdown_report.py'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
