@@ -10,7 +10,10 @@ than one s at R = 0), it also fits each term, per mode, hub policy and checkpoin
 over the cells' medians (N objects, P branch partitions) and prints b, bytes per object, and c, bytes
 per partition, each with a bootstrap interval. With one fork per cell every interval is a point.
 
-    python3 tools/heap_breakdown_report.py RUN-DIR [--out DIR]
+    python3 tools/heap_breakdown_report.py RUN-DIR [--out DIR] [--access-mode plain|emf_transaction]
+
+A run since the EMF Transaction arm measures both access modes; --access-mode keeps one of them, so that
+a fit is not taken over both (H1b is judged under plain access). Without it every row is read, as before.
 
 With --out it writes, into DIR:
     memory-decomposition.csv     every term per cell and size: median, quartiles, range, forks, and the
@@ -121,12 +124,14 @@ def fit_abc(pts):
 
 # --- reading -------------------------------------------------------------------------------------
 
-def read(run):
-    """(mode, hub, s, R, metric, N) -> [value per fork]."""
+def read(run, access_mode=None):
+    """(mode, hub, s, R, metric, N) -> [value per fork], of one access mode if `access_mode` is given."""
     values = defaultdict(list)
     with open(f"{run}/measurements.csv", newline="") as f:
         for row in csv.DictReader(f):
             if row["experiment"] != "heap-breakdown":
+                continue
+            if access_mode is not None and row.get("access_mode", "plain") != access_mode:
                 continue
             key = (row["mode"], row["hub_policy"], row["objects_per_partition"], row["application_held"],
                    row["metric"], int(row["model_size_objects"]))
@@ -363,7 +368,8 @@ def short(n):
 def main(argv):
     run = argv[1]
     out = Path(argv[argv.index("--out") + 1]) if "--out" in argv else None
-    values = read(run)
+    access_mode = argv[argv.index("--access-mode") + 1] if "--access-mode" in argv else None
+    values = read(run, access_mode)
     rows = report(values, random.Random(SEED))
     fit_rows = fits(values, random.Random(SEED))
     if out is None:

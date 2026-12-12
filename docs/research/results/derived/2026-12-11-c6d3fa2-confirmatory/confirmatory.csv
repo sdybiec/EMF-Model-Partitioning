@@ -1,0 +1,210 @@
+section,outcome,mode,hub_policy,access_mode,estimate,lo95,hi95,note
+H1,live-heap slope,tessera,sharded,plain,0.694308,0.693796,0.694357,
+H1,live heap 10^6 / 10^4,tessera,sharded,plain,22.3257,22.2988,22.3277,
+H1,live-heap slope,hand-split,sharded,plain,0.693856,0.693818,0.693877,
+H1,live heap 10^6 / 10^4,hand-split,sharded,plain,22.5542,22.5419,22.5627,
+H1,live-heap slope,monolith,sharded,plain,1.00398,1.00397,1.00398,
+H1,live heap 10^6 / 10^4,monolith,sharded,plain,101.427,101.425,101.429,
+H1,live-heap slope,tessera,root,plain,0.827788,0.827779,0.827811,
+H1,live heap 10^6 / 10^4,tessera,root,plain,40.9666,40.9468,40.9731,
+H1,live-heap slope,hand-split,root,plain,0.84994,0.849791,0.850947,
+H1,live heap 10^6 / 10^4,hand-split,root,plain,45.7481,45.6973,45.7683,
+H1,live-heap slope,monolith,root,plain,1.00403,1.00403,1.00404,
+H1,live heap 10^6 / 10^4,monolith,root,plain,101.799,101.799,101.8,
+H1,live-heap slope,tessera,sharded,emf_transaction,0.699198,0.698506,0.699254,
+H1,live heap 10^6 / 10^4,tessera,sharded,emf_transaction,22.6292,22.54,22.6882,
+H1,live-heap slope,hand-split,sharded,emf_transaction,0.69115,0.690997,0.691178,
+H1,live heap 10^6 / 10^4,hand-split,sharded,emf_transaction,22.2301,22.2234,22.2539,
+H1,live-heap slope,monolith,sharded,emf_transaction,1.00282,1.00282,1.00283,
+H1,live heap 10^6 / 10^4,monolith,sharded,emf_transaction,101.25,101.248,101.251,
+H1,live-heap slope,tessera,root,emf_transaction,0.829727,0.829611,0.829744,
+H1,live heap 10^6 / 10^4,tessera,root,emf_transaction,41.1922,41.1833,41.2146,
+H1,live-heap slope,hand-split,root,emf_transaction,0.847587,0.847536,0.84762,
+H1,live heap 10^6 / 10^4,hand-split,root,emf_transaction,45.0437,44.9988,45.1006,
+H1,live-heap slope,monolith,root,emf_transaction,1.00367,1.00367,1.00367,
+H1,live heap 10^6 / 10^4,monolith,root,emf_transaction,101.618,101.616,101.622,
+H1,manipulation check: monolith live-heap slope,monolith,sharded,plain,1.00398,1.00397,1.00398,fails as written
+H1,"minimum heap (MiB), N=10027",tessera,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",tessera,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",tessera,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=300027",tessera,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=1000051",tessera,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=10027",hand-split,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",hand-split,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",hand-split,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=300027",hand-split,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=1000051",hand-split,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=10027",monolith,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",monolith,sharded,plain,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",monolith,sharded,plain,57,,,
+H1,"minimum heap (MiB), N=300027",monolith,sharded,plain,152,,,
+H1,"minimum heap (MiB), N=1000051",monolith,sharded,plain,490,,,
+H1,"minimum heap (MiB), N=10027",tessera,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",tessera,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",tessera,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=300027",tessera,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=1000051",tessera,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=10027",hand-split,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",hand-split,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",hand-split,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=300027",hand-split,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=1000051",hand-split,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=10027",monolith,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=29990",monolith,sharded,emf_transaction,32,,,at the floor: an upper bound
+H1,"minimum heap (MiB), N=99994",monolith,sharded,emf_transaction,57,,,
+H1,"minimum heap (MiB), N=300027",monolith,sharded,emf_transaction,152,,,
+H1,"minimum heap (MiB), N=1000051",monolith,sharded,emf_transaction,490,,,
+H1b,b (B/object),hand-split,sharded,plain,-0.14,-0.31,0.07,
+H1b,c (B/partition),hand-split,sharded,plain,811.3,806.9,828.3,
+H1b,largest residual share,hand-split,sharded,plain,0.0136,,,
+H1b,b (B/object),tessera,sharded,plain,-2.8,-2.81,-2.76,
+H1b,c (B/partition),tessera,sharded,plain,1502.3,1498.9,1503.5,
+H1b,largest residual share,tessera,sharded,plain,0.1986,,,
+H1b,b (B/object),hand-split,sharded,emf_transaction,-0.03,-0.14,0.19,
+H1b,c (B/partition),hand-split,sharded,emf_transaction,829.4,826.8,839.9,
+H1b,largest residual share,hand-split,sharded,emf_transaction,0.0145,,,
+H1b,b (B/object),tessera,sharded,emf_transaction,-2.72,-2.74,-2.67,
+H1b,c (B/partition),tessera,sharded,emf_transaction,1497.7,1496.6,1499.1,
+H1b,largest residual share,tessera,sharded,emf_transaction,0.1849,,,
+H2,"save time slope, A, k=1, cold_open",tessera,sharded,plain,0.109397,0.099506,0.119565,
+H2,"save time slope, A, k=1, cold_open",hand-split,sharded,plain,-0.0401145,-0.0558398,-0.0258524,
+H2,"save time slope, A, k=1, cold_open",monolith,sharded,plain,1.01686,1.00826,1.02114,
+H2,"save time slope, A, k=1, cold_open",tessera,root,plain,0.0995479,0.0919482,0.103977,
+H2,"save time slope, A, k=1, cold_open",hand-split,root,plain,-0.0664691,-0.0810584,-0.0545933,
+H2,"save time slope, A, k=1, cold_open",monolith,root,plain,1.01118,1.00229,1.02237,
+H2,"save time slope, A, k=1, cold_open",tessera,sharded,emf_transaction,0.0990569,0.0843386,0.108517,
+H2,"save time slope, A, k=1, cold_open",hand-split,sharded,emf_transaction,-0.0474415,-0.054951,-0.0379938,
+H2,"save time slope, A, k=1, cold_open",monolith,sharded,emf_transaction,1.01978,1.01106,1.02401,
+H2,"save time slope, A, k=1, cold_open",tessera,root,emf_transaction,0.0925985,0.0833872,0.0981635,
+H2,"save time slope, A, k=1, cold_open",hand-split,root,emf_transaction,-0.0582372,-0.0699134,-0.0448912,
+H2,"save time slope, A, k=1, cold_open",monolith,root,emf_transaction,1.02671,1.02204,1.03057,
+H2,"save time slope, S, k=1, cold_open",tessera,sharded,plain,0.475306,0.456974,0.482738,
+H2,"save time slope, S, k=1, cold_open",hand-split,sharded,plain,-0.0344664,-0.0442675,-0.024736,
+H2,"save time slope, S, k=1, cold_open",monolith,sharded,plain,1.00775,1.00343,1.01531,
+H2,"save time slope, S, k=1, cold_open",tessera,root,plain,0.468202,0.459808,0.47364,
+H2,"save time slope, S, k=1, cold_open",hand-split,root,plain,-0.0839641,-0.0977229,-0.06562,
+H2,"save time slope, S, k=1, cold_open",monolith,root,plain,1.00753,0.999868,1.01703,
+H2,"save time slope, S, k=1, cold_open",tessera,sharded,emf_transaction,0.489926,0.484932,0.495934,
+H2,"save time slope, S, k=1, cold_open",hand-split,sharded,emf_transaction,-0.0274244,-0.0369487,-0.0171306,
+H2,"save time slope, S, k=1, cold_open",monolith,sharded,emf_transaction,1.02284,1.01349,1.02725,
+H2,"save time slope, S, k=1, cold_open",tessera,root,emf_transaction,0.470349,0.459605,0.475771,
+H2,"save time slope, S, k=1, cold_open",hand-split,root,emf_transaction,-0.0559133,-0.0640581,-0.0444964,
+H2,"save time slope, S, k=1, cold_open",monolith,root,emf_transaction,1.02441,1.01873,1.03089,
+H2,"bytes written slope, A, k=1, cold_open",tessera,sharded,plain,0,0,0,
+H2,"bytes written slope, A, k=1, cold_open",hand-split,sharded,plain,0,0,0,
+H2,"bytes written slope, A, k=1, cold_open",monolith,sharded,plain,1.00707,1.00707,1.00707,
+H2,"bytes written slope, A, k=1, cold_open",tessera,root,plain,0.000229937,0.000229937,0.000229937,
+H2,"bytes written slope, A, k=1, cold_open",hand-split,root,plain,0.000229937,0.000229937,0.000229937,
+H2,"bytes written slope, A, k=1, cold_open",monolith,root,plain,1.00727,1.00727,1.00727,
+H2,"bytes written slope, A, k=1, cold_open",tessera,sharded,emf_transaction,0,0,0,
+H2,"bytes written slope, A, k=1, cold_open",hand-split,sharded,emf_transaction,0,0,0,
+H2,"bytes written slope, A, k=1, cold_open",monolith,sharded,emf_transaction,1.00707,1.00707,1.00707,
+H2,"bytes written slope, A, k=1, cold_open",tessera,root,emf_transaction,0.000229937,0.000229937,0.000229937,
+H2,"bytes written slope, A, k=1, cold_open",hand-split,root,emf_transaction,0.000229937,0.000229937,0.000229937,
+H2,"bytes written slope, A, k=1, cold_open",monolith,root,emf_transaction,1.00727,1.00727,1.00727,
+H2,"bytes written slope, S, k=1, cold_open",tessera,sharded,plain,0.214456,0.214456,0.214456,
+H2,"bytes written slope, S, k=1, cold_open",hand-split,sharded,plain,0,0,0,
+H2,"bytes written slope, S, k=1, cold_open",monolith,sharded,plain,1.00704,1.00704,1.00704,
+H2,"bytes written slope, S, k=1, cold_open",tessera,root,plain,0.309248,0.309248,0.309248,
+H2,"bytes written slope, S, k=1, cold_open",hand-split,root,plain,0.000226686,0.000226686,0.000226686,
+H2,"bytes written slope, S, k=1, cold_open",monolith,root,plain,1.00725,1.00725,1.00725,
+H2,"bytes written slope, S, k=1, cold_open",tessera,sharded,emf_transaction,0.214456,0.214456,0.214456,
+H2,"bytes written slope, S, k=1, cold_open",hand-split,sharded,emf_transaction,0,0,0,
+H2,"bytes written slope, S, k=1, cold_open",monolith,sharded,emf_transaction,1.00704,1.00704,1.00704,
+H2,"bytes written slope, S, k=1, cold_open",tessera,root,emf_transaction,0.309248,0.309248,0.309248,
+H2,"bytes written slope, S, k=1, cold_open",hand-split,root,emf_transaction,0.000226686,0.000226686,0.000226686,
+H2,"bytes written slope, S, k=1, cold_open",monolith,root,emf_transaction,1.00725,1.00725,1.00725,
+H2,"bytes written slope, X, k=1, cold_open",tessera,sharded,plain,0.11016,0.11016,0.11016,
+H2,"bytes written slope, X, k=1, cold_open",hand-split,sharded,plain,0,0,0,
+H2,"bytes written slope, X, k=1, cold_open",monolith,sharded,plain,1.00707,1.00707,1.00707,
+H2,"bytes written slope, X, k=1, cold_open",tessera,root,plain,0.0996963,0.0996963,0.0996963,
+H2,"bytes written slope, X, k=1, cold_open",hand-split,root,plain,0.000229424,0.000229424,0.000229424,
+H2,"bytes written slope, X, k=1, cold_open",monolith,root,plain,1.00727,1.00727,1.00727,
+H2,"bytes written slope, X, k=1, cold_open",tessera,sharded,emf_transaction,0.11016,0.11016,0.11016,
+H2,"bytes written slope, X, k=1, cold_open",hand-split,sharded,emf_transaction,0,0,0,
+H2,"bytes written slope, X, k=1, cold_open",monolith,sharded,emf_transaction,1.00707,1.00707,1.00707,
+H2,"bytes written slope, X, k=1, cold_open",tessera,root,emf_transaction,0.0996963,0.0996963,0.0996963,
+H2,"bytes written slope, X, k=1, cold_open",hand-split,root,emf_transaction,0.000229424,0.000229424,0.000229424,
+H2,"bytes written slope, X, k=1, cold_open",monolith,root,emf_transaction,1.00727,1.00727,1.00727,
+H2,"bytes written slope, O, k=1, cold_open",tessera,sharded,plain,0.113878,0.113878,0.113878,
+H2,"bytes written slope, O, k=1, cold_open",hand-split,sharded,plain,0,0,0,
+H2,"bytes written slope, O, k=1, cold_open",monolith,sharded,plain,1.00707,1.00707,1.00707,
+H2,"bytes written slope, O, k=1, cold_open",tessera,root,plain,0.954947,0.954947,0.954947,
+H2,"bytes written slope, O, k=1, cold_open",hand-split,root,plain,0.940492,0.940492,0.940492,
+H2,"bytes written slope, O, k=1, cold_open",monolith,root,plain,1.00727,1.00727,1.00727,
+H2,"bytes written slope, O, k=1, cold_open",tessera,sharded,emf_transaction,0.113878,0.113878,0.113878,
+H2,"bytes written slope, O, k=1, cold_open",hand-split,sharded,emf_transaction,0,0,0,
+H2,"bytes written slope, O, k=1, cold_open",monolith,sharded,emf_transaction,1.00707,1.00707,1.00707,
+H2,"bytes written slope, O, k=1, cold_open",tessera,root,emf_transaction,0.954947,0.954947,0.954947,
+H2,"bytes written slope, O, k=1, cold_open",hand-split,root,emf_transaction,0.940492,0.940492,0.940492,
+H2,"bytes written slope, O, k=1, cold_open",monolith,root,emf_transaction,1.00727,1.00727,1.00727,
+H2,"bytes written slope, A, k=4, cold_open",tessera,sharded,plain,0.00701881,0.00701881,0.00701881,
+H2,"bytes written slope, A, k=4, cold_open",hand-split,sharded,plain,0.00701881,0.00701881,0.00701881,
+H2,"bytes written slope, A, k=4, cold_open",monolith,sharded,plain,1.00706,1.00706,1.00706,
+H2,"bytes written slope, A, k=4, cold_open",tessera,root,plain,0.00450718,0.00450718,0.00450718,
+H2,"bytes written slope, A, k=4, cold_open",hand-split,root,plain,0.00450718,0.00450718,0.00450718,
+H2,"bytes written slope, A, k=4, cold_open",monolith,root,plain,1.00727,1.00727,1.00727,
+H2,"bytes written slope, A, k=16, cold_open",tessera,sharded,plain,0.00610911,0.00610911,0.00610911,
+H2,"bytes written slope, A, k=16, cold_open",hand-split,sharded,plain,0.00610911,0.00610911,0.00610911,
+H2,"bytes written slope, A, k=16, cold_open",monolith,sharded,plain,1.00704,1.00704,1.00704,
+H2,"bytes written slope, A, k=16, cold_open",tessera,root,plain,0.00597915,0.00597915,0.00597915,
+H2,"bytes written slope, A, k=16, cold_open",hand-split,root,plain,0.00597915,0.00597915,0.00597915,
+H2,"bytes written slope, A, k=16, cold_open",monolith,root,plain,1.00725,1.00725,1.00725,
+H2,"bytes written slope, A, k=64, cold_open",tessera,sharded,plain,0.00736189,0.00736189,0.00736189,
+H2,"bytes written slope, A, k=64, cold_open",hand-split,sharded,plain,0.00736189,0.00736189,0.00736189,
+H2,"bytes written slope, A, k=64, cold_open",monolith,sharded,plain,1.00693,1.00693,1.00693,
+H2,"bytes written slope, A, k=64, cold_open",tessera,root,plain,0.00663916,0.00663916,0.00663916,
+H2,"bytes written slope, A, k=64, cold_open",hand-split,root,plain,0.00663916,0.00663916,0.00663916,
+H2,"bytes written slope, A, k=64, cold_open",monolith,root,plain,1.00717,1.00717,1.00717,
+H2,"build-session save-time slope, A, k=1",tessera,sharded,plain,0.136323,0.119464,0.147307,
+H2,"build-session registry-scan bound (ns/partition), A, k=1",tessera,sharded,plain,93.8914,,,share at 10^6 <= 0.444
+H2,"build-session save-time slope, A, k=16",tessera,sharded,plain,-0.0103767,-0.0214067,0.00660177,
+H2,"build-session registry-scan bound (ns/partition), A, k=16",tessera,sharded,plain,-202.269,,,share at 10^6 <= 0.000
+H2,"build-session save-time slope, A, k=1",tessera,root,plain,0.122823,0.104489,0.134693,
+H2,"build-session registry-scan bound (ns/partition), A, k=1",tessera,root,plain,72.7897,,,share at 10^6 <= 0.360
+H2,"build-session save-time slope, A, k=16",tessera,root,plain,-0.0288225,-0.0447006,-0.0142094,
+H2,"build-session registry-scan bound (ns/partition), A, k=16",tessera,root,plain,-172.046,,,share at 10^6 <= 0.000
+H2,verdict,tessera,sharded,plain,,,,against
+H2,verdict,tessera,root,plain,,,,against
+H3,"p95 read latency (ns), s=10",tessera,sharded,plain,1.62879e+07,1.59767e+07,1.68329e+07,
+H3,"persist time (ns), s=10",tessera,sharded,plain,8.49703e+10,8.40572e+10,8.66548e+10,
+H3,"p95 read latency (ns), s=89",tessera,sharded,plain,1.37284e+07,1.33147e+07,1.40471e+07,
+H3,"persist time (ns), s=89",tessera,sharded,plain,8.24301e+09,8.18605e+09,8.28938e+09,
+H3,"p95 read latency (ns), s=1000",tessera,sharded,plain,2.41273e+07,2.34255e+07,2.5226e+07,
+H3,"persist time (ns), s=1000",tessera,sharded,plain,6.25108e+09,6.20468e+09,6.31895e+09,
+H3,"p95 read latency (ns), s=10",hand-split,sharded,plain,2.51881e+06,2.4246e+06,2.73431e+06,
+H3,"persist time (ns), s=10",hand-split,sharded,plain,1.32733e+10,1.32377e+10,1.33743e+10,
+H3,"p95 read latency (ns), s=89",hand-split,sharded,plain,6.5303e+06,6.23548e+06,6.65241e+06,
+H3,"persist time (ns), s=89",hand-split,sharded,plain,6.19856e+09,6.1419e+09,6.26679e+09,
+H3,"p95 read latency (ns), s=1000",hand-split,sharded,plain,2.12699e+07,2.09395e+07,2.24799e+07,
+H3,"persist time (ns), s=1000",hand-split,sharded,plain,5.22018e+09,5.21096e+09,5.25373e+09,
+H3,verdict,tessera,sharded,plain,,,,consistent
+H3,"p95 read latency (ns), s=10",tessera,root,plain,1.53073e+07,1.47981e+07,1.59609e+07,
+H3,"persist time (ns), s=10",tessera,root,plain,9.63168e+10,9.55257e+10,9.84027e+10,
+H3,"p95 read latency (ns), s=89",tessera,root,plain,1.08014e+07,1.06732e+07,1.14647e+07,
+H3,"persist time (ns), s=89",tessera,root,plain,8.29897e+09,8.21978e+09,8.39379e+09,
+H3,"p95 read latency (ns), s=1000",tessera,root,plain,2.56179e+07,2.22143e+07,2.75508e+07,
+H3,"persist time (ns), s=1000",tessera,root,plain,6.41953e+09,6.34172e+09,6.46144e+09,
+H3,"p95 read latency (ns), s=10",hand-split,root,plain,1.94481e+06,1.87525e+06,2.1289e+06,
+H3,"persist time (ns), s=10",hand-split,root,plain,1.4052e+10,1.39088e+10,1.40586e+10,
+H3,"p95 read latency (ns), s=89",hand-split,root,plain,4.89336e+06,4.73439e+06,5.03102e+06,
+H3,"persist time (ns), s=89",hand-split,root,plain,6.23745e+09,6.20296e+09,6.39263e+09,
+H3,"p95 read latency (ns), s=1000",hand-split,root,plain,1.73183e+07,1.59211e+07,1.92241e+07,
+H3,"persist time (ns), s=1000",hand-split,root,plain,5.33792e+09,5.26801e+09,5.40134e+09,
+H3,verdict,tessera,root,plain,,,,consistent
+overhead,"H1 live heap, W = 8, B = 64 Tessera / hand-split",tessera,sharded,plain,1.30405,1.30247,1.30477,headline
+overhead,"H1 live heap, W = 8, B = 64 Tessera / hand-split",tessera,root,plain,1.10026,1.09954,1.10156,
+overhead,"H2 save time, A, k = 1, cold open Tessera / hand-split",tessera,sharded,plain,7.04439,6.81435,7.3825,headline
+overhead,"H2 save time, A, k = 1, cold open Tessera / hand-split",tessera,root,plain,6.06181,5.62355,6.30002,headline
+overhead,"H3 p95 read latency, s = 10 Tessera / hand-split",tessera,sharded,plain,6.4665,5.93292,6.77605,headline
+overhead,"H3 persist time, s = 10 Tessera / hand-split",tessera,sharded,plain,6.40161,6.32964,6.5313,headline
+overhead,"H3 p95 read latency, s = 89 Tessera / hand-split",tessera,sharded,plain,2.10226,2.02424,2.20811,headline
+overhead,"H3 persist time, s = 89 Tessera / hand-split",tessera,sharded,plain,1.32983,1.31264,1.34407,headline
+overhead,"H3 p95 read latency, s = 1000 Tessera / hand-split",tessera,sharded,plain,1.13434,1.07039,1.1898,
+overhead,"H3 persist time, s = 1000 Tessera / hand-split",tessera,sharded,plain,1.19748,1.18426,1.20964,
+overhead,"H3 p95 read latency, s = 10 Tessera / hand-split",tessera,root,plain,7.87081,7.27575,8.42452,headline
+overhead,"H3 persist time, s = 10 Tessera / hand-split",tessera,root,plain,6.85429,6.81899,7.04039,headline
+overhead,"H3 p95 read latency, s = 89 Tessera / hand-split",tessera,root,plain,2.20736,2.15131,2.36822,headline
+overhead,"H3 persist time, s = 89 Tessera / hand-split",tessera,root,plain,1.33051,1.29797,1.34989,headline
+overhead,"H3 p95 read latency, s = 1000 Tessera / hand-split",tessera,root,plain,1.47924,1.26399,1.63781,headline
+overhead,"H3 persist time, s = 1000 Tessera / hand-split",tessera,root,plain,1.20263,1.18404,1.2202,
