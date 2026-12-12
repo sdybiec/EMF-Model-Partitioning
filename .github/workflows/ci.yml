@@ -56,7 +56,18 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: temurin
-          cache: maven
+
+      # Each job keeps a Maven repository cache of its own, keyed by the job, the JDK and the POMs, and saves
+      # it after its build, so it holds everything that build downloads. setup-java's `cache: maven` gave
+      # every workflow one key per POM hash: the Docs workflow, which needs only javadoc's plugins and
+      # finishes first, saved it with about 19 MB, the builds found the key taken ("not saving") and
+      # downloaded the rest from Maven Central on every run, and Central answered 429 now and then.
+      - name: Cache the local Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-ci-${{ github.job }}-jdk${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-ci-${{ github.job }}-jdk${{ matrix.java }}-
 
       # Run the release gate on every ordinary build, not only at release time, and run its
       # self-test with it. That is the whole reason the check is a script: logic only ever executed
@@ -131,7 +142,14 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+
+      # A cache of this job's own, as the builds' above (their comment says why).
+      - name: Cache the local Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-ci-${{ github.job }}-jdk17-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-ci-${{ github.job }}-jdk17-
 
       - name: Build and test with the EMF Transaction access strategy
         run: mvn -B -ntp -Pemf-transaction test
