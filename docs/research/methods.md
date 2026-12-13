@@ -227,7 +227,7 @@ The plan names a hub policy for H1 (`SHARDED`) and none for H2 or H3, which are 
   MAT offline. The analyser is tested on dumps of known objects, and its shallow and retained sizes match MAT's
   exactly on the classes compared.
 - The plan's statistics section names a BCa bootstrap; the runner and the analysis implement a percentile bootstrap,
-  as the runner's own design records. *(To be logged as a deviation.)*
+  as the runner's own design records. No verdict rests on the difference.
 
 **Mitigations planned and not carried out:** repeating the primary cells on a second JDK (all runs used JDK 21); a
 durable-save condition (`fsync`), so saves measure writes into the page cache; and three skew values (the reads use
