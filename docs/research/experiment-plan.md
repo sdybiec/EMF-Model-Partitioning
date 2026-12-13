@@ -57,6 +57,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-08 | **The equivalence gate passes on 2.1.0** ([findings](#findings), seventeenth round; raw data in `results/raw/2026-12-08-96ec048/`): 20,000 sequences in all eight cells, no divergence. The confirmatory runs stay on 2.0.1, whose gate passed in the sixteenth round. |
 | 2026-12-09 | **The confirmatory runs measure 2.1.0, not 2.0.1**, decided before any confirmatory data ([runbook](confirmatory-runs.md)). 2.1.0's `src/main` is 2.0.1's plus the stores' listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`): new methods that no workload calls, with no existing path changed, so the fourth pilot's verdict and fork counts carry over. Its gate is the seventeenth round's. The runbook checks out the `v2.1.0` tag (`b1ea4c5`), and `confirmatory.sh check` warns if Tessera's code is not that tag's. **Not applied** (2026-12-11): the runs had begun on `v2.0.1` the day before and measured it throughout ([deviations](deviations.md)). |
 | 2026-12-11 | **The confirmatory runs complete, on 2.0.1** (`c6d3fa2`; [deviations](deviations.md)): 20 steps, 2026-12-08 to 2026-12-11 on the pilots' workstation, every checksum verified, no step missing, 60 forks out of memory where the plan records it as an outcome (the monolith at 3·10⁶; fan-out under `ROOT` at 10⁶ in both split modes). Judged by the rules as written ([results](#confirmatory-results), [report](results/derived/2026-12-11-c6d3fa2-confirmatory/confirmatory.md)): H1 against, as predicted; H1b against, on its adequacy test; H2 against; H3 consistent. The manipulation check fails as written. |
+| 2026-12-13 | **Tessera's save-time overhead traced** (exploratory; [follow-up](#follow-up-tesseras-save-time-overhead), raw data in `results/raw/2026-12-13-9c73c81-save-overhead/`): in the 7× cell, the save's check that each reference into an unloaded partition is still current reads that partition's location-index shard, about N / 256 object IDs. It costs 2.0 ms at 10⁴ and 3.5 ms at 10⁶, and is all of the save's growth with N; about 1.8 ms remains without it. Fixes are compared in [a proposal](proposal-save-location-check.md). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1461,6 +1462,31 @@ hand-split beats Tessera by more than 25% on a primary outcome at 10⁶, Tessera
 
 **Provisional:** the hand-split comparisons stand until the baseline's external review ([Open question
 4](#open-questions)); if the review changes the baseline, the affected cells are run again, as committed.
+
+### Follow-up: Tessera's save-time overhead
+
+Exploratory (2026-12-13; [raw data and method](results/raw/2026-12-13-9c73c81-save-overhead/),
+[proposal](proposal-save-location-check.md)), on the cell of
+the 7× save-time headline: change kind A, k = 1, cold open, `SHARDED`, plain, on `main` (2.1.0's library code), on a
+4-core cloud machine rather than the workstation. It reproduces the gap: Tessera 4.88 and 6.65 ms at 10⁴ and 10⁶
+objects, the hand-split 1.26 and 1.10 ms.
+
+- **Where Tessera's save goes** (CPU samples inside the save): reading sidecar shards, 45% at 10⁴ and 53% at 10⁶;
+  writing the XML, 43% and 31%; the rest is the save loop, the maintenance at the commit boundary and the eviction
+  pass. The hand-split's is all XML writing.
+- **What it reads:** every cold-open save reads four shards, three of the location index and one of the
+  reverse-reference index. Two of the three location shards are read for the references the written file holds:
+  each is written where its target is now (`DefaultPartitionManager.currentLocation`, lever 2 of the
+  [design review](design-review.md#11-lever-2-derived-locations-as-far-as-they-go-2026-12-03)), and a target whose
+  partition is not loaded is confirmed in its partition's location-index shard. A shard holds about N / 256 object
+  IDs, so it grows with the model.
+- **What that check costs:** with it skipped, in a scratch build, Tessera's save is 2.94 ms at 10⁴ and 2.98 ms at
+  10⁶, against 4.95 and 6.43 ms with it. The check is 2.0 ms at 10⁴, 3.5 ms at 10⁶, and all of the save's growth with
+  N, so all of H2's save-time slope in this cell. Skipping it is not a fix: since L4 was retired, a move does not
+  rewrite the references to what moved, and this check is what corrects them as the files that hold them are saved.
+- **What remains:** without the check Tessera's save is still about 1.8 ms above the hand-split's at both sizes: the
+  reverse-reference index's shard, slower writing of the same bytes, and the maintenance and eviction steps. Not
+  broken down further.
 
 ## Guardrails
 
