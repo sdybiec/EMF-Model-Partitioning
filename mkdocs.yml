@@ -114,6 +114,7 @@ not_in_nav: |
   research/bookkeeping-formats.md
   research/proposal-thread-contract.md
   research/proposal-split-merge-save.md
+  research/proposal-save-location-check.md
   research/results/**
 
 # Fail `mkdocs build --strict` on any link, anchor or file the site cannot account for.

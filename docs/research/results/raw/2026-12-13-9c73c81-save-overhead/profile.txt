@@ -1,0 +1,64 @@
+
+tessera,10027: 42 samples inside the save
+    45%  sidecar shard read
+    43%  writing the XML
+     5%  the save loop, other
+     2%  other
+     2%  operation close and eviction pass
+     2%  maintenance at the commit boundary
+  Tessera methods, share of samples passing through each:
+   100%  core.DefaultPartitionManager.save
+    95%  core.DefaultPartitionManager.locked
+    95%  core.DefaultPartitionManager.saveAsOperation
+    95%  core.DefaultPartitionManager.saveCut
+    95%  core.DefaultPartitionManager.lambda$saveAsOperation$38
+    95%  core.DefaultPartitionManager.lambda$saveCut$31
+    93%  access.PlainModelAccessStrategy.write
+    93%  core.PartitionPersistence.saveAll
+    64%  core.PartitionResource.doSave
+    45%  core.ShardedSidecar.get
+    45%  core.ShardedSidecar.shardFor
+    36%  core.ShardedSidecar.shard
+    33%  core.ShardedSidecar.stored
+    31%  core.ShardedSidecar.read
+    26%  core.PartitionResource$1.deresolve
+
+hand-split,10027: 18 samples inside the save
+   100%  writing the XML
+  Tessera methods, share of samples passing through each:
+   100%  benchmark.ScenarioSupport$ColdModel.read
+   100%  benchmark.handsplit.HandSplitModel.save
+   100%  benchmark.WorkloadAccess$1.read
+   100%  benchmark.ScenarioSupport$ColdModel.lambda$save$2
+
+tessera,1000051: 59 samples inside the save
+    53%  sidecar shard read
+    31%  writing the XML
+    10%  the save loop, other
+     3%  maintenance at the commit boundary
+     3%  operation close and eviction pass
+  Tessera methods, share of samples passing through each:
+   100%  core.DefaultPartitionManager.save
+    98%  core.DefaultPartitionManager.locked
+    88%  core.DefaultPartitionManager.saveAsOperation
+    88%  core.DefaultPartitionManager.lambda$saveAsOperation$38
+    88%  core.DefaultPartitionManager.lambda$saveCut$31
+    88%  core.DefaultPartitionManager.saveCut
+    85%  access.PlainModelAccessStrategy.write
+    85%  core.PartitionPersistence.saveAll
+    59%  core.PartitionResource.doSave
+    44%  core.ShardedSidecar.get
+    44%  core.ShardedSidecar.shardFor
+    41%  core.ShardedSidecar.shard
+    41%  core.ShardedSidecar.stored
+    37%  core.ShardedSidecar.read
+    34%  core.PartitionResource$1.deresolve
+
+hand-split,1000051: 9 samples inside the save
+    89%  writing the XML
+    11%  other
+  Tessera methods, share of samples passing through each:
+   100%  benchmark.ScenarioSupport$ColdModel.read
+   100%  benchmark.handsplit.HandSplitModel.save
+   100%  benchmark.WorkloadAccess$1.read
+   100%  benchmark.ScenarioSupport$ColdModel.lambda$save$2
