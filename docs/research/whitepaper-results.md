@@ -1,0 +1,183 @@
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+
+# Results (draft for the whitepaper)
+
+**Status:** a draft of the whitepaper's Results section. Every number is taken from the generated
+[confirmatory report](results/derived/2026-12-11-c6d3fa2-confirmatory/confirmatory.md) or the README's
+[Measured results](../../README.md#measured-results), which the same script writes; intervals, both access modes and
+both hub policies are there. How the study was run is in [Methods](methods.md); the pre-registered record of these
+results is the plan's [Confirmatory results](experiment-plan.md#confirmatory-results). The hand-split comparisons are
+provisional until the baseline's external review ([Open question 4](experiment-plan.md#open-questions)).
+
+Unless stated, figures are for plain access, hub policy `SHARDED`, the equal 1 GiB heap, dynamic objects and the
+median over forks, at N = 10⁴ and 10⁶ objects.
+
+## 1. The runs
+
+All 20 steps of the confirmatory runbook ran once each, back to back, from 2026-12-08 to 2026-12-11, on Tessera
+2.0.1 (`c6d3fa2`) with a clean tree. Every file matched its checksum. Fifty forks ran out of the equal heap, and each
+is reported as an outcome (§8). The equivalence gate had passed on the same library code before the runs.
+
+| Hypothesis | Verdict, by the rule as written |
+|---|---|
+| H1: memory tracks the working set | Against, as the plan predicted (and the manipulation check fails as written, §2) |
+| H1b: the growth is per partition, not per object | Against, on its adequacy test |
+| H2: save cost tracks the changed partitions | Against: its primary outcome passes; bytes written and build-session saves do not |
+| H3: aggregate-sized partitions beat fine ones | Consistent |
+
+## 2. Memory
+
+**The manipulation check fails as written.** The monolith's retained heap grows with slope 1.0040, with a 95%
+interval of [1.0040, 1.0040]: it misses 1 by 0.004, because the heap varies between forks by less than 0.01%. The
+check exists to catch a memory measurement that does not see the model; a slope of 1.004 is the model's growth.
+By the plan's rule no H1 conclusion is drawn, and the verdict below is the rule's result, reported and not concluded
+from.
+
+**Retained heap at a fixed working set** (the read mix over W = 8 hot branches; B = 64 partitions resident in the
+split modes):
+
+| Objects | Monolith | Hand-split | Tessera |
+|--:|--:|--:|--:|
+| 10,027 | 3.16 MiB | 0.38 MiB | 0.50 MiB |
+| 99,994 | 34.20 MiB | 1.15 MiB | 1.47 MiB |
+| 1,000,051 | 320.05 MiB | 8.53 MiB | 11.12 MiB |
+| Slope over N | 1.004 | 0.694 | 0.694 |
+| 10⁶ ÷ 10⁴ | 101× | 22.6× | 22.3× |
+
+At 10⁶ objects the split modes hold 1/29 (Tessera) and 1/38 (hand-split) of the monolith's heap. But neither is flat:
+both grow 22× over two decades of N, with the same slope, so the growth comes from partitioning, not from Tessera. By
+H1's rule (a slope whose interval lies above 0.10, or more than 1.5× from 10⁴ to 10⁶) H1 is against, as the fourth
+pilot had predicted. Under `ROOT`, whose root partition holds references to every book, the slopes are 0.83 (Tessera)
+and 0.85 (hand-split), and the heap at 10⁶ is 26.8 and 24.4 MiB.
+
+**The heap a workload needs** (minimum heap, by bisection from a 32 MiB floor): Tessera and the hand-split complete
+the read mix within 32 MiB at every size to 10⁶, so their true minimum is at or below the floor. The monolith needs
+57, 152 and 490 MiB at 10⁵, 3·10⁵ and 10⁶.
+
+**What grows (H1b).** Fitting the heap after touching the working set as a + b·N + c·P over eight cells (N from 10⁴
+to 3·10⁶ at 89 objects a partition, and partitions of about 11 and 1,000 objects at 10⁵ and 10⁶):
+
+| | b, bytes per object [95%] | c, bytes per partition [95%] | Largest share of a cell unexplained |
+|---|---|---|--:|
+| Hand-split | −0.14 [−0.31, 0.07] | 811 [807, 828] | 1.4% |
+| Tessera | −2.80 [−2.81, −2.76] | 1,502 [1,499, 1,504] | 19.9% |
+
+Neither mode's heap grows with the model's objects (b ≈ 0, well under the 6.7 B bound). What grows is a cost per
+partition, which both modes pay. H1b nonetheless counts against, on its adequacy test: the fit misses one of
+Tessera's cells by 19.9%, above the 15% bound. That cell is N = 10⁶ with partitions of 1,000 objects, where Tessera
+holds 10.80 MiB against the fit's 8.65, all of the difference in resident objects; the other seven cells are within
+5.3%. The same cell was the largest miss (13.2%) of an earlier, pre-2.0 run. Which objects they are is not known from
+these runs, whose heap dumps were not kept.
+
+**Tessera's per-partition cost** is 85% above the hand-split's (1,502 against 811 bytes). Of the 691-byte difference,
+about 520 is resident objects (678 against 158 bytes a partition) and 94 is Tessera's own metadata. At the read mix's
+10⁶ cell this makes Tessera's heap 1.30× the hand-split's under `SHARDED`, and 1.10× under `ROOT`.
+
+**Under EMF Transaction** the split modes' slopes are the same (Tessera 0.699, hand-split 0.691), and so is the fit
+(Tessera's c 1,498 bytes, largest residual 18.5%). The monolith holds more: 389 MiB at 10⁶.
+
+## 3. Saving one change
+
+**Save time** (an attribute edit in one branch, then save, in a session that opened the model cold):
+
+| Objects | Monolith | Hand-split | Tessera | Tessera, bytes written |
+|--:|--:|--:|--:|--:|
+| 10,027 | 15.04 ms | 1.46 ms | 4.94 ms | 9.6 KiB |
+| 99,994 | 136.62 ms | 1.41 ms | 5.82 ms | 9.6 KiB |
+| 1,000,051 | 1,605.28 ms | 1.30 ms | 9.17 ms | 9.6 KiB |
+
+The monolith's save grows linearly (slope 1.02), as it rewrites the whole model. H2's primary outcome, Tessera's
+save-time slope for this edit, is 0.109 with an interval of [0.0995, 0.120] under `SHARDED`, and 0.0995 [0.092,
+0.104] under `ROOT`: neither lower bound is above 0.10, so the primary outcome does not count against H2. Its bytes
+written are flat (slope 0.000), and stay flat for 4, 16 and 64 changed partitions (slopes under 0.008).
+
+H2 counts against on its other two rules:
+
+- **Bytes written grow with N** for three of the four change kinds (`SHARDED`): a structural add (S) with slope 0.21,
+  a cross-partition reference (X) 0.11, and an edit maintaining an opposite across partitions (O) 0.11. The sidecars
+  are 76%, 48% and 54% of those bytes at 10⁶: a save rewrites a sidecar shard whole, and a shard grows with the
+  model. Under `ROOT`, O's slope is 0.95, since the shared writer's partition is the root, which holds references to
+  every book.
+- **In a build session**, where every partition is registered, the save's time grows with slope 0.136 [0.120, 0.147].
+  All of its growth from 10⁴ to 10⁶ comes to at most 94 ns per registered partition, up to 44% of the save at 10⁶;
+  these runs cannot show the registry scan below the 10% the rule allows.
+
+**Tessera's save is 7.0× the hand-split's** at 10⁶ (9.17 against 1.30 ms; 6.1× under `ROOT`), writing the same file
+and the same bytes. A follow-up on a cloud machine
+([exploratory](experiment-plan.md#follow-up-tesseras-save-time-overhead)) traced most of it to one check: each
+reference the save writes into a partition that is not loaded is confirmed in that partition's shard of Tessera's
+location index, which holds about N / 256 object IDs. Skipping the check in a scratch build took Tessera's save from
+4.95 to 2.94 ms at 10⁴, and from 6.43 to 2.98 ms at 10⁶: it is all of the save's growth with N, and about 1.8 ms over
+the hand-split remains without it. The check cannot simply be removed; how to make it cheaper is
+[proposed](proposal-save-location-check.md).
+
+Under EMF Transaction the primary slope is 0.099 [0.084, 0.109].
+
+## 4. Partition size
+
+At 10⁶ objects, reads under an equal 512 KiB budget, and the time to write the whole split model (the cap of 10⁵
+partitions makes 10 objects the finest size at 10⁶):
+
+| Objects a partition | Hand-split p95 read | Tessera p95 read | Hand-split persist | Tessera persist |
+|--:|--:|--:|--:|--:|
+| 10 | 2.5 ms | 16.3 ms | 13.3 s | 85.0 s |
+| 89 | 6.5 ms | 13.7 ms | 6.2 s | 8.2 s |
+| 1,000 | 21.3 ms | 24.1 ms | 5.2 s | 6.3 s |
+
+For Tessera, the best p95 read latency is at 89 objects a partition and the lowest persist time at 1,000; the finest
+size is best at neither, and the largest is clearly apart from it on both. H3 is consistent, under both hub policies.
+The hand-split's curve differs: its reads are fastest at the finest size. Tessera's overhead is largest at fine
+partitions (6.5× the hand-split's read latency and 6.4× its persist time at 10 objects) and nearly gone at 1,000
+(1.13× and 1.20×).
+
+## 5. Opening a model, and the budget
+
+**Cold start to first access** (open a saved model, read one object):
+
+| Objects | Monolith | Hand-split | Tessera | Tessera, retained heap |
+|--:|--:|--:|--:|--:|
+| 10,027 | 197 ms | 46 ms | 67 ms | 0.32 MiB |
+| 99,994 | 667 ms | 118 ms | 145 ms | 1.29 MiB |
+| 1,000,051 | 3,711 ms | 293 ms | 374 ms | 10.82 MiB |
+
+**The eviction budget** (10⁵ objects, 2,000 uniform reads over every branch): read time falls slowly as the budget
+grows to 256 partitions (Tessera 3,621 to 3,264 ms), then sharply once most of the model fits (2,288 ms with every
+partition resident). Tessera is 1.19× to 1.26× the hand-split's time at every budget.
+
+## 6. Tessera against the hand-split
+
+Where the hand-split beats Tessera by more than 25% on a primary outcome at 10⁶, the plan makes Tessera's overhead a
+headline finding:
+
+| Outcome at 10⁶ | Tessera ÷ hand-split, `SHARDED` | `ROOT` |
+|---|--:|--:|
+| Retained heap, read mix | 1.30 | 1.10 |
+| Save time, one change | 7.04 | 6.06 |
+| p95 read latency, 10 / 89 / 1,000 objects a partition | 6.47 / 2.10 / 1.13 | 7.87 / 2.21 / 1.48 |
+| Persist time, 10 / 89 / 1,000 objects a partition | 6.40 / 1.33 / 1.20 | 6.85 / 1.33 / 1.20 |
+
+Partitioning itself buys one to three orders of magnitude over the monolith in memory, save time and time to open. On
+top of it, Tessera costs from 1.1× to 7.9× what a hand-written split costs for the same work, most at fine
+partitions and in saves. That is the price of what the hand-split leaves out (new partitions after the split, moves
+between files, keeping references current after a move, sidecar indexes, concurrency control and crash-safe
+commits), paid here by workloads that use none of it.
+
+## 7. Under EMF Transaction
+
+The split modes' memory slopes are within 0.01 of their plain-access values, and their save-time slopes within 0.015;
+each verdict would be the same under EMF Transaction. The monolith holds about 20% more heap under EMF Transaction
+(389 against 320 MiB at 10⁶).
+
+## 8. Runs out of memory
+
+At the equal 1 GiB heap, recorded as outcomes: the monolith at 3·10⁶ objects in the cold start and the cold random
+reads (it ran at the 12 GiB heap beside them); and **both split modes in the fan-out traversal under `ROOT` at 10⁶**,
+where a shared writer's books span the model. Why the budget does not bound that traversal is not established by
+these runs.
+
+## 9. Not yet analysed
+
+The raw data of these steps is published, and their analysis is still to be scripted: the cold random reads (step
+9), save times for change kinds X and O and for 4 to 64 changed partitions (steps 12 and 13; their bytes written are
+above), the fan-out and full traversals (15, 16), dynamic against generated objects (17 to 19), and the
+microbenchmarks (20).
