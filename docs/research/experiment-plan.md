@@ -58,6 +58,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-09 | **The confirmatory runs measure 2.1.0, not 2.0.1**, decided before any confirmatory data ([runbook](confirmatory-runs.md)). 2.1.0's `src/main` is 2.0.1's plus the stores' listing (`PartitionStore.list`, `DefaultPartitionManager.storedPartitions()`): new methods that no workload calls, with no existing path changed, so the fourth pilot's verdict and fork counts carry over. Its gate is the seventeenth round's. The runbook checks out the `v2.1.0` tag (`b1ea4c5`), and `confirmatory.sh check` warns if Tessera's code is not that tag's. **Not applied** (2026-12-11): the runs had begun on `v2.0.1` the day before and measured it throughout ([deviations](deviations.md)). |
 | 2026-12-11 | **The confirmatory runs complete, on 2.0.1** (`c6d3fa2`; [deviations](deviations.md)): 20 steps, 2026-12-08 to 2026-12-11 on the pilots' workstation, every checksum verified, no step missing, 50 forks out of memory (corrected 2026-12-13 from "60", a miscount) where the plan records it as an outcome (the monolith at 3·10⁶; fan-out under `ROOT` at 10⁶ in both split modes). Judged by the rules as written ([results](#confirmatory-results), [report](results/derived/2026-12-11-c6d3fa2-confirmatory/confirmatory.md)): H1 against, as predicted; H1b against, on its adequacy test; H2 against; H3 consistent. The manipulation check fails as written. |
 | 2026-12-13 | **Tessera's save-time overhead traced** (exploratory; [follow-up](#follow-up-tesseras-save-time-overhead), raw data in `results/raw/2026-12-13-9c73c81-save-overhead/`): in the 7× cell, the save's check that each reference into an unloaded partition is still current reads that partition's location-index shard, about N / 256 object IDs. It costs 2.0 ms at 10⁴ and 3.5 ms at 10⁶, and is all of the save's growth with N; about 1.8 ms remains without it. Fixes are compared in [a proposal](proposal-save-location-check.md). |
+| 2026-12-13 | **The exploratory steps analysed** ([exploratory steps](#exploratory-steps); [report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md), `tools/research/exploratory_report.py`). Steps 9, 12, 13 and 15 to 20, scripted after the data and deciding nothing. No verdict changes under generated objects. Notable: memory after a full traversal is not bounded by B (Tessera 137.80 MiB, hand-split 37.86 MiB at 10⁶), and Tessera's save slope over N rises with the partitions changed. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1458,10 +1459,40 @@ hand-split beats Tessera by more than 25% on a primary outcome at 10⁶, Tessera
 - **Out of memory at the equal 1 GiB heap**, recorded as outcomes: the monolith at 3·10⁶ in `cold-start` and
   `cold-random-read` (as planned, with the large-heap series beside it), and **both split modes in the fan-out
   traversal under `ROOT` at 10⁶** (B = 64), where the shared writers' books span the whole model. Why the budget does
-  not bound the traversal there is not established by these runs.
+  not bound the traversal there is not established by these runs ([exploratory steps](#exploratory-steps)).
 
 **Provisional:** the hand-split comparisons stand until the baseline's external review ([Open question
 4](#open-questions)); if the review changes the baseline, the affected cells are run again, as committed.
+
+### Exploratory steps
+
+The steps outside the primary outcomes (9, 12, 13 and 15 to 20) are reported in the generated [exploratory
+report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md) (`tools/research/exploratory_report.py`,
+scripted on 2026-12-13, after the data). They decide nothing. Plain access, `SHARDED` and 10⁶ objects unless stated:
+
+- **Dynamic against generated objects (17 to 19): no verdict changes.** Generated ÷ dynamic at 10⁶ is 0.98 for
+  Tessera's live heap in the read mix, 1.01 for its save time, and 0.91 to 1.08 on H3's cells; its bytes written are
+  identical. The threat to internal validity does not bear on the verdicts.
+- **Cold random reads (9).** Tessera's open-and-read time grows with slope 0.096 [0.089, 0.102] (hand-split 0.081,
+  monolith 0.606), and its p95 read latency with 0.097 [0.090, 0.103] against the hand-split's 0.008. At 10⁶ it takes
+  1.36× the hand-split's open-and-read time, with 1.86× its p95 read latency and 1.47× its live heap. At 3·10⁶ both
+  split modes complete in 1 GiB.
+- **Save time for change kinds X and O, and k changed partitions (12, 13).** Tessera's save is 8.73× the hand-split's
+  for X and 12.07× for O. Over k = 1 to 64 its save time grows with slope 0.793 (hand-split 0.654), and its slope over
+  N rises with k, to 0.334 [0.323, 0.342] at k = 64, while the hand-split's stays flat. That is consistent with the
+  location check traced in the follow-up below, which runs for each reference a save writes into a partition that is
+  not loaded, but k above 1 was not profiled.
+- **Fan-out traversal (15).** Under `SHARDED`, Tessera takes 2.01× the hand-split's time, nearly flat in N (slope
+  0.033). Under `ROOT`, both split modes' live heap grows with N (slopes 1.045 and 1.073, to 3·10⁵) while 64
+  partitions stay resident: the memory is held outside the resident partitions, consistent with both running out at
+  10⁶. What holds it is not established.
+- **Full traversal (16).** Time grows as expected (Tessera's slope 0.705; 1.14× the hand-split's). Memory is not
+  bounded by B, against the plan's expectation: after the traversal, with 64 partitions resident, Tessera's live heap
+  is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). Term 3 of the hypotheses, handles left by
+  eviction, grows with the partitions visited; these runs do not separate it from other terms.
+- **Microbenchmarks (20).** A build-session update and save takes 695.9 µs in Tessera, 2.80× the hand-split's 249.0
+  µs, with slope 0.312 against 0.163. A containment hop costs 21.1 ns in every mode, and a cross-reference into a
+  partition that is not loaded 410.2 µs, 1.10× the hand-split's.
 
 ### Follow-up: Tessera's save-time overhead
 
