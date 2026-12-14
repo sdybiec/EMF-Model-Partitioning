@@ -36,7 +36,13 @@ import com.humanfactor.emf.partitioning.core.StoreInspection;
  * inspect &lt;store-directory&gt; [--html &lt;file&gt;]
  * profile &lt;model.xmi&gt; &lt;metamodel.ecore&gt; [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
  *         [--fine n] [--coarse n] [--html &lt;file&gt;]
+ * twin &lt;model.xmi&gt; &lt;metamodel.ecore&gt; --out &lt;twin.xmi&gt; [--scale x] [--seed n]
+ *      [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
  * </pre>
+ *
+ * <p>{@code twin} measures a model's {@link ModelStatistics statistics}, writes a synthetic
+ * {@link TwinGenerator twin} with the same statistics at the given scale, and compares the two, statistic by
+ * statistic and, for any candidates given, partition by partition. It reads the model and writes only the twin.
  *
  * <p>{@code inspect} reports what a Tessera store holds: its partitions, models, sidecars, and where the files and the
  * sidecars disagree. It never writes to the store. {@code profile} loads a monolithic model and reports how it would
@@ -55,6 +61,8 @@ public final class Workbench {
                    workbench profile <model.xmi> <metamodel.ecore> [--fragment Class.reference]...
                                      [--candidate name=Class.ref,Class.ref]... [--fine n] [--coarse n]
                                      [--html <file>]
+                   workbench twin <model.xmi> <metamodel.ecore> --out <twin.xmi> [--scale x] [--seed n]
+                                  [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
             """;
 
     private Workbench() {
@@ -86,6 +94,7 @@ public final class Workbench {
             return switch (args[0]) {
                 case "inspect" -> inspect(rest(args), out);
                 case "profile" -> profile(rest(args), out);
+                case "twin" -> twin(rest(args), out);
                 default -> throw new UsageException("unknown command: " + args[0]);
             };
         } catch (UsageException e) {
@@ -139,14 +148,7 @@ public final class Workbench {
             String arg = args.get(i);
             switch (arg) {
                 case "--fragment" -> fragments.add(value(args, ++i, arg));
-                case "--candidate" -> {
-                    String spec = value(args, ++i, arg);
-                    int eq = spec.indexOf('=');
-                    if (eq <= 0 || eq == spec.length() - 1) {
-                        throw new UsageException("--candidate takes name=Class.ref,Class.ref, got " + spec);
-                    }
-                    candidates.put(spec.substring(0, eq), List.of(spec.substring(eq + 1).split(",")));
-                }
+                case "--candidate" -> candidate(value(args, ++i, arg), candidates);
                 case "--fine" -> fine = number(value(args, ++i, arg), arg);
                 case "--coarse" -> coarse = number(value(args, ++i, arg), arg);
                 case "--html" -> html = Path.of(value(args, ++i, arg));
@@ -161,19 +163,11 @@ public final class Workbench {
         if (positional.size() != 2) {
             throw new UsageException("profile needs a model and its metamodel");
         }
-        if (!fragments.isEmpty()) {
-            Map<String, List<String>> all = new LinkedHashMap<>();
-            all.put("given", fragments);
-            all.putAll(candidates);
-            candidates = all;
-        }
+        candidates = withFragments(fragments, candidates);
         if (candidates.isEmpty()) {
             throw new UsageException("profile needs --fragment or --candidate");
         }
-        ResourceSet resources = new ResourceSetImpl();
-        resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
-        resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
-                .put(Resource.Factory.Registry.DEFAULT_EXTENSION, new XMIResourceFactoryImpl());
+        ResourceSet resources = resourceSet();
         List<EPackage> packages = registerMetamodel(resources, positional.get(1));
         Resource model = resources.getResource(fileUri(positional.get(0)), true);
         StructureProfiler profiler = new StructureProfiler(fine, coarse);
@@ -191,6 +185,64 @@ public final class Workbench {
             Files.writeString(html, WorkbenchReport.html(profiles), StandardCharsets.UTF_8);
             out.println("wrote " + html);
         }
+        return 0;
+    }
+
+    private static int twin(List<String> args, PrintStream out) throws IOException {
+        List<String> positional = new ArrayList<>();
+        Map<String, List<String>> candidates = new LinkedHashMap<>();
+        List<String> fragments = new ArrayList<>();
+        Path target = null;
+        double scale = 1;
+        long seed = 1;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            switch (arg) {
+                case "--out" -> target = Path.of(value(args, ++i, arg));
+                case "--scale" -> scale = decimal(value(args, ++i, arg), arg);
+                case "--seed" -> seed = number(value(args, ++i, arg), arg);
+                case "--fragment" -> fragments.add(value(args, ++i, arg));
+                case "--candidate" -> candidate(value(args, ++i, arg), candidates);
+                default -> {
+                    if (arg.startsWith("--")) {
+                        throw new UsageException("unknown option for twin: " + arg);
+                    }
+                    positional.add(arg);
+                }
+            }
+        }
+        if (positional.size() != 2) {
+            throw new UsageException("twin needs a model and its metamodel");
+        }
+        if (target == null) {
+            throw new UsageException("twin needs --out <file.xmi>");
+        }
+        if (!(scale > 0)) {
+            throw new UsageException("--scale must be above 0");
+        }
+        candidates = withFragments(fragments, candidates);
+        ResourceSet resources = resourceSet();
+        List<EPackage> packages = registerMetamodel(resources, positional.get(1));
+        Resource model = resources.getResource(fileUri(positional.get(0)), true);
+        ModelStatistics original = ModelStatistics.of(model.getContents());
+        List<EObject> roots = new TwinGenerator(original, scale, seed).generate();
+        Resource twin = resources.createResource(URI.createFileURI(target.toAbsolutePath().toString()));
+        twin.getContents().addAll(roots);
+        twin.save(Map.of());
+        ModelStatistics synthetic = ModelStatistics.of(roots);
+        StructureProfiler profiler = new StructureProfiler();
+        List<StructureProfiler.Profile[]> pairs = new ArrayList<>();
+        for (Map.Entry<String, List<String>> candidate : candidates.entrySet()) {
+            Set<EReference> references = new LinkedHashSet<>();
+            for (String label : candidate.getValue()) {
+                references.add(reference(packages, label.trim()));
+            }
+            pairs.add(new StructureProfiler.Profile[] {
+                profiler.profile(candidate.getKey(), List.copyOf(model.getContents()), references),
+                profiler.profile(candidate.getKey(), roots, references)});
+        }
+        out.print(WorkbenchReport.twinText(original, synthetic, scale, seed, pairs));
+        out.println("wrote " + target);
         return 0;
     }
 
@@ -232,6 +284,42 @@ public final class Workbench {
             }
         }
         throw new UsageException("no class " + className + " in the metamodel");
+    }
+
+    private static ResourceSet resourceSet() {
+        ResourceSet resources = new ResourceSetImpl();
+        resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
+        resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                .put(Resource.Factory.Registry.DEFAULT_EXTENSION, new XMIResourceFactoryImpl());
+        return resources;
+    }
+
+    private static void candidate(String spec, Map<String, List<String>> candidates) {
+        int eq = spec.indexOf('=');
+        if (eq <= 0 || eq == spec.length() - 1) {
+            throw new UsageException("--candidate takes name=Class.ref,Class.ref, got " + spec);
+        }
+        candidates.put(spec.substring(0, eq), List.of(spec.substring(eq + 1).split(",")));
+    }
+
+    /** The {@code --fragment} options as a first candidate named {@code given}, then the named candidates. */
+    private static Map<String, List<String>> withFragments(List<String> fragments,
+            Map<String, List<String>> candidates) {
+        if (fragments.isEmpty()) {
+            return candidates;
+        }
+        Map<String, List<String>> all = new LinkedHashMap<>();
+        all.put("given", fragments);
+        all.putAll(candidates);
+        return all;
+    }
+
+    private static double decimal(String value, String option) {
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException e) {
+            throw new UsageException(option + " takes a number, got " + value);
+        }
     }
 
     private static URI fileUri(String path) {
