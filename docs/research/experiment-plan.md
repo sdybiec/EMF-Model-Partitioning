@@ -61,6 +61,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-13 | **The exploratory steps analysed** ([exploratory steps](#exploratory-steps); [report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md), `tools/research/exploratory_report.py`). Steps 9, 12, 13 and 15 to 20, scripted after the data and deciding nothing. No verdict changes under generated objects. Notable: memory after a full traversal is not bounded by B (Tessera 137.80 MiB, hand-split 37.86 MiB at 10⁶), and Tessera's save slope over N rises with the partitions changed. |
 | 2026-12-14 | **Memory after a full traversal traced and fixed** (exploratory; [follow-up](#follow-up-memory-after-a-full-traversal), raw data in `results/raw/2026-12-14-c43f0d0-traversal-memory/`). Tessera's excess over the hand-split, about 100 MB at 10⁶ objects, was the location index keeping every loaded partition's object IDs, untrimmed because the walk ran outside any operation. Fixed after 2.1.0: a load drops the set, and a load outside any operation trims the sidecars. What grows in both modes is the handles each evicted partition leaves. |
 | 2026-12-14 | **What evicted partitions leave reachable** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-facb403-fan-out-memory/`). The fan-out under `ROOT` grew because a loaded partition's cross-references kept dead copies of evicted partitions alive through their container chains; fixed after 2.1.0, each dead copy lets go of its container, and the fan-out completes at 10⁶ objects in 1 GiB. The hand-split's 138.80 MiB under EMF Transaction is EMF's detached-ID map left full of stale entries by a walk in one read transaction. |
+| 2026-12-14 | **A long read under EMF Transaction no longer holds what Tessera evicts** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-6d4ef09-unrecorded-reads/`). Loads, unloads and the walk's resolves run in a read-only child transaction that collects no notifications; halfway through a walk at 3·10⁵ objects, 20.2 MB instead of 79.5. A walk with `eAllContents()` still holds what it resolved. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1599,10 +1600,16 @@ access.
   left, 33.1 MB at 3·10⁵ objects. Clearing them takes the hand-split from 49.1 to 17.8 MB (plain: 23.5 to 15.2 MB) and
   Tessera from 21.0 to 20.7 MB: Tessera's resources leave nothing there.
 - **So the hand-split's 138.80 MiB is mostly stale entries** that its next use of a UUID resource would clear; it
-  overstates the baseline's steady-state memory under EMF Transaction. Not fixed: the hand-split is the baseline, and
-  a long read transaction holding what it evicts is EMF Transaction's, in Tessera too, open for a change of its own
-  (unloading without notifications).
-
+  overstates the baseline's steady-state memory under EMF Transaction. Not fixed for the hand-split, the baseline.
+- **Fixed for Tessera** after 2.1.0, on top of the change above ([raw
+  data](results/raw/2026-12-14-6d4ef09-unrecorded-reads/README.md)): Tessera loads and unloads partitions, and its
+  walk resolves them, in a read-only child transaction that collects no notifications
+  (`ModelAccessStrategy.unrecorded`), so the application's read keeps none of them; adapters still get every
+  notification as it is raised. Turning delivery off for the unload alone changed nothing (79.1 MB): the load's and
+  the resolve's notifications name the root too. With the change, halfway through the walk Tessera's heap under EMF
+  Transaction is 12.9 MB at 10⁵ objects (was 31.5; plain 12.5) and 20.2 MB at 3·10⁵ (was 79.5; plain 19.7), and the
+  read holds an empty list. A walk with EMF's own `eAllContents()` still holds what it resolved (78.2 MB at 3·10⁵):
+  the list raises its resolve notification inside the application's iteration, where Tessera has no hook.
 - **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
 
 ## Guardrails

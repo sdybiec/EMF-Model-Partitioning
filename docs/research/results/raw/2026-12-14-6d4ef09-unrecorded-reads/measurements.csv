@@ -1,0 +1,13 @@
+code,walk,access_mode,model_size_objects,settled_heap_mid_walk_bytes,retained_after_walk_bytes,walk_ms,note
+6d4ef09,manager.walk,plain,99993,12457776,,,
+6d4ef09,manager.walk,emf_transaction,99993,31534152,,,
+6d4ef09,manager.walk,plain,300026,19654096,,,
+6d4ef09,manager.walk,emf_transaction,300026,79470776,,,"its read transaction holding 58,710,760 bytes of notifications in experiment A below; 18,344,016 at 10^5 halfway"
+experiment-A,manager.walk,emf_transaction,300026,79101032,20986360,6071,unloads unrecorded by turning delivery off: no change
+fixed,manager.walk,plain,99993,12477760,10991072,2710,
+fixed,manager.walk,emf_transaction,99993,12923704,11486688,2402,
+fixed,manager.walk,emf_transaction,300026,20184176,20753144,5576,"its read transaction holding 296 bytes, an empty list"
+fixed,manager.walk,emf_transaction,300026,,20985120,4447,
+fixed,manager.walk,emf_transaction,300026,,21011464,4015,
+fixed,eAllContents,plain,300026,19669160,20186016,4808,
+fixed,eAllContents,emf_transaction,300026,78216536,20997272,5150,"the list's resolve notifications, raised in the application's iteration, still kept"
