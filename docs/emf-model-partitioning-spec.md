@@ -644,6 +644,7 @@ accessMode = PLAIN | EMF_TRANSACTION
 | In-process locking | per-partition locks (parallel writers on distinct partitions) | domain-wide write lock (writes serialize; reads concurrent) |
 | Cross-partition atomic write | framework-coordinated | native (single transaction spans the domain) |
 | Undo/redo | none (or minimal change-recorder) | native command stack |
+| Partition loads, unloads and walk resolves | run as they are | in a read-only child transaction that collects no notifications, inside an application's read: EMF Transaction would otherwise keep each partition's notifications, and so the partition, until the read closes (`ModelAccessStrategy.unrecorded`) |
 
 ### 11.4 Fairness requirements (must hold for a valid comparison)
 

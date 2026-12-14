@@ -574,6 +574,14 @@ Use `Partition::modelId` as the group classifier — every partition of one mode
       EMF's change recorder reads a changed list resolved, to record its old value. A command run
       without recording undo flushes the history, since nothing before it can be undone correctly
       past its changes.
+- **Long reads under EMF Transaction.** EMF Transaction keeps every notification raised in a
+  transaction until it closes, for its listeners. Tessera loads and unloads partitions, and its
+  walk (§1.8) resolves them, in a read-only child transaction that keeps none, so a whole-model
+  read stays within the eviction budget while it is open; adapters still get each notification
+  as it is raised, and only the read's listeners do not hear of Tessera's loads and unloads. A
+  walk with EMF's own `eAllContents()` in one read transaction still keeps, until the read
+  closes, each partition it resolved: its list's resolve notification names the partition's
+  root. Walk with `manager.walk`, or in shorter read transactions.
 - **Per-partition locking (§10.1).** Writers on *distinct* partitions never contend
   (`concurrencyController().acquireWrite(partition)`); distinct partitions have independent
   locks.

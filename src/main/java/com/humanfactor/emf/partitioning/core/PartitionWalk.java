@@ -10,6 +10,7 @@ import java.util.NoSuchElementException;
 import org.eclipse.emf.common.util.TreeIterator;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.util.InternalEList;
 
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
 
@@ -88,14 +89,23 @@ public final class PartitionWalk implements TreeIterator<EObject>, AutoCloseable
             return false;
         }
 
-        /** The next element, resolved, and only it. */
-        EObject next() {
+        /**
+         * The next element, resolved, and only it. Resolving one that is a proxy loads its partition, and is
+         * unrecorded ({@link DefaultPartitionManager#unrecorded}): the list's notification that it resolved, which
+         * names the partition's root, reaches every adapter, but no transaction keeps it until it closes.
+         */
+        EObject next(DefaultPartitionManager manager) {
             EReference reference = features.get(feature);
-            if (reference.isMany()) {
-                return (EObject) ((List<?>) owner.eGet(reference)).get(index++);
+            int at = index++;
+            Object unresolved = reference.isMany() ? ((InternalEList<?>) owner.eGet(reference, false)).basicGet(at)
+                    : owner.eGet(reference, false);
+            if (!(unresolved instanceof EObject element) || !element.eIsProxy()) {
+                return (EObject) unresolved;
             }
-            index++;
-            return (EObject) owner.eGet(reference);
+            EObject[] resolved = new EObject[1];
+            manager.unrecorded(() -> resolved[0] = reference.isMany()
+                    ? (EObject) ((List<?>) owner.eGet(reference)).get(at) : (EObject) owner.eGet(reference));
+            return resolved[0];
         }
     }
 
@@ -140,7 +150,7 @@ public final class PartitionWalk implements TreeIterator<EObject>, AutoCloseable
         Level level = levels.peek();
         EObject object;
         try (DefaultEvictionManager.Hold own = manager.walkLoad()) {
-            object = level.next(); // resolves it now, and loads its partition if it must
+            object = level.next(manager); // resolves it now, and loads its partition if it must
         }
         last = object;
         // Entering a partition: hold it now, before the caller can load anything that might evict it.

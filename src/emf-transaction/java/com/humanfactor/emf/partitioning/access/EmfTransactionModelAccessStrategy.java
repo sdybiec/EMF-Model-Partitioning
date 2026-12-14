@@ -293,6 +293,52 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
         }
     }
 
+    /** A transaction that collects nothing: no notifications for listeners, no triggers, no validation. */
+    private static final Map<String, Boolean> UNRECORDED = Map.of(
+            Transaction.OPTION_NO_NOTIFICATIONS, Boolean.TRUE,
+            Transaction.OPTION_NO_TRIGGERS, Boolean.TRUE,
+            Transaction.OPTION_NO_VALIDATION, Boolean.TRUE);
+
+    /**
+     * Inside a read transaction this thread holds, runs {@code action} in a read-only child transaction that collects
+     * nothing. EMF Transaction keeps every notification raised in a transaction until it closes, for its listeners:
+     * a long read, a walk of the whole model, would keep every partition it loaded alive through them, however many
+     * it evicted. Adapters still get each notification as it is raised, EMF Transaction's change recorder among them;
+     * only the read's listeners do not hear of the manager loading and unloading partitions. Anywhere else, a write
+     * transaction above all, where the manager does not evict, it just runs {@code action}.
+     */
+    @Override
+    public void unrecorded(Runnable action) {
+        InternalTransactionalEditingDomain internal = (InternalTransactionalEditingDomain) domain;
+        InternalTransaction active = internal.getActiveTransaction();
+        if (active == null || active.getOwner() != Thread.currentThread() || !active.isReadOnly()) {
+            action.run();
+            return;
+        }
+        InternalTransaction quiet;
+        try {
+            quiet = internal.startTransaction(true, UNRECORDED);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("read transaction interrupted", e);
+        }
+        boolean done = false;
+        try {
+            action.run();
+            done = true;
+        } finally {
+            if (done) {
+                try {
+                    quiet.commit();
+                } catch (RollbackException e) {
+                    throw new IllegalStateException("an unrecorded read rolled back", e);
+                }
+            } else {
+                quiet.rollback();
+            }
+        }
+    }
+
     public TransactionalEditingDomain editingDomain() {
         return domain;
     }
