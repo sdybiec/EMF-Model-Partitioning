@@ -174,6 +174,33 @@ class SidecarBudgetTest {
     private final LibraryMetamodel mm = new LibraryMetamodel();
 
     @Test
+    void recordingAPartitionsEntryKeepsNothingDerivedFromIt() {
+        store();
+        Sidecars session = session();
+        session.locations().setPartitionObjects("p-1", Set.of("o-1-a", "o-1-b")); // as stored: what a load records
+        session.locations().readEntry("p-2");
+        assertEquals(0, session.locations().derivedBytes(), "a load's read and record keep no set of the entry");
+        assertEquals(Set.of("o-1-a", "o-1-b"), session.locations().objectsOf("p-1"));
+        assertTrue(session.locations().derivedBytes() > 0, "a lookup, which a save makes per href, keeps it");
+        session.locations().setPartitionObjects("p-1", Set.of("o-1-a", "o-1-b"));
+        assertEquals(0, session.locations().derivedBytes(), "until the partition is loaded: then it answers itself");
+    }
+
+    @Test
+    void loadingPartitionsKeepsNoSetOfTheirObjectsWhateverTheBudget() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persistLibrary(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        session.setSidecarMemoryBudget(Long.MAX_VALUE); // nothing is trimmed: what is kept is what a load keeps
+        EObject root = session.attachModel(rootId).root();
+        for (EObject branch : mm.many(root, mm.branches)) {
+            assertFalse(branch.eIsProxy(), "each branch's partition is loaded");
+        }
+        assertEquals(0, session.locationIndex.derivedBytes(),
+                "resolving a proxy into each partition kept a set of its objects, and loading it did not drop it");
+    }
+
+    @Test
     void theManagerTrimsAsTheOutermostOperationClosesAndOnlyThen() {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persistLibrary(base);

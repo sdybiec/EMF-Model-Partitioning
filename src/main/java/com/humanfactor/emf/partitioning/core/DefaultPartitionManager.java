@@ -1646,7 +1646,7 @@ public final class DefaultPartitionManager implements PartitionManager {
             // partition as it was, and its resource is unloaded again (PartitionReadException). The sidecars keep
             // the shards they read, so the writes below read nothing.
             String storedModelId = catalog.modelIdOf(id);
-            locationIndex.objectsOf(id);
+            locationIndex.readEntry(id);
             DefaultPartition partition = bookkeeping.byResource(resource);
             if (partition != null) {
                 partition.moveTo(PartitionState.LOADED);

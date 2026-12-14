@@ -63,9 +63,15 @@ final class LocationIndex {
         this.sidecar = new ShardedSidecar(store, SIDECAR_PREFIX, SidecarPackage.Literals.LOCATION_ENTRY);
     }
 
-    /** Record that {@code partitionId}'s stored copy holds the objects {@code objectIds}, and no others. */
+    /**
+     * Record that {@code partitionId}'s stored copy holds the objects {@code objectIds}, and no others, as a load reads
+     * it or a save writes it. Drops the set {@link #objectsOf} kept of the entry, if any, and keeps none: the partition
+     * is loaded, and a loaded partition answers for itself, through its ID map. Kept, one set for each partition a
+     * session ever loads would hold about 100 bytes for every object of the model, however few stay resident.
+     */
     void setPartitionObjects(String partitionId, Set<String> objectIds) {
-        Set<String> previous = objectsOf(partitionId);
+        Set<String> kept = read.remove(partitionId);
+        Set<String> previous = kept != null ? kept : stored(partitionId);
         if (previous.equals(objectIds)) {
             return; // nothing changed: do not dirty the shard, so a clean save writes nothing
         }
@@ -74,7 +80,6 @@ final class LocationIndex {
         } else {
             sidecar.put(partitionId, IdList.of(objectIds));
         }
-        read.remove(partitionId);
         if (partitionByObject == null) {
             return; // no reverse map built, so nothing to keep in step
         }
@@ -90,12 +95,26 @@ final class LocationIndex {
         setPartitionObjects(partitionId, Set.of());
     }
 
-    /** The objects recorded for {@code partitionId}; empty if none. */
+    /**
+     * The objects recorded for {@code partitionId}; empty if none. Kept, until {@link #dropDerived}: a save asks the
+     * same partition's entry once for each {@code href} into it.
+     */
     Set<String> objectsOf(String partitionId) {
-        return java.util.Collections.unmodifiableSet(read.computeIfAbsent(partitionId, id -> {
-            IdList objects = (IdList) sidecar.get(id);
-            return objects == null || objects.isEmpty() ? Set.of() : objects.toSet();
-        }));
+        return java.util.Collections.unmodifiableSet(read.computeIfAbsent(partitionId, this::stored));
+    }
+
+    /**
+     * Read the shard that holds {@code partitionId}'s entry, keeping nothing derived from it: what a load reads before
+     * it changes anything, so that a read that fails leaves the partition as it was.
+     */
+    void readEntry(String partitionId) {
+        sidecar.get(partitionId);
+    }
+
+    /** {@code partitionId}'s entry as the sidecar holds it, in a set of its own. */
+    private Set<String> stored(String partitionId) {
+        IdList objects = (IdList) sidecar.get(partitionId);
+        return objects == null || objects.isEmpty() ? Set.of() : objects.toSet();
     }
 
     /**
