@@ -15,7 +15,8 @@ import java.util.List;
  * to its referrers, once a re-home asks. A session that re-homes reads both indexes whole, and at 10⁶ objects that
  * kept about 15 MB of shards, and the object map 93 MB more, for the rest of the session.
  *
- * <p>{@link #trim}, as the application's outermost operation closes, brings what they hold within the budget, by
+ * <p>{@link #trim}, as the application's outermost operation closes, and after a partition loaded outside any
+ * operation (a walk's, or EMF's own proxy resolution), brings what they hold within the budget, by
  * estimate: first it drops the derived maps, then the least recently used shards that hold none of this session's
  * changes. What it drops is a copy of what the store holds, read again when it is next needed, with any other
  * session's writes since. Within the budget, nothing is dropped, and a session keeps what it has read as before.

@@ -966,8 +966,9 @@ public final class EquivalenceRun implements AutoCloseable {
     private void checkInvariants(boolean saved, String where) {
         List<String> violations;
         try {
-            violations = saved ? PartitionInvariants.saved(tessera.manager(), 5)
-                    : PartitionInvariants.atRest(tessera.manager(), 5);
+            // An observer's reads: out of an armed fault's reach, which is aimed at Tessera's next operation.
+            violations = tessera.unobserved(() -> saved ? PartitionInvariants.saved(tessera.manager(), 5)
+                    : PartitionInvariants.atRest(tessera.manager(), 5));
         } catch (RuntimeException e) {
             throw mismatch("checking Tessera's invariants " + where + " threw: " + e, e);
         }

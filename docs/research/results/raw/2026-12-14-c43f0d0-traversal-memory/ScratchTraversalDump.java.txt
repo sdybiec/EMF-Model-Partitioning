@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: EPL-2.0
+// SCRATCH: not to be committed. Reproduces FullTraversalScenario.measure, then dumps and classifies the live heap.
+
+package com.humanfactor.emf.partitioning.benchmark;
+
+import java.lang.management.ManagementFactory;
+import java.lang.ref.Reference;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Iterator;
+import java.util.Map;
+
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.resource.Resource;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.heap.HeapBreakdown;
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.core.PartitionWalk;
+import com.sun.management.HotSpotDiagnosticMXBean;
+
+public final class ScratchTraversalDump {
+
+    public static void main(String[] args) throws Exception { // variant: -Dvariant=as-is|operation|empty-operation-after
+        String step = args[0];
+        String mode = args[1];
+        HubPolicy hub = HubPolicy.valueOf(args[2]);
+        long size = Long.parseLong(args[3]);
+        Path dir = Path.of(args[4]);
+        Configuration config = ScenarioSupport.configuration(FullTraversalScenario.NAME, mode,
+                mode.equals(Configuration.MONOLITH) ? ScenarioSupport.NONE : ScenarioSupport.BRANCH,
+                ScenarioSupport.model(hub, size), mode.equals(Configuration.MONOLITH) ? null : 64,
+                mode.equals(Configuration.MONOLITH) ? null : Configuration.PARTITIONS, Map.of()).withParam(com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner.DATA_SEED_PARAM, "42");
+        if (step.equals("prepare")) {
+            Files.createDirectories(dir);
+            ScenarioSupport.persist(config, dir);
+            return;
+        }
+        long before = settled();
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
+        EObject root = cold.open();
+        long t0 = System.nanoTime();
+        long objects = 0;
+        if (cold.manager() != null) {
+            String variant = System.getProperty("variant", "as-is");
+            AutoCloseable op = variant.equals("operation") ? cold.manager().operation() : null;
+            try (PartitionWalk walk = cold.manager().walk(root)) {
+                while (walk.hasNext()) {
+                    walk.next().eClass();
+                    objects++;
+                }
+            }
+            if (op != null) {
+                op.close();
+            }
+            System.out.printf("sidecars held after the walk: %,d bytes (budget %,d)%n",
+                    cold.manager().sidecarMemoryHeld(), cold.manager().sidecarMemoryBudget());
+            if (variant.equals("empty-operation-after")) {
+                cold.manager().operation().close();
+                System.out.printf("sidecars held after an empty operation: %,d bytes%n",
+                        cold.manager().sidecarMemoryHeld());
+            }
+        } else {
+            for (Iterator<EObject> all = root.eAllContents(); all.hasNext(); ) {
+                all.next().eClass();
+                objects++;
+            }
+        }
+        long walkNanos = System.nanoTime() - t0;
+        long after = settled();
+        int resources = 0;
+        int loaded = 0;
+        for (Resource r : cold.resourceSet().getResources()) {
+            resources++;
+            if (r.isLoaded()) {
+                loaded++;
+            }
+        }
+        System.out.printf("mode=%s hub=%s N=%d objects=%d retained=%,d bytes resources=%d loaded=%d "
+                        + "walk=%,d ms%n", mode, hub, size, objects, after - before, resources, loaded, walkNanos / 1_000_000);
+        if (args.length > 5) {
+            Path dump = Path.of(args[5]);
+            Files.deleteIfExists(dump);
+            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class).dumpHeap(dump.toString(), true);
+            Reference.reachabilityFence(cold);
+            Reference.reachabilityFence(root);
+            HeapBreakdown.main(new String[] {dump.toString(), "no.such.Holder"});
+        }
+        Reference.reachabilityFence(cold);
+        Reference.reachabilityFence(root);
+    }
+
+    private static long settled() throws InterruptedException {
+        long used = Long.MAX_VALUE;
+        for (int i = 0; i < 6; i++) {
+            System.gc();
+            Thread.sleep(100);
+            Runtime rt = Runtime.getRuntime();
+            used = Math.min(used, rt.totalMemory() - rt.freeMemory());
+        }
+        return used;
+    }
+}

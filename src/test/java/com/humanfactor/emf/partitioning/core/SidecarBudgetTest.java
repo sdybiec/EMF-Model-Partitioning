@@ -26,7 +26,7 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 /**
  * The sidecars' memory budget (ADR 0017, step 3): over it, the indexes' derived maps go first, then the least
  * recently used shards that hold no change of this session's; what goes is read again when it is next needed; and
- * the manager trims as the outermost operation closes.
+ * the manager trims as the outermost operation closes, and after a load outside any operation.
  */
 class SidecarBudgetTest {
 
@@ -174,7 +174,53 @@ class SidecarBudgetTest {
     private final LibraryMetamodel mm = new LibraryMetamodel();
 
     @Test
-    void theManagerTrimsAsTheOutermostOperationClosesAndOnlyThen() {
+    void recordingAPartitionsEntryKeepsNothingDerivedFromIt() {
+        store();
+        Sidecars session = session();
+        session.locations().setPartitionObjects("p-1", Set.of("o-1-a", "o-1-b")); // as stored: what a load records
+        session.locations().readEntry("p-2");
+        assertEquals(0, session.locations().derivedBytes(), "a load's read and record keep no set of the entry");
+        assertEquals(Set.of("o-1-a", "o-1-b"), session.locations().objectsOf("p-1"));
+        assertTrue(session.locations().derivedBytes() > 0, "a lookup, which a save makes per href, keeps it");
+        session.locations().setPartitionObjects("p-1", Set.of("o-1-a", "o-1-b"));
+        assertEquals(0, session.locations().derivedBytes(), "until the partition is loaded: then it answers itself");
+    }
+
+    @Test
+    void loadingPartitionsKeepsNoSetOfTheirObjectsWhateverTheBudget() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persistLibrary(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        session.setSidecarMemoryBudget(Long.MAX_VALUE); // nothing is trimmed: what is kept is what a load keeps
+        EObject root = session.attachModel(rootId).root();
+        for (EObject branch : mm.many(root, mm.branches)) {
+            assertFalse(branch.eIsProxy(), "each branch's partition is loaded");
+        }
+        assertEquals(0, session.locationIndex.derivedBytes(),
+                "resolving a proxy into each partition kept a set of its objects, and loading it did not drop it");
+    }
+
+    @Test
+    void aLoadOutsideAnyOperationTrimsAndOneInsideWaitsForTheClose() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persistLibrary(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        session.setSidecarMemoryBudget(0);
+        EObject root = session.attachModel(rootId).root();
+        assertEquals(0, session.sidecarMemoryHeld(), "the root's load, outside any operation, trimmed after it");
+
+        try (DefaultEvictionManager.Operation op = session.operation()) {
+            mm.many(root, mm.branches).get(0).eClass(); // loads branch 0's partition, which reads the sidecars
+            assertTrue(session.sidecarMemoryHeld() > 0, "inside an operation a load keeps what it read");
+        }
+        assertEquals(0, session.sidecarMemoryHeld(), "the operation's close trims it");
+
+        mm.many(root, mm.branches).get(1).eClass(); // outside any operation: no close will trim after it
+        assertEquals(0, session.sidecarMemoryHeld(), "a load outside any operation trims after itself");
+    }
+
+    @Test
+    void theManagerTrimsAsTheOutermostOperationClosesAndNotAnInnerOne() {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persistLibrary(base);
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);

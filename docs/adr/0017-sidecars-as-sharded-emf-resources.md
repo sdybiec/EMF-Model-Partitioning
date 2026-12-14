@@ -123,9 +123,10 @@ As section 7 of the design review asks of every redesign:
     - **`.properties` stays** for reading a 1.x store, and behind the internal switch
       `-Dtessera.sidecars=properties` for the tests and measurements that compare the two.
     - The read mix, measured since: 1.07 times the time of `.properties` in XMI, with the same heap.
-- **Step 3 measured** by the warm heap, with and without the bound. **Built on 2026-12-07** as a memory budget,
-  16 MiB by default (`DefaultPartitionManager.setSidecarMemoryBudget`): as the outermost operation closes, over
-  it, the indexes' derived maps go, then the least recently used shards with no unsaved change of the session's;
-  never while a plan is applied. Measured first: the shards held 54 KB in a read-mostly session at 10⁶ objects,
-  but a re-home kept both indexes whole, about 15 MB, and a missed location lookup a map of every object, 93 MB
-  more ([design review, section 20](../research/design-review.md#step-3-as-built-2026-12-07)).
+- **Step 3 measured** by the warm heap, with and without the bound. **Built on 2026-12-07** as a memory budget, 16 MiB
+  by default (`DefaultPartitionManager.setSidecarMemoryBudget`): as the outermost operation closes (and, since
+  2026-12-14, after a load outside any operation), over it, the indexes' derived maps go, then the least recently used
+  shards with no unsaved change of the session's; never while a plan is applied. Measured first: the shards held 54 KB
+  in a read-mostly session at 10⁶ objects, but a re-home kept both indexes whole, about 15 MB, and a missed location
+  lookup a map of every object, 93 MB more ([design review, section
+  20](../research/design-review.md#step-3-as-built-2026-12-07)).

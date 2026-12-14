@@ -60,6 +60,8 @@ final class FaultInjector {
     private long seen;
     /** Reads left until the armed one, which fails; 0 when disarmed. */
     private int readCountdown;
+    /** While the harness observes ({@link #unobserved}): reads and writes neither count nor fail. */
+    private boolean observing;
     private long readsSeen;
     private long readsFailed;
 
@@ -88,6 +90,21 @@ final class FaultInjector {
         readCountdown = 0;
     }
 
+    /**
+     * Run the harness's own reads of Tessera's state: they neither count nor fail, and what is armed stays armed for
+     * Tessera's next operation. An observer's read is not what a fault is aimed at: an invariant check that reads a
+     * sidecar shard a trim dropped would otherwise take the failure meant for the operation after it.
+     */
+    <T> T unobserved(java.util.function.Supplier<T> body) {
+        boolean was = observing;
+        observing = true;
+        try {
+            return body.get();
+        } finally {
+            observing = was;
+        }
+    }
+
     /** Every read so far, armed or not. */
     long readsSeen() {
         return readsSeen;
@@ -95,6 +112,9 @@ final class FaultInjector {
 
     /** Count one read: whether it is the one to fail. Disarms once it fires. */
     private boolean readFailsNow() {
+        if (observing) {
+            return false;
+        }
         readsSeen++;
         if (readCountdown == 0) {
             return false;
@@ -119,6 +139,9 @@ final class FaultInjector {
 
     /** Count one write or delete: whether it is the one to fail. Disarms once it fires. */
     private boolean failsNow() {
+        if (observing) {
+            return false;
+        }
         seen++;
         if (countdown == 0) {
             return false;
