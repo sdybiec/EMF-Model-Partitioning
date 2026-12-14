@@ -114,4 +114,16 @@ public interface ModelAccessStrategy {
      */
     default void onReloaded(java.util.Set<String> partitionIds) {
     }
+
+    /**
+     * Run {@code action}, the manager loading or unloading a partition, so that the application's transaction keeps
+     * no record of it. Its notifications still reach every adapter as they are raised; only a transaction that
+     * collects them, to give its listeners when it closes, keeps none, as they would keep the partition alive until
+     * then.
+     *
+     * <p>Plain: nothing collects them; run it.
+     */
+    default void unrecorded(Runnable action) {
+        action.run();
+    }
 }

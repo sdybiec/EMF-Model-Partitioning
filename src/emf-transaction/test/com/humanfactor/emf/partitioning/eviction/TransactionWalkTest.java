@@ -5,6 +5,7 @@ package com.humanfactor.emf.partitioning.eviction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -84,5 +85,68 @@ class TransactionWalkTest {
         assertEquals(0, proxies[0], "no object read is a proxy");
         assertEquals(BRANCHES * BOOKS, names.size(), "every book read: " + names);
         assertTrue(eviction.residentPartitions().size() <= 2, "back within the budget");
+    }
+
+    /**
+     * EMF Transaction keeps every notification raised in a transaction until it closes, for its listeners, and the
+     * notifications of a partition's load, of its unload and of its root's resolving in its parent's list all name the
+     * root: a walk of the whole model in one read transaction kept every partition it had loaded alive until the read
+     * closed, however many it evicted. The manager loads, unloads and resolves outside what the read records.
+     */
+    @Test
+    void aWalkInAReadTransactionLetsGoOfWhatItEvictsBeforeTheReadCloses() throws InterruptedException {
+        LibraryMetamodel mm = new LibraryMetamodel();
+        URI base = URI.createFileURI(tmp.toString());
+        DefaultPartitionManager builder = LibraryManagers.branchFragmenting(base, mm);
+        Resource monolith = builder.resourceSet().createResource(base.appendSegment("monolith.xmi"));
+        EObject library = mm.create(mm.library);
+        for (int b = 0; b < 6; b++) {
+            EObject branch = mm.create(mm.branch);
+            mm.setName(branch, "B" + b);
+            mm.add(library, mm.branches, branch);
+            EObject shelf = mm.create(mm.shelf);
+            mm.add(branch, mm.shelves, shelf);
+            mm.add(shelf, mm.books, mm.create(mm.book));
+        }
+        monolith.getContents().add(library);
+        String rootId = builder.partition(monolith).id();
+        builder.save();
+
+        DefaultPartitionManager manager =
+                LibraryManagers.branchFragmenting(base, mm, EmfTransactionModelAccessStrategy::over);
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        eviction.setResidentBudget(2);
+        manager.installEviction(eviction);
+        EObject root = manager.attachModel(rootId).root();
+        TransactionalEditingDomain domain = TransactionUtil.getEditingDomain(manager.resourceSet());
+
+        List<WeakReference<EObject>> branches = new ArrayList<>();
+        boolean[] firstCollected = {false};
+        domain.runExclusive(() -> {
+            try (PartitionWalk walk = manager.walk(root)) {
+                while (walk.hasNext()) {
+                    EObject object = walk.next();
+                    if (object.eClass() == mm.branch) {
+                        branches.add(new WeakReference<>(object));
+                    }
+                }
+            }
+            firstCollected[0] = collected(branches.get(0)); // still inside the read
+        });
+        assertEquals(6, branches.size());
+        assertTrue(firstCollected[0], "the first branch, evicted, is let go of while the read is still open");
+    }
+
+    private static boolean collected(WeakReference<?> ref) {
+        for (int i = 0; i < 50 && ref.get() != null; i++) {
+            System.gc();
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return ref.get() == null;
     }
 }

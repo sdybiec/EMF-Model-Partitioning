@@ -107,8 +107,21 @@ final class PartitionResource extends XMIResourceImpl {
         }
         try {
             try {
-                load.run();
-                manager.onPartitionLoaded(this); // register-on-load (§10.5), which reads the sidecars
+                IOException[] unread = new IOException[1];
+                // Unrecorded: an application's transaction that collects notifications would otherwise keep the
+                // loaded root in them until it closes, and so the whole partition, evicted or not.
+                manager.unrecorded(() -> {
+                    try {
+                        load.run();
+                    } catch (IOException e) {
+                        unread[0] = e;
+                        return;
+                    }
+                    manager.onPartitionLoaded(this); // register-on-load (§10.5), which reads the sidecars
+                });
+                if (unread[0] != null) {
+                    throw unread[0];
+                }
             } catch (IOException | RuntimeException failed) {
                 // EMF marks a resource it could not read loaded, and empty, and a lazy load's proxy resolution hides
                 // the failure: navigation would see an unresolved proxy, and no later access would read it again.
@@ -173,7 +186,7 @@ final class PartitionResource extends XMIResourceImpl {
             parents.add(liveContainer(root));
             features.add(root.eContainmentFeature()); // reads the container's class; never resolves
         }
-        super.doUnload();
+        manager.unrecorded(super::doUnload); // as the load: no transaction keeps the evicted tree in its notifications
         for (int i = 0; i < roots.size(); i++) {
             EObject root = roots.get(i);
             EObject stub = EcoreUtil.create(root.eClass());

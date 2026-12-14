@@ -272,6 +272,18 @@ public final class DefaultPartitionManager implements PartitionManager {
         return staleWritePolicy;
     }
 
+    /**
+     * Run {@code action}, a partition's load or unload or a walk's resolving of one, out of what an application's
+     * transaction records ({@link ModelAccessStrategy#unrecorded}). Before the strategy is made, just run it.
+     */
+    void unrecorded(Runnable action) {
+        if (access == null) {
+            action.run();
+        } else {
+            access.unrecorded(action);
+        }
+    }
+
     /** {@link #setSidecarMemoryBudget}: 16 MiB unless the internal switch {@code tessera.sidecarMemoryBudget} says. */
     private volatile long sidecarMemoryBudget = SidecarBudget.fromSwitch();
 
