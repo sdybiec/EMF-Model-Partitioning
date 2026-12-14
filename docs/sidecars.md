@@ -68,8 +68,10 @@ budget allows.
 were measured on a 4-core cloud machine, against the same model split by hand over plain EMF:
 
 - **Loading a partition** reads its catalog shard and its location-index shard, if the session does not hold them.
-  At 10⁶ objects in partitions of 10, a read that loads a partition took 12 to 15 ms against plain EMF's 2 ms;
-  about two thirds of that was the two shard reads. At 10⁴ objects it took 5 to 10 ms.
+  At 10⁶ objects in partitions of 10, a read that loads a partition took 12 to 15 ms against plain EMF's 2 ms,
+  and 5 to 10 ms at 10⁴, in a JVM that had just started. Once Java has compiled the code, one shard read costs
+  0.1 to 0.3 ms for a small shard, plus what its size adds: at 10⁶ objects in partitions of 10, about 0.4 ms for a
+  catalog shard of 22 KB and 1.6 to 2.4 ms for a location-index shard of 55 KB.
 - **A save** checks each reference into an unloaded partition against that partition's location-index shard. With
   one changed partition of 89 objects, the check cost 2.0 ms at 10⁴ objects and 3.5 ms at 10⁶.
 

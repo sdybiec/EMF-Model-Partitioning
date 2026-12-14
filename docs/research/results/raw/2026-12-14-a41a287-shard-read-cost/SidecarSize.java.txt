@@ -1,0 +1,62 @@
+// SCRATCH, archived as run (not maintained code): see README.md
+// SCRATCH: not committed. Sidecar memory and disk per partition and object, with every shard read.
+package com.humanfactor.emf.partitioning.benchmark;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.eclipse.emf.ecore.EObject;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
+import com.humanfactor.emf.partitioning.core.PartitionWalk;
+
+/** {@code SIZE BRANCH_OBJECTS DIR}: persist (if DIR is empty), open cold, walk all, report the sidecars. */
+public final class SidecarSize {
+    public static void main(String[] args) throws Exception {
+        long size = Long.parseLong(args[0]);
+        int s = Integer.parseInt(args[1]);
+        Path dir = Path.of(args[2]);
+        Configuration config = ScenarioSupport.configuration("full-traversal", "tessera", ScenarioSupport.BRANCH,
+                        ScenarioSupport.model(HubPolicy.SHARDED, size, s), 64, Configuration.PARTITIONS, Map.of())
+                .withParam(ExperimentRunner.DATA_SEED_PARAM, "42").withAccessMode(Configuration.PLAIN);
+        if (!Files.exists(dir.resolve("sidecar-format.properties"))) {
+            Files.createDirectories(dir);
+            ScenarioSupport.persist(config, dir);
+        }
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
+        EObject root = cold.open();
+        cold.manager().setSidecarMemoryBudget(Long.MAX_VALUE);
+        long objects = cold.read(() -> {
+            long n = 0;
+            try (PartitionWalk walk = cold.manager().walk(root)) {
+                while (walk.hasNext()) { walk.next(); n++; }
+            }
+            return n;
+        });
+        long partitions;
+        try (Stream<Path> files = Files.walk(dir)) {
+            partitions = files.filter(p -> p.toString().endsWith(".xmi")).count();
+        }
+        long[] disk = new long[3];
+        long[] count = new long[3];
+        String[] prefixes = {"partition-catalog-", "location-index-", "xref-index-"};
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                for (int i = 0; i < 3; i++) {
+                    if (f.getFileName().toString().startsWith(prefixes[i])) { disk[i] += Files.size(f); count[i]++; }
+                }
+            }
+        }
+        long held = cold.manager().sidecarMemoryHeld();
+        System.out.printf("N=%d s=%d objects=%d partitions=%d held=%,d B (%.0f B/partition, %.1f B/object)%n",
+                size, s, objects, partitions, held, (double) held / partitions, (double) held / objects);
+        for (int i = 0; i < 3; i++) {
+            System.out.printf("  %-20s %3d shards, %,12d B on disk, %,9d B a shard%n", prefixes[i], count[i], disk[i],
+                    count[i] == 0 ? 0 : disk[i] / count[i]);
+        }
+    }
+}

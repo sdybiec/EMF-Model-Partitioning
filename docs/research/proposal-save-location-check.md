@@ -56,6 +56,21 @@ The cost has two parts, and the options below act on different ones:
 validation) on a tiny shard and on one of 4,000 IDs. If validation or resource setup is most of the fixed cost, it
 can be cut for every sidecar read at once, which helps every option below and the reads H2's other cells make.
 
+**Step 0, measured in part** (2026-12-14, [raw data](results/raw/2026-12-14-a41a287-shard-read-cost/README.md)):
+whole reads, not their parts. The first read of a shard in a manager, once Java has compiled the code, median of
+128 shards:
+
+| Model | Catalog shard | Location-index shard |
+|---|---|---|
+| 10⁵ objects, partitions of 89 | 0.4 KB: 0.12 to 0.27 ms | 3.7 KB: 0.21 to 0.37 ms |
+| 10⁶ objects, partitions of 89 | 2.9 KB: 0.13 to 0.24 ms | 37 KB: 0.71 to 0.79 ms |
+| 10⁶ objects, partitions of 10 | 22 KB: 0.39 to 0.45 ms | 55 KB: 1.6 to 2.4 ms |
+
+The fixed cost is 0.1 to 0.3 ms a read; at 10⁶ objects most of a location-index read is its size, which is what A
+removes. So A is the first option to take; how the fixed cost splits between opening, parsing and validating is
+still to be timed, and matters for C and for reads of small shards. In a fresh JVM, before Java has compiled it, a
+read costs several times as much (2.4 and 3.0 ms in the last model).
+
 **A. More, smaller shards for the location index.** Hash its keys over 4,096 shards instead of 256 (three hex
 digits). A shard then holds about N / 4,096 IDs, some 250 at 10⁶.
 
@@ -105,7 +120,8 @@ Otherwise it checks as today.
 
 ## 4. Recommendation and how it would be tested
 
-Step 0 first: it is a measurement, and its answer may move the fixed cost for every sidecar. Then A for the location
+Step 0 first: it is a measurement, and its answer may move the fixed cost for every sidecar. Its whole-read part is
+done, and points to A. Then A for the location
 index, as a change of its own. It leaves the check's argument untouched, removes the save's growth with N in this
 cell, and cuts the sidecar writes behind H2's bytes-written result for structural adds. Whether the reverse-reference
 index follows is decided on step 0's and A's numbers. C, if the fixed cost still matters after both, as a proposal of
