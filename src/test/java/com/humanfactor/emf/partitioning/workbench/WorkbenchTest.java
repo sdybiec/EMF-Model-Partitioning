@@ -130,6 +130,37 @@ class WorkbenchTest {
     }
 
     @Test
+    void twinWritesASyntheticModelAndComparesIt() throws IOException {
+        ResourceSet set = new ResourceSetImpl();
+        set.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
+        set.getResourceFactoryRegistry().getExtensionToFactoryMap().put("xmi", new XMIResourceFactoryImpl());
+        Path ecore = tmp.resolve("library.ecore");
+        Resource metamodel = set.createResource(URI.createFileURI(ecore.toString()));
+        metamodel.getContents().add(mm.pkg);
+        metamodel.save(Map.of());
+        Path model = tmp.resolve("library.xmi");
+        Resource instance = set.createResource(URI.createFileURI(model.toString()));
+        instance.getContents().add(library(4));
+        instance.save(Map.of());
+        Path twin = tmp.resolve("twin.xmi");
+
+        int status = run("twin", model.toString(), ecore.toString(), "--out", twin.toString(), "--scale", "3",
+                "--seed", "9", "--fragment", "Library.branches");
+
+        assertEquals(0, status, err());
+        assertTrue(out().contains("Twin at scale 3, seed 9: 37 objects from an original of 13"), out());
+        assertTrue(out().contains("Every statistic is within tolerance"), out());
+        assertTrue(out().contains("Candidate given: Library.branches"), out());
+        assertTrue(Files.size(twin) > 0);
+        assertEquals(0, run("profile", twin.toString(), ecore.toString(), "--fragment", "Library.branches"),
+                err());
+        assertTrue(out().contains("13 partitions, 37 objects"), out());
+
+        assertEquals(2, run("twin", model.toString(), ecore.toString()));
+        assertTrue(err().contains("twin needs --out"), err());
+    }
+
+    @Test
     void mistakesPrintTheUsageAndExitWithTwo() throws IOException {
         assertEquals(2, run());
         assertTrue(err().contains("usage: workbench inspect"));

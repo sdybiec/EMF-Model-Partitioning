@@ -5,6 +5,7 @@ package com.humanfactor.emf.partitioning.workbench;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import com.humanfactor.emf.partitioning.core.StoreInspection;
 
@@ -196,6 +197,85 @@ public final class WorkbenchReport {
             body.append(histogram(p.sizes(), "objects in a partition"));
         }
         return page("Partitioning profile", body.toString());
+    }
+
+    // ---------------------------------------------------------------- twin
+
+    /** How far a statistic may stray from what is expected before the comparison marks it. */
+    static final double TOLERANCE = 0.15;
+
+    /** How far, in containment levels, a mean reach may stray before the comparison marks it. */
+    static final double DEPTH_TOLERANCE = 0.25;
+
+    /**
+     * A twin compared with its original, as text: each statistic side by side, with counts expected to grow by the
+     * scale and means expected to stay the same; then, for each candidate, how the two would partition.
+     *
+     * @param original the original's statistics
+     * @param twin     the twin's statistics
+     * @param scale    the scale the twin was generated at
+     * @param seed     the seed it was generated with
+     * @param profiles for each candidate, the original's profile and the twin's
+     * @return the text, ending with a newline
+     */
+    public static String twinText(ModelStatistics original, ModelStatistics twin, double scale, long seed,
+            List<StructureProfiler.Profile[]> profiles) {
+        StringBuilder out = new StringBuilder();
+        out.append(String.format(Locale.ROOT, "Twin at scale %s, seed %d: %d objects from an original of %d%n%n",
+                trim(scale), seed, twin.objects(), original.objects()));
+        Map<String, Double> a = original.summary();
+        Map<String, Double> b = twin.summary();
+        java.util.TreeSet<String> keys = new java.util.TreeSet<>(a.keySet());
+        keys.addAll(b.keySet());
+        int width = Math.max(30, keys.stream().mapToInt(String::length).max().orElse(0));
+        out.append(String.format(Locale.ROOT, "%-" + width + "s %12s %12s %9s %9s%n", "statistic", "original", "twin",
+                "ratio", "expected"));
+        int off = 0;
+        for (String key : keys) {
+            double x = a.getOrDefault(key, 0.0);
+            double y = b.getOrDefault(key, 0.0);
+            double expected = original.expectedRatio(key, scale);
+            double ratio = x == 0 ? (y == 0 ? expected : Double.POSITIVE_INFINITY) : y / x;
+            boolean flagged = key.endsWith("mean depth")
+                    ? Math.abs(y - x) > DEPTH_TOLERANCE // a depth near 0 makes a ratio meaningless
+                    : Math.abs(ratio / expected - 1) > TOLERANCE;
+            off += flagged ? 1 : 0;
+            out.append(String.format(Locale.ROOT, "%-" + width + "s %12s %12s %9s %9s%s%n", key, number(x),
+                    number(y), Double.isInfinite(ratio) ? "-" : String.format(Locale.ROOT, "%.2f", ratio),
+                    trim(expected), flagged ? "  !" : ""));
+        }
+        out.append(off == 0 ? "\nEvery statistic is within tolerance of what was expected.\n"
+                : "\n" + off + " statistic(s) marked ! differ from what was expected by more than 15% (mean depths:"
+                        + " by more than " + DEPTH_TOLERANCE + " levels).\n");
+        if (original.outside > 0) {
+            out.append(original.outside)
+                    .append(" cross-reference(s) of the original leave the model; the twin has none.\n");
+        }
+        for (StructureProfiler.Profile[] pair : profiles) {
+            StructureProfiler.Profile o = pair[0];
+            StructureProfiler.Profile t = pair[1];
+            out.append('\n').append("Candidate ").append(o.name()).append(": ")
+                    .append(String.join(", ", o.fragmenting())).append('\n');
+            out.append(String.format(Locale.ROOT, "  %-26s %10s %10s%n", "", "original", "twin"));
+            out.append(String.format(Locale.ROOT, "  %-26s %10d %10d%n", "partitions", o.partitions(),
+                    t.partitions()));
+            out.append(String.format(Locale.ROOT, "  %-26s %10d %10d%n", "median size", o.percentile(50),
+                    t.percentile(50)));
+            out.append(String.format(Locale.ROOT, "  %-26s %10d %10d%n", "p90 size", o.percentile(90),
+                    t.percentile(90)));
+            out.append(String.format(Locale.ROOT, "  %-26s %9.1f%% %9.1f%%%n", "crossing references",
+                    o.crossingShare() * 100, t.crossingShare() * 100));
+        }
+        return out.toString();
+    }
+
+    private static String number(double value) {
+        return value == Math.rint(value) && Math.abs(value) < 1e15 ? String.valueOf((long) value)
+                : String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    private static String trim(double value) {
+        return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
     }
 
     // ---------------------------------------------------------------- helpers
