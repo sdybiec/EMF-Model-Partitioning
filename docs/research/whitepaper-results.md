@@ -166,14 +166,16 @@ commits), paid here by workloads that use none of it.
 
 The split modes' memory slopes are within 0.01 of their plain-access values, and their save-time slopes within 0.015;
 each verdict would be the same under EMF Transaction. The monolith holds about 20% more heap under EMF Transaction
-(389 against 320 MiB at 10⁶).
+(389 against 320 MiB at 10⁶). The hand-split's live heap after a full traversal, 138.80 MiB under EMF Transaction
+against 37.86 MiB under plain access, is mostly stale entries in EMF's own detached-ID map, left by a walk in one read
+transaction ([follow-up](experiment-plan.md#follow-up-what-evicted-partitions-leave-reachable)).
 
 ## 8. Runs out of memory
 
 At the equal 1 GiB heap, recorded as outcomes: the monolith at 3·10⁶ objects in the cold start and the cold random
 reads (it ran at the 12 GiB heap beside them); and **both split modes in the fan-out traversal under `ROOT` at 10⁶**,
-where a shared writer's books span the model. Why the budget does not bound that traversal is not established by these
-runs; §9 shows the memory is held outside the resident partitions.
+where a shared writer's books span the model. The budget did not bound that traversal because partitions that stayed
+loaded kept dead copies of evicted ones alive (§9).
 
 ## 9. Exploratory steps
 
@@ -220,7 +222,11 @@ not loaded, though k above 1 was not profiled. H2's primary outcome is at k = 1,
 **Fan-out traversal.** Under `SHARDED` Tessera takes 2.01× the hand-split's time (322.16 against 160.19 ms), nearly
 flat in N. Under `ROOT` the live heap of both split modes grows with N (slopes 1.045 and 1.073, to 3·10⁵) while 64
 partitions stay resident, so memory is held outside the resident partitions, consistent with both running out of
-memory at 10⁶ (§8). What holds it is not established.
+memory at 10⁶ (§8). A follow-up on a cloud machine
+([exploratory](experiment-plan.md#follow-up-what-evicted-partitions-leave-reachable)) traced Tessera's to the shared
+writers in the root: their `books` lists kept the books of evicted partitions, and through each book's container chain
+a dead copy of its whole branch. Fixed after 2.1.0, the same fan-out completes at 10⁶ objects in 1 GiB, leaving 83.9
+MB. The hand-split's dead copies are held by its root resource's ID maps.
 
 **Full traversal.** Time grows with N in every mode, Tessera's with slope 0.705, at 1.14× the hand-split's. Memory is
 not bounded by B, against the plan's expectation: after visiting every object, with 64 partitions resident, Tessera's

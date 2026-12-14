@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: EPL-2.0
+// SCRATCH: not to be committed. The full or fan-out traversal as the scenarios run it, in either access mode, then the
+// settled heap and, given a file, a live heap dump split by HeapBreakdown.
+
+package com.humanfactor.emf.partitioning.benchmark;
+
+import java.lang.management.ManagementFactory;
+import java.lang.ref.Reference;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.resource.Resource;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator;
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
+import com.humanfactor.emf.partitioning.benchmark.heap.HeapBreakdown;
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
+import com.humanfactor.emf.partitioning.core.PartitionWalk;
+import com.sun.management.HotSpotDiagnosticMXBean;
+
+/** {@code prepare|measure MODE HUB SIZE DIR [DUMP]}, with {@code -Dworkload=full|fanout -Daccess=plain|emf_transaction}. */
+public final class ScratchMemoryDump {
+
+    public static void main(String[] args) throws Exception {
+        String step = args[0];
+        String mode = args[1];
+        HubPolicy hub = HubPolicy.valueOf(args[2]);
+        long size = Long.parseLong(args[3]);
+        Path dir = Path.of(args[4]);
+        String workload = System.getProperty("workload", "full");
+        String access = System.getProperty("access", Configuration.PLAIN);
+        boolean mono = mode.equals(Configuration.MONOLITH);
+        Configuration config = ScenarioSupport.configuration(workload.equals("fanout") ? "fan-out" : "full-traversal",
+                        mode, mono ? ScenarioSupport.NONE : ScenarioSupport.BRANCH, ScenarioSupport.model(hub, size),
+                        mono ? null : 64, mono ? null : Configuration.PARTITIONS, Map.of())
+                .withParam(ExperimentRunner.DATA_SEED_PARAM, "42").withParam("writers", "8")
+                .withParam("writer_seed", "7").withAccessMode(access);
+        if (step.equals("prepare")) {
+            Files.createDirectories(dir);
+            ScenarioSupport.persist(config, dir);
+            return;
+        }
+        long before = settled();
+        ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
+        EObject root = cold.open();
+        long t0 = System.nanoTime();
+        long visited = workload.equals("fanout") ? fanOut(cold, root, config) : full(cold, root);
+        long walkMs = (System.nanoTime() - t0) / 1_000_000;
+        long after = settled();
+        java.lang.reflect.Field det = org.eclipse.emf.ecore.xmi.impl.XMLResourceImpl.class
+                .getDeclaredField("DETACHED_EOBJECT_TO_ID_MAP");
+        det.setAccessible(true);
+        Map<?, ?> detached = (Map<?, ?>) det.get(null);
+        int live = detached.size(); // size() expunges the entries whose keys were collected
+        long afterExpunge = settled();
+        System.out.printf("detached map: %,d live entries; retained after expunging it %,d bytes%n", live,
+                afterExpunge - before);
+        int resources = 0;
+        int loaded = 0;
+        for (Resource r : cold.resourceSet().getResources()) {
+            resources++;
+            if (r.isLoaded()) {
+                loaded++;
+            }
+        }
+        System.out.printf("workload=%s access=%s mode=%s hub=%s N=%d visited=%d retained=%,d bytes resources=%d "
+                        + "loaded=%d walk=%,d ms%n", workload, access, mode, hub, size, visited, after - before,
+                resources, loaded, walkMs);
+        if (System.getProperty("idMaps") != null) { // each resource's ID map: size, and where a sample of it points
+            for (Resource r : cold.resourceSet().getResources()) {
+                if (!(r instanceof org.eclipse.emf.ecore.xmi.impl.XMLResourceImpl x)) continue;
+                Map<String, EObject> ids = x.getIDToEObjectMap();
+                if (ids.size() < 1000) continue;
+                int proxies = 0, elsewhere = 0, own = 0;
+                for (EObject o : ids.values()) {
+                    if (o.eIsProxy()) proxies++;
+                    else if (o.eResource() == r) own++;
+                    else elsewhere++;
+                }
+                System.out.printf("ID map of %s (loaded %b): %,d ids; %,d own objects, %,d proxies, %,d in other "
+                        + "resources; eObjectToID %,d%n", r.getURI().lastSegment(), r.isLoaded(), ids.size(), own,
+                        proxies, elsewhere, x.getEObjectToIDMap().size());
+            }
+        }
+        if (System.getProperty("scanStatics") != null) {
+            scanStatics();
+        }
+        if (args.length > 5) {
+            Path dump = Path.of(args[5]);
+            Files.deleteIfExists(dump);
+            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class).dumpHeap(dump.toString(), true);
+            Reference.reachabilityFence(cold);
+            Reference.reachabilityFence(root);
+            HeapBreakdown.main(new String[] {dump.toString(), "no.such.Holder"});
+        }
+        Reference.reachabilityFence(cold);
+        Reference.reachabilityFence(root);
+    }
+
+    private static long full(ScenarioSupport.ColdModel cold, EObject root) {
+        return cold.read(() -> {
+            long objects = 0;
+            if (cold.manager() != null) {
+                try (PartitionWalk walk = cold.manager().walk(root)) {
+                    long half = Long.getLong("half", -1);
+                    while (walk.hasNext()) {
+                        walk.next().eClass();
+                        objects++;
+                        if (objects == half) {
+                            try {
+                                System.out.printf("mid-walk settled heap: %,d bytes%n", settled());
+                            } catch (InterruptedException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        }
+                    }
+                }
+            } else {
+                long half = Long.getLong("half", -1);
+                for (Iterator<EObject> all = root.eAllContents(); all.hasNext(); ) {
+                    all.next().eClass();
+                    objects++;
+                    if (objects == half) {
+                        try {
+                            System.out.printf("mid-walk settled heap: %,d bytes%n", settled());
+                            String mid = System.getProperty("midDump");
+                            if (mid != null) {
+                                Files.deleteIfExists(Path.of(mid));
+                                ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class)
+                                        .dumpHeap(mid, true);
+                            }
+                        } catch (Exception e) {
+                            throw new IllegalStateException(e);
+                        }
+                    }
+                }
+            }
+            return objects;
+        });
+    }
+
+    private static long fanOut(ScenarioSupport.ColdModel cold, EObject root, Configuration config) throws Exception {
+        LibraryMetamodel mm = cold.mm();
+        int sharedWriters = ExtendedLibraryGenerator.Config.defaults(0, 1).sharedWriters();
+        List<int[]> sample = FanOutScenario.sample(cold.layout(), sharedWriters, config.intParam("writers"),
+                Long.parseLong(config.param("writer_seed")));
+        Method writerOf = FanOutScenario.class.getDeclaredMethod("writer", ScenarioSupport.ColdModel.class,
+                EObject.class, int[].class);
+        writerOf.setAccessible(true);
+        long visited = 0;
+        java.util.List<EObject> writers = new java.util.ArrayList<>();
+        for (int[] pick : sample) {
+            visited += cold.read(() -> {
+                try {
+                    EObject writer = (EObject) writerOf.invoke(null, cold, root, pick);
+                    writers.add(writer);
+                    List<EObject> books = mm.many(writer, mm.writerBooks);
+                    long n = 0;
+                    for (int b = 0; b < books.size(); b++) {
+                        books.get(b).eGet(mm.bookTitle);
+                        n++;
+                    }
+                    return n;
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        }
+        if (System.getProperty("cutProxyContainers") != null) { // counterfactual: a proxy keeps no container
+            long cut = 0;
+            long proxies = 0;
+            for (EObject writer : writers) {
+                List<?> basic = ((org.eclipse.emf.ecore.util.InternalEList<?>) writer.eGet(mm.writerBooks)).basicList();
+                System.out.printf("  writer books: %,d entries, %,d distinct objects%n", basic.size(),
+                        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>()).size()
+                                + new java.util.HashSet<>(basic.stream().map(System::identityHashCode).toList()).size());
+                for (Object o : ((org.eclipse.emf.ecore.util.InternalEList<?>) writer.eGet(mm.writerBooks)).basicList()) {
+                    org.eclipse.emf.ecore.InternalEObject book = (org.eclipse.emf.ecore.InternalEObject) o;
+                    if (book.eIsProxy()) {
+                        proxies++;
+                    }
+                    if (book.eIsProxy() && book.eInternalContainer() != null) {
+                        book.eBasicSetContainer(null, -1, null);
+                        cut++;
+                    }
+                }
+            }
+            System.out.printf("sampled writers' books: %,d proxies, %,d of them cut from their old containers%n",
+                    proxies, cut);
+        }
+        return visited;
+    }
+
+    /** Every static Map field over 1,000 entries: class path jars and directories, and the JDK's modules. */
+    @SuppressWarnings("removal")
+    private static void scanStatics() throws Exception {
+        java.lang.reflect.Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        uf.setAccessible(true);
+        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) uf.get(null);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (String entry : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
+            Path p = Path.of(entry);
+            if (entry.endsWith(".jar") && Files.exists(p)) {
+                try (java.util.jar.JarFile jar = new java.util.jar.JarFile(entry)) {
+                    jar.stream().map(java.util.jar.JarEntry::getName).filter(n -> n.endsWith(".class"))
+                            .forEach(names::add);
+                }
+            } else if (Files.isDirectory(p)) {
+                try (var files = Files.walk(p)) {
+                    files.filter(f -> f.toString().endsWith(".class")).forEach(f -> names.add(p.relativize(f).toString()));
+                }
+            }
+        }
+        java.nio.file.FileSystem jrt = java.nio.file.FileSystems.getFileSystem(java.net.URI.create("jrt:/"));
+        try (var files = Files.walk(jrt.getPath("/modules"))) {
+            files.filter(f -> f.toString().endsWith(".class")).forEach(f -> {
+                String s2 = f.toString().substring("/modules/".length());
+                names.add(s2.substring(s2.indexOf('/') + 1));
+            });
+        }
+        for (String name : names) {
+            String cn = name.substring(0, name.length() - 6).replace('/', '.');
+            if (cn.contains("module-info") || cn.contains("package-info")) continue;
+            try {
+                Class<?> c = Class.forName(cn, false, ScratchMemoryDump.class.getClassLoader());
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                    Object v = unsafe.getObject(unsafe.staticFieldBase(f), unsafe.staticFieldOffset(f));
+                    if (v instanceof Map<?, ?> m && m.size() > 1000) {
+                        Object k = null;
+                        Object val = null;
+                        for (Map.Entry<?, ?> e : m.entrySet()) {
+                            k = e.getKey();
+                            val = e.getValue();
+                            break;
+                        }
+                        String ks = String.valueOf(k);
+                        System.out.printf("STATIC %s.%s: %s of %,d entries; a key %s = %s, value %s%n", cn,
+                                f.getName(), v.getClass().getName(), m.size(),
+                                k == null ? null : k.getClass().getName(),
+                                ks.substring(0, Math.min(120, ks.length())), val);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // a class that cannot be loaded or read
+            }
+        }
+    }
+
+    private static long settled() throws InterruptedException {
+        long used = Long.MAX_VALUE;
+        for (int i = 0; i < 6; i++) {
+            System.gc();
+            Thread.sleep(100);
+            Runtime rt = Runtime.getRuntime();
+            used = Math.min(used, rt.totalMemory() - rt.freeMemory());
+        }
+        return used;
+    }
+}

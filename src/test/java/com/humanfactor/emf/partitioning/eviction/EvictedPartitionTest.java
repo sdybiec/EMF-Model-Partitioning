@@ -140,6 +140,48 @@ class EvictedPartitionTest {
     }
 
     /**
+     * A partition that stays loaded may keep a cross-reference to an object of an evicted one: under the model
+     * generator's {@code ROOT} hub policy, a writer in the root holds books from every branch. EMF's unload turns
+     * the book into a proxy in place, and before each dead copy let go of its container, that proxy kept its shelf,
+     * its branch and the rest of the evicted tree alive through its container chain: one dead copy of a branch
+     * for every book held, every time the branch was loaded.
+     */
+    @Test
+    void anObjectALoadedPartitionStillReferencesKeepsNoMoreOfItsEvictedTreeThanItself() {
+        LibraryMetamodel mm = new LibraryMetamodel();
+        EReference favourites = EcoreFactory.eINSTANCE.createEReference();
+        favourites.setName("favourites");
+        favourites.setEType(mm.book);
+        favourites.setUpperBound(-1);
+        mm.library.getEStructuralFeatures().add(favourites);
+        Fixture f = partitioned(3, mm);
+        Partition branch = f.branches().get(0);
+        EObject shelf = mm.many(branch.root(), mm.shelves).get(0);
+        EObject book = mm.many(shelf, mm.books).get(0);
+        mm.add(f.root.root(), favourites, book); // the root partition refers to the branch's book
+        WeakReference<EObject> shelfRef = new WeakReference<>(shelf);
+        WeakReference<EObject> branchRef = new WeakReference<>(branch.root());
+        shelf = null;
+
+        evictAllBut(f, f.root);
+        assertFalse(branch.isLoaded());
+        assertTrue(f.root.isLoaded());
+
+        @SuppressWarnings("unchecked")
+        EObject held = ((InternalEList<EObject>) f.root.root().eGet(favourites, false)).basicGet(0);
+        assertSame(book, held, "the loaded root still refers to the evicted book");
+        assertTrue(held.eIsProxy());
+        assertNull(((InternalEObject) held).eInternalContainer(), "the dead copy let go of its shelf");
+        book = null;
+        held = null;
+        assertTrue(collected(shelfRef), "so the book the root holds does not keep its evicted shelf alive");
+        assertTrue(collected(branchRef), "nor its branch");
+        @SuppressWarnings("unchecked")
+        List<EObject> resolved = (List<EObject>) f.root.root().eGet(favourites);
+        assertEquals("Book 0", mm.getName(resolved.get(0)), "and the reference resolves to a reload");
+    }
+
+    /**
      * A metamodel whose containment has a container reference as its opposite (EMF's extended library has
      * {@code Library.parentBranch}) saves that reference in each child partition, as an {@code href} to the
      * parent. Reopened cold, a loaded branch's container is then a <em>proxy</em> for the parent, not the live

@@ -1,0 +1,17 @@
+code,workload,mode,hub_policy,access_mode,model_size_objects,item,value
+facb403,fanout,tessera,root,plain,99968,resident/evicted_subtree bytes,99597072
+facb403,fanout,tessera,root,plain,99968,term resident bytes,107389208
+facb403,fanout,tessera,root,plain,99968,largest retainer: a sampled writer with 1364 books (bytes),27537200
+facb403,fanout,tessera,root,plain,99968,second: a writer with 490 books (bytes),13742256
+facb403,fanout,tessera,root,plain,99968,third: a writer with 464 books (bytes),12508048
+facb403,fanout,tessera,root,plain,99968,root resource ID map entries,1144
+facb403,fanout,tessera,root,plain,99968,of them proxies,1123
+facb403,fanout,hand-split,root,plain,99968,root resource ID map entries (after the proxies were cut),267610
+facb403,fanout,hand-split,root,plain,99968,of them proxies,267589
+facb403,fanout,hand-split,root,plain,99968,resident/stubs bytes (after the proxies were cut),85772008
+facb403,full,hand-split,sharded,emf_transaction,300026,XMLResourceImpl.DETACHED_EOBJECT_TO_ID_MAP entries,227679
+facb403,full,hand-split,sharded,emf_transaction,300026,XMLResourceImpl.DETACHED_EOBJECT_TO_ID_MAP retained bytes,33112304
+facb403,full,hand-split,sharded,emf_transaction,300026,term runtime bytes,38697584
+facb403,full,hand-split,sharded,plain,300026,term runtime bytes,12946976
+facb403,full,hand-split,sharded,emf_transaction,150000-of-300026,TransactionImpl notification list retained bytes (mid-walk),86148208
+facb403,full,hand-split,sharded,emf_transaction,150000-of-300026,ResourceImpl setModified notifications held (mid-walk),412960
