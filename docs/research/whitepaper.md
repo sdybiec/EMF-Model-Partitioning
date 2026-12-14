@@ -649,6 +649,14 @@ the lookup term grows with N / S. **Test:** hash the location index over 4,096 s
 [the proposal](proposal-save-location-check.md)) and measure the save and read cells again; the growth with N should
 fall about sixteenfold, and the fixed part should remain.
 
+*Tested, and partly supported* ([follow-up](experiment-plan.md#follow-up-t1-more-location-index-shards)). In a scratch
+build with 4,096 location-index shards, at 10⁶ objects the read cell at 10 objects a partition was about 30% faster
+(p95 13.6 to 9.5 ms) and the save's growth from 10⁴ to 10⁶ halved (2.8 to 1.4 ms), rather than falling sixteenfold;
+the save's other reads, which kept 256 shards, probably carry the rest. At 10⁴ objects the read cell was slower (326
+against 260 ms): with a shard for nearly every partition, a working set reads more shards. The lookup term of the cost
+model is therefore *reads × (fixed cost + a shard's size)*, and more shards trade the second factor against the
+first. The fix the theory points to is a shard count chosen from the store's size, or entries readable one at a time.
+
 **T2. Tessera's best partition size is coarser than plain EMF's, because its fixed cost per load is larger.** A
 partition's size trades a fixed cost per load (opening the file, two index reads, registering it) against loading
 objects nobody asked for. The hand-split's reads were fastest at 10 objects a partition, Tessera's at 89: a larger
