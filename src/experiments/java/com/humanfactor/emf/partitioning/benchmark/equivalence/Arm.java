@@ -702,6 +702,11 @@ abstract class Arm {
             return manager.resourceSet().getURIConverter().exists(uri, null);
         }
 
+        /** Run the harness's own reads of this arm's state, out of the injected faults' reach. */
+        <T> T unobserved(java.util.function.Supplier<T> body) {
+            return faults.unobserved(body);
+        }
+
         /** The injected read failures that have fired in this arm's sessions so far. */
         long readsFailed() {
             return faults.readsFailed();
