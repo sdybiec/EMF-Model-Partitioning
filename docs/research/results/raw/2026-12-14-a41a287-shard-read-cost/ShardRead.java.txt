@@ -1,0 +1,58 @@
+// SCRATCH, archived as run (not maintained code): see README.md
+// SCRATCH: not committed. ShardRead SIZE BRANCH_OBJECTS DIR: open the model cold in fresh managers, time cold reads
+// of catalog and location-index shards, half of them as warm-up.
+package com.humanfactor.emf.partitioning.benchmark;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import com.humanfactor.emf.partitioning.benchmark.data.ExtendedLibraryGenerator.HubPolicy;
+import com.humanfactor.emf.partitioning.benchmark.runner.Configuration;
+import com.humanfactor.emf.partitioning.benchmark.runner.ExperimentRunner;
+import com.humanfactor.emf.partitioning.core.ShardTiming;
+
+public final class ShardRead {
+    public static void main(String[] args) throws Exception {
+        long size = Long.parseLong(args[0]);
+        int s = Integer.parseInt(args[1]);
+        Path dir = Path.of(args[2]);
+        Configuration config = ScenarioSupport.configuration("full-traversal", "tessera", ScenarioSupport.BRANCH,
+                        ScenarioSupport.model(HubPolicy.SHARDED, size, s), 64, Configuration.PARTITIONS, Map.of())
+                .withParam(ExperimentRunner.DATA_SEED_PARAM, "42").withAccessMode(Configuration.PLAIN);
+        if (!Files.exists(dir.resolve("sidecar-format.properties"))) {
+            Files.createDirectories(dir);
+            ScenarioSupport.persist(config, dir);
+        }
+        List<String> ids = ShardTiming.onePerShard(dir);
+        List<String> warm = ids.subList(0, ids.size() / 2);
+        List<String> measured = ids.subList(ids.size() / 2, ids.size());
+        long catalogBytes = 0, locationBytes = 0;
+        try (var files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String n = f.getFileName().toString();
+                if (n.startsWith("partition-catalog-")) catalogBytes += Files.size(f);
+                if (n.startsWith("location-index-")) locationBytes += Files.size(f);
+            }
+        }
+        for (int round = 0; round < 3; round++) {
+            for (String kind : List.of("catalog", "location")) {
+                ScenarioSupport.ColdModel cold = ScenarioSupport.coldModel(config, dir);
+                cold.open();
+                long[] first = ShardTiming.time(cold.manager(), warm, kind); // JIT warm-up on the other half
+                if (round == 0) {
+                    long[] head = java.util.Arrays.copyOf(first, Math.min(20, first.length));
+                    System.out.printf("N=%d s=%d %-8s FIRST 20 reads in a fresh JVM: %s%n", size, s, kind,
+                            ShardTiming.summary(head));
+                }
+                long[] micros = ShardTiming.time(cold.manager(), measured, kind);
+                if (round > 0) {
+                    System.out.printf("N=%d s=%d %-8s shard %6.1f KB on disk: %s%n", size, s, kind,
+                            (kind.equals("catalog") ? catalogBytes : locationBytes) / 256.0 / 1024,
+                            ShardTiming.summary(micros));
+                }
+            }
+        }
+    }
+}

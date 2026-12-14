@@ -63,6 +63,8 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **What evicted partitions leave reachable** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-facb403-fan-out-memory/`). The fan-out under `ROOT` grew because a loaded partition's cross-references kept dead copies of evicted partitions alive through their container chains; fixed after 2.1.0, each dead copy lets go of its container, and the fan-out completes at 10⁶ objects in 1 GiB. The hand-split's 138.80 MiB under EMF Transaction is EMF's detached-ID map left full of stale entries by a walk in one read transaction. |
 | 2026-12-14 | **A long read under EMF Transaction no longer holds what Tessera evicts** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-6d4ef09-unrecorded-reads/`). Loads, unloads and the walk's resolves run in a read-only child transaction that collects no notifications; halfway through a walk at 3·10⁵ objects, 20.2 MB instead of 79.5. A walk with `eAllContents()` still holds what it resolved. |
 | 2026-12-14 | **Read latency and heap at small partitions traced** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-3a69d1f-read-latency-heap/`). At 10 objects a partition, two thirds of Tessera's partition load at 10⁶ objects is two sidecar shard reads, the location check before resolving and the catalog lookup; a shard grows with the model. H1b's extra cost per partition is mostly sidecar shards the working set read, counted as resident objects, bounded by the sidecar budget since #156, plus a bookkeeping record of about 90 bytes for every partition. |
+| 2026-12-14 | **The equivalence gate passes after 2.1.0's memory fixes** ([findings](#findings), eighteenth round; raw data in `results/raw/2026-12-14-a41a287/`): 20,000 sequences on `a41a287`, with #156, #157 and #158, every cell clean. |
+| 2026-12-14 | **What one shard read costs, and the catalog lookup measured** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-a41a287-shard-read-cost/`). A shard read costs 0.1 to 0.3 ms plus what its size adds: a 55 KB location-index shard 1.6 to 2.4 ms once compiled. The catalog lookup on a first load can safely take the holder's model (R4; both suites pass), but skipping it left read time within the noise. Corrects the read-latency row's "two thirds": that was of CPU samples in fresh JVMs; once compiled, the two shard reads are about 2 to 3 ms of an 8 ms load. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1414,6 +1416,13 @@ applied, 439,369 comparisons, about 46,300 injected write faults and 7,500 read 
 failed fork. The confirmatory runs measure 2.0.1 (the `v2.0.1` tag), whose gate is the sixteenth round's; this
 one is the release's own.
 
+**Eighteenth round, the gate after 2.1.0's memory fixes.** On `a41a287`, `main` with #156 (the location index
+keeps no object IDs of a loaded partition; a load outside any operation trims the sidecars), #157 (an unloaded
+partition's dead copies let go of their containers) and #158 (a long read under EMF Transaction keeps none of
+Tessera's own loads and unloads), 2026-12-14 ([raw data](results/raw/2026-12-14-a41a287/)). **Every cell clean**:
+20,000 sequences, 1,846,891 operations applied, 439,242 comparisons, 46,141 injected write faults and 7,365 read
+faults, no divergence and no failed fork.
+
 ## Confirmatory results
 
 The confirmatory runs, 2026-12-08 to 2026-12-11: all 20 steps of the [runbook](confirmatory-runs.md), on 2.0.1
@@ -1637,8 +1646,28 @@ partition in H1b's fit (1,502 against 811 bytes).
   partitions. The save-time follow-up found the same cost. **Why fine partitions pay most:** at 10 objects a
   partition a read crosses into an unloaded partition far more often; at 1,000 loads are rare and the gap is 1.13×.
 - **What would cut it:** options A and B of [the proposal](proposal-save-location-check.md) shrink what one lookup
-  reads, for loads as for saves. The catalog lookup may also be avoidable when the bookkeeping already records the
-  partition's model; whether that is safe is not checked.
+  reads, for loads as for saves. The catalog lookup was the other candidate; it is avoidable, but saves little
+  (below).
+- **What one shard read costs** (later the same day, on `main` at `a41a287`, [raw
+  data](results/raw/2026-12-14-a41a287-shard-read-cost/README.md)): the first read of a shard in a manager, timed
+  once Java has compiled the code, median of 128 shards. A tiny shard costs 0.1 to 0.3 ms; above that the cost
+  follows the shard's size. At 10⁶ objects with partitions of 89, a catalog shard (2.9 KB) costs 0.13 to 0.24 ms and
+  a location-index shard (37 KB) 0.71 to 0.79 ms; with partitions of 10, 0.39 to 0.45 ms (22 KB) and 1.6 to 2.4 ms
+  (55 KB). In a fresh JVM, before Java has compiled it, the first reads cost 2.4 and 3.0 ms in that last model.
+- **The profile overstated the lookups.** Its 68% is of CPU samples in fresh forks, whose first 90 loads also pay
+  for compiling Tessera's longer load path. Once compiled, the two shard reads of a load at 10⁶ objects with
+  partitions of 10 cost about 2 to 3 ms of it, not 8 to 10.
+- **The catalog lookup on a first load can be skipped, and saves little.** Invariant R4 already requires a
+  partition's model to be that of the partition holding its root, and the bookkeeping records that holder for each
+  child partition as its parent loads. With a scratch switch taking a first-loaded partition's model from its holder
+  when the holder is loaded: both full suites passed (746 plain, 789 under EMF Transaction), and in neither did the
+  holder's model differ from the catalog's, which the switch also checked on every such load. In this cell at 10⁶
+  objects the profile shows no catalog read left, but the read phase took 780 ms against 771 ms without the switch
+  (medians of 3 forks), p95 13.3 against 13.9 ms: within the noise. Whichever sidecar read comes first in a fresh
+  JVM pays for compiling the parsing; without the catalog's, the location index's pays it. Once compiled, the
+  catalog read is about 0.4 ms of a load that takes about 8 ms. Not worth a change of its own.
+- **Part of the gap is warm-up.** This cell measures 200 reads in a fresh JVM, so part of Tessera's p95 gap at fine
+  partitions is compiling a longer load path; a long-running process would see less of it. Not measured.
 
 **Heap per partition.**
 

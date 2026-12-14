@@ -1,0 +1,11 @@
+# read_split.py.txt (in ../2026-12-14-3a69d1f-read-latency-heap/) over holder-on-profiled's two recordings, not kept
+
+== tessera-10^6-holder-on: 107 samples
+    50.5%  location check before resolving (currentLocation)   (of which shard reads 45.8%)
+     0.9%  load: location-index entry (readEntry)   (of which shard reads  0.0%)
+     0.9%  load: admit / eviction   (of which shard reads  0.0%)
+     6.5%  load: sidecar trim   (of which shard reads  0.0%)
+    14.0%  load: other in onPartitionLoaded   (of which shard reads  0.0%)
+    17.8%  partition XMI load   (of which shard reads  0.0%)
+     9.3%  other   (of which shard reads  0.0%)
+   shard reads in all: 45.8%

@@ -1,0 +1,56 @@
+// SCRATCH, archived as run (not maintained code): see README.md
+// SCRATCH: not committed. Times cold reads of single sidecar shards through the manager's own catalog and index.
+package com.humanfactor.emf.partitioning.core;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class ShardTiming {
+    private static final Pattern PARTITION = Pattern.compile("partition=\"([^\"]+)\"");
+
+    /** One partition ID from each catalog shard of the store in {@code dir}, by shard. */
+    public static List<String> onePerShard(Path dir) throws Exception {
+        TreeMap<String, String> byShard = new TreeMap<>();
+        try (var files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("partition-catalog-") && name.endsWith(".sxmi")) {
+                    Matcher m = PARTITION.matcher(Files.readString(f));
+                    if (m.find()) {
+                        byShard.put(name, m.group(1));
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(byShard.values());
+    }
+
+    /** Microseconds of each cold read: {@code kind} "catalog" or "location", one shard per id. */
+    public static long[] time(DefaultPartitionManager manager, List<String> ids, String kind) {
+        long[] micros = new long[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            long t0 = System.nanoTime();
+            if (kind.equals("catalog")) {
+                manager.catalog.modelIdOf(id);
+            } else {
+                manager.locationIndex.readEntry(id);
+            }
+            micros[i] = (System.nanoTime() - t0) / 1000;
+        }
+        return micros;
+    }
+
+    public static String summary(long[] micros) {
+        long[] s = micros.clone();
+        Arrays.sort(s);
+        return String.format("n=%d median %.2f ms, p10 %.2f, p90 %.2f", s.length, s[s.length / 2] / 1000.0,
+                s[s.length / 10] / 1000.0, s[s.length * 9 / 10] / 1000.0);
+    }
+}

@@ -136,9 +136,11 @@ size is best at neither, and the largest is clearly apart from it on both. H3 is
 The hand-split's curve differs: its reads are fastest at the finest size. Tessera's overhead is largest at fine
 partitions (6.5× the hand-split's read latency and 6.4× its persist time at 10 objects) and nearly gone at 1,000
 (1.13× and 1.20×). An exploratory profile
-([follow-up](experiment-plan.md#follow-up-read-latency-and-heap-at-small-partitions)) puts two thirds of Tessera's
-partition load at 10⁶ objects in two sidecar shard reads, the location check before resolving a reference and the
-catalog lookup, each parsing a shard that grows with the model; fine partitions load far more often.
+([follow-up](experiment-plan.md#follow-up-read-latency-and-heap-at-small-partitions)) traces it to each load
+reading two sidecar shards, for the location check before resolving a reference and for the catalog lookup, each
+parsing a shard that grows with the model, while fine partitions load far more often. Once Java has compiled them,
+the two reads are about 2 to 3 ms of a load of about 8 ms at 10⁶ objects; this cell's 200 reads in a fresh JVM
+also pay for compiling Tessera's longer load path.
 
 ## 5. Opening a model, and the budget
 

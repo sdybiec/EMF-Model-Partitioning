@@ -1,0 +1,26 @@
+# SCRATCH switch, applied only for the holder-on runs (-Dscratch.holderModel=true); never committed
+diff --git a/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java b/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
+index 8168421..53add84 100644
+--- a/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
++++ b/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
+@@ -1660,7 +1660,19 @@ public final class DefaultPartitionManager implements PartitionManager {
+             // Read what registering needs before changing anything: a sidecar read that fails then leaves the
+             // partition as it was, and its resource is unloaded again (PartitionReadException). The sidecars keep
+             // the shards they read, so the writes below read nothing.
+-            String storedModelId = catalog.modelIdOf(id);
++            // SCRATCH: the model of the partition recorded as holding this one's root, when it is loaded (R4)
++            String holderId = bookkeeping.containingPartitionId(id);
++            DefaultPartition holder = holderId == null ? null : bookkeeping.byId(holderId);
++            String storedModelId = Boolean.getBoolean("scratch.holderModel") && bookkeeping.byResource(resource) == null
++                    && holder != null && holder.isLoaded() ? holder.modelId() : catalog.modelIdOf(id);
++            if (Boolean.getBoolean("scratch.holderModelCheck") && holder != null && holder.isLoaded()
++                    && bookkeeping.byResource(resource) == null) {
++                String fromCatalog = catalog.modelIdOf(id);
++                if (fromCatalog != null && !fromCatalog.equals(holder.modelId())) {
++                    System.err.println("SCRATCH-MISMATCH holder model " + holder.modelId() + " for " + id
++                            + ", catalog " + fromCatalog);
++                }
++            }
+             locationIndex.readEntry(id);
+             DefaultPartition partition = bookkeeping.byResource(resource);
+             if (partition != null) {
