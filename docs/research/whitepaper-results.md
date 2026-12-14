@@ -172,12 +172,62 @@ each verdict would be the same under EMF Transaction. The monolith holds about 2
 
 At the equal 1 GiB heap, recorded as outcomes: the monolith at 3·10⁶ objects in the cold start and the cold random
 reads (it ran at the 12 GiB heap beside them); and **both split modes in the fan-out traversal under `ROOT` at 10⁶**,
-where a shared writer's books span the model. Why the budget does not bound that traversal is not established by
-these runs.
+where a shared writer's books span the model. Why the budget does not bound that traversal is not established by these
+runs; §9 shows the memory is held outside the resident partitions.
 
-## 9. Not yet analysed
+## 9. Exploratory steps
 
-The raw data of these steps is published, and their analysis is still to be scripted: the cold random reads (step
-9), save times for change kinds X and O and for 4 to 64 changed partitions (steps 12 and 13; their bytes written are
-above), the fan-out and full traversals (15, 16), dynamic against generated objects (17 to 19), and the
-microbenchmarks (20).
+The steps outside the primary outcomes are reported in the generated [exploratory
+report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md), scripted after the data. They decide nothing.
+Plain access, `SHARDED` and 10⁶ objects unless stated.
+
+**Dynamic against generated objects.** No verdict changes when the model objects are generated classes instead of
+dynamic EMF:
+
+| Outcome, Tessera at 10⁶ | Generated ÷ dynamic |
+|---|--:|
+| Live heap, read mix | 0.98 |
+| Save time, one change | 1.01 |
+| H3's p95 read latency and persist time, `SHARDED` and `ROOT` | 0.91 to 1.08 |
+
+Tessera's bytes written are identical under both. Every verdict is the same under both implementations, so the threat
+to internal validity that Methods names does not bear on the results.
+
+**Cold random reads** (open cold, then 200 reads over 64 hot branches at B = 16). Tessera's open-and-read time grows
+with slope 0.096 [0.089, 0.102], the hand-split's 0.081 and the monolith's 0.606. Tessera's p95 read latency grows
+with slope 0.097 [0.090, 0.103]; the hand-split's is flat (0.008). At 10⁶ Tessera takes 1.36× the hand-split's
+open-and-read time, with 1.86× its p95 read latency and 1.47× its live heap. Locality matters to both split modes
+alike: from high to low locality the partitions loaded rise from 70 to 134, and Tessera's p95 read latency from 9.40
+to 13.60 ms. At 3·10⁶ objects both split modes complete in 1 GiB (Tessera 2,019.78 ms, hand-split 1,152.53 ms), while
+the monolith needs the 12 GiB heap (11.3 s).
+
+**Save time for other changes.** For a cross-partition reference (X) Tessera's save takes 10.93 ms, 8.73× the
+hand-split's; for an edit maintaining an opposite across partitions (O), 26.61 ms, 12.07×. Under `ROOT`, where O
+rewrites the root partition, both split modes grow with N (Tessera 640.73 ms, hand-split 124.68 ms). With k changed
+partitions:
+
+| Mode | k = 1 | k = 4 | k = 16 | k = 64 | Slope over k |
+|---|--:|--:|--:|--:|---|
+| Tessera | 9.17 ms | 36.48 ms | 101.67 ms | 243.43 ms | 0.793 [0.788, 0.861] |
+| Hand-split | 1.30 ms | 2.88 ms | 7.32 ms | 19.85 ms | 0.654 [0.643, 0.671] |
+| Monolith | 1,605.28 ms | 1,606.19 ms | 1,624.79 ms | 1,633.08 ms | 0.004 [0.002, 0.005] |
+
+Both split modes' saves grow less than proportionally with k, and the monolith's does not grow at all. But Tessera's
+save-time slope over N rises with k, from 0.109 at k = 1 to 0.334 [0.323, 0.342] at k = 64, while the hand-split's
+stays flat. That fits the location check of §3, which runs for each reference a save writes into a partition that is
+not loaded, though k above 1 was not profiled. H2's primary outcome is at k = 1, so its verdict is unchanged.
+
+**Fan-out traversal.** Under `SHARDED` Tessera takes 2.01× the hand-split's time (322.16 against 160.19 ms), nearly
+flat in N. Under `ROOT` the live heap of both split modes grows with N (slopes 1.045 and 1.073, to 3·10⁵) while 64
+partitions stay resident, so memory is held outside the resident partitions, consistent with both running out of
+memory at 10⁶ (§8). What holds it is not established.
+
+**Full traversal.** Time grows with N in every mode, Tessera's with slope 0.705, at 1.14× the hand-split's. Memory is
+not bounded by B, against the plan's expectation: after visiting every object, with 64 partitions resident, Tessera's
+live heap is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). Handles left by eviction, one of the
+plan's predicted size-dependent terms, grow with the partitions visited; these runs do not separate them from other
+terms.
+
+**Microbenchmarks** (JMH). A build-session update and save takes 695.9 µs in Tessera at 10⁶, 2.80× the hand-split's
+249.0 µs, and grows faster with N (slope 0.312 against 0.163). A containment hop costs 21.1 ns in every mode. A
+cross-reference into a partition that is not loaded costs 410.2 µs, 1.10× the hand-split's, and does not grow with N.
