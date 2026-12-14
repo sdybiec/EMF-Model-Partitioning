@@ -129,8 +129,13 @@ public final class DefaultPartitionUriResolver implements PartitionUriResolver {
         return name == null ? fragmentRootId : name.toString();
     }
 
-    /** The id a file name stands for: the inverse of {@link #fileName}, and a raw (legacy) name read as itself. */
-    static String idOf(String fileName) {
+    /**
+     * The id a file name stands for: the inverse of {@link #fileName}, and a raw (legacy) name read as itself.
+     *
+     * @param fileName a partition file's name, without its extension
+     * @since 2.3.0
+     */
+    public static String idOf(String fileName) {
         if (fileName.indexOf(ESCAPE) < 0) {
             return fileName;
         }

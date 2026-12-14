@@ -1,0 +1,253 @@
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+
+# Proposal: Tessera Workbench, tools to analyse a model's partitioning
+
+**Status:** draft, for decision. Phase 1 is built (section 7); its user guide is [Tessera Workbench](../workbench.md).
+
+**The decision asked for:** whether to build a workbench of analysis tools for Tessera's users, in the shape and
+order below, and the open questions in section 8.
+
+**Recommendation:** an analysis engine with no user interface, inside Tessera's repository, driven first by a
+command line that writes text and HTML reports; then a trace recorder and a replay bench built on the research
+runner; then an advisor; an Eclipse view last, over the same engine. Tessera itself gains one read-only inspection
+API and richer run-time metrics, which the engine and any other tool use.
+
+## 1. Why
+
+Granularity, where a model is cut into partitions, is the main performance lever Tessera offers, and the
+[experiments](whitepaper.md) show it is an empirical choice: the best size depends on the model, the workload, the
+store and the JVM. At 10⁶ objects, Tessera's p95 read latency was 13.7 ms with partitions of 89 objects, 16.3 ms
+with 10 and 24.1 ms with 1,000, and its overhead against a hand-written split ran from 1.1× to 7.9× with partition
+size. Today an adopter has three aids: `statistics()` and its
+advisory `StatisticsReport`, an adaptive granularity controller that is off by default, and research harnesses that
+run only on the study's library model. None answers the adopter's question, *how should I partition my model, for
+my workload?*, and none shows what is in a store without opening it for editing.
+
+## 2. Scope
+
+**In scope:**
+
+- **Inspecting a store**, read-only: its partitions and their sizes, its models, its sidecars and their shards, and
+  whether they agree.
+- **Profiling a model's structure:** for each containment reference that could be a partition boundary, how many
+  partitions it would make, how large, and how many references would cross between them.
+- **Observing a running application:** what Tessera's loads, lookups and evictions cost, as metrics.
+- **Recording a workload and replaying it** against candidate partitionings, measured as the study measured them.
+- **Generating synthetic models and workloads** that match a real model's statistics, at any size, to show what
+  each Tessera setting does to them (section 6).
+- **Advising:** a recommended partitioning and budget, the trade-offs between candidates, and what a change would
+  cost to migrate to.
+- **Checking a store's integrity:** Tessera's invariants and the sidecars' validity.
+
+**Out of scope:** editing models; a modelling IDE; changing a store (migration is advised, not done, until a later
+phase decides otherwise); monitoring dashboards, for which the metrics are exported to tools that exist; general
+test-data generation.
+
+## 3. Who uses it, and for what
+
+| User | Question | Tool |
+|---|---|---|
+| Developer adopting Tessera | Which references should be partition boundaries? | Structure profiler |
+| Developer tuning | Which candidate partitioning is fastest for my workload, and at what memory? | Recorder and replay bench |
+| Operator | What is in this store, and is it healthy? | Store inspector, integrity check |
+| Operator | Is the sidecar budget right? Why are reads slow? | Run-time metrics, advisor |
+| Maintainer | Did a release change a store's layout or cost? | Inspector reports compared over time |
+
+## 4. Architecture
+
+```text
+  command line      HTML / text reports      (later) Eclipse views, JMX console
+        \                  |                      /
+         +--------- analysis engine (workbench) -+
+         |   inspector  profiler  bench  advisor  simulator
+         |
+  Tessera's inspection API (read-only)   Tessera's run-time metrics   research runner (forks, statistics)
+```
+
+- **The engine** is plain Java with no user-interface dependency. Each tool is a class that takes an input (a store,
+  a model, a trace) and returns a result record; reports render results; front ends only parse arguments and call
+  the engine. So the same analysis serves the command line, CI, a notebook and, later, an IDE.
+- **Where it lives.** Phase 1 is a package, `com.humanfactor.emf.partitioning.workbench`, in Tessera's artifact, as
+  `observability` and `granularity` are: it needs no dependency Tessera does not have. When a phase brings one (an
+  Eclipse target platform, a charting library), the workbench moves to a module of its own.
+- **Through an API, not internals.** The engine reads a store only through the inspection API (section 5), never
+  through Tessera's package-private classes, so a change to Tessera's internals changes one API's implementation,
+  not the tools.
+- **Scale.** The engine analyses models larger than its own heap. The inspector reads sidecars and file sizes and
+  loads no partition. The profiler works on a model that fits in memory in phase 1; a later version walks a stored
+  model with Tessera's evicting walk.
+
+## 5. What it needs from Tessera
+
+### 5.1 A read-only inspection API
+
+`com.humanfactor.emf.partitioning.core.StoreInspection` (new, public):
+
+```java
+StoreInspection.Report report = StoreInspection.inspect(URI base);           // a store on the file system
+StoreInspection.Report report = StoreInspection.inspect(URIConverter c, URI base);  // any store EMF can read
+```
+
+`Report` is a snapshot of records:
+
+- `format`: the sidecars' format, from the store's marker (`xmi`, `properties`, or none);
+- `partitions`: for each partition file, its ID, file size, model (from the catalog), the number of objects it holds
+  (from the location index) and the number of objects in other partitions it refers to (from the reverse-reference
+  index);
+- `models`: for each model, its partitions and their total size;
+- `sidecars`: for each sidecar, its shard files, their total size and its entries;
+- `findings`: disagreements, each a line: a partition file with no catalog entry, a catalog entry with no file, a
+  location entry for a partition that is not stored.
+
+**It never writes.** It opens no manager, takes no lock, writes no marker and migrates no shard, so it is safe on a
+store a running application is using; what it reports is that moment's files, which a concurrent save may change.
+It loads no partition.
+
+### 5.2 Richer run-time metrics
+
+`PartitioningStatistics` gains the quantities the study found decide granularity, all counters or timers kept
+without loading anything:
+
+- loads, and the time they take, split into reading the partition and the sidecar lookups a load makes;
+- boundary crossings (proxy resolutions), and how many found their partition already loaded (the hit ratio it
+  already reports);
+- objects loaded, against objects a load's caller then touched, where cheap to know;
+- sidecar shard reads, hits and the memory held (`sidecarMemoryHeld()` today).
+
+They are exported as Java Management Extensions (JMX) beans, so an operator's monitoring reads them without a
+dependency in Tessera. Phase 1 does not include them; phase 2 needs them.
+
+### 5.3 Later
+
+A trace hook (phase 2): a listener on the access strategy that records which objects an operation touched, by ID,
+without holding them. A read-only walk over a stored model (phase 3), for profiling models larger than the heap.
+
+## 6. Synthetic data and workloads
+
+A user deciding on settings rarely has a production-sized model and a production workload to hand, and running
+every candidate against the real thing is slow. The workbench can instead generate representative data and
+workloads, then show what each Tessera setting does to them. The recommendation is a *statistical twin*: profile
+the user's own model and workload, generate synthetic ones with the same statistics at any size, and replay them
+under each setting. Most of the machinery exists: the research runner's model generator and scenarios, and phase 1's
+profiler.
+
+### 6.1 Generating the data
+
+| Option | How it works | Strength | Weakness |
+|---|---|---|---|
+| **A. From the metamodel alone** | Fill each containment from a size distribution; add cross-references at a chosen density and locality | Needs only the `.ecore`; works before any data exists | Every parameter is a guess |
+| **B. Statistical twin** (recommended) | Profile a real model, then generate new ones with the same statistics at any size | Realistic structure at the sizes that matter; copies no values | Matches only the statistics it measures |
+| **C. Clone and scale** | Copy real subtrees with new IDs up to the target size | The most realistic structure | Copies the user's data; repeats its patterns exactly |
+| **D. The study's library generator** | Reuse the research runner's generator: hub policies, partition sizes, locality, skew | Validated, and comparable with the [whitepaper](whitepaper.md) | Not the user's metamodel |
+
+A twin must capture the statistics that drive Tessera's costs, as the study found them:
+
+- the size distribution of each fragmenting containment, which sets the partition sizes;
+- the fan-out of the other containments;
+- cross-reference density, and how far references reach: the same partition, a nearby one, or anywhere;
+- hubs: objects that many others reference;
+- attribute sizes, which drive bytes on disk and heap, generated as lengths only, never copied values;
+- the number of models in a store.
+
+The phase 1 profiler computes some of these already; recording per-reference distributions gives option B its input.
+Option A is B's fallback when there is no model yet. Option C is offered only with an explicit warning that it
+copies data.
+
+### 6.2 Generating the workloads
+
+| Option | How it works | Trade-off |
+|---|---|---|
+| **Templates** | The study's scenarios as presets: cold random reads, the update-save change kinds A, X, O and S, build sessions, full traversal, fan-out | Comparable with published results; may not match the user's application |
+| **A parametric mix** | An operation mix (navigate, read, edit, add, move, delete, save) with access skew (uniform or Zipf), locality and session length | Flexible; its parameters are still guesses |
+| **Recorded traces** | Record the real application with phase 2's recorder, then replay the trace, or fit a parametric mix to it so it scales | The most faithful; needs instrumentation, and traces hold object IDs |
+
+### 6.3 The settings it compares
+
+- **Granularity:** which references fragment the model, and so how large partitions are.
+- **Eviction:** the budget B and the eviction policy.
+- **Sidecars:** their format, and later their shard count (the whitepaper's T1).
+- **Access mode:** plain access or EMF Transaction.
+- **Store:** the local file system, or S3 with its latency, real or simulated.
+- **JVM:** heap size and garbage collector.
+
+### 6.4 Considerations
+
+1. **Validity is the main risk.** Synthetic data is realistic only in the statistics it models. Every report
+   compares the twin's profile with the real model's, says which statistics were not matched, and describes its
+   results as holding under those assumptions, not as predictions.
+2. **Measure with the study's rigour.** Forked JVMs, warm-up (T6 showed that JIT compilation inflates latency in a
+   fresh JVM), repeated runs and confidence intervals, through the research runner rather than new harness code.
+   Show differences against a baseline setting, with their intervals, rather than declaring a winner.
+3. **Simulate first, then measure.** A cost model calibrated by the bench gives instant what-if sweeps: the
+   whitepaper's lookup cost, shard reads × (fixed cost + a part that grows with shard size), plus per-load and
+   per-partition heap terms. Real replays then confirm the two or three best candidates. Sweeping every combination
+   of settings with real runs costs too much.
+4. **Generation must scale.** Building a monolith first fails at 10⁶ to 10⁷ objects (the monolith needed 490 MiB
+   at 10⁶), so the generator writes straight into a partitioned store, a partition at a time. Each configuration
+   needs a store of its own, which costs disk and time.
+5. **Generated models must be valid.** Random generation breaks `eOpposite` pairs, required features, multiplicity
+   bounds, abstract classes and the user's own `EValidator` and OCL constraints. The generator enforces the
+   structural rules; for the rest the options are to ignore them, to repair what fails, or to take a factory the
+   user supplies for their domain objects. It uses generated code or dynamic EMF as the application does; the
+   study found little difference between them, but the twin should not assume it.
+6. **Reproducibility.** Each report records the seed and every generator parameter.
+7. **Privacy.** A twin keeps statistics, never values. Traces keep object IDs, which can be hashed.
+8. **The environment.** A laptop with local files advises poorly for production on S3. The bench can inject store
+   latency, and is meant to run where production runs.
+9. **Scope.** This generates data for performance experiments; it is not a general test-data tool. It models only
+   the statistics that move Tessera's costs.
+
+### 6.5 Where it fits the phases
+
+- **Phase 2:** the twin generator (option B, with A as its fallback), the workload templates and a parametric mix,
+  replay on the bench, and the profile extended to record per-reference distributions.
+- **Phase 3:** the calibrated simulator for what-if sweeps, and fitting a mix from recorded traces.
+- **Validation first:** generate twins of the study's library model and check that the bench reproduces the
+  whitepaper's partition-size and eviction results before trusting it on other models.
+
+## 7. Phases
+
+**Phase 1: inspect and profile** (built; see [Tessera Workbench](../workbench.md)).
+
+- The inspection API (5.1), with tests on stores of each format and on a store with disagreements.
+- `StructureProfiler`: given a model in memory and candidate fragmenting references, for each candidate set the
+  number of partitions, the distribution of their sizes (objects), and the share of cross-references that would
+  cross a partition boundary; flags partitions that are too fine or too coarse against the study's guidance.
+- Reports: text and a self-contained HTML page.
+- A command line: `inspect <store>` and `profile <model> <metamodel> --fragment Class.reference ...`.
+- Done when: both commands run on the library sample and on a store written by each format, with tests, and a docs
+  page tells a user how to run them.
+
+**Phase 2: measure.** The run-time metrics (5.2) and their JMX beans; a trace recorder; a replay bench that
+partitions a model each candidate way into its own store and replays a trace in forked JVMs with warm-up, built on
+the research runner, reporting p50 and p95 latency, heap, save time and bytes, with confidence intervals; the
+synthetic twin generator and workload templates (section 6). Done when the bench reproduces the study's
+partition-size result on the library model, from a twin as well as from the original.
+
+**Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
+trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes
+fitted from recorded traces (section 6); integrity
+checks (invariants and sidecar validation) as a command.
+
+**Phase 4: in the IDE.** Eclipse views over the engine: a store explorer, the profile beside the `.ecore`, and the
+bench's results as charts.
+
+## 8. Open questions
+
+1. **Where the workbench lives after phase 1:** a module of this repository, or a repository of its own.
+2. **Versioning:** released with Tessera, or on its own schedule against the inspection API.
+3. **Whether it may change a store** in a later phase (repartitioning, migration), and under what safeguards.
+4. **Which Eclipse release** phase 4 targets.
+5. **How a user supplies valid domain objects** to the generator when their constraints go beyond the metamodel's
+   structure: repair, a factory hook, or both (section 6.4).
+
+## 9. Risks
+
+- **Scope.** A workbench invites becoming an IDE. The scope above is the guard: analyse and advise on partitioning.
+- **Misleading measurements.** A bench run on a laptop advises poorly for production on an object store. Reports say
+  where they were measured, and the bench is meant to run where production runs.
+- **Unrepresentative synthetic data.** A twin that misses a statistic that matters gives confident, wrong
+  advice. Reports compare the twin with the real model and name what was not matched (section 6.4).
+- **Drift from Tessera's internals.** The inspection API is the boundary; its tests run with Tessera's.
+- **Reading a store in use.** The inspector's report is a moment's view and may show a save half done; it says so,
+  and re-reading is the remedy.

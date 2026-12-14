@@ -73,6 +73,7 @@ nav:
   - Guides:
       - Configuration & operations: configuration-guide.md
       - Sidecar shards: sidecars.md
+      - Workbench: workbench.md
       - Code tour: code-tour.md
   - Reference:
       - Architecture: architecture.md
@@ -116,6 +117,7 @@ not_in_nav: |
   research/proposal-thread-contract.md
   research/proposal-split-merge-save.md
   research/proposal-save-location-check.md
+  research/proposal-workbench.md
   research/whitepaper.md
   research/results/**
 
