@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.workbench;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EClass;
+import org.eclipse.emf.ecore.EClassifier;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl;
+import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
+
+import com.humanfactor.emf.partitioning.core.StoreInspection;
+
+/**
+ * The Tessera Workbench's command line. Phase 1 has two commands, both read-only:
+ *
+ * <pre>
+ * inspect &lt;store-directory&gt; [--html &lt;file&gt;]
+ * profile &lt;model.xmi&gt; &lt;metamodel.ecore&gt; [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
+ *         [--fine n] [--coarse n] [--html &lt;file&gt;]
+ * </pre>
+ *
+ * <p>{@code inspect} reports what a Tessera store holds: its partitions, models, sidecars, and where the files and the
+ * sidecars disagree. It never writes to the store. {@code profile} loads a monolithic model and reports how it would
+ * partition under each candidate set of fragmenting containment references. The {@code --fragment} options together
+ * form one candidate; each {@code --candidate} names another.
+ *
+ * <p>Both print text to standard output; {@code --html} also writes a self-contained HTML page. The exit status is 0
+ * on success, 1 when {@code inspect} has findings, and 2 on a usage or input error.
+ *
+ * @since 2.3.0
+ */
+public final class Workbench {
+
+    static final String USAGE = """
+            usage: workbench inspect <store-directory> [--html <file>]
+                   workbench profile <model.xmi> <metamodel.ecore> [--fragment Class.reference]...
+                                     [--candidate name=Class.ref,Class.ref]... [--fine n] [--coarse n]
+                                     [--html <file>]
+            """;
+
+    private Workbench() {
+    }
+
+    /**
+     * Runs the command line and exits with its status.
+     *
+     * @param args the arguments
+     */
+    public static void main(String[] args) {
+        System.exit(run(args, System.out, System.err));
+    }
+
+    /**
+     * Runs one command.
+     *
+     * @param args the arguments
+     * @param out  where results go
+     * @param err  where errors and usage go
+     * @return the exit status: 0 on success, 1 when an inspection has findings, 2 on a usage or input error
+     */
+    public static int run(String[] args, PrintStream out, PrintStream err) {
+        if (args.length == 0 || args[0].equals("--help") || args[0].equals("-h")) {
+            (args.length == 0 ? err : out).print(USAGE);
+            return args.length == 0 ? 2 : 0;
+        }
+        try {
+            return switch (args[0]) {
+                case "inspect" -> inspect(rest(args), out);
+                case "profile" -> profile(rest(args), out);
+                default -> throw new UsageException("unknown command: " + args[0]);
+            };
+        } catch (UsageException e) {
+            err.println("workbench: " + e.getMessage());
+            err.print(USAGE);
+            return 2;
+        } catch (IOException | RuntimeException e) {
+            err.println("workbench: " + e);
+            return 2;
+        }
+    }
+
+    private static int inspect(List<String> args, PrintStream out) throws IOException {
+        Path html = null;
+        Path store = null;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.equals("--html")) {
+                html = Path.of(value(args, ++i, arg));
+            } else if (arg.startsWith("--")) {
+                throw new UsageException("unknown option for inspect: " + arg);
+            } else if (store == null) {
+                store = Path.of(arg);
+            } else {
+                throw new UsageException("inspect takes one store directory");
+            }
+        }
+        if (store == null) {
+            throw new UsageException("inspect needs a store directory");
+        }
+        if (!Files.isDirectory(store)) {
+            throw new UsageException("not a directory: " + store);
+        }
+        StoreInspection.Report report = StoreInspection.inspect(store);
+        out.print(WorkbenchReport.text(report));
+        if (html != null) {
+            Files.writeString(html, WorkbenchReport.html(report), StandardCharsets.UTF_8);
+            out.println("\nwrote " + html);
+        }
+        return report.findings().isEmpty() ? 0 : 1;
+    }
+
+    private static int profile(List<String> args, PrintStream out) throws IOException {
+        List<String> positional = new ArrayList<>();
+        List<String> fragments = new ArrayList<>();
+        Map<String, List<String>> candidates = new LinkedHashMap<>();
+        Path html = null;
+        int fine = StructureProfiler.DEFAULT_FINE;
+        int coarse = StructureProfiler.DEFAULT_COARSE;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            switch (arg) {
+                case "--fragment" -> fragments.add(value(args, ++i, arg));
+                case "--candidate" -> {
+                    String spec = value(args, ++i, arg);
+                    int eq = spec.indexOf('=');
+                    if (eq <= 0 || eq == spec.length() - 1) {
+                        throw new UsageException("--candidate takes name=Class.ref,Class.ref, got " + spec);
+                    }
+                    candidates.put(spec.substring(0, eq), List.of(spec.substring(eq + 1).split(",")));
+                }
+                case "--fine" -> fine = number(value(args, ++i, arg), arg);
+                case "--coarse" -> coarse = number(value(args, ++i, arg), arg);
+                case "--html" -> html = Path.of(value(args, ++i, arg));
+                default -> {
+                    if (arg.startsWith("--")) {
+                        throw new UsageException("unknown option for profile: " + arg);
+                    }
+                    positional.add(arg);
+                }
+            }
+        }
+        if (positional.size() != 2) {
+            throw new UsageException("profile needs a model and its metamodel");
+        }
+        if (!fragments.isEmpty()) {
+            Map<String, List<String>> all = new LinkedHashMap<>();
+            all.put("given", fragments);
+            all.putAll(candidates);
+            candidates = all;
+        }
+        if (candidates.isEmpty()) {
+            throw new UsageException("profile needs --fragment or --candidate");
+        }
+        ResourceSet resources = new ResourceSetImpl();
+        resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
+        resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                .put(Resource.Factory.Registry.DEFAULT_EXTENSION, new XMIResourceFactoryImpl());
+        List<EPackage> packages = registerMetamodel(resources, positional.get(1));
+        Resource model = resources.getResource(fileUri(positional.get(0)), true);
+        StructureProfiler profiler = new StructureProfiler(fine, coarse);
+        List<StructureProfiler.Profile> profiles = new ArrayList<>();
+        for (Map.Entry<String, List<String>> candidate : candidates.entrySet()) {
+            Set<EReference> references = new LinkedHashSet<>();
+            for (String label : candidate.getValue()) {
+                references.add(reference(packages, label.trim()));
+            }
+            List<EObject> roots = List.copyOf(model.getContents());
+            profiles.add(profiler.profile(candidate.getKey(), roots, references));
+        }
+        out.print(WorkbenchReport.text(profiles));
+        if (html != null) {
+            Files.writeString(html, WorkbenchReport.html(profiles), StandardCharsets.UTF_8);
+            out.println("wrote " + html);
+        }
+        return 0;
+    }
+
+    /** Loads a metamodel and registers its packages, nested ones included, in the resource set. */
+    static List<EPackage> registerMetamodel(ResourceSet resources, String path) {
+        Resource ecore = resources.getResource(fileUri(path), true);
+        List<EPackage> packages = new ArrayList<>();
+        ecore.getAllContents().forEachRemaining(o -> {
+            if (o instanceof EPackage p) {
+                packages.add(p);
+                resources.getPackageRegistry().put(p.getNsURI(), p);
+            }
+        });
+        if (packages.isEmpty()) {
+            throw new UsageException("no packages in " + path);
+        }
+        return packages;
+    }
+
+    /** Finds {@code Class.reference} in the given packages; the reference must be a containment. */
+    static EReference reference(List<EPackage> packages, String label) {
+        int dot = label.lastIndexOf('.');
+        if (dot <= 0 || dot == label.length() - 1) {
+            throw new UsageException("expected Class.reference, got " + label);
+        }
+        String className = label.substring(0, dot);
+        String featureName = label.substring(dot + 1);
+        for (EPackage p : packages) {
+            EClassifier classifier = p.getEClassifier(className);
+            if (classifier instanceof EClass eClass) {
+                EStructuralFeature feature = eClass.getEStructuralFeature(featureName);
+                if (feature instanceof EReference reference) {
+                    if (!reference.isContainment()) {
+                        throw new UsageException(label + " is not a containment reference");
+                    }
+                    return reference;
+                }
+                throw new UsageException(className + " has no reference " + featureName);
+            }
+        }
+        throw new UsageException("no class " + className + " in the metamodel");
+    }
+
+    private static URI fileUri(String path) {
+        Path file = Path.of(path).toAbsolutePath();
+        if (!Files.isRegularFile(file)) {
+            throw new UsageException("not a file: " + path);
+        }
+        return URI.createFileURI(file.toString());
+    }
+
+    private static List<String> rest(String[] args) {
+        return List.of(args).subList(1, args.length);
+    }
+
+    private static String value(List<String> args, int i, String option) {
+        if (i >= args.size()) {
+            throw new UsageException(option + " needs a value");
+        }
+        return args.get(i);
+    }
+
+    private static int number(String value, String option) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new UsageException(option + " takes a whole number, got " + value);
+        }
+    }
+
+    /** A mistake in the command line, reported with the usage. */
+    static final class UsageException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UsageException(String message) {
+            super(message);
+        }
+    }
+}
