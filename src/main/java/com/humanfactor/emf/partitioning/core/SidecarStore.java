@@ -90,6 +90,12 @@ final class SidecarStore {
         return converter != null && directory != null;
     }
 
+    /** The format the store's marker names, or {@code null} if it has none: read, never written. */
+    synchronized SidecarFormat marked() {
+        readMarker();
+        return marked;
+    }
+
     /**
      * The format the store's shards are read and written in: its marker's, or, with none, this session's setting. Reads
      * the marker the first time it is asked.
