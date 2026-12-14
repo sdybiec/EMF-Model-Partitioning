@@ -72,6 +72,7 @@ nav:
       - Tutorial: tutorial.md
   - Guides:
       - Configuration & operations: configuration-guide.md
+      - Sidecar shards: sidecars.md
       - Code tour: code-tour.md
   - Reference:
       - Architecture: architecture.md

@@ -325,7 +325,8 @@ that hold none of the session's unsaved changes. What it drops is read again fro
 needed, with other sessions' writes since. The default, 16 MiB, keeps both indexes of a model of about 10⁶
 objects whole. A lower budget saves heap at the cost of reading again: at 10⁶ objects, the next save that moves
 objects reads each index in 75 to 110 ms. `Long.MAX_VALUE` keeps everything a session reads.
-`manager.sidecarMemoryHeld()` gives the estimate now.
+`manager.sidecarMemoryHeld()` gives the estimate now. How the shards work, what they cost at each partition size,
+and how to size this budget: [Sidecar shards](sidecars.md).
 
 ---
 
@@ -352,7 +353,8 @@ Granularity is the primary performance and memory lever (§4, §12).
   ~10⁴–10⁵× a pointer hop, experiment #8), fewer files, but more heap per load and less sharing.
 - **Finer (smaller) partitions** — smaller working set and eviction granularity, but more
   cross-partition references and reload churn (experiment #6 shows diminishing returns as the
-  budget rises).
+  budget rises), and more sidecar lookups: each load reads two shards that grow with the model
+  ([Sidecar shards](sidecars.md)).
 - **Rule of thumb:** put objects that are *accessed together* in the same partition (large
   domain aggregates), and split along boundaries that are *navigated across but rarely together*.
 - **Runtime adaptivity (§14):** the `GranularityController` can split a hot partition that grew

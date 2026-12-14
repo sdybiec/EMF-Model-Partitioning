@@ -233,7 +233,7 @@ classDiagram
   conflicts, and the save reads, merges and writes it again, up to five times.
 - **Checked as read:** an entry in the wrong shard, or a malformed ID, fails the read, which can be tried again.
 - **Bounded in memory** between operations by `setSidecarMemoryBudget`, 16 MiB by default (configuration guide,
-  [§1.9](configuration-guide.md)).
+  [§1.9](configuration-guide.md)). What the shards cost, and how to tune them: [Sidecar shards](sidecars.md).
 
 **On an object store** (S3 or one like it), each partition is an object, and a save commits them together: it
 writes each new version under a key of its own, then replaces one manifest, which names the committed versions, by a
