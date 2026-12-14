@@ -86,6 +86,22 @@ digits). A shard then holds about N / 4,096 IDs, some 250 at 10⁶.
   as ADR 0017's lazy migration did for the format. The store's marker records the layout.
 - **Open:** whether the reverse-reference index, whose shards grow with references (H2's X and O bytes written),
   gets the same treatment; and whether the count is fixed or chosen per store from its size.
+- **Tested in a scratch build** (2026-12-14, [raw
+  data](results/raw/2026-12-14-42be5e4-t1-location-shards/README.md)), with 4,096 location-index shards:
+
+  | | 256 shards | 4,096 shards |
+  |---|--:|--:|
+  | Save one change, 10⁴ objects | 3.64 ms | 3.68 ms |
+  | Save one change, 10⁶ objects | 6.43 ms | 5.11 ms |
+  | Growth in save time, 10⁴ to 10⁶ | +2.79 ms | +1.43 ms |
+  | p95 read, 10 objects a partition, 10⁶ objects | 13.6 ms | 9.5 ms |
+  | Read phase, 10⁶ objects | 676 ms | 474 ms |
+  | Read phase, 10⁴ objects | 260 ms | 326 ms |
+
+  At 10⁶ objects A helps, though less than predicted: the save's growth with N halves rather than vanishing, which
+  points at the save's other reads (the reverse-reference index stayed at 256 shards). At 10⁴ it costs: with each
+  partition in a shard of its own, a working set reads more shards, each paying the fixed cost. So a fixed 4,096 is
+  not the right A; a count chosen per store from its size is.
 
 **B. An entry readable without parsing its shard.** Store each partition's object list where it can be read alone:
 a file of its own beside the partition's, or a shard format with an offset table.
@@ -121,7 +137,9 @@ Otherwise it checks as today.
 ## 4. Recommendation and how it would be tested
 
 Step 0 first: it is a measurement, and its answer may move the fixed cost for every sidecar. Its whole-read part is
-done, and points to A. Then A for the location
+done, and points to A. A fixed 4,096, tested in a scratch build, helps large models and slows small ones (option A,
+above), so A should choose the count per store from its size, and B, which cuts a lookup's size without adding
+reads, is worth weighing against it. Then A for the location
 index, as a change of its own. It leaves the check's argument untouched, removes the save's growth with N in this
 cell, and cuts the sidecar writes behind H2's bytes-written result for structural adds. Whether the reverse-reference
 index follows is decided on step 0's and A's numbers. C, if the fixed cost still matters after both, as a proposal of

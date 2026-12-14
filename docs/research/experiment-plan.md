@@ -65,6 +65,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **Read latency and heap at small partitions traced** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-3a69d1f-read-latency-heap/`). At 10 objects a partition, two thirds of Tessera's partition load at 10⁶ objects is two sidecar shard reads, the location check before resolving and the catalog lookup; a shard grows with the model. H1b's extra cost per partition is mostly sidecar shards the working set read, counted as resident objects, bounded by the sidecar budget since #156, plus a bookkeeping record of about 90 bytes for every partition. |
 | 2026-12-14 | **The equivalence gate passes after 2.1.0's memory fixes** ([findings](#findings), eighteenth round; raw data in `results/raw/2026-12-14-a41a287/`): 20,000 sequences on `a41a287`, with #156, #157 and #158, every cell clean. |
 | 2026-12-14 | **What one shard read costs, and the catalog lookup measured** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-a41a287-shard-read-cost/`). A shard read costs 0.1 to 0.3 ms plus what its size adds: a 55 KB location-index shard 1.6 to 2.4 ms once compiled. The catalog lookup on a first load can safely take the holder's model (R4; both suites pass), but skipping it left read time within the noise. Corrects the read-latency row's "two thirds": that was of CPU samples in fresh JVMs; once compiled, the two shard reads are about 2 to 3 ms of an 8 ms load. |
+| 2026-12-14 | **T1 tested: more location-index shards** (exploratory; [follow-up](#follow-up-t1-more-location-index-shards), raw data in `results/raw/2026-12-14-42be5e4-t1-location-shards/`). 4,096 shards instead of 256 cut the read cell at 10⁶ objects by about 30% and halved the save's growth with N, but did not remove it, and slowed the read cell at 10⁴ (more, smaller shards mean more reads). T1 is partly supported; the cost is reads × (fixed cost + shard size). |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1692,6 +1693,37 @@ partition in H1b's fit (1,502 against 811 bytes).
 - **Not explained:** the sidecar shards' hash maps hold many colliding keys: 11,916 treeified bucket nodes,
   retaining 1.4 MB, at 10⁵ objects.
 - **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
+
+### Follow-up: T1, more location-index shards
+
+Exploratory, 2026-12-14: the test of the whitepaper's theory T1 ([whitepaper, section
+5.3](whitepaper.md#53-theories)), that the overhead is index lookups and that smaller shards would remove its growth
+with the model. On a cloud machine, on `main` at `42be5e4` (2.2.0's code) with a scratch switch giving the location
+index 4,096 shards instead of 256, the equal 1 GiB heap, `SHARDED`, plain access ([raw
+data](results/raw/2026-12-14-42be5e4-t1-location-shards/README.md)). Medians: the
+save cell over 3 forks of 20 iterations, the read cell over 3 forks.
+
+| | 256 shards | 4,096 shards |
+|---|--:|--:|
+| Save one change, 10⁴ objects | 3.64 ms | 3.68 ms |
+| Save one change, 10⁶ objects | 6.43 ms | 5.11 ms |
+| Growth in save time, 10⁴ to 10⁶ | +2.79 ms | +1.43 ms |
+| p95 read, 10 objects a partition, 10⁶ objects | 13.6 ms | 9.5 ms |
+| Read phase, 10⁶ objects | 676 ms | 474 ms |
+| Read phase, 10⁴ objects | 260 ms | 326 ms |
+
+- **Partly supported.** At 10⁶ objects smaller shards help: the read cell is about 30% faster, and the save's growth
+  with N halves. They do not remove the growth, as T1 predicted (about sixteenfold less); what remains is probably the
+  save's other reads, a reverse-reference shard among them, whose index stayed at 256 shards. Not measured apart.
+- **At 10⁴ objects more shards are slower** (326 against 260 ms). With 256 shards, partitions loaded together often
+  share a shard, read once; with 4,096 nearly each has its own, so there are more reads, each paying the fixed 0.1 to
+  0.3 ms.
+- **So the cost is reads × (fixed cost + a shard's size),** not size alone: more shards cut the size and raise the
+  reads where the model is small. A fixed 4,096 would trade small models' speed for large ones'. A count chosen per
+  store from its size, or entries readable one at a time (option B), avoid the trade. Recorded in
+  [the proposal](proposal-save-location-check.md).
+- **A first attempt was discarded:** its models were prepared in the 256-shard layout (the switch did not reach the
+  prepare forks), which made the lookups look cheap. The archive's README says how it was caught.
 
 ## Guardrails
 

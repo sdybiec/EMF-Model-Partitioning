@@ -1,0 +1,5 @@
+# Location-index shard files in each run's kept work directory, by length of file name (22: two hex digits, 23: three)
+work-save-256:     357 22 
+work-read-256:     491 22 
+work-save-4096:    4022 23 
+work-read-4096:    4953 23 
