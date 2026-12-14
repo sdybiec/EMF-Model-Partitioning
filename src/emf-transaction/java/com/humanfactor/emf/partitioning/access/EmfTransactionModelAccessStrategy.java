@@ -304,14 +304,15 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
      * nothing. EMF Transaction keeps every notification raised in a transaction until it closes, for its listeners:
      * a long read, a walk of the whole model, would keep every partition it loaded alive through them, however many
      * it evicted. Adapters still get each notification as it is raised, EMF Transaction's change recorder among them;
-     * only the read's listeners do not hear of the manager loading and unloading partitions. Anywhere else, a write
-     * transaction above all, where the manager does not evict, it just runs {@code action}.
+     * only the read's listeners do not hear of the manager loading and unloading partitions. Anywhere else it just
+     * runs {@code action}: in a write transaction, and in a read nested inside one (an application's command that
+     * reads), whose loads belong to the command and whose eviction waits for the command to close.
      */
     @Override
     public void unrecorded(Runnable action) {
         InternalTransactionalEditingDomain internal = (InternalTransactionalEditingDomain) domain;
         InternalTransaction active = internal.getActiveTransaction();
-        if (active == null || active.getOwner() != Thread.currentThread() || !active.isReadOnly()) {
+        if (active == null || active.getOwner() != Thread.currentThread() || insideWrite(active)) {
             action.run();
             return;
         }
@@ -337,6 +338,16 @@ public final class EmfTransactionModelAccessStrategy implements ModelAccessStrat
                 quiet.rollback();
             }
         }
+    }
+
+    /** Whether {@code open} is a write transaction or nested inside one. */
+    private static boolean insideWrite(Transaction open) {
+        for (Transaction t = open; t != null; t = t.getParent()) {
+            if (!t.isReadOnly()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public TransactionalEditingDomain editingDomain() {
