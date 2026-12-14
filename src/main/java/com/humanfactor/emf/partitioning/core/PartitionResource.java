@@ -131,9 +131,12 @@ final class PartitionResource extends XMIResourceImpl {
      * EMF's unload turns this partition's objects into proxies <em>in place</em>, contents and all, so the
      * two things that still point at its root - the parent's containment list, and this partition's record -
      * would keep the whole unloaded tree in memory, however many partitions were evicted. Point both at a
-     * fresh, empty proxy with the same URI instead (§7.3). The old tree itself is left as EMF leaves it, so
-     * code still walking it (a traversal that triggered the eviction) carries on, and it becomes garbage
-     * when that code lets go. Runs on whichever thread unloads, so it takes no manager lock.
+     * fresh, empty proxy with the same URI instead (§7.3). The old tree keeps its contents, so code still walking
+     * it down (a traversal that triggered the eviction) carries on, and it becomes garbage when that code lets go.
+     * But each of its objects lets go of its container: one that something else keeps, a cross-reference from a
+     * partition that stays loaded above all, then keeps only itself and what it contains, not the whole unloaded
+     * tree through its container chain. Without that, a writer in the root holding books from every branch kept a
+     * dead copy of every branch it had ever loaded. Runs on whichever thread unloads, so it takes no manager lock.
      *
      * <p>The parent is found before EMF's unload, which can clear a root's container, and found as the
      * <em>live</em> object whose list holds the root: where the containment has a container reference as its
@@ -161,10 +164,8 @@ final class PartitionResource extends XMIResourceImpl {
 
     @Override
     protected void doUnload() {
-        List<EObject> dead = new ArrayList<>(); // this partition's own objects, to guard once they are dead copies
-        if (manager.staleWritePolicy() == StaleWritePolicy.REJECT) {
-            getAllProperContents(getContents()).forEachRemaining(dead::add);
-        }
+        List<EObject> dead = new ArrayList<>(); // this partition's own objects, top-down: dead copies once unloaded
+        getAllProperContents(getContents()).forEachRemaining(dead::add);
         List<EObject> roots = new ArrayList<>(getContents());
         List<InternalEObject> parents = new ArrayList<>(roots.size());
         List<EReference> features = new ArrayList<>(roots.size());
@@ -187,8 +188,19 @@ final class PartitionResource extends XMIResourceImpl {
                 }
             }
         }
+        // Each dead copy lets go of its container, top-down, so one still held keeps no more than its own subtree. The
+        // roots' containers went with the swap above; a dead container is in no resource now, so this attaches and
+        // detaches nothing, and with their adapters cleared by EMF's unload no notification is made.
         for (EObject object : dead) {
-            object.eAdapters().add(StaleWriteGuard.INSTANCE); // EMF's unload cleared their adapters
+            InternalEObject copy = (InternalEObject) object;
+            if (copy.eInternalContainer() != null) {
+                copy.eBasicSetContainer(null, -1, null);
+            }
+        }
+        if (manager.staleWritePolicy() == StaleWritePolicy.REJECT) {
+            for (EObject object : dead) {
+                object.eAdapters().add(StaleWriteGuard.INSTANCE); // EMF's unload cleared their adapters
+            }
         }
     }
 
