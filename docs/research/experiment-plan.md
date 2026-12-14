@@ -62,6 +62,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **Memory after a full traversal traced and fixed** (exploratory; [follow-up](#follow-up-memory-after-a-full-traversal), raw data in `results/raw/2026-12-14-c43f0d0-traversal-memory/`). Tessera's excess over the hand-split, about 100 MB at 10⁶ objects, was the location index keeping every loaded partition's object IDs, untrimmed because the walk ran outside any operation. Fixed after 2.1.0: a load drops the set, and a load outside any operation trims the sidecars. What grows in both modes is the handles each evicted partition leaves. |
 | 2026-12-14 | **What evicted partitions leave reachable** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-facb403-fan-out-memory/`). The fan-out under `ROOT` grew because a loaded partition's cross-references kept dead copies of evicted partitions alive through their container chains; fixed after 2.1.0, each dead copy lets go of its container, and the fan-out completes at 10⁶ objects in 1 GiB. The hand-split's 138.80 MiB under EMF Transaction is EMF's detached-ID map left full of stale entries by a walk in one read transaction. |
 | 2026-12-14 | **A long read under EMF Transaction no longer holds what Tessera evicts** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-6d4ef09-unrecorded-reads/`). Loads, unloads and the walk's resolves run in a read-only child transaction that collects no notifications; halfway through a walk at 3·10⁵ objects, 20.2 MB instead of 79.5. A walk with `eAllContents()` still holds what it resolved. |
+| 2026-12-14 | **Read latency and heap at small partitions traced** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-3a69d1f-read-latency-heap/`). At 10 objects a partition, two thirds of Tessera's partition load at 10⁶ objects is two sidecar shard reads, the location check before resolving and the catalog lookup; a shard grows with the model. H1b's extra cost per partition is mostly sidecar shards the working set read, counted as resident objects, bounded by the sidecar budget since #156, plus a bookkeeping record of about 90 bytes for every partition. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1610,6 +1611,57 @@ access.
   Transaction is 12.9 MB at 10⁵ objects (was 31.5; plain 12.5) and 20.2 MB at 3·10⁵ (was 79.5; plain 19.7), and the
   read holds an empty list. A walk with EMF's own `eAllContents()` still holds what it resolved (78.2 MB at 3·10⁵):
   the list raises its resolve notification inside the application's iteration, where Tessera has no hook.
+- **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
+
+### Follow-up: read latency and heap at small partitions
+
+Exploratory, 2026-12-14, after the confirmatory data: on a cloud machine, on `main` after 2.1.0 (with the memory
+fixes above), raw data in `results/raw/2026-12-14-3a69d1f-read-latency-heap/` ([how they were
+made](results/raw/2026-12-14-3a69d1f-read-latency-heap/README.md)). Two of Tessera's headline overheads against the
+hand-split: p95 read latency at fine partitions (6.47× at 10 objects a partition, `SHARDED`), and the cost per
+partition in H1b's fit (1,502 against 811 bytes).
+
+**Read latency at 10 objects a partition.**
+
+- **Reproduced:** p95 read latency, Tessera 5.2 and 10.1 ms at 10⁴ objects and 12.3 and 15.1 ms at 10⁶ (two forks
+  each), the hand-split 2.2 and 3.6 ms, then 2.1 and 2.3 ms. Of a run's 200 reads about 90 load a partition (a hot
+  branch read for the first time, or one a reference points into); the others take about 10 µs, so p95 is the cost
+  of a read that loads a partition. In the confirmatory runs Tessera's p95 at this size rose
+  with N, 4.7, 6.7 and 15.3 ms at 10⁴, 10⁵ and 10⁶ under `ROOT`, while the hand-split's stayed near 2 ms.
+- **Where Tessera's load goes** (CPU samples inside the timed reads, `read-profile.txt`): at 10⁶, 34% in the location
+  check that comes before resolving a reference into another partition (`DefaultPartitionManager.currentLocation`,
+  the same check as the save's) and 34% in the catalog lookup of the partition's model when it loads
+  (`PartitionCatalog.modelIdOf` in `onPartitionLoaded`). Nearly all of both is reading a sidecar shard: 63% of the
+  samples. Parsing the partition's own file is 13%. At 10⁴ the two lookups are 42% and the file 34%.
+- **Why it grows with N:** a shard read parses the whole shard, and a shard holds the entries of about P / 256
+  partitions. The save-time follow-up found the same cost. **Why fine partitions pay most:** at 10 objects a
+  partition a read crosses into an unloaded partition far more often; at 1,000 loads are rare and the gap is 1.13×.
+- **What would cut it:** options A and B of [the proposal](proposal-save-location-check.md) shrink what one lookup
+  reads, for loads as for saves. The catalog lookup may also be avoidable when the bookkeeping already records the
+  partition's model; whether that is safe is not checked.
+
+**Heap per partition.**
+
+- **H1b's c is not only a cost per partition.** In its partition-size cells the working set is equal in objects, so
+  at 10 objects a partition 570 partitions are loaded. The cell at 10⁵ objects reproduces the gap: Tessera 23.0 MB
+  live against the hand-split's 16.5 MB, 6.5 MB over 8,839 partitions, about 730 bytes each.
+- **About 600 of the 730 bytes are sidecar shards.** 570 loaded partitions touch 470 of the 512 catalog and
+  location-index shards, so the sidecars hold an entry for 8,681 of the 8,839 partitions: catalog and location
+  entries, the location index's ID lists, their strings and hash maps. The heap analyser counts them as resident
+  objects, since a shard is a loaded EMF resource (ADR 0017); they are Tessera's own metadata. So the confirmatory
+  "about 520 bytes of resident objects a partition" are mostly sidecar shards.
+- **About 90 bytes are a bookkeeping record for every partition** of the model, loaded or not
+  (`PartitionRecord`): a genuine cost per partition.
+- **The sidecar part is bounded now.** It grows with the shards the working set reaches and stops at the sidecar
+  budget (16 MiB). In 2.0.1 a load outside an operation never trimmed the sidecars, so at 10⁶ objects they grew to
+  about 44 MB; on `main` (after #156) they hold 14.5 MB, and Tessera's live heap in that cell is 113.0 MB against
+  2.0.1's 140.7 MB (the hand-split's 80.6 MB). With W = 8 the gap is about 180 bytes a partition, on `main` as on
+  2.0.1: few shards are read.
+- **What it means for H1b** (an inference, not tested): a term that rises with the shards reached and then stops at
+  a budget is neither proportional to N nor to P. Forced into a + b·N + c·P it gives an impossible negative b
+  (−2.80 bytes an object) and misses the cell with the fewest partitions, N = 10⁶ at 1,000 objects, by 19.9%.
+- **Not explained:** the sidecar shards' hash maps hold many colliding keys: 11,916 treeified bucket nodes,
+  retaining 1.4 MB, at 10⁵ objects.
 - **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
 
 ## Guardrails

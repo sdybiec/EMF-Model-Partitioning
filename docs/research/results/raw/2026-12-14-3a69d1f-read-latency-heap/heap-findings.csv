@@ -1,0 +1,40 @@
+source,size_objects,partitions,resident_partitions,mode,quantity,bytes,objects
+heap-1e5 touched dump,100004,8839,571,tessera,heap_used@touched,22965472,
+heap-1e5 touched dump,100004,8839,571,hand-split,heap_used@touched,16508048,
+heap-1e5 touched dump,100004,8839,571,tessera,resident/loaded-resource,7005664,
+heap-1e5 touched dump,100004,8839,571,hand-split,resident/loaded-resource,2381784,
+heap-1e5 touched dump,100004,8839,571,tessera,resident/model,1768320,
+heap-1e5 touched dump,100004,8839,571,hand-split,resident/model,1677120,
+heap-1e5 touched dump,100004,8839,571,tessera,resident/stubs,4303856,
+heap-1e5 touched dump,100004,8839,571,hand-split,resident/stubs,4260424,
+heap-1e5 touched dump,100004,8839,571,tessera,metadata/PartitionRecord,816232,
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,all classes,6467760,
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,byte[],1788336,45466
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,java.lang.String,1091160,45465
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,PartitionRecord,751440,9393
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,java.util.HashMap$TreeNode,667296,11916
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,java.util.HashMap$Node,511232,15976
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,CatalogEntry,277792,8681
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,LocationEntry,277792,8681
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,IdList,138912,8682
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,PartitionRecord[],98384,4
+heap-1e5 class diff (tessera minus hand-split),100004,8839,571,difference,SidecarResource,52640,470
+heap-1e5 owners,100004,8839,571,tessera,HashMap$TreeNode retained under SidecarResource,1379840,11916
+heap-1e6 touched dump,999996,88397,571,tessera,heap_used@touched,113031960,
+heap-1e6 touched dump,999996,88397,571,tessera,resident/loaded-resource,32200472,
+heap-1e6 touched dump,999996,88397,571,tessera,resident/model,2251440,
+heap-1e6 touched dump,999996,88397,571,tessera,resident/stubs,42851600,
+heap-1e6 touched dump,999996,88397,571,tessera,metadata/PartitionRecord,8061688,
+heap-1e6 owners,999996,88397,571,tessera,sidecar shards retained (ShardedSidecar),14459960,163
+touch harness W=8 main,100000,1178,9,tessera,resident,1137664,
+touch harness W=8 main,300000,3531,9,tessera,resident,2754744,
+touch harness W=8 main,100000,1178,9,tessera,metadata,111328,
+touch harness W=8 main,300000,3531,9,tessera,metadata,314104,
+touch harness W=8 main,100000,1178,9,hand-split,resident,998896,
+touch harness W=8 main,300000,3531,9,hand-split,resident,2399088,
+touch harness W=8 main,100000,1178,9,hand-split,metadata,2008,
+touch harness W=8 main,300000,3531,9,hand-split,metadata,2008,
+touch harness W=8 v2.0.1,100000,1178,9,tessera,resident,1137232,
+touch harness W=8 v2.0.1,300000,3531,9,tessera,resident,2754312,
+touch harness W=8 v2.0.1,100000,1178,9,tessera,metadata,179704,
+touch harness W=8 v2.0.1,300000,3531,9,tessera,metadata,382480,

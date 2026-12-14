@@ -66,12 +66,19 @@ Neither mode's heap grows with the model's objects (b ≈ 0, well under the 6.7 
 partition, which both modes pay. H1b nonetheless counts against, on its adequacy test: the fit misses one of
 Tessera's cells by 19.9%, above the 15% bound. That cell is N = 10⁶ with partitions of 1,000 objects, where Tessera
 holds 10.80 MiB against the fit's 8.65, all of the difference in resident objects; the other seven cells are within
-5.3%. The same cell was the largest miss (13.2%) of an earlier, pre-2.0 run. Which objects they are is not known from
-these runs, whose heap dumps were not kept.
+5.3%. The same cell was the largest miss (13.2%) of an earlier, pre-2.0 run. These runs' heap dumps were not kept; a
+later exploratory run ([follow-up](experiment-plan.md#follow-up-read-latency-and-heap-at-small-partitions)) suggests
+why the straight line fails: much of Tessera's per-partition cost is sidecar shards, which rise with the shards the
+working set reaches and stop at a budget, neither in proportion to N nor to P.
 
 **Tessera's per-partition cost** is 85% above the hand-split's (1,502 against 811 bytes). Of the 691-byte difference,
-about 520 is resident objects (678 against 158 bytes a partition) and 94 is Tessera's own metadata. At the read mix's
-10⁶ cell this makes Tessera's heap 1.30× the hand-split's under `SHARDED`, and 1.10× under `ROOT`.
+about 520 is counted as resident objects (678 against 158 bytes a partition) and 94 is Tessera's own metadata. At the
+read mix's 10⁶ cell this makes Tessera's heap 1.30× the hand-split's under `SHARDED`, and 1.10× under `ROOT`. The
+exploratory follow-up found what the difference is: mostly sidecar shards, entries of the catalog and the location
+index for every partition whose shard the working set read, which the heap analyser counts as resident objects
+because a shard is a loaded EMF resource; and a bookkeeping record of about 90 bytes for every partition. Since a fix
+after 2.1.0 the sidecar part stays within the sidecar budget (16 MiB) even when the working set is loaded outside an
+operation.
 
 **Under EMF Transaction** the split modes' slopes are the same (Tessera 0.699, hand-split 0.691), and so is the fit
 (Tessera's c 1,498 bytes, largest residual 18.5%). The monolith holds more: 389 MiB at 10⁶.
@@ -128,7 +135,10 @@ For Tessera, the best p95 read latency is at 89 objects a partition and the lowe
 size is best at neither, and the largest is clearly apart from it on both. H3 is consistent, under both hub policies.
 The hand-split's curve differs: its reads are fastest at the finest size. Tessera's overhead is largest at fine
 partitions (6.5× the hand-split's read latency and 6.4× its persist time at 10 objects) and nearly gone at 1,000
-(1.13× and 1.20×).
+(1.13× and 1.20×). An exploratory profile
+([follow-up](experiment-plan.md#follow-up-read-latency-and-heap-at-small-partitions)) puts two thirds of Tessera's
+partition load at 10⁶ objects in two sidecar shard reads, the location check before resolving a reference and the
+catalog lookup, each parsing a shard that grows with the model; fine partitions load far more often.
 
 ## 5. Opening a model, and the budget
 
