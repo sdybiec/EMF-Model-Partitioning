@@ -319,7 +319,8 @@ between partitions reads both indexes whole: about 15 MB at 10⁶ objects. The l
 from every object to its partition when a reference is not where it was, about 93 MB at 10⁶ objects.
 
 `manager.setSidecarMemoryBudget(bytes)` bounds what they keep between operations, by estimate. As the
-outermost operation closes, if they hold more, Tessera drops those maps, then the least recently used shards
+outermost operation closes, and after a partition is loaded outside any operation (a walk, or EMF resolving a
+proxy), if they hold more, Tessera drops those maps, then the least recently used shards
 that hold none of the session's unsaved changes. What it drops is read again from the store when it is next
 needed, with other sessions' writes since. The default, 16 MiB, keeps both indexes of a model of about 10⁶
 objects whole. A lower budget saves heap at the cost of reading again: at 10⁶ objects, the next save that moves

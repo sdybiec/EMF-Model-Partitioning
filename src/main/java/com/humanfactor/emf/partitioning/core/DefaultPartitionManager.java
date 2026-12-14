@@ -281,8 +281,8 @@ public final class DefaultPartitionManager implements PartitionManager {
      * entries. A session that re-homes reads both indexes whole, and at 10⁶ objects that is about 15 MB, and the map
      * from every object to its partition, built when a reference is not where it was, about 93 MB more.
      *
-     * <p>As the outermost operation closes, if they hold more than this, the derived maps are dropped, then the least
-     * recently used shards that hold none of this session's unsaved changes, until they hold less. What is dropped
+     * <p>As the outermost operation closes, and after a partition is loaded outside any operation, if they hold more
+     * than this, the derived maps are dropped, then the least recently used shards that hold none of this session's unsaved changes, until they hold less. What is dropped
      * is read again when it is next needed, from the store, with any other session's writes since: at 10⁶ objects,
      * a re-home after a trim reads each index again, in 75 to 110 ms. The default, 16 MiB, keeps both indexes of a
      * model of about 10⁶ objects whole. {@code 0} keeps only the shards with changes of this session's; {@link
@@ -307,7 +307,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         return locked(() -> SidecarBudget.held(catalog, referenceIndex, locationIndex));
     }
 
-    /** As the outermost operation closes: the sidecars within their budget, unless a plan is being applied. */
+    /**
+     * As the outermost operation closes, and after a load outside any operation: the sidecars within their budget,
+     * unless a plan is being applied.
+     */
     private void trimSidecars() {
         if (!repartitioner.applying()) {
             SidecarBudget.trim(sidecarMemoryBudget, catalog, referenceIndex, locationIndex);
@@ -1670,6 +1673,12 @@ public final class DefaultPartitionManager implements PartitionManager {
                 locationIndex.setPartitionObjects(loaded.id(), LocationIndex.objectIdsOf(resource));
                 recordNestedPartitions(resource, loaded);
                 admit(loaded, containingPartitionOf(loaded)); // bound resident memory on every load (§7.3)
+            }
+            if (operationDepth.get()[0] == 0) {
+                // A load outside any operation, such as a walk's or EMF's own proxy resolution, is between operations,
+                // and no operation's close will trim after it: trim here, or what the sidecars read grows with every
+                // partition loaded, unbounded by their budget.
+                trimSidecars();
             }
         } finally {
             structuralLock.unlock();

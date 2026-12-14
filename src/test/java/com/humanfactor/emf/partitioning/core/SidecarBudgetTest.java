@@ -26,7 +26,7 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 /**
  * The sidecars' memory budget (ADR 0017, step 3): over it, the indexes' derived maps go first, then the least
  * recently used shards that hold no change of this session's; what goes is read again when it is next needed; and
- * the manager trims as the outermost operation closes.
+ * the manager trims as the outermost operation closes, and after a load outside any operation.
  */
 class SidecarBudgetTest {
 
@@ -201,7 +201,26 @@ class SidecarBudgetTest {
     }
 
     @Test
-    void theManagerTrimsAsTheOutermostOperationClosesAndOnlyThen() {
+    void aLoadOutsideAnyOperationTrimsAndOneInsideWaitsForTheClose() {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = persistLibrary(base);
+        DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
+        session.setSidecarMemoryBudget(0);
+        EObject root = session.attachModel(rootId).root();
+        assertEquals(0, session.sidecarMemoryHeld(), "the root's load, outside any operation, trimmed after it");
+
+        try (DefaultEvictionManager.Operation op = session.operation()) {
+            mm.many(root, mm.branches).get(0).eClass(); // loads branch 0's partition, which reads the sidecars
+            assertTrue(session.sidecarMemoryHeld() > 0, "inside an operation a load keeps what it read");
+        }
+        assertEquals(0, session.sidecarMemoryHeld(), "the operation's close trims it");
+
+        mm.many(root, mm.branches).get(1).eClass(); // outside any operation: no close will trim after it
+        assertEquals(0, session.sidecarMemoryHeld(), "a load outside any operation trims after itself");
+    }
+
+    @Test
+    void theManagerTrimsAsTheOutermostOperationClosesAndNotAnInnerOne() {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persistLibrary(base);
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
