@@ -59,6 +59,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-11 | **The confirmatory runs complete, on 2.0.1** (`c6d3fa2`; [deviations](deviations.md)): 20 steps, 2026-12-08 to 2026-12-11 on the pilots' workstation, every checksum verified, no step missing, 50 forks out of memory (corrected 2026-12-13 from "60", a miscount) where the plan records it as an outcome (the monolith at 3·10⁶; fan-out under `ROOT` at 10⁶ in both split modes). Judged by the rules as written ([results](#confirmatory-results), [report](results/derived/2026-12-11-c6d3fa2-confirmatory/confirmatory.md)): H1 against, as predicted; H1b against, on its adequacy test; H2 against; H3 consistent. The manipulation check fails as written. |
 | 2026-12-13 | **Tessera's save-time overhead traced** (exploratory; [follow-up](#follow-up-tesseras-save-time-overhead), raw data in `results/raw/2026-12-13-9c73c81-save-overhead/`): in the 7× cell, the save's check that each reference into an unloaded partition is still current reads that partition's location-index shard, about N / 256 object IDs. It costs 2.0 ms at 10⁴ and 3.5 ms at 10⁶, and is all of the save's growth with N; about 1.8 ms remains without it. Fixes are compared in [a proposal](proposal-save-location-check.md). |
 | 2026-12-13 | **The exploratory steps analysed** ([exploratory steps](#exploratory-steps); [report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md), `tools/research/exploratory_report.py`). Steps 9, 12, 13 and 15 to 20, scripted after the data and deciding nothing. No verdict changes under generated objects. Notable: memory after a full traversal is not bounded by B (Tessera 137.80 MiB, hand-split 37.86 MiB at 10⁶), and Tessera's save slope over N rises with the partitions changed. |
+| 2026-12-14 | **Memory after a full traversal traced and fixed** (exploratory; [follow-up](#follow-up-memory-after-a-full-traversal), raw data in `results/raw/2026-12-14-c43f0d0-traversal-memory/`). Tessera's excess over the hand-split, about 100 MB at 10⁶ objects, was the location index keeping every loaded partition's object IDs, untrimmed because the walk ran outside any operation. Fixed after 2.1.0: a load drops the set, and a load outside any operation trims the sidecars. What grows in both modes is the handles each evicted partition leaves. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1489,7 +1490,7 @@ scripted on 2026-12-13, after the data). They decide nothing. Plain access, `SHA
 - **Full traversal (16).** Time grows as expected (Tessera's slope 0.705; 1.14× the hand-split's). Memory is not
   bounded by B, against the plan's expectation: after the traversal, with 64 partitions resident, Tessera's live heap
   is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). Term 3 of the hypotheses, handles left by
-  eviction, grows with the partitions visited; these runs do not separate it from other terms.
+  eviction, grows with the partitions visited; the [follow-up](#follow-up-memory-after-a-full-traversal) separates it.
 - **Microbenchmarks (20).** A build-session update and save takes 695.9 µs in Tessera, 2.80× the hand-split's 249.0
   µs, with slope 0.312 against 0.163. A containment hop costs 21.1 ns in every mode, and a cross-reference into a
   partition that is not loaded 410.2 µs, 1.10× the hand-split's.
@@ -1518,6 +1519,36 @@ objects, the hand-split 1.26 and 1.10 ms.
 - **What remains:** without the check Tessera's save is still about 1.8 ms above the hand-split's at both sizes: the
   reverse-reference index's shard, slower writing of the same bytes, and the maintenance and eviction steps. Not
   broken down further.
+
+### Follow-up: memory after a full traversal
+
+Exploratory, 2026-12-14, after the confirmatory data: single runs on a cloud machine with a scratch harness, raw data
+and the harness in `results/raw/2026-12-14-c43f0d0-traversal-memory/` ([how they were
+made](results/raw/2026-12-14-c43f0d0-traversal-memory/README.md)). Step 16's full traversal left Tessera with 137.80
+MiB of live heap at 10⁶ objects and the hand-split with 37.86 MiB, both with 64 partitions resident ([exploratory
+steps](#exploratory-steps)).
+
+- **Reproduced:** after the same walk, Tessera retains 148.3 MB at 10⁶ objects and the hand-split 47.7 MB, with 64 of
+  11,767 partitions loaded in both.
+- **Tessera's excess is the location index.** Resolving a proxy into a partition that is not loaded asks that
+  partition's location-index entry, and the index kept the entry's object IDs as a set, about 100 bytes an object;
+  loading the partition did not drop it. A walk resolves into every partition, so the sets came to hold every object
+  of the model: 28.8 MB of Tessera's heap at 3·10⁵ objects, by the heap analyser. The sidecar memory budget (16 MiB,
+  ADR 0017 step 3) would have dropped them, but it trimmed only as an operation closed, and the walk runs in none:
+  after it the sidecars held 116.4 MB at 10⁶. Closing one empty operation after the walk trims them to 15.4 MB, and
+  Tessera's retained heap falls to 52.2 MB.
+- **What grows in both modes** is what each evicted partition leaves: its unloaded `Resource` in the resource set,
+  about 1.5 KB, and its stub in the parent, about 0.5 KB; 5.4 and 1.8 MB at 3·10⁵ objects in each mode. That is term 3
+  of the [size-dependent terms](#hypotheses), handles left by eviction, which grows with the partitions a session has
+  visited: a full traversal visits all of them, so the expectation that its memory is bounded by B was wrong for this
+  workload. The hand-split also keeps about 81,000 entries in JDK `WeakHashMap`s keyed by `Class` at 3·10⁵ objects,
+  9.8 MB that Tessera does not hold; what makes them is not established.
+- **Fixed** after 2.1.0, as two changes. Recording a partition's location entry, which its load and its save do, drops
+  the set kept of it: a loaded partition answers for itself, through its ID map. And a load outside any operation
+  trims the sidecars to their budget, as an operation's close does. With both, the walk leaves Tessera 20.3 MB at
+  3·10⁵ objects (was 49.2) and 51.9 MB at 10⁶ (was 148.3), against the hand-split's 22.2 to 25.8 and 47.7 MB. The
+  walk's time is unchanged within the runs' noise: 3.0 to 4.3 s at 3·10⁵ objects, in five alternating runs of each.
+- **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
 
 ## Guardrails
 

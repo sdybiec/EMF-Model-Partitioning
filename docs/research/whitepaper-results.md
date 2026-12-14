@@ -224,9 +224,13 @@ memory at 10⁶ (§8). What holds it is not established.
 
 **Full traversal.** Time grows with N in every mode, Tessera's with slope 0.705, at 1.14× the hand-split's. Memory is
 not bounded by B, against the plan's expectation: after visiting every object, with 64 partitions resident, Tessera's
-live heap is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). Handles left by eviction, one of the
-plan's predicted size-dependent terms, grow with the partitions visited; these runs do not separate them from other
-terms.
+live heap is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). A follow-up on a cloud machine
+([exploratory](experiment-plan.md#follow-up-memory-after-a-full-traversal)) traced Tessera's excess to its location
+index, which kept the object IDs of every partition the walk loaded, about 100 bytes an object, and was never trimmed
+to its budget because the walk ran outside any operation. In both modes the rest is what each evicted partition
+leaves, its unloaded resource and its stub, about 2 KB a partition: one of the plan's predicted size-dependent terms,
+which a walk of every partition makes grow with N. With Tessera's index fixed after 2.1.0, the same walk leaves it
+51.9 MB at 10⁶ objects, against the hand-split's 47.7 MB in that follow-up.
 
 **Microbenchmarks** (JMH). A build-session update and save takes 695.9 µs in Tessera at 10⁶, 2.80× the hand-split's
 249.0 µs, and grows faster with N (slope 0.312 against 0.163). A containment hop costs 21.1 ns in every mode. A

@@ -1,0 +1,31 @@
+code,mode,model_size_objects,variant,item,bytes
+c43f0d0,tessera,300026,as-is,term runtime,6348096
+c43f0d0,tessera,300026,as-is,term metadata,35105304
+c43f0d0,tessera,300026,as-is,term resident,8702944
+c43f0d0,tessera,300026,as-is,metadata/LocationIndex,28784192
+c43f0d0,tessera,300026,as-is,metadata/unloaded-resource,5418264
+c43f0d0,tessera,300026,as-is,metadata/EmfBookkeeping,269696
+c43f0d0,tessera,300026,as-is,metadata/PartitionRecord,416160
+c43f0d0,tessera,300026,as-is,metadata/DefaultPartition,112992
+c43f0d0,tessera,300026,as-is,resident/loaded-resource,5338456
+c43f0d0,tessera,300026,as-is,resident/model,1537200
+c43f0d0,tessera,300026,as-is,resident/stubs,1827288
+c43f0d0,hand-split,300026,as-is,term runtime,13339752
+c43f0d0,hand-split,300026,as-is,term metadata,5417120
+c43f0d0,hand-split,300026,as-is,term resident,4489312
+c43f0d0,hand-split,300026,as-is,metadata/unloaded-resource,5390528
+c43f0d0,hand-split,300026,as-is,resident/loaded-resource,1206848
+c43f0d0,hand-split,300026,as-is,resident/model,1455376
+c43f0d0,hand-split,300026,as-is,resident/stubs,1827088
+c43f0d0,tessera,99993,operation,metadata/LocationIndex,9590856
+c43f0d0,tessera,99993,operation,metadata/unloaded-resource,1740624
+c43f0d0,tessera,99993,operation,resident/stubs,757736
+c43f0d0,tessera,300026,operation,metadata/LocationIndex,32872
+c43f0d0,tessera,300026,operation,metadata/unloaded-resource,5418264
+c43f0d0,tessera,300026,operation,resident/stubs,1827288
+c43f0d0,hand-split,99993,operation,metadata/unloaded-resource,1731712
+c43f0d0,hand-split,99993,operation,resident/stubs,757536
+c43f0d0,hand-split,99993,operation,term runtime,8566984
+c43f0d0,hand-split,300026,operation,metadata/unloaded-resource,5390528
+c43f0d0,hand-split,300026,operation,resident/stubs,1827088
+c43f0d0,hand-split,300026,operation,term runtime,13601544
