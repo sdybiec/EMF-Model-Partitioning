@@ -122,6 +122,8 @@ public interface ModelAccessStrategy {
      * then.
      *
      * <p>Plain: nothing collects them; run it.
+     *
+     * @since 2.2.0
      */
     default void unrecorded(Runnable action) {
         action.run();
