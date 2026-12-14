@@ -1,12 +1,14 @@
 # Tessera Workbench
 
 For **developers** choosing how to partition a model, and **operators** checking a stored one. The workbench is a
-set of read-only tools in the core library. This page covers phase 1, available from 2.3.0: a profile of how a model
-would split under candidate fragmenting references, and an inspection of what a store holds. The full plan is in the
+set of read-only tools in the core library. This page covers what is available from 2.3.0: a profile of how a model
+would split under candidate fragmenting references, an inspection of what a store holds, and a synthetic *twin* of a
+model at any size. The full plan is in the
 [workbench proposal](research/proposal-workbench.md).
 
-Neither command writes to a store or changes a model. Both print text, and `--html` also writes one self-contained
-page, with no scripts or external files, that you can keep or share.
+None of the commands writes to a store or changes a model; `twin` writes only the twin. Each prints text, and
+`inspect` and `profile` take `--html` to also write one self-contained page, with no scripts or external files,
+that you can keep or share.
 
 ## Running it
 
@@ -86,6 +88,48 @@ It reports:
 A finding means the store and its indexes disagree, for example after a copy that missed files or a crash
 outside Tessera's control. The inspection doesn't repair anything.
 
+## Generate a synthetic twin
+
+`twin` measures a model's statistics, writes a synthetic model with the same statistics at a chosen size, and
+compares the two. Use it to try settings on a model larger than the one you have, or to share a model's shape without
+sharing its contents.
+
+```text
+workbench twin <model.xmi> <metamodel.ecore> --out <twin.xmi> [--scale x] [--seed n]
+               [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
+```
+
+- `--scale` multiplies the number of children each root holds; everything below follows the measured distributions.
+  The default is 1.
+- `--seed` picks the random sequence; the same model, scale and seed always give the same twin. The default is 1.
+- `--fragment` and `--candidate` work as in `profile`, and add a comparison of how the original and the twin would
+  partition.
+
+A twin keeps:
+
+- how many children each containment holds, and of which classes;
+- how many targets each cross-reference has, and how far they reach: the depth of the source's and target's common
+  ancestor. Partitions are subtrees, so this keeps the share of references that cross a partition boundary under
+  any choice of fragmenting references;
+- how long string values are. The values themselves are random letters: nothing of the original is copied.
+
+The comparison lists each statistic for the original and the twin, with the ratio expected: the scale for counts of
+objects and references, 1 for means. A statistic more than 15% off, or a mean reach more than a quarter of a level
+off, is marked `!`. For example, a twin ten times the size of a library of 300 branches:
+
+```text
+statistic                                  original         twin     ratio  expected
+children per Branch.shelves, mean              6.48         6.84      1.06         1
+children per Library.branches, mean             300         3000     10.00        10
+objects                                       10156       106803     10.52        10
+targets per Book.relatedBooks, mean            0.50         0.50      0.99         1
+```
+
+A twin does not yet keep hubs (objects that many others reference) beyond what the reach implies, values other than
+string lengths, or constraints beyond the metamodel's structure, such as a domain's own validators. It is built in
+memory, so the heap bounds its size. Profile the twin as you would the original, then partition it with Tessera to
+try settings; measuring workloads on it is the next step of the [proposal](research/proposal-workbench.md).
+
 ## From code
 
 Both are plain APIs:
@@ -95,6 +139,7 @@ StoreInspection.Report store = StoreInspection.inspect(Path.of("/path/to/store")
 StructureProfiler.Profile profile = new StructureProfiler()
         .profile("branches", resource.getContents(), Set.of(libraryPackage.getLibrary_Branches()));
 String page = WorkbenchReport.html(List.of(profile));
+List<EObject> twin = new TwinGenerator(ModelStatistics.of(resource.getContents()), 10, 1).generate();
 ```
 
 `StoreInspection` is in `com.humanfactor.emf.partitioning.core`; the profiler, reports and command line are in
@@ -102,5 +147,6 @@ String page = WorkbenchReport.html(List.of(profile));
 
 ## What's not here yet
 
-Phase 1 profiles structure only. It doesn't measure latency or memory, and it reads only local stores, not S3.
-Measuring candidates against a recorded workload is phase 2 of the [proposal](research/proposal-workbench.md).
+The workbench profiles and generates structure only. It doesn't measure latency or memory yet, and it reads only
+local stores, not S3. Generating workloads and measuring candidates against them is the rest of phase 2 of the
+[proposal](research/proposal-workbench.md).
