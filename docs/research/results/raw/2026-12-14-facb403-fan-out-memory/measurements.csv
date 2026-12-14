@@ -1,0 +1,38 @@
+code,workload,mode,hub_policy,access_mode,model_size_objects,variant,retained_bytes,note
+facb403,full,hand-split,sharded,plain,99993,as-is,10642992,
+facb403,full,hand-split,sharded,emf_transaction,99993,as-is,20189024,
+facb403,full,tessera,sharded,plain,99993,as-is,11037880,
+facb403,full,tessera,sharded,emf_transaction,99993,as-is,11611664,
+facb403,full,hand-split,sharded,plain,300026,as-is,24096952,
+facb403,full,hand-split,sharded,emf_transaction,300026,as-is,49057840,
+facb403,full,tessera,sharded,plain,300026,as-is,20356576,
+facb403,full,tessera,sharded,emf_transaction,300026,as-is,21047616,
+facb403,full,hand-split,sharded,plain,300026,as-is,23499736,before expunging the detached-ID map
+facb403,full,hand-split,sharded,plain,300026,detached-map-expunged,15159560,after
+facb403,full,hand-split,sharded,emf_transaction,300026,as-is,49133560,before expunging the detached-ID map
+facb403,full,hand-split,sharded,emf_transaction,300026,detached-map-expunged,17805808,after
+facb403,full,tessera,sharded,plain,300026,as-is,20306112,before expunging the detached-ID map
+facb403,full,tessera,sharded,plain,300026,detached-map-expunged,19978136,after
+facb403,full,tessera,sharded,emf_transaction,300026,as-is,20958008,before expunging the detached-ID map
+facb403,full,tessera,sharded,emf_transaction,300026,detached-map-expunged,20658912,after
+facb403,full,hand-split,sharded,plain,300026,mid-walk-heap,16178400,settled heap (not a delta) after 150000 objects
+facb403,full,hand-split,sharded,emf_transaction,300026,mid-walk-heap,118517240,settled heap (not a delta) after 150000 objects
+facb403,full,tessera,sharded,plain,300026,mid-walk-heap,19715288,settled heap (not a delta) after 150000 objects
+facb403,full,tessera,sharded,emf_transaction,300026,mid-walk-heap,79567792,settled heap (not a delta) after 150000 objects
+facb403,fanout,tessera,root,plain,30014,as-is,37494640,
+facb403,fanout,hand-split,root,plain,30014,as-is,45802168,
+facb403,fanout,tessera,root,plain,99968,as-is,114235968,
+facb403,fanout,hand-split,root,plain,99968,as-is,142740032,
+facb403,fanout,tessera,root,plain,300040,as-is,329965520,
+facb403,fanout,hand-split,root,plain,300040,as-is,417519296,
+facb403,fanout,tessera,root,plain,99968,proxies-cut,14320928,3959 held book proxies cut from their containers after the walk
+facb403,fanout,hand-split,root,plain,99968,proxies-cut,142842216,3959 held book proxies cut from their containers after the walk
+facb403,fanout,tessera,root,plain,300040,proxies-cut,29868904,11887 held book proxies cut from their containers after the walk
+facb403,fanout,hand-split,root,plain,300040,proxies-cut,417289304,11887 held book proxies cut from their containers after the walk
+facb403,fanout,tessera,root,plain,1000025,as-is,,OutOfMemoryError at -Xmx1g
+fixed,fanout,tessera,root,plain,30014,as-is,8640808,
+fixed,fanout,tessera,root,plain,99968,as-is,14323176,
+fixed,fanout,tessera,root,plain,300040,as-is,29830752,
+fixed,fanout,tessera,root,plain,1000025,as-is,83862224,walk 24998 ms at -Xmx1g
+fixed,full,tessera,sharded,plain,300026,as-is,20365744,
+fixed,full,tessera,sharded,plain,1000050,as-is,52310264,

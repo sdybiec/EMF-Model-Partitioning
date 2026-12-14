@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: EPL-2.0
+// SCRATCH: not to be committed. Per-class shallow bytes of two dumps, and the classes that grew most from A to B.
+package com.humanfactor.emf.partitioning.benchmark;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.humanfactor.emf.partitioning.benchmark.heap.HeapGraph;
+
+public final class ScratchHisto {
+    public static void main(String[] args) throws Exception {
+        if (args[0].equals("--top")) { // the instances of a class retaining most, and their dominator chains
+            HeapGraph g = HeapGraph.read(Path.of(args[1]), List.of());
+            com.humanfactor.emf.partitioning.benchmark.heap.Dominators d =
+                    com.humanfactor.emf.partitioning.benchmark.heap.Dominators.of(g);
+            java.util.List<Integer> objs = new java.util.ArrayList<>();
+            for (int o = 0; o < g.size(); o++) {
+                if (g.className(g.classOf(o)).equals(args[2]) && d.idom(o) >= 0) objs.add(o);
+            }
+            objs.sort((x, y) -> Long.compare(d.retained(y), d.retained(x)));
+            for (int o : objs.subList(0, Math.min(3, objs.size()))) {
+                System.out.printf("#%d retained %,d%n", o, d.retained(o));
+                java.util.Deque<int[]> stack = new java.util.ArrayDeque<>();
+                stack.push(new int[] {o, 0});
+                while (!stack.isEmpty()) { // the object's dominated children, two levels deep, retaining 1 MB or more
+                    int[] cur = stack.pop();
+                    for (int e = g.edgeStart(cur[0]); e < g.edgeStart(cur[0] + 1); e++) {
+                        int t = g.edge(e);
+                        if (d.idom(t) == cur[0] && d.retained(t) > 1_000_000) {
+                            System.out.printf("   %s-> %s retained %,d (edges %d)%n", "  ".repeat(cur[1]),
+                                    g.className(g.classOf(t)), d.retained(t), g.edgeStart(t + 1) - g.edgeStart(t));
+                            if (cur[1] < 2) stack.push(new int[] {t, cur[1] + 1});
+                        }
+                    }
+                }
+                for (int up = d.idom(o), k = 0; up >= 0 && up != g.superRoot() && k < 14; up = d.idom(up), k++) {
+                    System.out.printf("   <- %-60s retained %,d%n", g.className(g.classOf(up)), d.retained(up));
+                }
+            }
+            return;
+        }
+        if (args[0].equals("--maps")) { // the WeakHashMaps with the most entries, their key and value classes, and holders
+            HeapGraph g = HeapGraph.read(Path.of(args[1]), List.of(), true);
+            com.humanfactor.emf.partitioning.benchmark.heap.Dominators d =
+                    com.humanfactor.emf.partitioning.benchmark.heap.Dominators.of(g);
+            java.util.List<int[]> maps = new java.util.ArrayList<>();
+            for (int o = 0; o < g.size(); o++) {
+                if (!g.className(g.classOf(o)).equals("java.util.WeakHashMap")) continue;
+                int entries = 0;
+                for (int e = g.edgeStart(o); e < g.edgeStart(o + 1); e++) {
+                    int t = g.edge(e);
+                    if (g.className(g.classOf(t)).equals("[Ljava.util.WeakHashMap$Entry;")) {
+                        for (int f = g.edgeStart(t); f < g.edgeStart(t + 1); f++) entries++;
+                    }
+                }
+                maps.add(new int[] {o, entries});
+            }
+            maps.sort((x, y) -> Integer.compare(y[1], x[1]));
+            for (int[] m : maps.subList(0, Math.min(6, maps.size()))) {
+                System.out.printf("WeakHashMap #%d, ~%,d entries, retained %,d%n", m[0], m[1], d.retained(m[0]));
+                Map<String, Integer> kinds = new HashMap<>();
+                for (int e = g.edgeStart(m[0]); e < g.edgeStart(m[0] + 1); e++) {
+                    int t = g.edge(e);
+                    if (!g.className(g.classOf(t)).equals("[Ljava.util.WeakHashMap$Entry;")) continue;
+                    int seen = 0;
+                    for (int f = g.edgeStart(t); f < g.edgeStart(t + 1) && seen < 200; f++, seen++) {
+                        int entry = g.edge(f);
+                        for (int h = g.edgeStart(entry); h < g.edgeStart(entry + 1); h++) {
+                            kinds.merge(g.className(g.classOf(g.edge(h))), 1, Integer::sum);
+                        }
+                    }
+                }
+                System.out.println("  first entries point to: " + kinds);
+                int shown = 0;
+                for (int up = m[0]; up >= 0 && up != g.superRoot() && shown < 12; up = d.idom(up), shown++) {
+                    System.out.printf("    <- %s%n", g.className(g.classOf(up)));
+                }
+                for (int o = 0; o < g.size(); o++) { // direct referrers
+                    for (int e = g.edgeStart(o); e < g.edgeStart(o + 1); e++) {
+                        if (g.edge(e) == m[0]) System.out.printf("    referrer %s%n", g.className(g.classOf(o)));
+                    }
+                }
+            }
+            return;
+        }
+        if (args[0].equals("--targets")) { // what a class's instances point to, grouped by class, and their holders
+            HeapGraph g = HeapGraph.read(Path.of(args[1]), List.of(), true);
+            Map<String, long[]> targets = new HashMap<>();
+            Map<String, long[]> holders = new HashMap<>();
+            for (int o = 0; o < g.size(); o++) {
+                if (!g.className(g.classOf(o)).equals(args[2])) {
+                    continue;
+                }
+                for (int e = g.edgeStart(o); e < g.edgeStart(o + 1); e++) {
+                    targets.computeIfAbsent(g.className(g.classOf(g.edge(e))), k -> new long[1])[0]++;
+                }
+            }
+            for (int o = 0; o < g.size(); o++) { // who points at the class's instances' tables
+                for (int e = g.edgeStart(o); e < g.edgeStart(o + 1); e++) {
+                    int t = g.edge(e);
+                    if (g.className(g.classOf(t)).equals("[Ljava.util.WeakHashMap$Entry;")) {
+                        holders.computeIfAbsent(g.className(g.classOf(o)) + " -> table of " , k -> new long[1])[0]++;
+                    }
+                }
+            }
+            targets.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).limit(8)
+                    .forEach(x -> System.out.printf("target %,10d  %s%n", x.getValue()[0], x.getKey()));
+            holders.forEach((k, v) -> System.out.printf("holder %,6d  %s%n", v[0], k));
+            return;
+        }
+        if (args[0].equals("--owners")) { // group a class's instances by their closest dominator outside java.*
+            HeapGraph g = HeapGraph.read(Path.of(args[1]), List.of());
+            com.humanfactor.emf.partitioning.benchmark.heap.Dominators d =
+                    com.humanfactor.emf.partitioning.benchmark.heap.Dominators.of(g);
+            Map<String, long[]> owners = new HashMap<>();
+            for (int o = 0; o < g.size(); o++) {
+                if (!g.className(g.classOf(o)).equals(args[2])) {
+                    continue;
+                }
+                int up = d.idom(o);
+                StringBuilder path = new StringBuilder();
+                while (up >= 0 && up != g.superRoot() && g.className(g.classOf(up)).startsWith("java.")) {
+                    up = d.idom(up);
+                }
+                String owner = up < 0 ? "<not strongly reachable>" : up == g.superRoot() ? "<root>" : g.className(g.classOf(up));
+                long[] v = owners.computeIfAbsent(owner, k -> new long[2]);
+                v[0] += up < 0 ? g.shallowSize(o) : d.retained(o);
+                v[1]++;
+            }
+            owners.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).limit(10)
+                    .forEach(e -> System.out.printf("%,12d bytes %,8d  %s%n", e.getValue()[0], e.getValue()[1], e.getKey()));
+            return;
+        }
+        Map<String, long[]> a = histo(Path.of(args[0]));
+        Map<String, long[]> b = histo(Path.of(args[1]));
+        Map<String, Long> growth = new HashMap<>();
+        b.forEach((k, v) -> growth.put(k, v[0] - a.getOrDefault(k, new long[2])[0]));
+        a.forEach((k, v) -> growth.putIfAbsent(k, -v[0]));
+        long total = growth.values().stream().mapToLong(Long::longValue).sum();
+        System.out.printf("total growth %,d bytes%n", total);
+        growth.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue(), x.getValue())).limit(25)
+                .forEach(e -> System.out.printf("%,14d  %-75s A %,10d objs  B %,10d objs%n", e.getValue(), e.getKey(),
+                        a.getOrDefault(e.getKey(), new long[2])[1], b.getOrDefault(e.getKey(), new long[2])[1]));
+    }
+
+    static Map<String, long[]> histo(Path dump) throws Exception {
+        HeapGraph g = HeapGraph.read(dump, List.of());
+        Map<String, long[]> h = new HashMap<>();
+        for (int o = 0; o < g.size(); o++) {
+            long[] v = h.computeIfAbsent(g.className(g.classOf(o)), k -> new long[2]);
+            v[0] += g.shallowSize(o);
+            v[1]++;
+        }
+        return h;
+    }
+}

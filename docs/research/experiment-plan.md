@@ -60,6 +60,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-13 | **Tessera's save-time overhead traced** (exploratory; [follow-up](#follow-up-tesseras-save-time-overhead), raw data in `results/raw/2026-12-13-9c73c81-save-overhead/`): in the 7× cell, the save's check that each reference into an unloaded partition is still current reads that partition's location-index shard, about N / 256 object IDs. It costs 2.0 ms at 10⁴ and 3.5 ms at 10⁶, and is all of the save's growth with N; about 1.8 ms remains without it. Fixes are compared in [a proposal](proposal-save-location-check.md). |
 | 2026-12-13 | **The exploratory steps analysed** ([exploratory steps](#exploratory-steps); [report](results/derived/2026-12-11-c6d3fa2-confirmatory/exploratory.md), `tools/research/exploratory_report.py`). Steps 9, 12, 13 and 15 to 20, scripted after the data and deciding nothing. No verdict changes under generated objects. Notable: memory after a full traversal is not bounded by B (Tessera 137.80 MiB, hand-split 37.86 MiB at 10⁶), and Tessera's save slope over N rises with the partitions changed. |
 | 2026-12-14 | **Memory after a full traversal traced and fixed** (exploratory; [follow-up](#follow-up-memory-after-a-full-traversal), raw data in `results/raw/2026-12-14-c43f0d0-traversal-memory/`). Tessera's excess over the hand-split, about 100 MB at 10⁶ objects, was the location index keeping every loaded partition's object IDs, untrimmed because the walk ran outside any operation. Fixed after 2.1.0: a load drops the set, and a load outside any operation trims the sidecars. What grows in both modes is the handles each evicted partition leaves. |
+| 2026-12-14 | **What evicted partitions leave reachable** (exploratory; [follow-up](#follow-up-what-evicted-partitions-leave-reachable), raw data in `results/raw/2026-12-14-facb403-fan-out-memory/`). The fan-out under `ROOT` grew because a loaded partition's cross-references kept dead copies of evicted partitions alive through their container chains; fixed after 2.1.0, each dead copy lets go of its container, and the fan-out completes at 10⁶ objects in 1 GiB. The hand-split's 138.80 MiB under EMF Transaction is EMF's detached-ID map left full of stale entries by a walk in one read transaction. |
 | 2026-11-30 | **Smoke test in CI:** the runner's smoke profile runs in every default `mvn test` (a few seconds). |
 | 2026-11-30 | **Monolith with IDs:** the monolith is saved with UUIDs, like Tessera's partitions. This is a deliberate change from the existing harnesses, so new numbers are not directly comparable with the README's. |
 | 2026-11-30 | **Output:** smoke runs write under `target/`; only full runs write to `docs/research/results/raw/`. A full run allowed on a dirty tree is marked `-dirty`. Run metadata is `environment.json` (not CSV). |
@@ -1486,7 +1487,7 @@ scripted on 2026-12-13, after the data). They decide nothing. Plain access, `SHA
 - **Fan-out traversal (15).** Under `SHARDED`, Tessera takes 2.01× the hand-split's time, nearly flat in N (slope
   0.033). Under `ROOT`, both split modes' live heap grows with N (slopes 1.045 and 1.073, to 3·10⁵) while 64
   partitions stay resident: the memory is held outside the resident partitions, consistent with both running out at
-  10⁶. What holds it is not established.
+  10⁶. The [follow-up](#follow-up-what-evicted-partitions-leave-reachable) traces what holds it.
 - **Full traversal (16).** Time grows as expected (Tessera's slope 0.705; 1.14× the hand-split's). Memory is not
   bounded by B, against the plan's expectation: after the traversal, with 64 partitions resident, Tessera's live heap
   is 137.80 MiB (slope 0.785) and the hand-split's 37.86 MiB (0.556). Term 3 of the hypotheses, handles left by
@@ -1541,13 +1542,67 @@ steps](#exploratory-steps)).
   about 1.5 KB, and its stub in the parent, about 0.5 KB; 5.4 and 1.8 MB at 3·10⁵ objects in each mode. That is term 3
   of the [size-dependent terms](#hypotheses), handles left by eviction, which grows with the partitions a session has
   visited: a full traversal visits all of them, so the expectation that its memory is bounded by B was wrong for this
-  workload. The hand-split also keeps about 81,000 entries in JDK `WeakHashMap`s keyed by `Class` at 3·10⁵ objects,
-  9.8 MB that Tessera does not hold; what makes them is not established.
+  workload. The hand-split also keeps about 81,000 entries, 9.8 MB at 3·10⁵ objects, that Tessera does not hold: stale
+  entries of EMF's detached-ID map, traced in the [next follow-up](#follow-up-what-evicted-partitions-leave-reachable)
+  (corrected on 2026-12-14 from "JDK `WeakHashMap`s keyed by `Class`").
 - **Fixed** after 2.1.0, as two changes. Recording a partition's location entry, which its load and its save do, drops
   the set kept of it: a loaded partition answers for itself, through its ID map. And a load outside any operation
   trims the sidecars to their budget, as an operation's close does. With both, the walk leaves Tessera 20.3 MB at
   3·10⁵ objects (was 49.2) and 51.9 MB at 10⁶ (was 148.3), against the hand-split's 22.2 to 25.8 and 47.7 MB. The
   walk's time is unchanged within the runs' noise: 3.0 to 4.3 s at 3·10⁵ objects, in five alternating runs of each.
+- **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
+
+### Follow-up: what evicted partitions leave reachable
+
+Exploratory, 2026-12-14, after the confirmatory data: single runs on a cloud machine with a scratch harness, raw data
+and the harness in `results/raw/2026-12-14-facb403-fan-out-memory/` ([how they were
+made](results/raw/2026-12-14-facb403-fan-out-memory/README.md)). Two questions the steps above left open: what holds
+memory in the fan-out under `ROOT`, where both split modes ran out of the equal heap at 10⁶ objects, and why the
+hand-split's live heap after a full traversal was 138.80 MiB under EMF Transaction against 37.86 MiB under plain
+access.
+
+**The fan-out under `ROOT`.**
+
+- **It grows faster than the model:** retained after the fan-out, Tessera 37.5, 114.2 and 330.0 MB at 3·10⁴, 10⁵ and
+  3·10⁵ objects, the hand-split 45.8, 142.7 and 417.5 MB: at 3·10⁵ more than the whole model, so dead copies of
+  partitions pile up.
+- **Tessera: the shared writers' `books` lists hold them.** Under `ROOT` the shared writers are in the root partition,
+  which is never evicted. EMF's unload turns a book into a proxy in place, and the proxy kept its container chain, its
+  shelf and its branch, and through them the whole evicted tree. Tessera already put a fresh stub in the evicted
+  root's place in its parent; nothing did the same for cross-references from partitions that stay loaded. At 10⁵
+  objects, 99.6 MB of 107.4 MB of resident objects were such dead subtrees, and one writer with 1,364 books held 27.5
+  MB, about one branch a book. Cutting the 3,959 book proxies the sampled writers held from their old containers took
+  Tessera's retained heap to 14.3 MB at 10⁵ objects and 29.9 MB at 3·10⁵. Under `SHARDED` the writers are in region
+  partitions that are evicted too, which is why it does not build up there.
+- **The hand-split: its root resource's ID maps hold them.** The same cut changes nothing for it. Its root resource, a
+  UUID XMI resource that is never unloaded, ends up with 267,589 proxies from other partitions in its ID maps at 10⁵
+  objects, several copies of most of the model's objects; Tessera's root holds its 1,123 branch stubs there. How plain
+  EMF puts them there is not traced. It is the baseline's behaviour, for the baseline's review ([Open question
+  4](#open-questions)), not Tessera's.
+- **Fixed** after 2.1.0: each object an unload turns into a dead copy lets go of its container, so one that a loaded
+  partition still references keeps only itself and what it contains. The old tree keeps its contents, so code walking
+  it down carries on. With it, the fan-out under `ROOT` leaves Tessera 8.6, 14.3 and 29.8 MB at 3·10⁴, 10⁵ and 3·10⁵
+  objects, and completes at 10⁶ objects in 1 GiB, leaving 83.9 MB, where the code before it runs out of heap. The full
+  traversal is unchanged: 20.4 MB at 3·10⁵ objects, 52.3 MB at 10⁶.
+
+**The hand-split's full traversal under EMF Transaction.**
+
+- **During the walk, EMF Transaction holds every evicted partition.** The scenario runs the whole walk as one read
+  transaction, and EMF Transaction keeps every notification raised in a transaction until it closes, to give its
+  listeners: halfway through the walk at 3·10⁵ objects, 412,960 of them, holding 86.1 MB, which name the unloaded
+  objects. The settled heap there is 118.5 MB for the hand-split against 16.2 MB under plain access, and 79.6 MB for
+  Tessera against 19.7 MB: both modes are held while the transaction is open.
+- **After it, EMF's detached-ID map holds the hand-split's excess.** EMF's static
+  `XMLResourceImpl.DETACHED_EOBJECT_TO_ID_MAP` gets an entry, object to ID, for every object a UUID resource unloads.
+  Its keys are weak, but an entry and its ID stay until the map is next used. Under plain access that happens
+  throughout the walk; inside one read transaction no key can go, so when it closes about 300,000 stale entries are
+  left, 33.1 MB at 3·10⁵ objects. Clearing them takes the hand-split from 49.1 to 17.8 MB (plain: 23.5 to 15.2 MB) and
+  Tessera from 21.0 to 20.7 MB: Tessera's resources leave nothing there.
+- **So the hand-split's 138.80 MiB is mostly stale entries** that its next use of a UUID resource would clear; it
+  overstates the baseline's steady-state memory under EMF Transaction. Not fixed: the hand-split is the baseline, and
+  a long read transaction holding what it evicts is EMF Transaction's, in Tessera too, open for a change of its own
+  (unloading without notifications).
+
 - **Not re-run:** the confirmatory runs measured 2.0.1 and stand as recorded.
 
 ## Guardrails
