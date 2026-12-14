@@ -1,0 +1,148 @@
+# read_split.py over the recordings, two forks a configuration (fork PIDs: Tessera 10^4 1320, 1349; Tessera 10^6 1436, 1500; hand-split 10^4 1408, 1471; hand-split 10^6 1377, 1530)
+
+== tessera-10^4: 140 samples
+    22.1%  location check before resolving (currentLocation)   (of which shard reads 15.0%)
+    20.0%  load: catalog lookup (modelIdOf)   (of which shard reads 15.0%)
+     2.9%  load: location-index entry (readEntry)   (of which shard reads  0.0%)
+     2.9%  load: admit / eviction   (of which shard reads  0.0%)
+     0.7%  load: sidecar trim   (of which shard reads  0.0%)
+     3.6%  load: other in onPartitionLoaded   (of which shard reads  0.0%)
+    33.6%  partition XMI load   (of which shard reads  0.0%)
+    14.3%  other   (of which shard reads  0.0%)
+   shard reads in all: 30.0%
+== tessera-10^6: 305 samples
+    33.8%  location check before resolving (currentLocation)   (of which shard reads 32.5%)
+    33.8%  load: catalog lookup (modelIdOf)   (of which shard reads 30.8%)
+     1.6%  load: location-index entry (readEntry)   (of which shard reads  0.0%)
+     0.3%  load: setPartitionObjects   (of which shard reads  0.0%)
+     1.6%  load: admit / eviction   (of which shard reads  0.0%)
+     5.6%  load: sidecar trim   (of which shard reads  0.0%)
+     6.9%  load: other in onPartitionLoaded   (of which shard reads  0.0%)
+    13.1%  partition XMI load   (of which shard reads  0.0%)
+     3.3%  other   (of which shard reads  0.0%)
+   shard reads in all: 63.3%
+
+# read_profile.py over the same recordings
+
+== tessera-10^4: 140 samples in the timed reads
+  outermost Tessera frame:
+     94.3%  core.DefaultPartitionManager$1.getEObject
+      3.6%  (no Tessera frame)
+      2.1%  maintenance.NotificationDeltaSource.notifyChanged
+  inclusive:
+     94.3%  core.DefaultPartitionManager$1.getEObject
+     72.1%  org.eclipse.emf.ecore.resource.impl.ResourceSetImpl.getResource
+     67.9%  core.PartitionResource.lambda$loadAndRegister$2
+     67.9%  access.ModelAccessStrategy.unrecorded
+     67.9%  core.DefaultPartitionManager.unrecorded
+     67.9%  core.PartitionResource.loadAndRegister
+     67.9%  core.PartitionResource.load
+     65.0%  org.eclipse.emf.ecore.resource.impl.ResourceImpl.load
+     60.7%  org.eclipse.emf.ecore.xmi.impl.XMLLoadImpl.load
+     45.0%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.parse
+     44.3%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.parse
+     44.3%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.parse
+     44.3%  core.ShardedSidecar.shardFor
+     44.3%  core.ShardedSidecar.get
+     40.0%  core.PartitionResource$$Lambda.run
+     37.9%  core.PartitionResource.lambda$load$0
+     32.9%  core.ShardedSidecar.shard
+     32.1%  core.ShardedSidecar.stored
+     30.0%  core.ShardedSidecar.read
+     30.0%  core.DefaultPartitionManager.onPartitionLoaded
+     27.9%  core.PartitionResource$$Lambda.run
+     27.1%  core.SidecarResource.doLoad
+     22.1%  core.LocationIndex.stored
+     22.1%  core.LocationIndex.objectsOf
+     22.1%  core.DefaultPartitionManager.lambda$currentLocation$48
+     22.1%  core.DefaultPartitionManager.locked
+     22.1%  core.DefaultPartitionManager.currentLocation
+     21.4%  core.PartitionResource$$Lambda.run
+     20.0%  core.PartitionCatalog.modelIdOf
+     16.4%  core.PartitionResource$$Lambda.run
+== tessera-10^6: 305 samples in the timed reads
+  outermost Tessera frame:
+     99.0%  core.DefaultPartitionManager$1.getEObject
+      1.0%  (no Tessera frame)
+  inclusive:
+     99.0%  core.DefaultPartitionManager$1.getEObject
+     69.2%  org.eclipse.emf.ecore.resource.impl.ResourceImpl.load
+     68.9%  core.ShardedSidecar.shardFor
+     68.9%  core.ShardedSidecar.get
+     65.2%  core.ShardedSidecar.stored
+     65.2%  core.ShardedSidecar.shard
+     65.2%  org.eclipse.emf.ecore.resource.impl.ResourceSetImpl.getResource
+     63.6%  core.PartitionResource.lambda$loadAndRegister$2
+     63.6%  access.ModelAccessStrategy.unrecorded
+     63.6%  core.DefaultPartitionManager.unrecorded
+     63.6%  core.PartitionResource.loadAndRegister
+     63.6%  core.PartitionResource.load
+     63.3%  core.ShardedSidecar.read
+     55.4%  core.SidecarResource.doLoad
+     53.8%  org.eclipse.emf.ecore.xmi.impl.XMLLoadImpl.load
+     49.8%  core.DefaultPartitionManager.onPartitionLoaded
+     47.9%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.parse
+     47.9%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.parse
+     47.9%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.parse
+     35.7%  core.PartitionResource$$Lambda.run
+     33.8%  core.LocationIndex.stored
+     33.8%  core.LocationIndex.objectsOf
+     33.8%  core.DefaultPartitionManager.lambda$currentLocation$48
+     33.8%  core.DefaultPartitionManager.locked
+     33.8%  core.DefaultPartitionManager.currentLocation
+     33.8%  core.PartitionCatalog.modelIdOf
+     27.9%  core.PartitionResource$$Lambda.run
+     22.3%  core.LocationIndex$$Lambda.apply
+     22.3%  core.DefaultPartitionManager$$Lambda.get
+     22.0%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.startElement
+== hand-split-10^4: 46 samples in the timed reads
+  outermost Tessera frame:
+    100.0%  (no Tessera frame)
+  inclusive:
+     95.7%  org.eclipse.emf.ecore.resource.impl.ResourceSetImpl.getResource
+     89.1%  org.eclipse.emf.ecore.resource.impl.ResourceImpl.load
+     84.8%  org.eclipse.emf.ecore.xmi.impl.XMLLoadImpl.load
+     52.2%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.parse
+     50.0%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.parse
+     50.0%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.parse
+     19.6%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.processElement
+     19.6%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.startElement
+     19.6%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.startElement
+     17.4%  javax.xml.parsers.SAXParserFactory.newInstance
+     13.0%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObjectFromFeatureType
+     13.0%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObject
+     13.0%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.handleFeature
+     13.0%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.<init>
+     13.0%  com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl.newSAXParser
+     10.9%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObjectFromFactory
+     10.9%  com.sun.org.apache.xerces.internal.parsers.SAXParser.<init>
+     10.9%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.<init>
+      6.5%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.processTopObject
+      6.5%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObjectByType
+      6.5%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createTopObject
+      2.2%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser$AttributesProxy.getValue
+      2.2%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.setEntityResolver
+      2.2%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.setFeatureValue
+      2.2%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.setAttribValue
+      2.2%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.handleProxy
+== hand-split-10^6: 7 samples in the timed reads
+  outermost Tessera frame:
+    100.0%  (no Tessera frame)
+  inclusive:
+     85.7%  org.eclipse.emf.ecore.xmi.impl.XMLLoadImpl.load
+     85.7%  org.eclipse.emf.ecore.resource.impl.ResourceImpl.load
+     85.7%  org.eclipse.emf.ecore.resource.impl.ResourceSetImpl.getResource
+     71.4%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.parse
+     57.1%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.parse
+     57.1%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.parse
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.setFeatureValue
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObjectFromFeatureType
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.createObject
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.handleFeature
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.processElement
+     14.3%  org.eclipse.emf.ecore.xmi.impl.XMLHandler.startElement
+     14.3%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.startElement
+     14.3%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl$JAXPSAXParser.<init>
+     14.3%  com.sun.org.apache.xerces.internal.jaxp.SAXParserImpl.<init>
+     14.3%  com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl.newSAXParser
+     14.3%  com.sun.org.apache.xerces.internal.parsers.AbstractSAXParser.setErrorHandler
