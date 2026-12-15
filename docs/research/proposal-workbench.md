@@ -328,6 +328,43 @@ the cells is changed.
 The runner's own ratios against the study's say how far the version and the machine moved the result, whichever way
 it falls. This settles R3's cause; it does not change phase 2's done-criterion, which stays not met as written.
 
+#### Settling R3: the result, written after the run (2026-12-15)
+
+The runner ran the study's 60 reference forks at `423f728` (tier B's Tessera code), with no failures; its output is
+[archived as written](results/raw/2026-12-15-423f728-r3-runner/summary.csv). Medians at 10⁶ objects:
+
+| s = 10 / 89 / 1,000 | p95 read latency | Persist time |
+|---|---|---|
+| Study (2.0.1, workstation) | 16.29 / **13.73** / 24.13 ms | 84.97 / 8.24 / **6.25** s |
+| Study's runner, this machine and code | **5.99** / 7.46 / 17.69 ms | 14.89 / 8.07 / **7.13** s |
+| Bench, tier B original | 14.34 / **8.89** / 28.36 ms | 36.07 / 8.86 / **6.37** s |
+
+| Ratio to s = 89 | Bench | Runner | Bench ÷ runner | Within 1.25 |
+|---|--:|--:|--:|---|
+| p95 read latency, s = 10 | 1.61 | 0.80 | 2.01 | no |
+| p95 read latency, s = 1,000 | 3.19 | 2.37 | 1.35 | no |
+| Persist time, s = 10 | 4.07 | 1.85 | 2.20 | no |
+| Persist time, s = 1,000 | 0.72 | 0.88 | 0.81 | yes |
+
+**By the rule above, the bench differs from the study's method**, on both the read path and the persist path, and
+most with many small partitions: at s = 10 it is about 2.4 times slower than the runner for reads and for persist,
+where at s = 89 the two are within 20%. Two differences are the likely places, neither yet measured:
+
+- **Reads.** The bench resolves each object by its URI, so Tessera loads a partition whose holder may not be loaded;
+  the runner navigates from the root through the branch. With 88,000 partitions of 10 objects, any lookup a direct
+  load needs is paid on almost every read.
+- **Persist.** The bench partitions a copy of the model saved without its XMI IDs, so every object needs an ID made
+  while partitioning; the runner's model carries the IDs it was generated with.
+
+**The version and the machine moved the study's own result as well.** On current code and this machine, partitioning
+at s = 10 takes 15 s rather than 85 s, and the fastest reads at 10⁶ are at s = 10, not s = 89. Persist is still
+cheapest at s = 1,000. So the read half of H3's ranking does not hold on current `main` here, which belongs in the
+study's record too, as an exploratory observation on another machine and version.
+
+R3's cause is settled: partly the bench's method, partly the version and machine. Phase 2's done-criterion stays not
+met. The next step for the bench is to measure the two differences above and make its read and persist paths match
+the study's where they should, then judge it again under a criterion written before that run.
+
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes
 fitted from recorded traces (section 6); integrity
