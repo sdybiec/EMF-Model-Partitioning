@@ -176,6 +176,9 @@ class WorkbenchTest {
         assertEquals(2, run("profile", "a.xmi", ecore.toString()));
         assertTrue(err().contains("profile needs --fragment or --candidate"), err());
 
+        assertEquals(2, run("bench", "a.xmi", ecore.toString(), "--fragment", "Library.branches"));
+        assertTrue(err().contains("bench needs --work"), err());
+
         assertEquals(0, run("--help"));
     }
 }
