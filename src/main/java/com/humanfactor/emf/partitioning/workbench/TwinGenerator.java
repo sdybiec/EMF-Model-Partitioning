@@ -23,7 +23,8 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
  * reach, and the same string lengths. No value of the real model is copied; strings are random letters.
  *
  * <p>The twin can be larger or smaller than the original: the scale multiplies how many children each root holds, and
- * everything below follows the measured distributions. The same statistics, scale and seed always give the same twin.
+ * everything below follows the measured distributions. Fan-outs are drawn from the distribution of owners at the same
+ * containment level, so a recursive containment keeps its shape level by level. The same statistics, scale and seed always give the same twin.
  *
  * <p>The structural rules of the metamodel hold: multiplicity upper bounds, concrete classes (children take the
  * classes seen in the real model), and opposite references, of which only one side is generated so EMF keeps the
@@ -58,7 +59,8 @@ public final class TwinGenerator {
 
     /**
      * Whether a twin generates this cross-reference. Derived, transient, container and unchangeable references are
-     * left out, and of a pair of opposites only one side is generated: EMF sets the other.
+     * left out, and of a pair of opposites only one side is generated, the single-valued one where there is one: EMF
+     * sets the other.
      *
      * @param reference a non-containment reference
      * @return whether it is generated
@@ -72,6 +74,11 @@ public final class TwinGenerator {
         if (opposite == null || opposite.isContainment() || opposite.isContainer() || opposite.isDerived()
                 || opposite.isTransient() || !opposite.isChangeable()) {
             return true;
+        }
+        if (reference.isMany() != opposite.isMany()) {
+            // One-to-many: each target of the single-valued side has exactly one, which picking it keeps. Filling
+            // the many side instead would take objects from each other, as EMF moves an object to its new owner.
+            return !reference.isMany();
         }
         return StructureProfiler.label(reference).compareTo(StructureProfiler.label(opposite)) < 0;
     }
@@ -149,8 +156,11 @@ public final class TwinGenerator {
             return; // a recursive metamodel cannot grow deeper than the original did
         }
         for (EReference reference : object.eClass().getEAllContainments()) {
-            ModelStatistics.Histogram fanOut = stats.fanOut.get(reference);
-            Map<EClass, Integer> classes = stats.childClasses.get(reference);
+            // The distribution for owners at this level, where the original had any; else the one over all levels.
+            ModelStatistics.Histogram fanOut = stats.fanOutAtLevel.getOrDefault(reference, Map.of())
+                    .getOrDefault(level, stats.fanOut.get(reference));
+            Map<EClass, Integer> classes = stats.childClassesAtLevel.getOrDefault(reference, Map.of())
+                    .getOrDefault(level, stats.childClasses.get(reference));
             if (fanOut == null || classes == null || reference.isDerived() || reference.isTransient()) {
                 continue;
             }

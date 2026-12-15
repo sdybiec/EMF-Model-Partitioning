@@ -38,6 +38,14 @@ public final class ModelStatistics {
     final Map<EReference, Histogram> fanOut = new LinkedHashMap<>();
     /** For each containment reference, the concrete classes of its children, with how many of each. */
     final Map<EReference, Map<EClass, Integer>> childClasses = new LinkedHashMap<>();
+    /**
+     * As {@link #fanOut}, for owners at each containment level (the roots at 0). A recursive containment, such as a
+     * library of libraries, holds many children near the root and none below: one distribution over every level
+     * would give the root a leaf's count.
+     */
+    final Map<EReference, Map<Integer, Histogram>> fanOutAtLevel = new LinkedHashMap<>();
+    /** As {@link #childClasses}, for owners at each containment level. */
+    final Map<EReference, Map<Integer, Map<EClass, Integer>>> childClassesAtLevel = new LinkedHashMap<>();
     /** For each cross-reference, per owner: how many targets. */
     final Map<EReference, Histogram> targets = new LinkedHashMap<>();
     /** For each cross-reference, the depth of the source's and target's lowest common ancestor. */
@@ -94,12 +102,18 @@ public final class ModelStatistics {
                 }
                 List<EObject> values = values(object, reference);
                 if (reference.isContainment()) {
+                    int level = paths.get(object).length - 1;
                     stats.fanOut.computeIfAbsent(reference, r -> new Histogram()).add(values.size());
+                    stats.fanOutAtLevel.computeIfAbsent(reference, r -> new TreeMap<>())
+                            .computeIfAbsent(level, l -> new Histogram()).add(values.size());
                     if (!root) {
                         stats.belowRoot.add(reference);
                     }
                     for (EObject child : values) {
                         stats.childClasses.computeIfAbsent(reference, r -> new LinkedHashMap<>())
+                                .merge(child.eClass(), 1, Integer::sum);
+                        stats.childClassesAtLevel.computeIfAbsent(reference, r -> new TreeMap<>())
+                                .computeIfAbsent(level, l -> new LinkedHashMap<>())
                                 .merge(child.eClass(), 1, Integer::sum);
                     }
                 } else if (TwinGenerator.generates(reference)) {
