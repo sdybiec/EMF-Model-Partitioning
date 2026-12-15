@@ -1,12 +1,13 @@
 # Tessera Workbench
 
 For **developers** choosing how to partition a model, and **operators** checking a stored one. The workbench is a
-set of read-only tools in the core library. This page covers what is available from 2.3.0: a profile of how a model
-would split under candidate fragmenting references, an inspection of what a store holds, and a synthetic *twin* of a
-model at any size. The full plan is in the
+set of tools in the core library. This page covers what is available from 2.3.0: a profile of how a model would
+split under candidate fragmenting references, an inspection of what a store holds, a synthetic *twin* of a model at
+any size, and a bench that measures what different settings do to workloads on a model. The full plan is in the
 [workbench proposal](research/proposal-workbench.md).
 
-None of the commands writes to a store or changes a model; `twin` writes only the twin. Each prints text, and
+None of the commands writes to an existing store or changes a model; `twin` writes only the twin, and `bench`
+only the stores it makes under its work directory. Each prints text, and
 `inspect` and `profile` take `--html` to also write one self-contained page, with no scripts or external files,
 that you can keep or share.
 
@@ -130,6 +131,60 @@ string lengths, or constraints beyond the metamodel's structure, such as a domai
 memory, so the heap bounds its size. Profile the twin as you would the original, then partition it with Tessera to
 try settings; measuring workloads on it is the next step of the [proposal](research/proposal-workbench.md).
 
+## Measure candidates with the bench
+
+`bench` measures what Tessera's settings do to workloads on a model: the original, or a twin of the size you care
+about. For each candidate set of fragmenting references, it partitions a copy of the model into a store of its own
+under `--work`. Then, for each eviction budget, it runs each workload in a fresh JVM, repeated, and reports the
+median of the runs with the lowest and highest.
+
+```text
+workbench bench <model.xmi> <metamodel.ecore> --work <dir> [--fragment Class.reference]...
+                [--candidate name=Class.ref,Class.ref]... [--budget n]... [--workload name]...
+                [--repeats n] [--reads n] [--warmup n] [--updates n] [--heap size] [--seed n]
+```
+
+- `--budget` is the number of partitions Tessera keeps loaded; 0, the default, means no eviction. Give several to
+  compare them.
+- `--repeats` (default 3) runs each cell that many times, each in a fresh JVM with `--heap` (default `1g`).
+- `--work` must be empty or absent; the stores stay there afterwards for you to inspect.
+
+The workloads are generic, so they run on any model:
+
+| Workload | What it does | What it reports |
+|---|---|---|
+| `open` | Opens the store and loads the root, from a cold start | open time, heap |
+| `read` | After `--warmup` reads, reads `--reads` random objects by their URIs | p50 and p95 per read, total |
+| `follow` | As `read`, and resolves every cross-reference each object holds | as `read`, references followed |
+| `update` | Changes a string attribute of a random object and saves, `--updates` times | save p50 and p95, bytes written |
+| `walk` | Visits the whole model with Tessera's evicting walk | walk time, objects visited, heap |
+
+For example, on a library of 300 branches with a budget of 32 partitions, partitioning by branch or by shelf:
+
+```text
+Workload update
+  candidate      budget       bytes written p50   ...   save p50 ms
+  given          32          3375 [2772, 10253]   ...   4.75 [4.46, 5.93]
+  shelves        32              589 [581, 632]   ...   5.06 [4.94, 5.28]
+
+Workload walk
+  candidate      budget   ...   walk ms
+  given          32       ...   561 [559, 687]
+  shelves        32       ...   1707 [1467, 1764]
+```
+
+Finer partitions write less per save but take three times as long to walk. A twin of the same library gave
+3,309 and 642 bytes, and 549 and 1,718 ms: close enough to choose between the candidates the same way.
+
+Read the numbers with care:
+
+- They hold for the machine they ran on. Run the bench where production runs, against its kind of store.
+- Bytes written count every byte Tessera writes, partitions and sidecars alike.
+- Heap is measured after two garbage collections, so it is approximate.
+- The forks load the metamodel from its `.ecore` file, so they measure dynamic EMF objects. Tessera's study found
+  generated code within a few percent of them.
+- `update` changes the candidate's store; each repeat picks the same objects with new values.
+
 ## From code
 
 Both are plain APIs:
@@ -147,6 +202,6 @@ List<EObject> twin = new TwinGenerator(ModelStatistics.of(resource.getContents()
 
 ## What's not here yet
 
-The workbench profiles and generates structure only. It doesn't measure latency or memory yet, and it reads only
-local stores, not S3. Generating workloads and measuring candidates against them is the rest of phase 2 of the
+The bench runs generic workloads on local stores only, not S3, and has no recorder for your application's own
+workload yet. Recording and replaying a real workload, and the run-time metrics, are the rest of phase 2 of the
 [proposal](research/proposal-workbench.md).
