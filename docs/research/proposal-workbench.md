@@ -227,6 +227,46 @@ templates (section 6). Begun: `workbench bench`, with generic workloads (open, r
 forked JVMs, which gives the same choice between candidates on a twin as on its original. Done when the bench
 reproduces the study's partition-size result on the library model, from a twin as well as from the original.
 
+#### Phase 2's done-criterion, written before the runs (2026-12-15)
+
+The bench must reproduce the study's partition-size result ([H3](whitepaper.md)) on the study's own models, and on
+twins of them. The runs and the rules are fixed here, before any of them, so the outcome is a test.
+
+**The models.** The partition-size sweep's: the extended library, `SHARDED` hubs, medium locality, with every branch
+scaled to 10, 89 or 1,000 objects, written as XMI by `WorkbenchValidationModels` (seed 1). Tier A is at 10⁵ objects
+and tier B at 10⁶.
+
+**The sources.** For each model: the original; its twin at scale 1 (`workbench twin`, seed 1); and in tier B, a
+twin at scale 10 of the tier A model, the case the workbench is for: measure a small model, predict a large one.
+
+**The bench, set as the study's cells were.** Candidate `Library.branches`; `--budget-bytes 512k` (the root
+excluded, as in the study); workloads `follow` (each read resolves the object's cross-references, as the study's
+read follows a book's author or a loan's item and borrower) and `persist` (partitioning the whole model, the
+study's persist time); `--hot 64 --read-class Book --read-class Loan --reads 200 --warmup 0`, the study's hot set,
+classes, reads and cold start; plain access; dynamic objects. Forks: 10 a cell in tier A, 5 in tier B (its
+partitioning at 10 objects a branch takes over a minute a fork). Heap: `1g` in tier A, `3g` in tier B, where a
+fork holds the whole 10⁶-object model while it partitions it.
+
+**The reference.** The study's Tessera cells (plain, `SHARDED`, medium), medians of 10 forks:
+
+| Objects | p95 read latency, s = 10 / 89 / 1,000 | Persist time, s = 10 / 89 / 1,000 |
+|---|---|---|
+| 10⁵ | **7.53** / 9.68 / 25.11 ms | 3.07 / 1.37 / **1.12** s |
+| 10⁶ | 16.29 / **13.73** / 24.13 ms | 84.97 / 8.24 / **6.25** s |
+
+**The rules,** for each tier and source, on medians across forks:
+
+1. **R1:** the size with the lowest p95 read latency is the study's: 10 at 10⁵, 89 at 10⁶.
+2. **R2:** the size with the lowest persist time is the study's: 1,000 at both.
+3. **R3:** each ratio to s = 89, for p95 read latency and persist time at s = 10 and s = 1,000, is within a factor
+   of 1.25 of the study's ratio (10⁵: 0.78, 2.59, 2.24, 0.82; 10⁶: 1.19, 1.76, 10.31, 0.76).
+
+A source **reproduces** the result if R1, R2 and R3 all hold, **reproduces its ranking** if R1 and R2 hold, and
+otherwise **does not reproduce** it. Absolute values are not compared: these runs are on another machine.
+
+**Done** when, in tier B, the original and its twin at scale 1 reproduce the result, and the twin at scale 10
+reproduces at least its ranking. Tier A checks the setup and is reported, but does not decide.
+
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes
 fitted from recorded traces (section 6); integrity
