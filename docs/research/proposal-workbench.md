@@ -310,6 +310,24 @@ The bench also reproduces which partition size is best for reads and for persist
 If the runner gives the bench's ratios, the gap is the version and the machine, not the bench, and the bench could
 then be judged against that reference under a new criterion, written before its run.
 
+#### Settling R3, written before the run (2026-12-15)
+
+**The run.** The study's own runner, on the machine and at the commit of tier B, for exactly the study's reference
+cells: `--experiment partition-size-sweep --mode tessera --only size>=900000 --only hub=sharded --only
+locality=medium --only access_mode=plain`, full profile, the runner's own forks, heap and settings. Nothing about
+the cells is changed.
+
+**How it is read.** Take the runner's medians and the four R3 ratios from them, as for the study.
+
+1. **The bench is consistent with the study's method** if each of tier B's original-model ratios is within a factor
+   of 1.25 of the runner's ratio on this machine. Then the R3 misses come from the version, the heap or the machine,
+   not from the bench, and the bench is recorded as reproducing the result on this machine.
+2. **Otherwise the bench differs from the study's method**, and the ratios that miss name where: reads (the read
+   path) or persist (the persist path).
+
+The runner's own ratios against the study's say how far the version and the machine moved the result, whichever way
+it falls. This settles R3's cause; it does not change phase 2's done-criterion, which stays not met as written.
+
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes
 fitted from recorded traces (section 6); integrity
