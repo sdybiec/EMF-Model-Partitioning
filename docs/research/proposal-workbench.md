@@ -2,8 +2,8 @@
 
 # Proposal: Tessera Workbench, tools to analyse a model's partitioning
 
-**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin and the bench
-(section 7); the user guide is [Tessera Workbench](../workbench.md).
+**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin and the bench;
+its done-criterion is not yet met (section 7); the user guide is [Tessera Workbench](../workbench.md).
 
 **The decision asked for:** whether to build a workbench of analysis tools for Tessera's users, in the shape and
 order below, and the open questions in section 8.
@@ -266,6 +266,49 @@ otherwise **does not reproduce** it. Absolute values are not compared: these run
 
 **Done** when, in tier B, the original and its twin at scale 1 reproduce the result, and the twin at scale 10
 reproduces at least its ranking. Tier A checks the setup and is reported, but does not decide.
+
+#### Outcome, written after the runs (2026-12-15)
+
+**By the rules as written, the done-criterion is not met.** In both tiers, every source reproduces the study's
+ranking (R1 and R2 hold) but not its ratios (R3 fails). The rules stay as they were written; what follows explains
+the failure and what would settle it. The runs, their data and their judgement are
+[archived with the results](results/raw/2026-12-15-fe447a5-workbench-validation/README.md).
+
+| Tier B, 10⁶ objects | p95 read, s = 10 / 89 / 1,000 | Persist, s = 10 / 89 / 1,000 | Verdict |
+|---|---|---|---|
+| Study | 16.29 / 13.73 / 24.13 ms | 84.97 / 8.24 / 6.25 s | |
+| Original | 14.34 / 8.89 / 28.36 ms | 36.07 / 8.86 / 6.37 s | ranking only |
+| Twin, scale 1 | 12.48 / 9.42 / 29.10 ms | 37.44 / 9.41 / 7.86 s | ranking only |
+| Twin, scale 10 of the 10⁵ model | 14.22 / 8.87 / 30.77 ms | 38.73 / 9.34 / 7.58 s | ranking only |
+
+Tier A, at 10⁵, also reproduced the ranking for both sources, with the read ratio at s = 1,000 outside the factor.
+
+**Where R3 fails.** Two of the four ratios miss in every source:
+
+- **Persist at s = 10:** the bench took 36–39 s, against the study's 85 s, so its ratio to s = 89 is about 4
+  against 10.3. At s = 89 and s = 1,000 the bench and the study agree within 8% and 25%.
+- **Reads at s = 1,000:** the ratio is 3.1–3.5 against 1.76, because the bench's reads at s = 89 are faster than
+  the study's (8.9 against 13.7 ms) while those at s = 1,000 are slower (28–31 against 24 ms).
+
+**What the runs do show.** The twin built from the 10⁵-object model and scaled up ten times predicts the 10⁶-object
+original closely: its medians are 0.99 to 1.19 times the original's on all six measures, and 0.87 to 1.23 for the
+twin at scale 1. Measuring a small model to predict a large one, the case the workbench is for, holds on this model.
+The bench also reproduces which partition size is best for reads and for persist at both sizes.
+
+**Likely causes, not yet tested:**
+
+1. **Heap.** The study's persist ran in 1 GiB beside the model it had just generated; the bench gave its forks 3 GiB,
+   as the criterion set. Partitioning at s = 10 makes 88,000 partitions, where garbage collection under a small heap
+   would weigh most.
+2. **Code.** The study measured 2.0.1; the bench ran current `main`, with the memory fixes of #156 to #158 (the
+   location index's cache, the sidecar trim, the evicted copies' containers), which matter most with many partitions.
+3. **The read path.** The bench reads each object by its URI and follows every cross-reference; the study navigates
+   from the root through the branch and follows the book's author or the loan's item and borrower.
+4. **The machine:** a shared cloud machine against the study's workstation.
+
+**What would settle it:** running the study's own runner for these cells on the same machine and code as the bench.
+If the runner gives the bench's ratios, the gap is the version and the machine, not the bench, and the bench could
+then be judged against that reference under a new criterion, written before its run.
 
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes

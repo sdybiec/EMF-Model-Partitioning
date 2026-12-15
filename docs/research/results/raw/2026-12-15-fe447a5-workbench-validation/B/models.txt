@@ -1,0 +1,6 @@
+library-n1000000-s10.xmi: 999996 objects, 88397 branches
+library-n1000000-s89.xmi: 1000051 objects, 11073 branches
+library-n1000000-s1000.xmi: 1000324 objects, 999 branches
+library-n100000-s10.xmi: 100004 objects, 8839 branches
+library-n100000-s89.xmi: 99994 objects, 1107 branches
+library-n100000-s1000.xmi: 100148 objects, 100 branches
