@@ -438,6 +438,7 @@ public final class WorkloadBench {
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
                 .put("ecore", new org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl());
         Workbench.registerMetamodel(resources, metamodel.toString());
+        Workbench.deferIdReferences(resources);
         PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
         for (String label : Files.readAllLines(store.resolveSibling(store.getFileName() + ".fragmenting"))) {
             strategy.fragmentOn(reference(resources, label));

@@ -391,7 +391,19 @@ public final class Workbench {
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
                 .put(Resource.Factory.Registry.DEFAULT_EXTENSION, new XMIResourceFactoryImpl());
+        deferIdReferences(resources);
         return resources;
+    }
+
+    /**
+     * Resolves references by XMI ID once the whole file is read. Otherwise each reference to an object not yet read
+     * makes EMF search the whole resource for its ID, which makes loading a model of a million objects take hours.
+     *
+     * @param resources the resource set whose loads to set up
+     */
+    static void deferIdReferences(ResourceSet resources) {
+        resources.getLoadOptions().put(org.eclipse.emf.ecore.xmi.XMLResource.OPTION_DEFER_IDREF_RESOLUTION,
+                Boolean.TRUE);
     }
 
     private static void candidate(String spec, Map<String, List<String>> candidates) {
