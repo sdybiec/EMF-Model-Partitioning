@@ -309,7 +309,7 @@ public final class WorkbenchReport {
             out.append(header).append('\n');
             for (WorkloadBench.Cell row : rows) {
                 out.append(String.format(Locale.ROOT, "  %-14s %-7s", row.candidate(),
-                        WorkloadBench.budgetLabel(row.budget())));
+                        row.budgetLabel()));
                 for (String metric : metrics) {
                     double[] values = row.metrics().get(metric);
                     String cell = "-";

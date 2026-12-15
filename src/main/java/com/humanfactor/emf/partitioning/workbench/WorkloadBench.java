@@ -24,6 +24,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -40,7 +41,9 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.humanfactor.emf.partitioning.core.DefaultPartitionManager;
 import com.humanfactor.emf.partitioning.core.PartitionWalk;
+import com.humanfactor.emf.partitioning.core.Partition;
 import com.humanfactor.emf.partitioning.eviction.DefaultEvictionManager;
+import com.humanfactor.emf.partitioning.eviction.EvictionEstimators;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 
 /**
@@ -55,8 +58,14 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
  *   <li>{@code read}: read random objects, each by its URI, as an application resolving references would;</li>
  *   <li>{@code follow}: read random objects and resolve every cross-reference they hold;</li>
  *   <li>{@code update}: change a string attribute of a random object, then save; repeated;</li>
- *   <li>{@code walk}: visit the whole model with Tessera's evicting walk.</li>
+ *   <li>{@code walk}: visit the whole model with Tessera's evicting walk;</li>
+ *   <li>{@code persist}: partition the whole model into a new store, as a first save does.</li>
  * </ul>
+ *
+ * <p>{@code read} and {@code follow} can be confined to a <em>hot set</em> of partitions, picked once from the seed,
+ * and to objects of given classes: each read then picks a hot partition, then one of its objects. Each read runs in
+ * an {@code operation()} scope, as an application's unit of work would. The eviction budget counts either
+ * partitions or bytes: the on-disk bytes of the loaded partitions other than the root, which stays loaded anyway.
  *
  * <p>The forks load the metamodel from its {@code .ecore} file, so they measure dynamic EMF objects; Tessera's study
  * found generated code within a few percent of them. Heap is measured after two garbage collections, so it is
@@ -67,13 +76,14 @@ import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 public final class WorkloadBench {
 
     /** The workloads, in the order they are reported. */
-    public static final List<String> WORKLOADS = List.of("open", "read", "follow", "update", "walk");
+    public static final List<String> WORKLOADS = List.of("open", "read", "follow", "update", "walk", "persist");
 
     private static final String PREFIX = "BENCH ";
 
     /** What to run. */
-    public record Settings(Map<String, Set<EReference>> candidates, List<Long> budgets, List<String> workloads,
-            int repeats, int reads, int warmup, int updates, String heap, long seed, boolean forked) {
+    public record Settings(Map<String, Set<EReference>> candidates, List<Long> budgets, boolean budgetInBytes,
+            List<String> workloads, int repeats, int reads, int warmup, int updates, int hot, Set<String> readClasses,
+            String heap, long seed, boolean forked, Path csv) {
 
         /** Checks the settings. */
         public Settings {
@@ -85,14 +95,35 @@ public final class WorkloadBench {
                     throw new IllegalArgumentException("unknown workload " + w + "; known: " + WORKLOADS);
                 }
             }
-            if (repeats < 1 || reads < 1 || warmup < 0 || updates < 1) {
-                throw new IllegalArgumentException("repeats, reads and updates must be at least 1, warm-up 0");
+            if (repeats < 1 || reads < 1 || warmup < 0 || updates < 1 || hot < 0) {
+                throw new IllegalArgumentException(
+                        "repeats, reads and updates must be at least 1, warm-up and the hot set 0");
             }
+            readClasses = Set.copyOf(readClasses);
+        }
+
+        /**
+         * Settings with the defaults for what a simple run leaves out: a budget in partitions, every object
+         * readable, no CSV.
+         */
+        public Settings(Map<String, Set<EReference>> candidates, List<Long> budgets, List<String> workloads,
+                int repeats, int reads, int warmup, int updates, String heap, long seed, boolean forked) {
+            this(candidates, budgets, false, workloads, repeats, reads, warmup, updates, 0, Set.of(), heap, seed,
+                    forked, null);
+        }
+
+        /** A budget as reported: partitions kept loaded, KiB of partition files, or "none". */
+        public String budgetLabel(long budget) {
+            if (budget <= 0) {
+                return "none";
+            }
+            return budgetInBytes ? budget / 1024 + " KiB" : Long.toString(budget);
         }
     }
 
     /** One measured cell: a candidate, a budget and a workload, with each metric's values across repeats. */
-    public record Cell(String candidate, long budget, String workload, Map<String, double[]> metrics) {
+    public record Cell(String candidate, long budget, String budgetLabel, String workload,
+            Map<String, double[]> metrics) {
 
         /** The median of a metric across the repeats, or NaN. */
         public double median(String metric) {
@@ -131,26 +162,47 @@ public final class WorkloadBench {
             }
         }
         Files.createDirectories(work);
+        if (settings.csv() != null && !Files.exists(settings.csv())) {
+            Files.writeString(settings.csv(), "candidate,budget,budget_unit,workload,repeat,metric,value\n",
+                    StandardCharsets.UTF_8);
+        }
         List<Cell> cells = new ArrayList<>();
         for (Map.Entry<String, Set<EReference>> candidate : settings.candidates().entrySet()) {
             Path store = work.resolve(safe(candidate.getKey()));
-            String rootId = prepare(model, candidate.getValue(), store);
+            String rootId = prepare(model, candidate.getValue(), store,
+                    settings.workloads().contains("persist"));
             for (long budget : settings.budgets()) {
                 for (String workload : settings.workloads()) {
                     Map<String, List<Double>> values = new TreeMap<>();
                     for (int r = 0; r < settings.repeats(); r++) {
                         String[] args = {store.toString(), metamodel.toString(), rootId, Long.toString(budget),
-                            workload, Integer.toString(settings.reads()), Integer.toString(settings.warmup()),
-                            Integer.toString(settings.updates()), Long.toString(settings.seed() + r)};
+                            settings.budgetInBytes() ? "bytes" : "partitions", workload,
+                            Integer.toString(settings.reads()), Integer.toString(settings.warmup()),
+                            Integer.toString(settings.updates()), Long.toString(settings.seed() + r),
+                            Integer.toString(settings.hot()), Long.toString(settings.seed()),
+                            settings.readClasses().isEmpty() ? "-" : String.join(",", settings.readClasses()),
+                            Integer.toString(r)};
                         Map<String, Double> result = settings.forked() ? fork(args, settings.heap())
                                 : measure(args);
                         result.forEach((k, v) -> values.computeIfAbsent(k, x -> new ArrayList<>()).add(v));
-                        progress.accept(candidate.getKey() + ", budget " + budgetLabel(budget) + ", " + workload
-                                + ", repeat " + (r + 1) + " of " + settings.repeats());
+                        if (settings.csv() != null) {
+                            StringBuilder rows = new StringBuilder();
+                            for (Map.Entry<String, Double> e : result.entrySet()) {
+                                rows.append(candidate.getKey()).append(',').append(budget).append(',')
+                                        .append(settings.budgetInBytes() ? "bytes" : "partitions").append(',')
+                                        .append(workload).append(',').append(r + 1).append(',')
+                                        .append(e.getKey()).append(',').append(e.getValue()).append('\n');
+                            }
+                            Files.writeString(settings.csv(), rows, StandardCharsets.UTF_8,
+                                    java.nio.file.StandardOpenOption.APPEND);
+                        }
+                        progress.accept(candidate.getKey() + ", budget " + settings.budgetLabel(budget) + ", "
+                                + workload + ", repeat " + (r + 1) + " of " + settings.repeats());
                     }
                     Map<String, double[]> metrics = new LinkedHashMap<>();
                     values.forEach((k, v) -> metrics.put(k, v.stream().mapToDouble(Double::doubleValue).toArray()));
-                    cells.add(new Cell(candidate.getKey(), budget, workload, metrics));
+                    cells.add(new Cell(candidate.getKey(), budget, settings.budgetLabel(budget), workload,
+                            metrics));
                 }
             }
         }
@@ -170,8 +222,18 @@ public final class WorkloadBench {
      * Partitions a copy of the model into the store and lists, beside it, every object's URI and the objects with a
      * string attribute that {@code update} can change.
      */
-    static String prepare(EObject model, Set<EReference> fragmenting, Path store) throws IOException {
+    static String prepare(EObject model, Set<EReference> fragmenting, Path store, boolean monolith)
+            throws IOException {
         Files.createDirectories(store);
+        if (monolith) { // for persist: the model as one file, which a fork partitions into a store of its own
+            ResourceSet plain = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+            plain.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                    .put("xmi", new org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl());
+            Resource whole = plain.createResource(URI.createFileURI(
+                    store.resolveSibling(store.getFileName() + ".model.xmi").toString()));
+            whole.getContents().add(EcoreUtil.copy(model));
+            whole.save(Map.of());
+        }
         DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI(store.toString()));
         PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
         fragmenting.forEach(strategy::fragmentOn);
@@ -189,7 +251,7 @@ public final class WorkloadBench {
         root.eAllContents().forEachRemaining(all::add);
         for (EObject object : all) {
             String uri = EcoreUtil.getURI(object).toString();
-            objects.add(uri);
+            objects.add(uri + "\t" + manager.partitionOf(object).id() + "\t" + object.eClass().getName());
             for (EAttribute attribute : object.eClass().getEAllAttributes()) {
                 if (attribute.getEAttributeType().getInstanceClass() == String.class && !attribute.isMany()
                         && attribute.isChangeable() && !attribute.isDerived() && !attribute.isTransient()
@@ -201,6 +263,8 @@ public final class WorkloadBench {
         }
         Files.write(store.resolveSibling(store.getFileName() + ".objects"), objects, StandardCharsets.UTF_8);
         Files.write(store.resolveSibling(store.getFileName() + ".writable"), writable, StandardCharsets.UTF_8);
+        Files.write(store.resolveSibling(store.getFileName() + ".fragmenting"),
+                fragmenting.stream().map(StructureProfiler::label).sorted().toList(), StandardCharsets.UTF_8);
         return rootId;
     }
 
@@ -222,7 +286,8 @@ public final class WorkloadBench {
     /**
      * The entry point of a fork: measures one workload once and prints its metrics, one per line.
      *
-     * @param args store, metamodel, root id, budget, workload, reads, warm-up, updates, seed
+     * @param args store, metamodel, root id, budget, budget unit, workload, reads, warm-up, updates, seed, hot set,
+     *     hot-set seed, read classes, repeat
      * @throws IOException if the store cannot be read
      */
     public static void main(String[] args) throws IOException {
@@ -234,14 +299,22 @@ public final class WorkloadBench {
         Path metamodel = Path.of(args[1]);
         String rootId = args[2];
         long budget = Long.parseLong(args[3]);
-        String workload = args[4];
-        int reads = Integer.parseInt(args[5]);
-        int warmup = Integer.parseInt(args[6]);
-        int updates = Integer.parseInt(args[7]);
-        Random random = new Random(Long.parseLong(args[8]));
-        List<String> objects = Files.readAllLines(store.resolveSibling(store.getFileName() + ".objects"));
-        List<String> writable = Files.readAllLines(store.resolveSibling(store.getFileName() + ".writable"));
+        boolean bytes = args[4].equals("bytes");
+        String workload = args[5];
+        int reads = Integer.parseInt(args[6]);
+        int warmup = Integer.parseInt(args[7]);
+        int updates = Integer.parseInt(args[8]);
+        Random random = new Random(Long.parseLong(args[9]));
+        int hot = Integer.parseInt(args[10]);
+        long hotSeed = Long.parseLong(args[11]);
+        Set<String> readClasses = args[12].equals("-") ? Set.of() : Set.of(args[12].split(","));
+        int repeat = Integer.parseInt(args[13]);
         Map<String, Double> out = new TreeMap<>();
+        if (workload.equals("persist")) {
+            return persist(store, metamodel, repeat);
+        }
+        List<String> writable = Files.readAllLines(store.resolveSibling(store.getFileName() + ".writable"));
+        List<List<String>> readable = readable(store, readClasses, hot, hotSeed);
 
         long t0 = System.nanoTime();
         DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI(store.toString()));
@@ -253,6 +326,10 @@ public final class WorkloadBench {
         if (budget > 0) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(budget);
+            if (bytes) { // the root stays loaded anyway; count the others' files
+                ToLongFunction<Partition> onDisk = EvictionEstimators.fileBytes();
+                eviction.setSizeEstimator(p -> p.id().equals(rootId) ? 0 : onDisk.applyAsLong(p));
+            }
             manager.installEviction(eviction);
         }
         EObject root = manager.attachModel(rootId).root();
@@ -262,22 +339,24 @@ public final class WorkloadBench {
             return out;
         }
         if (workload.equals("read") || workload.equals("follow")) {
+            boolean follow = workload.equals("follow");
             for (int i = 0; i < warmup; i++) {
-                read(resources, objects.get(random.nextInt(objects.size())), false);
+                read(manager, resources, pick(readable, random), follow);
             }
             double[] latencies = new double[reads];
-            long loads = 0;
+            long followed = 0;
             for (int i = 0; i < reads; i++) {
+                String uri = pick(readable, random);
                 long start = System.nanoTime();
-                loads += read(resources, objects.get(random.nextInt(objects.size())), workload.equals("follow"));
+                followed += read(manager, resources, uri, follow);
                 latencies[i] = ms(System.nanoTime() - start);
             }
             Arrays.sort(latencies);
             out.put("p50 ms", latencies[(int) Math.ceil(0.50 * reads) - 1]);
             out.put("p95 ms", latencies[(int) Math.ceil(0.95 * reads) - 1]);
             out.put("total ms", Arrays.stream(latencies).sum());
-            if (workload.equals("follow")) {
-                out.put("references followed", (double) loads);
+            if (follow) {
+                out.put("references followed", (double) followed);
             }
             out.put("heap MiB", heapMiB());
         } else if (workload.equals("update")) {
@@ -318,7 +397,93 @@ public final class WorkloadBench {
         return out;
     }
 
+    /**
+     * The objects reads may pick, grouped by partition: those of the given classes (all if none), in the hot set of
+     * partitions if one is asked for. The hot set is drawn once from its own seed, so every repeat reads the same
+     * partitions.
+     */
+    static List<List<String>> readable(Path store, Set<String> classes, int hot, long hotSeed) throws IOException {
+        Map<String, List<String>> byPartition = new LinkedHashMap<>();
+        for (String line : Files.readAllLines(store.resolveSibling(store.getFileName() + ".objects"))) {
+            String[] fields = line.split("\t");
+            if (classes.isEmpty() || classes.contains(fields[2])) {
+                byPartition.computeIfAbsent(fields[1], k -> new ArrayList<>()).add(fields[0]);
+            }
+        }
+        if (byPartition.isEmpty()) {
+            throw new IllegalStateException("no object of the classes " + classes + " to read");
+        }
+        List<List<String>> groups = new ArrayList<>(byPartition.values());
+        if (hot == 0) { // every readable object equally likely
+            List<String> all = new ArrayList<>();
+            groups.forEach(all::addAll);
+            return List.of(all);
+        }
+        java.util.Collections.shuffle(groups, new Random(hotSeed ^ 0x5DEECE66DL));
+        return groups.subList(0, Math.min(hot, groups.size()));
+    }
+
+    /** A hot partition, then one of its objects, each uniformly. */
+    private static String pick(List<List<String>> readable, Random random) {
+        List<String> group = readable.get(random.nextInt(readable.size()));
+        return group.get(random.nextInt(group.size()));
+    }
+
+    /** Partitions the whole model, loaded untimed, into a new store, and times it as a first save. */
+    private static Map<String, Double> persist(Path store, Path metamodel, int repeat) throws IOException {
+        Path target = store.resolveSibling(store.getFileName() + ".persist-" + repeat);
+        DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI(target.toString()));
+        ResourceSet resources = manager.resourceSet();
+        CountingHandler counter = CountingHandler.install(resources.getURIConverter());
+        resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                .put("ecore", new org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl());
+        Workbench.registerMetamodel(resources, metamodel.toString());
+        PartitioningStrategy.Builder strategy = PartitioningStrategy.newBuilder();
+        for (String label : Files.readAllLines(store.resolveSibling(store.getFileName() + ".fragmenting"))) {
+            strategy.fragmentOn(reference(resources, label));
+        }
+        manager.setStrategy(strategy.build());
+        Resource whole = resources.getResource(URI.createFileURI(
+                store.resolveSibling(store.getFileName() + ".model.xmi").toString()), true);
+        long readBytes = counter.bytes;
+        heapMiB(); // start from a collected heap
+        long start = System.nanoTime();
+        manager.partition(whole);
+        manager.save();
+        Map<String, Double> out = new TreeMap<>();
+        out.put("persist ms", ms(System.nanoTime() - start));
+        out.put("bytes written", (double) (counter.bytes - readBytes));
+        delete(target);
+        return out;
+    }
+
+    private static EReference reference(ResourceSet resources, String label) {
+        int dot = label.lastIndexOf('.');
+        for (Object value : List.copyOf(resources.getPackageRegistry().values())) {
+            if (value instanceof EPackage p
+                    && p.getEClassifier(label.substring(0, dot)) instanceof org.eclipse.emf.ecore.EClass c
+                    && c.getEStructuralFeature(label.substring(dot + 1)) instanceof EReference r) {
+                return r;
+            }
+        }
+        throw new IllegalStateException("no reference " + label + " in the metamodel");
+    }
+
+    private static void delete(Path directory) throws IOException {
+        try (Stream<Path> files = Files.walk(directory)) {
+            for (Path p : (Iterable<Path>) files.sorted(java.util.Comparator.reverseOrder())::iterator) {
+                Files.delete(p);
+            }
+        }
+    }
+
     /** Reads one object, and with {@code follow} resolves its cross-references; returns how many it resolved. */
+    private static long read(DefaultPartitionManager manager, ResourceSet resources, String uri, boolean follow) {
+        try (DefaultEvictionManager.Operation operation = manager.operation()) {
+            return read(resources, uri, follow);
+        }
+    }
+
     private static long read(ResourceSet resources, String uri, boolean follow) {
         EObject object = resources.getEObject(URI.createURI(uri), true);
         if (object == null) {
