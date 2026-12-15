@@ -2,8 +2,8 @@
 
 # Proposal: Tessera Workbench, tools to analyse a model's partitioning
 
-**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin (section 7);
-the user guide is [Tessera Workbench](../workbench.md).
+**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin and the bench
+(section 7); the user guide is [Tessera Workbench](../workbench.md).
 
 **The decision asked for:** whether to build a workbench of analysis tools for Tessera's users, in the shape and
 order below, and the open questions in section 8.
@@ -223,8 +223,9 @@ copies data.
 partitions a model each candidate way into its own store and replays a trace in forked JVMs with warm-up, built on
 the research runner, reporting p50 and p95 latency, heap, save time and bytes, with confidence intervals; the
 synthetic twin generator (begun: `workbench twin`, from the metamodel and a real model, in memory) and workload
-templates (section 6). Done when the bench reproduces the study's
-partition-size result on the library model, from a twin as well as from the original.
+templates (section 6). Begun: `workbench bench`, with generic workloads (open, read, follow, update, walk) in
+forked JVMs, which gives the same choice between candidates on a twin as on its original. Done when the bench
+reproduces the study's partition-size result on the library model, from a twin as well as from the original.
 
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes

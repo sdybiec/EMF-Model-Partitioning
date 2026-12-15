@@ -278,6 +278,55 @@ public final class WorkbenchReport {
         return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
     }
 
+    // ---------------------------------------------------------------- bench
+
+    /**
+     * Bench results as text: one table a workload, a row for each candidate and budget, each metric the median of
+     * the repeats with their range.
+     *
+     * @param cells   the results
+     * @param repeats how many times each was run
+     * @return the text, ending with a newline
+     */
+    public static String benchText(List<WorkloadBench.Cell> cells, int repeats) {
+        StringBuilder out = new StringBuilder();
+        out.append("Each value is the median of ").append(repeats).append(repeats == 1 ? " run" : " runs")
+                .append(repeats > 1 ? ", with the lowest and highest in brackets" : "")
+                .append(". Results hold for this machine.\n");
+        for (String workload : WorkloadBench.WORKLOADS) {
+            List<WorkloadBench.Cell> rows = cells.stream().filter(c -> c.workload().equals(workload)).toList();
+            if (rows.isEmpty()) {
+                continue;
+            }
+            java.util.LinkedHashSet<String> metrics = new java.util.LinkedHashSet<>();
+            rows.forEach(r -> metrics.addAll(r.metrics().keySet()));
+            out.append('\n').append("Workload ").append(workload).append('\n');
+            StringBuilder header = new StringBuilder(String.format(Locale.ROOT, "  %-14s %-7s", "candidate",
+                    "budget"));
+            for (String metric : metrics) {
+                header.append(String.format(Locale.ROOT, " %22s", metric));
+            }
+            out.append(header).append('\n');
+            for (WorkloadBench.Cell row : rows) {
+                out.append(String.format(Locale.ROOT, "  %-14s %-7s", row.candidate(),
+                        WorkloadBench.budgetLabel(row.budget())));
+                for (String metric : metrics) {
+                    double[] values = row.metrics().get(metric);
+                    String cell = "-";
+                    if (values != null) {
+                        double min = Arrays.stream(values).min().orElse(Double.NaN);
+                        double max = Arrays.stream(values).max().orElse(Double.NaN);
+                        cell = WorkloadBench.format(row.median(metric)) + (values.length > 1
+                                ? " [" + WorkloadBench.format(min) + ", " + WorkloadBench.format(max) + "]" : "");
+                    }
+                    out.append(String.format(Locale.ROOT, " %22s", cell));
+                }
+                out.append('\n');
+            }
+        }
+        return out.toString();
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static int[] objectCounts(StoreInspection.Report report) {

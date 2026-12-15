@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: EPL-2.0
+
+package com.humanfactor.emf.partitioning.workbench;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
+
+/**
+ * {@link WorkloadBench}: each candidate gets a store of its own, every workload reports its metrics, updates really
+ * write, budgets apply, and a forked run reports the same metrics as one in this JVM.
+ */
+class WorkloadBenchTest {
+
+    @TempDir
+    Path tmp;
+
+    private final LibraryMetamodel mm = new LibraryMetamodel();
+
+    private EObject library() {
+        EObject library = mm.create(mm.library);
+        List<EObject> books = new ArrayList<>();
+        for (int b = 0; b < 12; b++) {
+            EObject branch = mm.create(mm.branch);
+            mm.setName(branch, "branch " + b);
+            mm.add(library, mm.branches, branch);
+            for (int s = 0; s < 3; s++) {
+                EObject shelf = mm.create(mm.shelf);
+                mm.add(branch, mm.shelves, shelf);
+                for (int k = 0; k < 4; k++) {
+                    EObject book = mm.create(mm.book);
+                    mm.setName(book, "book " + b + "." + s + "." + k);
+                    mm.add(shelf, mm.books, book);
+                    books.add(book);
+                }
+            }
+        }
+        for (int i = 0; i < books.size(); i += 3) {
+            mm.add(books.get(i), mm.relatedBooks, books.get((i * 7 + 5) % books.size()));
+        }
+        return library;
+    }
+
+    private Path metamodel() throws IOException {
+        Path ecore = tmp.resolve("library.ecore");
+        ResourceSetImpl set = new ResourceSetImpl();
+        set.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
+        Resource resource = set.createResource(URI.createFileURI(ecore.toString()));
+        resource.getContents().add(mm.pkg);
+        resource.save(Map.of());
+        return ecore;
+    }
+
+    private WorkloadBench.Settings settings(List<Long> budgets, List<String> workloads, boolean forked) {
+        Map<String, Set<EReference>> candidates = new LinkedHashMap<>();
+        candidates.put("branches", Set.of(mm.branches));
+        candidates.put("shelves", Set.of(mm.branches, mm.shelves));
+        return new WorkloadBench.Settings(candidates, budgets, workloads, 2, 30, 5, 4, "256m", 3, forked);
+    }
+
+    @Test
+    void everyWorkloadReportsItsMetricsForEveryCandidateAndBudget() throws IOException {
+        Path ecore = metamodel();
+        EObject model = library();
+        List<String> done = new ArrayList<>();
+
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(model, ecore, tmp.resolve("work"),
+                settings(List.of(0L, 4L), WorkloadBench.WORKLOADS, false), done::add);
+
+        assertEquals(2 * 2 * 5, cells.size());
+        assertEquals(2 * 2 * 5 * 2, done.size(), "every repeat is reported");
+        for (WorkloadBench.Cell cell : cells) {
+            assertEquals(2, cell.metrics().get("open ms").length, cell.toString());
+            assertTrue(cell.median("open ms") > 0);
+            assertTrue(cell.median("heap MiB") > 0);
+        }
+        WorkloadBench.Cell walk = find(cells, "shelves", 4, "walk");
+        assertEquals(1 + 12 * (1 + 3 * 5), walk.median("objects visited"), "the walk visits every object");
+        WorkloadBench.Cell read = find(cells, "branches", 0, "read");
+        assertTrue(read.median("p95 ms") >= read.median("p50 ms"));
+        assertTrue(find(cells, "branches", 0, "follow").median("references followed") > 0);
+        for (long budget : List.of(0L, 4L)) {
+            WorkloadBench.Cell update = find(cells, "branches", budget, "update");
+            assertTrue(update.median("bytes written p50") > 0, "each update is saved, budget " + budget);
+            assertTrue(update.median("save p50 ms") > 0);
+        }
+        assertTrue(Files.isDirectory(tmp.resolve("work").resolve("branches").resolve("partitions")));
+        assertTrue(Files.isDirectory(tmp.resolve("work").resolve("shelves").resolve("partitions")));
+        assertEquals(1 + 12 * (1 + 3 * 5), Files.readAllLines(tmp.resolve("work").resolve("shelves.objects")).size());
+        assertNull(model.eResource(), "the model itself is not partitioned: each candidate takes a copy");
+    }
+
+    @Test
+    void aForkReportsTheSameMetrics() throws IOException {
+        Path ecore = metamodel();
+
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(library(), ecore, tmp.resolve("work"),
+                settings(List.of(0L), List.of("update"), true), line -> { });
+
+        WorkloadBench.Cell update = find(cells, "shelves", 0, "update");
+        assertEquals(Set.of("bytes written p50", "heap MiB", "open ms", "save p50 ms", "save p95 ms"),
+                update.metrics().keySet());
+        assertTrue(update.median("bytes written p50") > 0);
+    }
+
+    @Test
+    void theWorkDirectoryMustBeEmptyAndTheSettingsSound() throws IOException {
+        Path ecore = metamodel();
+        Path work = Files.createDirectories(tmp.resolve("work"));
+        Files.writeString(work.resolve("left-over"), "x");
+
+        assertThrows(IOException.class, () -> WorkloadBench.run(library(), ecore, work,
+                settings(List.of(0L), List.of("open"), false), line -> { }));
+        assertThrows(IllegalArgumentException.class, () -> settings(List.of(0L), List.of("dance"), false));
+        assertEquals("none", WorkloadBench.budgetLabel(0));
+        assertEquals("16", WorkloadBench.budgetLabel(16));
+    }
+
+    @Test
+    void theReportListsEachWorkloadWithMediansAndRanges() throws IOException {
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(library(), metamodel(), tmp.resolve("work"),
+                settings(List.of(0L), List.of("open", "read"), false), line -> { });
+
+        String text = WorkbenchReport.benchText(cells, 2);
+
+        assertTrue(text.startsWith("Each value is the median of 2 runs, with the lowest and highest in brackets."),
+                text);
+        assertTrue(text.contains("Workload open"), text);
+        assertTrue(text.contains("Workload read"), text);
+        assertTrue(text.contains("p95 ms"), text);
+        assertTrue(text.matches("(?s).*shelves +none .*\\[.*, .*\\].*"), text);
+    }
+
+    private static WorkloadBench.Cell find(List<WorkloadBench.Cell> cells, String candidate, long budget,
+            String workload) {
+        return cells.stream().filter(c -> c.candidate().equals(candidate) && c.budget() == budget
+                && c.workload().equals(workload)).findFirst().orElseThrow();
+    }
+}

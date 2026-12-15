@@ -44,6 +44,10 @@ import com.humanfactor.emf.partitioning.core.StoreInspection;
  * {@link TwinGenerator twin} with the same statistics at the given scale, and compares the two, statistic by
  * statistic and, for any candidates given, partition by partition. It reads the model and writes only the twin.
  *
+ * <p>{@code bench} partitions the model into a store of its own for each candidate, under {@code --work}, then runs
+ * each {@link WorkloadBench workload} under each eviction budget ({@code --budget}, partitions kept loaded; 0 for
+ * none) in a fresh JVM, repeated, and reports the medians.
+ *
  * <p>{@code inspect} reports what a Tessera store holds: its partitions, models, sidecars, and where the files and the
  * sidecars disagree. It never writes to the store. {@code profile} loads a monolithic model and reports how it would
  * partition under each candidate set of fragmenting containment references. The {@code --fragment} options together
@@ -63,6 +67,9 @@ public final class Workbench {
                                      [--html <file>]
                    workbench twin <model.xmi> <metamodel.ecore> --out <twin.xmi> [--scale x] [--seed n]
                                   [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
+                   workbench bench <model.xmi> <metamodel.ecore> --work <dir> [--fragment Class.reference]...
+                                   [--candidate name=Class.ref,Class.ref]... [--budget n]... [--workload name]...
+                                   [--repeats n] [--reads n] [--warmup n] [--updates n] [--heap size] [--seed n]
             """;
 
     private Workbench() {
@@ -95,6 +102,7 @@ public final class Workbench {
                 case "inspect" -> inspect(rest(args), out);
                 case "profile" -> profile(rest(args), out);
                 case "twin" -> twin(rest(args), out);
+                case "bench" -> bench(rest(args), out);
                 default -> throw new UsageException("unknown command: " + args[0]);
             };
         } catch (UsageException e) {
@@ -243,6 +251,83 @@ public final class Workbench {
         }
         out.print(WorkbenchReport.twinText(original, synthetic, scale, seed, pairs));
         out.println("wrote " + target);
+        return 0;
+    }
+
+    private static int bench(List<String> args, PrintStream out) throws IOException {
+        List<String> positional = new ArrayList<>();
+        Map<String, List<String>> candidates = new LinkedHashMap<>();
+        List<String> fragments = new ArrayList<>();
+        List<Long> budgets = new ArrayList<>();
+        List<String> workloads = new ArrayList<>();
+        Path work = null;
+        int repeats = 3;
+        int reads = 200;
+        int warmup = 50;
+        int updates = 20;
+        String heap = "1g";
+        long seed = 1;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            switch (arg) {
+                case "--work" -> work = Path.of(value(args, ++i, arg));
+                case "--fragment" -> fragments.add(value(args, ++i, arg));
+                case "--candidate" -> candidate(value(args, ++i, arg), candidates);
+                case "--budget" -> budgets.add((long) number(value(args, ++i, arg), arg));
+                case "--workload" -> workloads.add(value(args, ++i, arg));
+                case "--repeats" -> repeats = number(value(args, ++i, arg), arg);
+                case "--reads" -> reads = number(value(args, ++i, arg), arg);
+                case "--warmup" -> warmup = number(value(args, ++i, arg), arg);
+                case "--updates" -> updates = number(value(args, ++i, arg), arg);
+                case "--heap" -> heap = value(args, ++i, arg);
+                case "--seed" -> seed = number(value(args, ++i, arg), arg);
+                default -> {
+                    if (arg.startsWith("--")) {
+                        throw new UsageException("unknown option for bench: " + arg);
+                    }
+                    positional.add(arg);
+                }
+            }
+        }
+        if (positional.size() != 2) {
+            throw new UsageException("bench needs a model and its metamodel");
+        }
+        if (work == null) {
+            throw new UsageException("bench needs --work <dir> for the candidates' stores");
+        }
+        candidates = withFragments(fragments, candidates);
+        if (candidates.isEmpty()) {
+            throw new UsageException("bench needs --fragment or --candidate");
+        }
+        if (!heap.matches("[0-9]+[kKmMgG]?")) {
+            throw new UsageException("--heap takes a size such as 512m or 2g, got " + heap);
+        }
+        ResourceSet resources = resourceSet();
+        List<EPackage> packages = registerMetamodel(resources, positional.get(1));
+        Resource model = resources.getResource(fileUri(positional.get(0)), true);
+        if (model.getContents().size() != 1) {
+            throw new UsageException("bench needs a model with one root; this one has " + model.getContents().size());
+        }
+        Map<String, Set<EReference>> resolved = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> candidate : candidates.entrySet()) {
+            Set<EReference> references = new LinkedHashSet<>();
+            for (String label : candidate.getValue()) {
+                references.add(reference(packages, label.trim()));
+            }
+            resolved.put(candidate.getKey(), references);
+        }
+        WorkloadBench.Settings settings;
+        try {
+            settings = new WorkloadBench.Settings(resolved, budgets.isEmpty() ? List.of(0L) : budgets,
+                    workloads.isEmpty() ? WorkloadBench.WORKLOADS : workloads, repeats, reads, warmup, updates, heap,
+                    seed, true);
+        } catch (IllegalArgumentException e) {
+            throw new UsageException(e.getMessage());
+        }
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(model.getContents().get(0),
+                Path.of(positional.get(1)).toAbsolutePath(), work.toAbsolutePath(), settings,
+                line -> System.err.println("  done: " + line));
+        out.print(WorkbenchReport.benchText(cells, repeats));
         return 0;
     }
 
