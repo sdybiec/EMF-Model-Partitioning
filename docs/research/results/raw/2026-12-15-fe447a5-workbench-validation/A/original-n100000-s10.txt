@@ -1,0 +1,9 @@
+Each value is the median of 10 runs, with the lowest and highest in brackets. Results hold for this machine.
+
+Workload follow
+  candidate      budget                heap MiB                open ms                 p50 ms                 p95 ms    references followed               total ms
+  given          512 KiB   52.65 [52.33, 52.83]         557 [536, 586]      0.33 [0.30, 0.41]      5.84 [5.02, 6.51]         287 [278, 293]         362 [318, 407]
+
+Workload persist
+  candidate      budget           bytes written             persist ms
+  given          512 KiB 23688342 [23597197, 23778142]      2447 [2310, 2752]

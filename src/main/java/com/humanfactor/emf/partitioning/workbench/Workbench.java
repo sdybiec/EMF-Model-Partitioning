@@ -45,8 +45,9 @@ import com.humanfactor.emf.partitioning.core.StoreInspection;
  * statistic and, for any candidates given, partition by partition. It reads the model and writes only the twin.
  *
  * <p>{@code bench} partitions the model into a store of its own for each candidate, under {@code --work}, then runs
- * each {@link WorkloadBench workload} under each eviction budget ({@code --budget}, partitions kept loaded; 0 for
- * none) in a fresh JVM, repeated, and reports the medians.
+ * each {@link WorkloadBench workload} under each eviction budget ({@code --budget}, partitions kept loaded, or
+ * {@code --budget-bytes}, bytes of partition files; 0 for none) in a fresh JVM, repeated, and reports the medians;
+ * {@code --csv} also appends every repeat's metrics to a file.
  *
  * <p>{@code inspect} reports what a Tessera store holds: its partitions, models, sidecars, and where the files and the
  * sidecars disagree. It never writes to the store. {@code profile} loads a monolithic model and reports how it would
@@ -68,8 +69,9 @@ public final class Workbench {
                    workbench twin <model.xmi> <metamodel.ecore> --out <twin.xmi> [--scale x] [--seed n]
                                   [--fragment Class.reference]... [--candidate name=Class.ref,Class.ref]...
                    workbench bench <model.xmi> <metamodel.ecore> --work <dir> [--fragment Class.reference]...
-                                   [--candidate name=Class.ref,Class.ref]... [--budget n]... [--workload name]...
-                                   [--repeats n] [--reads n] [--warmup n] [--updates n] [--heap size] [--seed n]
+                                   [--candidate name=Class.ref,Class.ref]... [--budget n | --budget-bytes size]...
+                                   [--workload name]... [--repeats n] [--reads n] [--warmup n] [--updates n]
+                                   [--hot n] [--read-class Class]... [--heap size] [--seed n] [--csv file]
             """;
 
     private Workbench() {
@@ -259,7 +261,11 @@ public final class Workbench {
         Map<String, List<String>> candidates = new LinkedHashMap<>();
         List<String> fragments = new ArrayList<>();
         List<Long> budgets = new ArrayList<>();
+        List<Long> byteBudgets = new ArrayList<>();
         List<String> workloads = new ArrayList<>();
+        List<String> readClasses = new ArrayList<>();
+        int hot = 0;
+        Path csv = null;
         Path work = null;
         int repeats = 3;
         int reads = 200;
@@ -274,6 +280,10 @@ public final class Workbench {
                 case "--fragment" -> fragments.add(value(args, ++i, arg));
                 case "--candidate" -> candidate(value(args, ++i, arg), candidates);
                 case "--budget" -> budgets.add((long) number(value(args, ++i, arg), arg));
+                case "--budget-bytes" -> byteBudgets.add(size(value(args, ++i, arg), arg));
+                case "--hot" -> hot = number(value(args, ++i, arg), arg);
+                case "--read-class" -> readClasses.add(value(args, ++i, arg));
+                case "--csv" -> csv = Path.of(value(args, ++i, arg));
                 case "--workload" -> workloads.add(value(args, ++i, arg));
                 case "--repeats" -> repeats = number(value(args, ++i, arg), arg);
                 case "--reads" -> reads = number(value(args, ++i, arg), arg);
@@ -299,6 +309,9 @@ public final class Workbench {
         if (candidates.isEmpty()) {
             throw new UsageException("bench needs --fragment or --candidate");
         }
+        if (!budgets.isEmpty() && !byteBudgets.isEmpty()) {
+            throw new UsageException("give budgets in partitions (--budget) or in bytes (--budget-bytes), not both");
+        }
         if (!heap.matches("[0-9]+[kKmMgG]?")) {
             throw new UsageException("--heap takes a size such as 512m or 2g, got " + heap);
         }
@@ -318,9 +331,11 @@ public final class Workbench {
         }
         WorkloadBench.Settings settings;
         try {
-            settings = new WorkloadBench.Settings(resolved, budgets.isEmpty() ? List.of(0L) : budgets,
-                    workloads.isEmpty() ? WorkloadBench.WORKLOADS : workloads, repeats, reads, warmup, updates, heap,
-                    seed, true);
+            boolean inBytes = !byteBudgets.isEmpty();
+            List<Long> chosen = inBytes ? byteBudgets : budgets.isEmpty() ? List.of(0L) : budgets;
+            settings = new WorkloadBench.Settings(resolved, chosen, inBytes,
+                    workloads.isEmpty() ? WorkloadBench.WORKLOADS : workloads, repeats, reads, warmup, updates, hot,
+                    new LinkedHashSet<>(readClasses), heap, seed, true, csv == null ? null : csv.toAbsolutePath());
         } catch (IllegalArgumentException e) {
             throw new UsageException(e.getMessage());
         }
@@ -376,7 +391,19 @@ public final class Workbench {
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap().put("ecore", new EcoreResourceFactoryImpl());
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
                 .put(Resource.Factory.Registry.DEFAULT_EXTENSION, new XMIResourceFactoryImpl());
+        deferIdReferences(resources);
         return resources;
+    }
+
+    /**
+     * Resolves references by XMI ID once the whole file is read. Otherwise each reference to an object not yet read
+     * makes EMF search the whole resource for its ID, which makes loading a model of a million objects take hours.
+     *
+     * @param resources the resource set whose loads to set up
+     */
+    static void deferIdReferences(ResourceSet resources) {
+        resources.getLoadOptions().put(org.eclipse.emf.ecore.xmi.XMLResource.OPTION_DEFER_IDREF_RESOLUTION,
+                Boolean.TRUE);
     }
 
     private static void candidate(String spec, Map<String, List<String>> candidates) {
@@ -397,6 +424,21 @@ public final class Workbench {
         all.put("given", fragments);
         all.putAll(candidates);
         return all;
+    }
+
+    /** A size in bytes, with an optional k, m or g (powers of 1,024). */
+    private static long size(String value, String option) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]+)([kKmMgG]?)").matcher(value);
+        if (!m.matches()) {
+            throw new UsageException(option + " takes a size such as 512k or 2m, got " + value);
+        }
+        long n = Long.parseLong(m.group(1));
+        return switch (m.group(2).toLowerCase(java.util.Locale.ROOT)) {
+            case "k" -> n * 1024;
+            case "m" -> n * 1024 * 1024;
+            case "g" -> n * 1024 * 1024 * 1024;
+            default -> n;
+        };
     }
 
     private static double decimal(String value, String option) {

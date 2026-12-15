@@ -2,8 +2,8 @@
 
 # Proposal: Tessera Workbench, tools to analyse a model's partitioning
 
-**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin and the bench
-(section 7); the user guide is [Tessera Workbench](../workbench.md).
+**Status:** draft, for decision. Phase 1 is built, and phase 2 has begun with the statistical twin and the bench;
+its done-criterion is not yet met (section 7); the user guide is [Tessera Workbench](../workbench.md).
 
 **The decision asked for:** whether to build a workbench of analysis tools for Tessera's users, in the shape and
 order below, and the open questions in section 8.
@@ -226,6 +226,144 @@ synthetic twin generator (begun: `workbench twin`, from the metamodel and a real
 templates (section 6). Begun: `workbench bench`, with generic workloads (open, read, follow, update, walk) in
 forked JVMs, which gives the same choice between candidates on a twin as on its original. Done when the bench
 reproduces the study's partition-size result on the library model, from a twin as well as from the original.
+
+#### Phase 2's done-criterion, written before the runs (2026-12-15)
+
+The bench must reproduce the study's partition-size result ([H3](whitepaper.md)) on the study's own models, and on
+twins of them. The runs and the rules are fixed here, before any of them, so the outcome is a test.
+
+**The models.** The partition-size sweep's: the extended library, `SHARDED` hubs, medium locality, with every branch
+scaled to 10, 89 or 1,000 objects, written as XMI by `WorkbenchValidationModels` (seed 1). Tier A is at 10⁵ objects
+and tier B at 10⁶.
+
+**The sources.** For each model: the original; its twin at scale 1 (`workbench twin`, seed 1); and in tier B, a
+twin at scale 10 of the tier A model, the case the workbench is for: measure a small model, predict a large one.
+
+**The bench, set as the study's cells were.** Candidate `Library.branches`; `--budget-bytes 512k` (the root
+excluded, as in the study); workloads `follow` (each read resolves the object's cross-references, as the study's
+read follows a book's author or a loan's item and borrower) and `persist` (partitioning the whole model, the
+study's persist time); `--hot 64 --read-class Book --read-class Loan --reads 200 --warmup 0`, the study's hot set,
+classes, reads and cold start; plain access; dynamic objects. Forks: 10 a cell in tier A, 5 in tier B (its
+partitioning at 10 objects a branch takes over a minute a fork). Heap: `1g` in tier A, `3g` in tier B, where a
+fork holds the whole 10⁶-object model while it partitions it.
+
+**The reference.** The study's Tessera cells (plain, `SHARDED`, medium), medians of 10 forks:
+
+| Objects | p95 read latency, s = 10 / 89 / 1,000 | Persist time, s = 10 / 89 / 1,000 |
+|---|---|---|
+| 10⁵ | **7.53** / 9.68 / 25.11 ms | 3.07 / 1.37 / **1.12** s |
+| 10⁶ | 16.29 / **13.73** / 24.13 ms | 84.97 / 8.24 / **6.25** s |
+
+**The rules,** for each tier and source, on medians across forks:
+
+1. **R1:** the size with the lowest p95 read latency is the study's: 10 at 10⁵, 89 at 10⁶.
+2. **R2:** the size with the lowest persist time is the study's: 1,000 at both.
+3. **R3:** each ratio to s = 89, for p95 read latency and persist time at s = 10 and s = 1,000, is within a factor
+   of 1.25 of the study's ratio (10⁵: 0.78, 2.59, 2.24, 0.82; 10⁶: 1.19, 1.76, 10.31, 0.76).
+
+A source **reproduces** the result if R1, R2 and R3 all hold, **reproduces its ranking** if R1 and R2 hold, and
+otherwise **does not reproduce** it. Absolute values are not compared: these runs are on another machine.
+
+**Done** when, in tier B, the original and its twin at scale 1 reproduce the result, and the twin at scale 10
+reproduces at least its ranking. Tier A checks the setup and is reported, but does not decide.
+
+#### Outcome, written after the runs (2026-12-15)
+
+**By the rules as written, the done-criterion is not met.** In both tiers, every source reproduces the study's
+ranking (R1 and R2 hold) but not its ratios (R3 fails). The rules stay as they were written; what follows explains
+the failure and what would settle it. The runs, their data and their judgement are
+[archived with the results](results/raw/2026-12-15-fe447a5-workbench-validation/README.md).
+
+| Tier B, 10⁶ objects | p95 read, s = 10 / 89 / 1,000 | Persist, s = 10 / 89 / 1,000 | Verdict |
+|---|---|---|---|
+| Study | 16.29 / 13.73 / 24.13 ms | 84.97 / 8.24 / 6.25 s | |
+| Original | 14.34 / 8.89 / 28.36 ms | 36.07 / 8.86 / 6.37 s | ranking only |
+| Twin, scale 1 | 12.48 / 9.42 / 29.10 ms | 37.44 / 9.41 / 7.86 s | ranking only |
+| Twin, scale 10 of the 10⁵ model | 14.22 / 8.87 / 30.77 ms | 38.73 / 9.34 / 7.58 s | ranking only |
+
+Tier A, at 10⁵, also reproduced the ranking for both sources, with the read ratio at s = 1,000 outside the factor.
+
+**Where R3 fails.** Two of the four ratios miss in every source:
+
+- **Persist at s = 10:** the bench took 36–39 s, against the study's 85 s, so its ratio to s = 89 is about 4
+  against 10.3. At s = 89 and s = 1,000 the bench and the study agree within 8% and 25%.
+- **Reads at s = 1,000:** the ratio is 3.1–3.5 against 1.76, because the bench's reads at s = 89 are faster than
+  the study's (8.9 against 13.7 ms) while those at s = 1,000 are slower (28–31 against 24 ms).
+
+**What the runs do show.** The twin built from the 10⁵-object model and scaled up ten times predicts the 10⁶-object
+original closely: its medians are 0.99 to 1.19 times the original's on all six measures, and 0.87 to 1.23 for the
+twin at scale 1. Measuring a small model to predict a large one, the case the workbench is for, holds on this model.
+The bench also reproduces which partition size is best for reads and for persist at both sizes.
+
+**Likely causes, not yet tested:**
+
+1. **Heap.** The study's persist ran in 1 GiB beside the model it had just generated; the bench gave its forks 3 GiB,
+   as the criterion set. Partitioning at s = 10 makes 88,000 partitions, where garbage collection under a small heap
+   would weigh most.
+2. **Code.** The study measured 2.0.1; the bench ran current `main`, with the memory fixes of #156 to #158 (the
+   location index's cache, the sidecar trim, the evicted copies' containers), which matter most with many partitions.
+3. **The read path.** The bench reads each object by its URI and follows every cross-reference; the study navigates
+   from the root through the branch and follows the book's author or the loan's item and borrower.
+4. **The machine:** a shared cloud machine against the study's workstation.
+
+**What would settle it:** running the study's own runner for these cells on the same machine and code as the bench.
+If the runner gives the bench's ratios, the gap is the version and the machine, not the bench, and the bench could
+then be judged against that reference under a new criterion, written before its run.
+
+#### Settling R3, written before the run (2026-12-15)
+
+**The run.** The study's own runner, on the machine and at the commit of tier B, for exactly the study's reference
+cells: `--experiment partition-size-sweep --mode tessera --only size>=900000 --only hub=sharded --only
+locality=medium --only access_mode=plain`, full profile, the runner's own forks, heap and settings. Nothing about
+the cells is changed.
+
+**How it is read.** Take the runner's medians and the four R3 ratios from them, as for the study.
+
+1. **The bench is consistent with the study's method** if each of tier B's original-model ratios is within a factor
+   of 1.25 of the runner's ratio on this machine. Then the R3 misses come from the version, the heap or the machine,
+   not from the bench, and the bench is recorded as reproducing the result on this machine.
+2. **Otherwise the bench differs from the study's method**, and the ratios that miss name where: reads (the read
+   path) or persist (the persist path).
+
+The runner's own ratios against the study's say how far the version and the machine moved the result, whichever way
+it falls. This settles R3's cause; it does not change phase 2's done-criterion, which stays not met as written.
+
+#### Settling R3: the result, written after the run (2026-12-15)
+
+The runner ran the study's 60 reference forks at `423f728` (tier B's Tessera code), with no failures; its output is
+[archived as written](results/raw/2026-12-15-423f728-r3-runner/summary.csv). Medians at 10⁶ objects:
+
+| s = 10 / 89 / 1,000 | p95 read latency | Persist time |
+|---|---|---|
+| Study (2.0.1, workstation) | 16.29 / **13.73** / 24.13 ms | 84.97 / 8.24 / **6.25** s |
+| Study's runner, this machine and code | **5.99** / 7.46 / 17.69 ms | 14.89 / 8.07 / **7.13** s |
+| Bench, tier B original | 14.34 / **8.89** / 28.36 ms | 36.07 / 8.86 / **6.37** s |
+
+| Ratio to s = 89 | Bench | Runner | Bench ÷ runner | Within 1.25 |
+|---|--:|--:|--:|---|
+| p95 read latency, s = 10 | 1.61 | 0.80 | 2.01 | no |
+| p95 read latency, s = 1,000 | 3.19 | 2.37 | 1.35 | no |
+| Persist time, s = 10 | 4.07 | 1.85 | 2.20 | no |
+| Persist time, s = 1,000 | 0.72 | 0.88 | 0.81 | yes |
+
+**By the rule above, the bench differs from the study's method**, on both the read path and the persist path, and
+most with many small partitions: at s = 10 it is about 2.4 times slower than the runner for reads and for persist,
+where at s = 89 the two are within 20%. Two differences are the likely places, neither yet measured:
+
+- **Reads.** The bench resolves each object by its URI, so Tessera loads a partition whose holder may not be loaded;
+  the runner navigates from the root through the branch. With 88,000 partitions of 10 objects, any lookup a direct
+  load needs is paid on almost every read.
+- **Persist.** The bench partitions a copy of the model saved without its XMI IDs, so every object needs an ID made
+  while partitioning; the runner's model carries the IDs it was generated with.
+
+**The version and the machine moved the study's own result as well.** On current code and this machine, partitioning
+at s = 10 takes 15 s rather than 85 s, and the fastest reads at 10⁶ are at s = 10, not s = 89. Persist is still
+cheapest at s = 1,000. So the read half of H3's ranking does not hold on current `main` here, which belongs in the
+study's record too, as an exploratory observation on another machine and version.
+
+R3's cause is settled: partly the bench's method, partly the version and machine. Phase 2's done-criterion stays not
+met. The next step for the bench is to measure the two differences above and make its read and persist paths match
+the study's where they should, then judge it again under a criterion written before that run.
 
 **Phase 3: advise.** An advisor that turns profile, metrics and bench results into a recommendation, with the
 trade-offs between candidates and the migration's cost; a what-if simulator calibrated by the bench, and mixes

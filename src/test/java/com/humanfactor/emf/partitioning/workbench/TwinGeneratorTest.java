@@ -151,6 +151,52 @@ class TwinGeneratorTest {
         assertFalse(TwinGenerator.generates(forward));
         assertFalse(TwinGenerator.generates(mm.books), "containments are built, not linked");
         assertTrue(TwinGenerator.generates(mm.relatedBooks));
+
+        EReference many = EcoreFactory.eINSTANCE.createEReference(); // Book.alpha sorts first, but is many-valued
+        many.setName("alpha");
+        many.setEType(mm.branch);
+        many.setUpperBound(-1);
+        mm.book.getEStructuralFeatures().add(many);
+        EReference single = EcoreFactory.eINSTANCE.createEReference();
+        single.setName("beta");
+        single.setEType(mm.book);
+        mm.branch.getEStructuralFeatures().add(single);
+        many.setEOpposite(single);
+        single.setEOpposite(many);
+        assertTrue(TwinGenerator.generates(single), "of a one-to-many pair, the single-valued side");
+        assertFalse(TwinGenerator.generates(many));
+    }
+
+    @Test
+    void aRecursiveContainmentKeepsItsShapeLevelByLevel() {
+        // A library of 30 libraries, each of 4 books and no libraries: one distribution over every library would
+        // give the root a leaf's count, 0, almost every time.
+        EObject library = mm.create(mm.library);
+        EReference nested = EcoreFactory.eINSTANCE.createEReference();
+        nested.setName("libraries");
+        nested.setEType(mm.library);
+        nested.setContainment(true);
+        nested.setUpperBound(-1);
+        mm.library.getEStructuralFeatures().add(nested);
+        EReference held = EcoreFactory.eINSTANCE.createEReference();
+        held.setName("held");
+        held.setEType(mm.book);
+        held.setContainment(true);
+        held.setUpperBound(-1);
+        mm.library.getEStructuralFeatures().add(held);
+        for (int i = 0; i < 30; i++) {
+            EObject inner = mm.create(mm.library);
+            mm.add(library, nested, inner);
+            for (int k = 0; k < 4; k++) {
+                mm.add(inner, held, mm.create(mm.book));
+            }
+        }
+
+        ModelStatistics twin = ModelStatistics.of(new TwinGenerator(ModelStatistics.of(List.of(library)), 1, 3)
+                .generate());
+
+        assertEquals(31.0, twin.summary().get("objects of Library"));
+        assertEquals(120.0, twin.summary().get("objects of Book"));
     }
 
     @Test
