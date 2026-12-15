@@ -88,9 +88,14 @@ class WorkloadBenchTest {
         List<WorkloadBench.Cell> cells = WorkloadBench.run(model, ecore, tmp.resolve("work"),
                 settings(List.of(0L, 4L), WorkloadBench.WORKLOADS, false), done::add);
 
-        assertEquals(2 * 2 * 5, cells.size());
-        assertEquals(2 * 2 * 5 * 2, done.size(), "every repeat is reported");
+        assertEquals(2 * 2 * 6, cells.size());
+        assertEquals(2 * 2 * 6 * 2, done.size(), "every repeat is reported");
         for (WorkloadBench.Cell cell : cells) {
+            if (cell.workload().equals("persist")) {
+                assertTrue(cell.median("persist ms") > 0);
+                assertTrue(cell.median("bytes written") > 0, "partitioning writes every partition");
+                continue;
+            }
             assertEquals(2, cell.metrics().get("open ms").length, cell.toString());
             assertTrue(cell.median("open ms") > 0);
             assertTrue(cell.median("heap MiB") > 0);
@@ -109,6 +114,32 @@ class WorkloadBenchTest {
         assertTrue(Files.isDirectory(tmp.resolve("work").resolve("shelves").resolve("partitions")));
         assertEquals(1 + 12 * (1 + 3 * 5), Files.readAllLines(tmp.resolve("work").resolve("shelves.objects")).size());
         assertNull(model.eResource(), "the model itself is not partitioned: each candidate takes a copy");
+    }
+
+    @Test
+    void aByteBudgetHotSetAndClassFilterShapeTheReadsAndTheCsvKeepsEveryRepeat() throws IOException {
+        Path ecore = metamodel();
+        Path csv = tmp.resolve("bench.csv");
+        WorkloadBench.Settings settings = new WorkloadBench.Settings(Map.of("branches", Set.of(mm.branches)),
+                List.of(8L * 1024), true, List.of("follow"), 3, 20, 0, 1, 2, Set.of("Book"), "256m", 5, false, csv);
+
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(library(), ecore, tmp.resolve("work"), settings,
+                line -> { });
+
+        assertEquals("8 KiB", cells.get(0).budgetLabel());
+        List<String> rows = Files.readAllLines(csv);
+        assertEquals("candidate,budget,budget_unit,workload,repeat,metric,value", rows.get(0));
+        assertTrue(rows.stream().anyMatch(r -> r.startsWith("branches,8192,bytes,follow,3,p95 ms,")), rows.toString());
+
+        Path store = tmp.resolve("work").resolve("branches");
+        List<List<String>> hot = WorkloadBench.readable(store, Set.of("Book"), 2, 5);
+        assertEquals(2, hot.size(), "two hot partitions");
+        for (List<String> group : hot) {
+            assertEquals(12, group.size(), "a branch's twelve books, and nothing else");
+        }
+        assertEquals(hot, WorkloadBench.readable(store, Set.of("Book"), 2, 5), "the same seed, the same hot set");
+        assertEquals(1, WorkloadBench.readable(store, Set.of(), 0, 5).size(), "no hot set: one group of everything");
+        assertEquals(1 + 12 * (1 + 3 * 5), WorkloadBench.readable(store, Set.of(), 0, 5).get(0).size());
     }
 
     @Test
