@@ -43,6 +43,12 @@ manager.setStrategy(PartitioningStrategy.newBuilder()
 manager.resourceSet().getURIConverter().getURIHandlers().add(0, myAuthUriHandler);
 ```
 
+**Load options.** Every partition load takes the manager's resource set's load options, under any options passed to
+the load itself. By default they include `XMLResource.OPTION_DEFER_IDREF_RESOLUTION`: an ID reference in a partition
+is resolved once the partition's file is read, rather than by searching the partition for each reference met before
+its target, which doubled read time at 1,000 objects a partition. To turn it off, or to add options of your own, set
+them on `manager.resourceSet().getLoadOptions()`.
+
 Then get your model into that `ResourceSet` — the path affects object identity. All three below are
 runnable and tested in
 [`IntegrateExistingModel`](../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/IntegrateExistingModel.java):
@@ -789,3 +795,4 @@ an object store) or `PartitionStore` directly.
 | Concurrency policy | `ConcurrencyController.configure` | `PESSIMISTIC` | §4 |
 | Model lifecycle | `attachModel` / `releaseModel` / `deleteModel` | — | §5 |
 | Statistics | `manager.statistics()` / `StatisticsReport` | — | §6 |
+| Partition load options | `manager.resourceSet().getLoadOptions()` | ID references deferred | Integrating |

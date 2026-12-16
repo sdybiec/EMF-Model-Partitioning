@@ -1,0 +1,56 @@
+diff --git a/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java b/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
+index 8168421..cbd40c9 100644
+--- a/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
++++ b/src/main/java/com/humanfactor/emf/partitioning/core/DefaultPartitionManager.java
+@@ -231,6 +231,10 @@ public final class DefaultPartitionManager implements PartitionManager {
+         // plain EMF proxy resolution, a reload, or re-access after release — is
+         // re-registered under management (§10.5), not left unmanaged.
+         installUuidXmiFactory(this.resourceSet);
++        // An ID reference in a partition is resolved once the partition's file is read. Without this, EMF searches
++        // the partition for every reference it meets before its target, a cost that grows with the partition: at
++        // 1,000 objects a partition it doubled a read. Only a default: an application can set the option itself.
++        this.resourceSet.getLoadOptions().putIfAbsent(XMLResource.OPTION_DEFER_IDREF_RESOLUTION, Boolean.TRUE);
+         Objects.requireNonNull(baseUri, "baseUri");
+         Objects.requireNonNull(resolver, "resolver");
+         // The default layout names files case-safely; keep finding partitions a model written by Tessera 1.1.1 or
+diff --git a/src/main/java/com/humanfactor/emf/partitioning/core/PartitionResource.java b/src/main/java/com/humanfactor/emf/partitioning/core/PartitionResource.java
+index 5775013..1cb5699 100644
+--- a/src/main/java/com/humanfactor/emf/partitioning/core/PartitionResource.java
++++ b/src/main/java/com/humanfactor/emf/partitioning/core/PartitionResource.java
+@@ -78,9 +78,26 @@ final class PartitionResource extends XMIResourceImpl {
+         return found != null ? found : manager.relocated(this, uriFragment);
+     }
+ 
++    /**
++     * Loads with {@code options} over the resource set's load options, so every load of a partition (on demand, or a
++     * referrer loaded by Tessera itself) gets the same defaults, among them deferred ID references.
++     */
+     @Override
+     public void load(Map<?, ?> options) throws IOException {
+-        loadAndRegister(() -> super.load(options));
++        Map<Object, Object> effective = withDefaults(options);
++        loadAndRegister(() -> super.load(effective));
++    }
++
++    /** {@code options} over the resource set's load options; {@code options} wins where both set one. */
++    Map<Object, Object> withDefaults(Map<?, ?> options) {
++        Map<Object, Object> effective = new java.util.HashMap<>();
++        if (getResourceSet() != null) {
++            effective.putAll(getResourceSet().getLoadOptions());
++        }
++        if (options != null) {
++            effective.putAll(options);
++        }
++        return effective;
+     }
+ 
+     /**
+@@ -89,7 +106,7 @@ final class PartitionResource extends XMIResourceImpl {
+      * ({@link Repartitioner#apply}).
+      */
+     void loadFrom(byte[] stored) throws IOException {
+-        loadAndRegister(() -> super.load(new java.io.ByteArrayInputStream(stored), Map.of()));
++        loadAndRegister(() -> super.load(new java.io.ByteArrayInputStream(stored), withDefaults(Map.of())));
+     }
+ 
+     private interface Load {
