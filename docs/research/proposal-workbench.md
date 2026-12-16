@@ -395,11 +395,12 @@ the fork (`1d07574`), three forks a size:
 
 The runner's median read at s = 1,000 is 5.49 ms; the bench's is now 5.17.
 
-**What it means for Tessera.** Tessera does not set this option on its own resource set, and an application that
-loads partitions with Tessera's defaults gets the slower path: at 1,000 objects a partition its reads took twice as
-long here. The study set the option for every mode, so its results are for Tessera with the option, not as it ships.
-Setting it by default would be a change to Tessera's core, with its own measurement and an equivalence-gate run; it
-is not made here.
+**What it meant for Tessera.** Tessera did not set this option on its own resource set, so an application that
+loaded partitions with Tessera's defaults got the slower path: at 1,000 objects a partition its reads took twice as
+long here. The study set the option for every mode, so its results are for Tessera with the option, not as it
+shipped. Tessera now sets it by default (#172), measured in
+[its own archive](results/raw/2026-12-16-defer-idrefs-default/README.md); the bench still sets it itself, which
+changes nothing now and keeps it independent of the default.
 
 #### Re-judging phase 2, written before the run (2026-12-16)
 
