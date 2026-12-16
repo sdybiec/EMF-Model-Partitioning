@@ -43,6 +43,30 @@ class EmfBookkeepingTest {
     }
 
     @Test
+    void eachPartitionIsListedOnceHoweverOftenItIsAddedOrTakenOver() {
+        EmfBookkeeping bookkeeping = new EmfBookkeeping();
+        List<DefaultPartition> partitions = new java.util.ArrayList<>();
+        for (int i = 0; i < 20_000; i++) { // many: registering each scanned the whole list before
+            DefaultPartition p = partition("p" + i);
+            partitions.add(p);
+            bookkeeping.add(p);
+        }
+        bookkeeping.add(partitions.get(7)); // added again: still listed once
+        DefaultPartition successor = partition("p11"); // the same ID: takes the record over
+        bookkeeping.add(successor);
+
+        assertEquals(20_000, bookkeeping.all().size());
+        assertEquals(20_000, Set.copyOf(List.copyOf(bookkeeping.all())).size(), "no partition listed twice");
+        assertTrue(bookkeeping.all().contains(successor));
+        assertFalse(bookkeeping.all().contains(partitions.get(11)), "the partition it took over is gone");
+        assertEquals(20_000, bookkeeping.partitionsOfModel("model").size());
+
+        bookkeeping.remove(successor);
+        bookkeeping.add(successor); // removed, then added back: listed once again
+        assertEquals(20_000, bookkeeping.all().size());
+    }
+
+    @Test
     void registeringMovesThePartitionsStateIntoItsRecordWhichAloneHoldsItFromThen() {
         EmfBookkeeping bookkeeping = new EmfBookkeeping();
         DefaultPartition a = partition("a");
