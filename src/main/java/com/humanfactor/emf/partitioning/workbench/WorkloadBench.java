@@ -296,24 +296,24 @@ public final class WorkloadBench {
      * route a navigating read takes, loading each partition on the way as an application walking the model would.
      */
     static Map<EObject, String> paths(EObject root) {
+        // Each object is recorded when it is visited, so the map's order is preorder, as eAllContents() walks.
         Map<EObject, String> paths = new LinkedHashMap<>();
-        java.util.ArrayDeque<EObject> stack = new java.util.ArrayDeque<>();
-        paths.put(root, "");
-        stack.push(root);
+        java.util.ArrayDeque<Map.Entry<EObject, String>> stack = new java.util.ArrayDeque<>();
+        stack.push(Map.entry(root, ""));
         while (!stack.isEmpty()) {
-            EObject owner = stack.pop();
-            String prefix = paths.get(owner);
-            List<EObject> children = new ArrayList<>();
+            Map.Entry<EObject, String> next = stack.pop();
+            EObject owner = next.getKey();
+            String prefix = next.getValue();
+            paths.put(owner, prefix);
+            List<Map.Entry<EObject, String>> children = new ArrayList<>();
             for (EReference feature : owner.eClass().getEAllContainments()) {
                 if (feature.isDerived() || feature.isTransient()) {
                     continue;
                 }
                 List<EObject> values = ModelStatistics.values(owner, feature);
                 for (int i = 0; i < values.size(); i++) {
-                    EObject child = values.get(i);
                     String segment = "@" + feature.getName() + (feature.isMany() ? "." + i : "");
-                    paths.put(child, prefix.isEmpty() ? segment : prefix + "/" + segment);
-                    children.add(child);
+                    children.add(Map.entry(values.get(i), prefix.isEmpty() ? segment : prefix + "/" + segment));
                 }
             }
             for (int i = children.size() - 1; i >= 0; i--) {
