@@ -33,6 +33,7 @@ import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.util.Diagnostician;
 import org.eclipse.emf.ecore.util.EObjectValidator;
+import org.eclipse.emf.ecore.util.InternalEList;
 
 import com.humanfactor.emf.partitioning.eviction.EvictionMarks;
 import com.humanfactor.emf.partitioning.internal.bookkeeping.BookkeepingFactory;
@@ -704,8 +705,14 @@ final class EmfBookkeeping implements Bookkeeping {
             records.add(mine); // attaching indexes it by its ID
         }
         if (partitionOf(mine) != partition) {
+            // A record is in registered exactly while it holds a partition (set here, cleared in unregister). So one
+            // holding none is not listed and is appended without add's scan for duplicates, which made registering
+            // n partitions take time in n squared; one holding another partition is listed already.
+            boolean listed = partitionOf(mine) != null;
             mine.setPartition(partition);
-            registered.add(mine);
+            if (!listed) {
+                ((InternalEList<PartitionRecord>) registered).addUnique(mine);
+            }
             Model model = modelFor(partition.modelId());
             mine.setModel(model); // EMF adds it to the model's partitions
             if (partition.id().equals(partition.modelId())) {
