@@ -121,7 +121,7 @@ class WorkloadBenchTest {
         Path ecore = metamodel();
         Path csv = tmp.resolve("bench.csv");
         WorkloadBench.Settings settings = new WorkloadBench.Settings(Map.of("branches", Set.of(mm.branches)),
-                List.of(8L * 1024), true, List.of("follow"), 3, 20, 0, 1, 2, Set.of("Book"), "256m", 5, false, csv);
+                List.of(8L * 1024), true, List.of("follow"), 3, 20, 0, 1, 2, Set.of("Book"), false, "256m", 5, false, csv);
 
         List<WorkloadBench.Cell> cells = WorkloadBench.run(library(), ecore, tmp.resolve("work"), settings,
                 line -> { });
@@ -140,6 +140,63 @@ class WorkloadBenchTest {
         assertEquals(hot, WorkloadBench.readable(store, Set.of("Book"), 2, 5), "the same seed, the same hot set");
         assertEquals(1, WorkloadBench.readable(store, Set.of(), 0, 5).size(), "no hot set: one group of everything");
         assertEquals(1 + 12 * (1 + 3 * 5), WorkloadBench.readable(store, Set.of(), 0, 5).get(0).size());
+    }
+
+    @Test
+    void aCopyKeepsTheModelsXmiIds() {
+        ResourceSetImpl set = new ResourceSetImpl();
+        set.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                .put("xmi", new org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl());
+        org.eclipse.emf.ecore.xmi.XMLResource source = (org.eclipse.emf.ecore.xmi.XMLResource) set
+                .createResource(URI.createFileURI(tmp.resolve("source.xmi").toString()));
+        EObject model = library();
+        source.getContents().add(model);
+        List<EObject> originals = new ArrayList<>(List.of(model));
+        model.eAllContents().forEachRemaining(originals::add);
+        for (int i = 0; i < originals.size(); i++) {
+            source.setID(originals.get(i), "id-" + i);
+        }
+        org.eclipse.emf.ecore.xmi.XMLResource target = (org.eclipse.emf.ecore.xmi.XMLResource) set
+                .createResource(URI.createFileURI(tmp.resolve("target.xmi").toString()));
+
+        EObject copy = WorkloadBench.copyWithIds(model, target);
+
+        assertEquals(List.of(copy), target.getContents(), "the copy is in the target, once");
+        List<EObject> copies = new ArrayList<>(List.of(copy));
+        copy.eAllContents().forEachRemaining(copies::add);
+        assertEquals(originals.size(), copies.size());
+        for (int i = 0; i < copies.size(); i++) {
+            assertEquals("id-" + i, target.getID(copies.get(i)), "each object keeps its ID");
+        }
+    }
+
+    @Test
+    void aNavigatingReadWalksTheSamePathToTheSameObject() {
+        EObject model = library();
+        Map<EObject, String> paths = WorkloadBench.paths(model);
+
+        assertEquals("", paths.get(model));
+        List<EObject> all = new ArrayList<>(List.of(model));
+        model.eAllContents().forEachRemaining(all::add);
+        assertEquals(all, new ArrayList<>(paths.keySet()), "every object, in preorder");
+        for (EObject object : all) {
+            assertTrue(WorkloadBench.navigate(model, paths.get(object)) == object, paths.get(object));
+        }
+        EObject book = (EObject) ((List<?>) ((EObject) ((List<?>) ((EObject) ((List<?>) model.eGet(mm.branches))
+                .get(2)).eGet(mm.shelves)).get(1)).eGet(mm.books)).get(3);
+        assertEquals("@branches.2/@shelves.1/@books.3", paths.get(book));
+    }
+
+    @Test
+    void readsByNavigationReportAsReadsByUriDo() throws IOException {
+        WorkloadBench.Settings settings = new WorkloadBench.Settings(Map.of("branches", Set.of(mm.branches)),
+                List.of(4L), false, List.of("follow"), 2, 20, 0, 1, 3, Set.of("Book"), true, "256m", 5, false, null);
+
+        List<WorkloadBench.Cell> cells = WorkloadBench.run(library(), metamodel(), tmp.resolve("work"), settings,
+                line -> { });
+
+        assertTrue(cells.get(0).median("p95 ms") > 0);
+        assertTrue(cells.get(0).median("references followed") > 0);
     }
 
     @Test
