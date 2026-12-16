@@ -379,6 +379,9 @@ public final class WorkloadBench {
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
                 .put("ecore", new org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl());
         Workbench.registerMetamodel(resources, metamodel.toString());
+        // Partitions are loaded as the model was: an ID reference is resolved once its file is read, not by a search
+        // of the partition for every reference the parser meets before its target, which grows with the partition.
+        Workbench.deferIdReferences(resources);
         if (budget > 0) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(budget);

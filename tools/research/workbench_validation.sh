@@ -56,7 +56,7 @@ for source in "${sources[@]}"; do
     name="$source-n$n-s$s"
     workbench bench "$out/models/$name.xmi" "$ecore" --work "$out/work/$name" --fragment Library.branches \
       --budget-bytes 512k --workload follow --workload persist --hot 64 --read-class Book --read-class Loan \
-      --reads 200 --warmup 0 --repeats "$forks" --heap "$heap" --seed 1 --csv "$out/$name.csv" \
+      --reads 200 --warmup 0 --read-by navigation --repeats "$forks" --heap "$heap" --seed 1 --csv "$out/$name.csv" \
       > "$out/$name.txt" 2> "$out/$name.log"
     echo "done: $name"
   done
