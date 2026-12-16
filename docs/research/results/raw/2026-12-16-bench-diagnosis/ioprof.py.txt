@@ -1,0 +1,14 @@
+import collections, json, subprocess, sys
+anchor, files = sys.argv[1], sys.argv[2:]
+by = collections.Counter(); per = collections.defaultdict(int); n = 0
+for f in files:
+    out = subprocess.run(["jfr", "print", "--json", "--stack-depth", "200", "--events", "jdk.FileRead", f], capture_output=True, text=True).stdout
+    for ev in json.loads(out)["recording"]["events"]:
+        v = ev["values"]; st = v.get("stackTrace") or {"frames": []}
+        fr = [x["method"]["type"]["name"] + "." + x["method"]["name"] for x in st["frames"]]
+        if not any(m.endswith(anchor) for m in fr): continue
+        path = v.get("path") or "?"; b = max(v.get("bytesRead", 0), 0)
+        kind = "sidecar" if path.endswith(".sxmi") else ("partition" if path.endswith(".xmi") else "other")
+        by[kind] += b; per[path] += b
+parts = [p for p in per if p.endswith(".xmi") and not p.endswith(".sxmi")]
+print(f"{anchor}: partition bytes {by['partition']/1e6:.1f} MB, sidecar bytes {by['sidecar']/1e6:.2f} MB, other {by['other']/1e6:.2f} MB; distinct partition files {len(parts)}; ~loads {by['partition']/113000:.0f}")

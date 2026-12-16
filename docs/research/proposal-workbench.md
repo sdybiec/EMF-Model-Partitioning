@@ -371,6 +371,61 @@ Phase 2's done-criterion stays not met. The next step for the bench is to find w
 slower than the runner's and its persist at s = 10 faster, then judge it again under a criterion written before that
 run.
 
+#### Why the bench differed (exploratory, 2026-12-16)
+
+Diagnostic runs on the same cloud machine, not a test of any rule, with the bench and the runner both on the
+bookkeeping fix ([data](results/raw/2026-12-16-bench-diagnosis/README.md)). Both gaps are explained.
+
+**Persist at s = 10 was the bookkeeping defect.** The bench and the runner both paid the quadratic registration, in
+different amounts. With it fixed, the bench partitions in 12.9 / 7.2 / 5.6 s at s = 10 / 89 / 1,000, against the
+runner's 13.32 / 7.33 / 6.11 s with the same fix: 0.92 to 0.97 of the runner's.
+
+**Reads at s = 1,000 were a load option.** The runner sets EMF's `OPTION_DEFER_IDREF_RESOLUTION` on Tessera's resource
+set, so an ID reference is resolved once its partition's file is read. The bench's measuring fork did not, so EMF
+searched the partition for each reference the parser met before its target, a cost that grows with the partition.
+Profiles of one fork each at s = 1,000 show both runs reading the same partitions (25 MB in about 220 loads, from 93
+and 95 distinct files) while the bench spent about four times the runner's CPU parsing them. With the option set in
+the fork (`1d07574`), three forks a size:
+
+| s = 10 / 89 / 1,000 | p50 read latency | p95 read latency |
+|---|---|---|
+| Bench, without deferral | 0.26 / 2.39 / 11.12 ms | 11.84 / 7.67 / 23.71 ms |
+| Bench, with deferral | 0.27 / 2.10 / 5.17 ms | 13.21 / 8.83 / 17.90 ms |
+| Study's runner, bookkeeping fix (`c22e688`, 10 forks) | | 10.81 / 7.94 / 14.86 ms |
+
+The runner's median read at s = 1,000 is 5.49 ms; the bench's is now 5.17.
+
+**What it means for Tessera.** Tessera does not set this option on its own resource set, and an application that
+loads partitions with Tessera's defaults gets the slower path: at 1,000 objects a partition its reads took twice as
+long here. The study set the option for every mode, so its results are for Tessera with the option, not as it ships.
+Setting it by default would be a change to Tessera's core, with its own measurement and an equivalence-gate run; it
+is not made here.
+
+#### Re-judging phase 2, written before the run (2026-12-16)
+
+A second test of the bench, now that both gaps are explained. Phase 2's done-criterion above stays as written, and
+not met; this test is reported beside it, under its own name.
+
+**The runs,** both on one commit of `main` with the bookkeeping fix and `1d07574`, on one machine:
+
+1. **The reference:** the study's runner for the 10⁶-object reference cells, with the study's options:
+   `--experiment partition-size-sweep --mode tessera --bookkeeping emf --sidecars xmi --only size>=900000 --only
+   hub=sharded --only locality=medium --only access_mode=plain`, its own 10 forks a cell.
+2. **The bench:** `tools/research/workbench_validation.sh <output> B`, as tier B: the original, its twin at scale 1
+   and the twin at scale 10 of the 10⁵-object model, 5 forks a cell, now reading by navigation.
+
+**The rules,** on medians across forks, against the runner on the same commit and machine:
+
+1. **R1:** the size with the lowest p95 read latency is the runner's.
+2. **R2:** the size with the lowest persist time is the runner's.
+3. **R3:** each ratio to s = 89, for p95 read latency and persist time at s = 10 and s = 1,000, is within a factor
+   of 1.25 of the runner's ratio.
+4. **R4,** for the original only: each of its six medians (p95 read latency and persist time at the three sizes) is
+   within a factor of 1.25 of the runner's.
+
+**Passed** when the original meets R1 to R4, the twin at scale 1 meets R1 to R3, and the twin at scale 10 meets R1
+and R2. The runner's ratios against the study's are reported beside, as before.
+
 ## 8. Open questions
 
 1. **Where the workbench lives after phase 1:** a module of this repository, or a repository of its own.

@@ -1,0 +1,51 @@
+RUNNER
+ScenarioSupport.hotReads: 443 samples
+   51.2%  XML parse of a partition
+   19.6%  eviction (unload)
+   15.3%  proxy resolve / lookup
+   10.6%  sidecar shard read
+    2.0%  eviction (decide)
+    1.1%  other
+  Tessera methods (inclusive):
+  100.0%  com/humanfactor/emf/partitioning/benchmark/ScenarioSupport.hotRead
+  100.0%  com/humanfactor/emf/partitioning/benchmark/ScenarioSupport.lambda$hotReads$7
+  100.0%  benchmark.ScenarioSupport$$Lambda/0x00007ffb081aad20.get
+  100.0%  com/humanfactor/emf/partitioning/benchmark/WorkloadAccess$1.read
+  100.0%  com/humanfactor/emf/partitioning/benchmark/ScenarioSupport$ColdModel.read
+   98.9%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager$1.getEObject
+   90.5%  com/humanfactor/emf/partitioning/core/PartitionResource.loadAndRegister
+   90.5%  com/humanfactor/emf/partitioning/core/PartitionResource.load
+   90.3%  com/humanfactor/emf/partitioning/core/PartitionResource.lambda$loadAndRegister$2
+   90.3%  core.PartitionResource$$Lambda/0x00007ffb0819df68.run
+   90.3%  com/humanfactor/emf/partitioning/access/ModelAccessStrategy.unrecorded
+   90.3%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager.unrecorded
+   86.5%  com/humanfactor/emf/partitioning/benchmark/ScenarioSupport$ColdModel.branch
+   52.1%  com/humanfactor/emf/partitioning/core/PartitionResource.lambda$load$0
+
+BENCH
+WorkloadBench.read: 1209 samples
+   80.1%  XML parse of a partition
+   10.3%  eviction (unload)
+    6.1%  proxy resolve / lookup
+    2.7%  sidecar shard read
+    0.7%  eviction (decide)
+    0.1%  other
+  Tessera methods (inclusive):
+   99.6%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager$1.getEObject
+   96.7%  com/humanfactor/emf/partitioning/core/PartitionResource.lambda$loadAndRegister$2
+   96.7%  core.PartitionResource$$Lambda/0x00007f13c4156428.run
+   96.7%  com/humanfactor/emf/partitioning/access/ModelAccessStrategy.unrecorded
+   96.7%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager.unrecorded
+   96.7%  com/humanfactor/emf/partitioning/core/PartitionResource.loadAndRegister
+   96.7%  com/humanfactor/emf/partitioning/core/PartitionResource.load
+   89.2%  com/humanfactor/emf/partitioning/workbench/WorkloadBench.navigate
+   80.3%  com/humanfactor/emf/partitioning/core/PartitionResource.lambda$load$0
+   80.3%  core.PartitionResource$$Lambda/0x00007f13c4156200.run
+   68.0%  com/humanfactor/emf/partitioning/core/PartitionResource.getEObject
+   16.3%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager.onPartitionLoaded
+   10.7%  com/humanfactor/emf/partitioning/eviction/DefaultEvictionManager.onAdmission
+   10.7%  com/humanfactor/emf/partitioning/core/DefaultPartitionManager.admit
+
+FILE READS (a second pair of forks, recording every file read)
+ScenarioSupport.hotReads: partition bytes 24.8 MB, sidecar bytes 3.07 MB, other 0.01 MB; distinct partition files 93; ~loads 219
+WorkloadBench.read: partition bytes 25.0 MB, sidecar bytes 3.00 MB, other 0.03 MB; distinct partition files 95; ~loads 221

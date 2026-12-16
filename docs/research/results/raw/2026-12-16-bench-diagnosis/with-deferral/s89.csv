@@ -1,0 +1,19 @@
+candidate,budget,budget_unit,workload,repeat,metric,value
+given,524288,bytes,follow,1,heap MiB,319.86956787109375
+given,524288,bytes,follow,1,open ms,569.617838
+given,524288,bytes,follow,1,p50 ms,2.467657
+given,524288,bytes,follow,1,p95 ms,8.831901
+given,524288,bytes,follow,1,references followed,271.0
+given,524288,bytes,follow,1,total ms,645.216654
+given,524288,bytes,follow,2,heap MiB,318.5776672363281
+given,524288,bytes,follow,2,open ms,519.164143
+given,524288,bytes,follow,2,p50 ms,2.1007
+given,524288,bytes,follow,2,p95 ms,8.629706
+given,524288,bytes,follow,2,references followed,271.0
+given,524288,bytes,follow,2,total ms,570.698055
+given,524288,bytes,follow,3,heap MiB,319.4928512573242
+given,524288,bytes,follow,3,open ms,510.705233
+given,524288,bytes,follow,3,p50 ms,2.041323
+given,524288,bytes,follow,3,p95 ms,8.894785
+given,524288,bytes,follow,3,references followed,264.0
+given,524288,bytes,follow,3,total ms,532.209443
