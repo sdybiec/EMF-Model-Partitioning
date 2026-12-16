@@ -71,7 +71,8 @@ public final class Workbench {
                    workbench bench <model.xmi> <metamodel.ecore> --work <dir> [--fragment Class.reference]...
                                    [--candidate name=Class.ref,Class.ref]... [--budget n | --budget-bytes size]...
                                    [--workload name]... [--repeats n] [--reads n] [--warmup n] [--updates n]
-                                   [--hot n] [--read-class Class]... [--heap size] [--seed n] [--csv file]
+                                   [--hot n] [--read-class Class]... [--read-by uri|navigation] [--heap size]
+                                   [--seed n] [--csv file]
             """;
 
     private Workbench() {
@@ -265,6 +266,7 @@ public final class Workbench {
         List<String> workloads = new ArrayList<>();
         List<String> readClasses = new ArrayList<>();
         int hot = 0;
+        boolean navigate = false;
         Path csv = null;
         Path work = null;
         int repeats = 3;
@@ -283,6 +285,13 @@ public final class Workbench {
                 case "--budget-bytes" -> byteBudgets.add(size(value(args, ++i, arg), arg));
                 case "--hot" -> hot = number(value(args, ++i, arg), arg);
                 case "--read-class" -> readClasses.add(value(args, ++i, arg));
+                case "--read-by" -> {
+                    String by = value(args, ++i, arg);
+                    if (!by.equals("uri") && !by.equals("navigation")) {
+                        throw new UsageException("--read-by takes uri or navigation, got " + by);
+                    }
+                    navigate = by.equals("navigation");
+                }
                 case "--csv" -> csv = Path.of(value(args, ++i, arg));
                 case "--workload" -> workloads.add(value(args, ++i, arg));
                 case "--repeats" -> repeats = number(value(args, ++i, arg), arg);
@@ -335,7 +344,8 @@ public final class Workbench {
             List<Long> chosen = inBytes ? byteBudgets : budgets.isEmpty() ? List.of(0L) : budgets;
             settings = new WorkloadBench.Settings(resolved, chosen, inBytes,
                     workloads.isEmpty() ? WorkloadBench.WORKLOADS : workloads, repeats, reads, warmup, updates, hot,
-                    new LinkedHashSet<>(readClasses), heap, seed, true, csv == null ? null : csv.toAbsolutePath());
+                    new LinkedHashSet<>(readClasses), navigate, heap, seed, true,
+                    csv == null ? null : csv.toAbsolutePath());
         } catch (IllegalArgumentException e) {
             throw new UsageException(e.getMessage());
         }

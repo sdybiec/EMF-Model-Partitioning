@@ -1,0 +1,7 @@
+candidate,budget,budget_unit,workload,repeat,metric,value
+given,524288,bytes,follow,1,heap MiB,312.25547790527344
+given,524288,bytes,follow,1,open ms,393.35463
+given,524288,bytes,follow,1,p50 ms,13.036554
+given,524288,bytes,follow,1,p95 ms,27.073528
+given,524288,bytes,follow,1,references followed,292.0
+given,524288,bytes,follow,1,total ms,2930.079379

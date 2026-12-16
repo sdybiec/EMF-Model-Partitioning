@@ -1,0 +1,33 @@
+import collections, json, subprocess, sys
+PARTS = [
+    ("sidecar shard read", ("ShardedSidecar", "SidecarStore")),
+    ("eviction (unload)", ("PartitionResource.doUnload", "unload(")),
+    ("eviction (decide)", ("DefaultEvictionManager", "EvictionManager")),
+    ("XML parse of a partition", ("XMLLoadImpl", "XMLHandler", "SAXParser", "xerces")),
+    ("proxy resolve / lookup", ("resolveProxy", "getEObject", "EcoreUtil.resolve")),
+    ("bookkeeping", ("Bookkeeping",)),
+    ("operation scope", ("Operation", "operation(")),
+]
+def frames(ev):
+    return [f["method"]["type"]["name"] + "." + f["method"]["name"] for f in ev["values"]["stackTrace"]["frames"]]
+anchor, files = sys.argv[1], sys.argv[2:]
+parts = collections.Counter(); tessera = collections.Counter(); total = 0
+for f in files:
+    out = subprocess.run(["jfr", "print", "--json", "--stack-depth", "200", "--events", "jdk.ExecutionSample", f],
+                         capture_output=True, text=True).stdout
+    for ev in json.loads(out)["recording"]["events"]:
+        fr = frames(ev)
+        idx = next((i for i, m in enumerate(fr) if m.endswith(anchor)), None)
+        if idx is None: continue
+        total += 1
+        callee = fr[:idx]
+        joined = " ".join(callee)
+        parts[next((n for n, keys in PARTS if any(k in joined for k in keys)), "other")] += 1
+        seen = set()
+        for m in callee:
+            if "humanfactor" in m and m not in seen:
+                seen.add(m); tessera[m] += 1
+print(f"{anchor}: {total} samples")
+for n, c in parts.most_common(): print(f"  {c/total:6.1%}  {n}")
+print("  Tessera methods (inclusive):")
+for m, c in tessera.most_common(14): print(f"  {c/total:6.1%}  {m.replace('com.humanfactor.emf.partitioning.','')}")

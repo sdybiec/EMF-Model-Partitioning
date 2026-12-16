@@ -83,7 +83,7 @@ public final class WorkloadBench {
     /** What to run. */
     public record Settings(Map<String, Set<EReference>> candidates, List<Long> budgets, boolean budgetInBytes,
             List<String> workloads, int repeats, int reads, int warmup, int updates, int hot, Set<String> readClasses,
-            String heap, long seed, boolean forked, Path csv) {
+            boolean navigate, String heap, long seed, boolean forked, Path csv) {
 
         /** Checks the settings. */
         public Settings {
@@ -108,8 +108,8 @@ public final class WorkloadBench {
          */
         public Settings(Map<String, Set<EReference>> candidates, List<Long> budgets, List<String> workloads,
                 int repeats, int reads, int warmup, int updates, String heap, long seed, boolean forked) {
-            this(candidates, budgets, false, workloads, repeats, reads, warmup, updates, 0, Set.of(), heap, seed,
-                    forked, null);
+            this(candidates, budgets, false, workloads, repeats, reads, warmup, updates, 0, Set.of(), false, heap,
+                    seed, forked, null);
         }
 
         /** A budget as reported: partitions kept loaded, KiB of partition files, or "none". */
@@ -181,7 +181,7 @@ public final class WorkloadBench {
                             Integer.toString(settings.updates()), Long.toString(settings.seed() + r),
                             Integer.toString(settings.hot()), Long.toString(settings.seed()),
                             settings.readClasses().isEmpty() ? "-" : String.join(",", settings.readClasses()),
-                            Integer.toString(r)};
+                            Integer.toString(r), settings.navigate() ? "navigation" : "uri"};
                         Map<String, Double> result = settings.forked() ? fork(args, settings.heap())
                                 : measure(args);
                         result.forEach((k, v) -> values.computeIfAbsent(k, x -> new ArrayList<>()).add(v));
@@ -231,7 +231,7 @@ public final class WorkloadBench {
                     .put("xmi", new org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl());
             Resource whole = plain.createResource(URI.createFileURI(
                     store.resolveSibling(store.getFileName() + ".model.xmi").toString()));
-            whole.getContents().add(EcoreUtil.copy(model));
+            copyWithIds(model, whole);
             whole.save(Map.of());
         }
         DefaultPartitionManager manager = new DefaultPartitionManager(URI.createFileURI(store.toString()));
@@ -241,17 +241,18 @@ public final class WorkloadBench {
         ResourceSet resources = manager.resourceSet();
         register(resources, model.eClass().getEPackage());
         Resource mono = resources.createResource(URI.createFileURI(store.resolve("model.xmi").toString()));
-        mono.getContents().add(EcoreUtil.copy(model));
+        copyWithIds(model, mono);
         String rootId = manager.partition(mono).id();
         manager.save();
         List<String> objects = new ArrayList<>();
         List<String> writable = new ArrayList<>();
         EObject root = manager.partitionById(rootId).root();
-        List<EObject> all = new ArrayList<>(List.of(root));
-        root.eAllContents().forEachRemaining(all::add);
-        for (EObject object : all) {
+        Map<EObject, String> paths = paths(root);
+        for (Map.Entry<EObject, String> entry : paths.entrySet()) {
+            EObject object = entry.getKey();
             String uri = EcoreUtil.getURI(object).toString();
-            objects.add(uri + "\t" + manager.partitionOf(object).id() + "\t" + object.eClass().getName());
+            objects.add(uri + "\t" + manager.partitionOf(object).id() + "\t" + object.eClass().getName() + "\t"
+                    + entry.getValue());
             for (EAttribute attribute : object.eClass().getEAllAttributes()) {
                 if (attribute.getEAttributeType().getInstanceClass() == String.class && !attribute.isMany()
                         && attribute.isChangeable() && !attribute.isDerived() && !attribute.isTransient()
@@ -266,6 +267,60 @@ public final class WorkloadBench {
         Files.write(store.resolveSibling(store.getFileName() + ".fragmenting"),
                 fragmenting.stream().map(StructureProfiler::label).sorted().toList(), StandardCharsets.UTF_8);
         return rootId;
+    }
+
+    /**
+     * Copies the model into the target resource, its objects keeping the XMI IDs they have in the model's resource,
+     * if it has any: a copy without them would make Tessera give every object a new ID while it partitions, a cost
+     * the original does not have.
+     */
+    static EObject copyWithIds(EObject model, Resource target) {
+        EcoreUtil.Copier copier = new EcoreUtil.Copier();
+        EObject copy = copier.copy(model);
+        copier.copyReferences();
+        target.getContents().add(copy); // an object's ID is set once it is in the resource, and stays with it there
+        if (model.eResource() instanceof org.eclipse.emf.ecore.xmi.XMLResource source
+                && target instanceof org.eclipse.emf.ecore.xmi.XMLResource copied) {
+            for (Map.Entry<EObject, EObject> entry : copier.entrySet()) {
+                String id = source.getID(entry.getKey());
+                if (id != null) {
+                    copied.setID(entry.getValue(), id);
+                }
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * Each object's path from the root through containment, as {@code @feature.index/@feature}, in preorder: the
+     * route a navigating read takes, loading each partition on the way as an application walking the model would.
+     */
+    static Map<EObject, String> paths(EObject root) {
+        // Each object is recorded when it is visited, so the map's order is preorder, as eAllContents() walks.
+        Map<EObject, String> paths = new LinkedHashMap<>();
+        java.util.ArrayDeque<Map.Entry<EObject, String>> stack = new java.util.ArrayDeque<>();
+        stack.push(Map.entry(root, ""));
+        while (!stack.isEmpty()) {
+            Map.Entry<EObject, String> next = stack.pop();
+            EObject owner = next.getKey();
+            String prefix = next.getValue();
+            paths.put(owner, prefix);
+            List<Map.Entry<EObject, String>> children = new ArrayList<>();
+            for (EReference feature : owner.eClass().getEAllContainments()) {
+                if (feature.isDerived() || feature.isTransient()) {
+                    continue;
+                }
+                List<EObject> values = ModelStatistics.values(owner, feature);
+                for (int i = 0; i < values.size(); i++) {
+                    String segment = "@" + feature.getName() + (feature.isMany() ? "." + i : "");
+                    children.add(Map.entry(values.get(i), prefix.isEmpty() ? segment : prefix + "/" + segment));
+                }
+            }
+            for (int i = children.size() - 1; i >= 0; i--) {
+                stack.push(children.get(i));
+            }
+        }
+        return paths;
     }
 
     private static void register(ResourceSet resources, EPackage pkg) {
@@ -309,6 +364,7 @@ public final class WorkloadBench {
         long hotSeed = Long.parseLong(args[11]);
         Set<String> readClasses = args[12].equals("-") ? Set.of() : Set.of(args[12].split(","));
         int repeat = Integer.parseInt(args[13]);
+        boolean navigate = args.length > 14 && args[14].equals("navigation");
         Map<String, Double> out = new TreeMap<>();
         if (workload.equals("persist")) {
             return persist(store, metamodel, repeat);
@@ -323,6 +379,9 @@ public final class WorkloadBench {
         resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
                 .put("ecore", new org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl());
         Workbench.registerMetamodel(resources, metamodel.toString());
+        // Partitions are loaded as the model was: an ID reference is resolved once its file is read, not by a search
+        // of the partition for every reference the parser meets before its target, which grows with the partition.
+        Workbench.deferIdReferences(resources);
         if (budget > 0) {
             DefaultEvictionManager eviction = new DefaultEvictionManager();
             eviction.setResidentBudget(budget);
@@ -341,14 +400,14 @@ public final class WorkloadBench {
         if (workload.equals("read") || workload.equals("follow")) {
             boolean follow = workload.equals("follow");
             for (int i = 0; i < warmup; i++) {
-                read(manager, resources, pick(readable, random), follow);
+                read(manager, resources, root, pick(readable, random), follow, navigate);
             }
             double[] latencies = new double[reads];
             long followed = 0;
             for (int i = 0; i < reads; i++) {
-                String uri = pick(readable, random);
+                String target = pick(readable, random);
                 long start = System.nanoTime();
-                followed += read(manager, resources, uri, follow);
+                followed += read(manager, resources, root, target, follow, navigate);
                 latencies[i] = ms(System.nanoTime() - start);
             }
             Arrays.sort(latencies);
@@ -407,7 +466,8 @@ public final class WorkloadBench {
         for (String line : Files.readAllLines(store.resolveSibling(store.getFileName() + ".objects"))) {
             String[] fields = line.split("\t");
             if (classes.isEmpty() || classes.contains(fields[2])) {
-                byPartition.computeIfAbsent(fields[1], k -> new ArrayList<>()).add(fields[0]);
+                byPartition.computeIfAbsent(fields[1], k -> new ArrayList<>())
+                        .add(fields[0] + "\t" + (fields.length > 3 ? fields[3] : ""));
             }
         }
         if (byPartition.isEmpty()) {
@@ -479,17 +539,37 @@ public final class WorkloadBench {
     }
 
     /** Reads one object, and with {@code follow} resolves its cross-references; returns how many it resolved. */
-    private static long read(DefaultPartitionManager manager, ResourceSet resources, String uri, boolean follow) {
+    private static long read(DefaultPartitionManager manager, ResourceSet resources, EObject root, String target,
+            boolean follow, boolean navigate) {
+        int tab = target.indexOf('\t');
         try (DefaultEvictionManager.Operation operation = manager.operation()) {
-            return read(resources, uri, follow);
+            EObject object = navigate ? navigate(root, target.substring(tab + 1))
+                    : resources.getEObject(URI.createURI(target.substring(0, tab)), true);
+            if (object == null) {
+                throw new IllegalStateException("not found: " + target);
+            }
+            return read(object, follow);
         }
     }
 
-    private static long read(ResourceSet resources, String uri, boolean follow) {
-        EObject object = resources.getEObject(URI.createURI(uri), true);
-        if (object == null) {
-            throw new IllegalStateException("not found: " + uri);
+    /** Walks from the root along a path from {@link #paths}, resolving each containment proxy on the way. */
+    static EObject navigate(EObject root, String path) {
+        EObject at = root;
+        if (path.isEmpty()) {
+            return at;
         }
+        for (String segment : path.split("/")) {
+            int dot = segment.indexOf('.');
+            String name = segment.substring(1, dot < 0 ? segment.length() : dot);
+            EReference feature = (EReference) at.eClass().getEStructuralFeature(name);
+            Object value = at.eGet(feature);
+            at = dot < 0 ? (EObject) value : ((List<?>) value).isEmpty() ? null
+                    : (EObject) ((List<?>) value).get(Integer.parseInt(segment.substring(dot + 1)));
+        }
+        return at;
+    }
+
+    private static long read(EObject object, boolean follow) {
         object.eClass();
         if (!follow) {
             return 0;

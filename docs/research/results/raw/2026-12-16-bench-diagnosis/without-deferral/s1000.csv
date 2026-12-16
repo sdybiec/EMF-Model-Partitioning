@@ -1,0 +1,25 @@
+candidate,budget,budget_unit,workload,repeat,metric,value
+given,524288,bytes,follow,1,heap MiB,323.3539123535156
+given,524288,bytes,follow,1,open ms,325.277034
+given,524288,bytes,follow,1,p50 ms,11.807431
+given,524288,bytes,follow,1,p95 ms,24.192293
+given,524288,bytes,follow,1,references followed,292.0
+given,524288,bytes,follow,1,total ms,2490.028507
+given,524288,bytes,follow,2,heap MiB,323.7519226074219
+given,524288,bytes,follow,2,open ms,320.78859
+given,524288,bytes,follow,2,p50 ms,11.121765
+given,524288,bytes,follow,2,p95 ms,23.707794
+given,524288,bytes,follow,2,references followed,290.0
+given,524288,bytes,follow,2,total ms,2553.0788
+given,524288,bytes,follow,3,heap MiB,323.4618148803711
+given,524288,bytes,follow,3,open ms,314.506585
+given,524288,bytes,follow,3,p50 ms,10.287574
+given,524288,bytes,follow,3,p95 ms,21.970121
+given,524288,bytes,follow,3,references followed,275.0
+given,524288,bytes,follow,3,total ms,2303.402773
+given,524288,bytes,persist,1,bytes written,1.27925486E8
+given,524288,bytes,persist,1,persist ms,5380.906017
+given,524288,bytes,persist,2,bytes written,1.27925486E8
+given,524288,bytes,persist,2,persist ms,5603.025219
+given,524288,bytes,persist,3,bytes written,1.27925486E8
+given,524288,bytes,persist,3,persist ms,6395.486045

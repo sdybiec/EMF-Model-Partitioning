@@ -142,12 +142,18 @@ median of the runs with the lowest and highest.
 workbench bench <model.xmi> <metamodel.ecore> --work <dir> [--fragment Class.reference]...
                 [--candidate name=Class.ref,Class.ref]... [--budget n]... [--workload name]...
                 [--repeats n] [--reads n] [--warmup n] [--updates n] [--heap size] [--seed n]
+                [--budget-bytes size]... [--hot n] [--read-class Class]... [--read-by uri|navigation] [--csv file]
 ```
 
 - `--budget` is the number of partitions Tessera keeps loaded; 0, the default, means no eviction. Give several to
   compare them.
 - `--repeats` (default 3) runs each cell that many times, each in a fresh JVM with `--heap` (default `1g`).
 - `--work` must be empty or absent; the stores stay there afterwards for you to inspect.
+- `--budget-bytes` gives the budget in bytes of partition files instead, the root not counted.
+- `--hot n` confines reads to n partitions picked once from the seed, and `--read-class` to objects of those classes.
+- `--read-by navigation` reads each object by walking from the root through containment, loading each partition on
+  the way as an application navigating the model does; the default, `uri`, resolves each object's URI directly.
+- `--csv` appends every repeat's metrics to a file, for your own analysis.
 
 The workloads are generic, so they run on any model:
 
