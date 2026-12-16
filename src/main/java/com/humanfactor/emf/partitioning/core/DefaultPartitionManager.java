@@ -231,6 +231,10 @@ public final class DefaultPartitionManager implements PartitionManager {
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
         installUuidXmiFactory(this.resourceSet);
+        // An ID reference in a partition is resolved once the partition's file is read. Without this, EMF searches
+        // the partition for every reference it meets before its target, a cost that grows with the partition: at
+        // 1,000 objects a partition it doubled a read. Only a default: an application can set the option itself.
+        this.resourceSet.getLoadOptions().putIfAbsent(XMLResource.OPTION_DEFER_IDREF_RESOLUTION, Boolean.TRUE);
         Objects.requireNonNull(baseUri, "baseUri");
         Objects.requireNonNull(resolver, "resolver");
         // The default layout names files case-safely; keep finding partitions a model written by Tessera 1.1.1 or
