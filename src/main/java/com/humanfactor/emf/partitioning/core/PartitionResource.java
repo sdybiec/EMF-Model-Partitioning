@@ -78,9 +78,26 @@ final class PartitionResource extends XMIResourceImpl {
         return found != null ? found : manager.relocated(this, uriFragment);
     }
 
+    /**
+     * Loads with {@code options} over the resource set's load options, so every load of a partition (on demand, or a
+     * referrer loaded by Tessera itself) gets the same defaults, among them deferred ID references.
+     */
     @Override
     public void load(Map<?, ?> options) throws IOException {
-        loadAndRegister(() -> super.load(options));
+        Map<Object, Object> effective = withDefaults(options);
+        loadAndRegister(() -> super.load(effective));
+    }
+
+    /** {@code options} over the resource set's load options; {@code options} wins where both set one. */
+    Map<Object, Object> withDefaults(Map<?, ?> options) {
+        Map<Object, Object> effective = new java.util.HashMap<>();
+        if (getResourceSet() != null) {
+            effective.putAll(getResourceSet().getLoadOptions());
+        }
+        if (options != null) {
+            effective.putAll(options);
+        }
+        return effective;
     }
 
     /**
@@ -89,7 +106,7 @@ final class PartitionResource extends XMIResourceImpl {
      * ({@link Repartitioner#apply}).
      */
     void loadFrom(byte[] stored) throws IOException {
-        loadAndRegister(() -> super.load(new java.io.ByteArrayInputStream(stored), Map.of()));
+        loadAndRegister(() -> super.load(new java.io.ByteArrayInputStream(stored), withDefaults(Map.of())));
     }
 
     private interface Load {
