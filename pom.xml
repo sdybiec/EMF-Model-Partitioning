@@ -217,13 +217,27 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- EMF.Edit, for tests only: EditorAdaptationTest drives an editing domain and its commands over a partitioned
-         model, as an editor would (ADR 0019). The emf-transaction profile also uses it, at compile scope. -->
+    <!-- Optional: the helpers for EMF.Edit applications (com.humanfactor.emf.partitioning.edit) and the eviction
+         test kit (...testkit) use EMF.Edit, and the viewer helpers (...jface) JFace. An application that uses them
+         already depends on these; one that does not pulls in nothing, since optional dependencies are not passed on.
+         JFace's generic SWT dependency has no classes, and nothing here uses SWT. -->
     <dependency>
       <groupId>org.eclipse.emf</groupId>
       <artifactId>org.eclipse.emf.edit</artifactId>
       <version>2.23.0</version>
-      <scope>test</scope>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.platform</groupId>
+      <artifactId>org.eclipse.jface</artifactId>
+      <version>3.35.0</version>
+      <optional>true</optional>
+      <exclusions>
+        <exclusion>
+          <groupId>org.eclipse.platform</groupId>
+          <artifactId>org.eclipse.swt</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!--
       Property-based testing for the equivalence test (docs/research/experiment-plan.md, workstream 5):
