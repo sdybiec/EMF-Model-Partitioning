@@ -65,6 +65,28 @@ final class FaultInjector {
     private long readsSeen;
     private long readsFailed;
 
+    /** Run after each of Tessera's writes and deletes that succeeds ({@link #afterEachWrite}); {@code null}: none. */
+    private Runnable afterWrite;
+
+    /**
+     * Run {@code hook} after each write and delete of Tessera's that succeeds, once its bytes are stored: the point a
+     * crash could stop at. Not after the harness's own ({@link #unobserved}), nor after the one that fails. The hook
+     * runs unobserved, so what it reads neither counts nor fails. {@code null} removes it.
+     */
+    void afterEachWrite(Runnable hook) {
+        afterWrite = hook;
+    }
+
+    /** A write or delete has succeeded: run the hook. */
+    private void written() {
+        if (afterWrite != null && !observing) {
+            unobserved(() -> {
+                afterWrite.run();
+                return null;
+            });
+        }
+    }
+
     /** Fail the {@code nth} write or delete from now (1 is the next). */
     void arm(int nth) {
         if (nth < 1) {
@@ -185,7 +207,24 @@ final class FaultInjector {
             public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
                 OutputStream file = super.createOutputStream(uri, options);
                 if (!failsNow()) {
-                    return file;
+                    return new java.io.FilterOutputStream(file) {
+                        private boolean closed;
+
+                        @Override
+                        public void write(byte[] b, int off, int len) throws IOException {
+                            out.write(b, off, len);
+                        }
+
+                        @Override
+                        public void close() throws IOException {
+                            if (closed) {
+                                return;
+                            }
+                            closed = true;
+                            super.close();
+                            written(); // the file is whole now
+                        }
+                    };
                 }
                 return new ByteArrayOutputStream() {
                     private boolean closed;
@@ -211,6 +250,7 @@ final class FaultInjector {
                     throw new InjectedFault("delete of " + uri);
                 }
                 super.delete(uri, options);
+                written();
             }
         };
     }
@@ -241,7 +281,9 @@ final class FaultInjector {
                 if (failsNow()) {
                     throw new UncheckedIOException(new InjectedFault("PUT " + key));
                 }
-                return delegate.put(key, content, precondition);
+                String etag = delegate.put(key, content, precondition);
+                written();
+                return etag;
             }
 
             @Override
@@ -250,6 +292,7 @@ final class FaultInjector {
                     throw new UncheckedIOException(new InjectedFault("DELETE " + key));
                 }
                 delegate.delete(key);
+                written();
             }
 
             @Override

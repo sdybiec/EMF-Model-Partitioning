@@ -474,6 +474,11 @@ abstract class Arm {
         private static final String S3_BUCKET = "tessera";
         private static final String S3_PREFIX = "models/equivalence";
 
+        /** Run {@code hook} after each of this arm's storage writes and deletes ({@link FaultInjector#afterEachWrite}). */
+        void afterEachWrite(Runnable hook) {
+            faults.afterEachWrite(hook);
+        }
+
         private DefaultPartitionManager newManager() {
             return newManager(true);
         }

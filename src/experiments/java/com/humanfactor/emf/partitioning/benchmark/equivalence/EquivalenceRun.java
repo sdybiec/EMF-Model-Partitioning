@@ -413,6 +413,23 @@ public final class EquivalenceRun implements AutoCloseable {
     /** Whether another session has committed since this one last saved: the store then holds its edit too. */
     private boolean otherCommitted;
     /**
+     * With {@link #checkCrashesInsideSaves}: the stored model as read cold after each of Tessera's writes and deletes
+     * in the operation running, in order, each the point a crash could stop at; {@code null} when not checked.
+     */
+    private List<MidSave> midSave;
+    /** Whether the store held a consistent commit as the operation running began, so its crash points are judged. */
+    private boolean midSaveJudged;
+    /** With {@link #checkCrashesInsideSaves}: whether a torn crash point fails the run, or is only counted. */
+    private boolean tornFails;
+    private long crashPoints;
+    private long crashTorn;
+    private long crashUnreadable;
+    private String firstTorn;
+
+    /** One crash point: the stored model as read cold, or why it could not be read. */
+    private record MidSave(List<String> stored, String unreadable) {
+    }
+    /**
      * Whether an edit, an undo or a redo has been applied since this session's last save that succeeded: a
      * {@code REFRESH} would drop it from the partition it reloads, which the monolith cannot follow.
      */
@@ -454,6 +471,51 @@ public final class EquivalenceRun implements AutoCloseable {
     public void checkCrashes() {
         committable = new ArrayList<>();
         committable.add(Dump.of(monolith.root(), true));
+    }
+
+    /**
+     * As {@link #checkCrashes}, and also at every point <em>inside</em> an operation where a crash could stop it: after
+     * each of Tessera's storage writes and deletes, the stored model is read cold by another manager. Once the
+     * operation ends, each must be a model a crash may leave: one of those {@link #checkCrashes} accepts before the
+     * operation, or the model after it. One that is neither is a <em>torn</em> crash point, as a save of several
+     * partitions that stops part way leaves; so is one that cannot be read. Judged only where the store held a
+     * consistent commit as the operation began, and the operation did not fail. A cold read per write: for small
+     * models.
+     *
+     * @param tornFails whether a torn crash point fails the run (a mismatch), or is only counted
+     *     ({@link #crashPoints}, {@link #crashTorn}, {@link #crashUnreadable})
+     */
+    public void checkCrashesInsideSaves(boolean tornFails) {
+        checkCrashes();
+        this.tornFails = tornFails;
+        midSave = new ArrayList<>();
+        tessera.afterEachWrite(() -> {
+            try {
+                midSave.add(new MidSave(tessera.storedDump(), null));
+            } catch (RuntimeException e) {
+                midSave.add(new MidSave(null, e.toString()));
+            }
+        });
+    }
+
+    /** With {@link #checkCrashesInsideSaves}: the crash points judged so far. */
+    public long crashPoints() {
+        return crashPoints;
+    }
+
+    /** Of {@link #crashPoints}, those that left a stored model that was never the model, but could be read. */
+    public long crashTorn() {
+        return crashTorn;
+    }
+
+    /** Of {@link #crashPoints}, those that left a stored model that could not be read. */
+    public long crashUnreadable() {
+        return crashUnreadable;
+    }
+
+    /** The first torn or unreadable crash point, described; {@code null} if none. */
+    public String firstTorn() {
+        return firstTorn;
     }
 
     /** The operations offered so far, applied or skipped. */
@@ -605,6 +667,11 @@ public final class EquivalenceRun implements AutoCloseable {
         Totals.OPERATIONS.incrementAndGet();
         if (ended || !applicable(op)) {
             return;
+        }
+        if (midSave != null) {
+            midSave.clear();
+            // Another session's commit is the harness's simulation, not a save of this session's to judge.
+            midSaveJudged = op.type() != Op.Type.OTHER && storeInconsistent == null && !otherCommitted;
         }
         if (op.type() == Op.Type.OTHER) {
             // Another session's commit, and this session's refresh of what it changed: the harness's own simulation,
@@ -775,11 +842,17 @@ public final class EquivalenceRun implements AutoCloseable {
         if (committable == null) {
             return;
         }
+        // What a crash inside the operation may leave: what was committable as it began, or the model after it.
+        List<List<String>> crashable = midSave == null ? null : new ArrayList<>(committable);
         if (saved) {
             committable.clear();
             otherCommitted = false;
         }
         committable.add(Dump.of(monolith.root(), true));
+        if (crashable != null) {
+            crashable.add(committable.get(committable.size() - 1));
+            judgeCrashPoints(crashable, where);
+        }
         if (storeInconsistent != null || otherCommitted || ended) {
             return;
         }
@@ -798,6 +871,39 @@ public final class EquivalenceRun implements AutoCloseable {
         throw mismatch("a crash " + where + " would leave a stored model that was never saved: neither the model as"
                 + " last saved by this sequence nor as at any operation since (last saved -, stored +):\n"
                 + Dump.firstDifference(committable.get(0), stored), null);
+    }
+
+    /** {@link #checkCrashesInsideSaves}: judge the operation's crash points against {@code crashable}. */
+    private void judgeCrashPoints(List<List<String>> crashable, String where) {
+        List<MidSave> points = new ArrayList<>(midSave);
+        midSave.clear();
+        if (!midSaveJudged || storeInconsistent != null || ended) {
+            return; // no consistent commit to judge against, or an injected failure interrupted the operation
+        }
+        List<String> after = crashable.get(crashable.size() - 1);
+        for (int i = 0; i < points.size(); i++) {
+            MidSave point = points.get(i);
+            crashPoints++;
+            String torn;
+            if (point.unreadable() != null) {
+                crashUnreadable++;
+                torn = "a crash after write " + (i + 1) + " of " + points.size() + " " + where
+                        + " would leave a stored model that cannot be read: " + point.unreadable();
+            } else if (crashable.contains(point.stored())) {
+                continue;
+            } else {
+                crashTorn++;
+                torn = "a crash after write " + (i + 1) + " of " + points.size() + " " + where
+                        + " would leave a stored model that was never the model (after the operation -, stored +):\n"
+                        + Dump.firstDifference(after, point.stored());
+            }
+            if (firstTorn == null) {
+                firstTorn = torn;
+            }
+            if (tornFails) {
+                throw mismatch(torn, null);
+            }
+        }
     }
 
     /** The IDs of the partitions Tessera's manager has registered. */

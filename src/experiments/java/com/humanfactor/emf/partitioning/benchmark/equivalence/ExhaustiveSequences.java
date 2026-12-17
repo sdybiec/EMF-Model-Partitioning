@@ -33,8 +33,10 @@ import com.humanfactor.emf.partitioning.benchmark.data.LibraryMetamodel;
  * made it. In place of the property's random choice of which write fails.
  *
  * <p><b>Every crash point between operations.</b> After every operation, the stored model is read cold and must be
- * the model as last saved ({@link EquivalenceRun#checkCrashes}). A crash <em>inside</em> a save is not checked:
+ * the model as last saved ({@link EquivalenceRun#checkCrashes}). A crash <em>inside</em> a save is not checked here:
  * Tessera's save is not atomic across partitions, so it promises nothing there.
+ * {@link EquivalenceRun#checkCrashesInsideSaves} checks it, and measures how often it would tear the model
+ * (docs/research/proposal-save-journal.md).
  */
 public final class ExhaustiveSequences {
 
