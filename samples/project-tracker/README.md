@@ -39,6 +39,27 @@ editor built on EMF.Edit uses. `mvn -q -Pcodegen generate-sources` regenerates t
 Tessera, with and without an eviction budget, and writes what differs to `target/editor-harness/report.md`. What it
 has found is in the [eviction-events proposal](../../docs/research/proposal-eviction-events.md), §9.
 
+## The demo editor
+
+`com.example.tracker.editor.TrackerEditor` is a small editor on SWT and JFace: the model as a tree, the selection's
+properties, and buttons to rename the selection, undo, redo and save. It uses the generated item providers and opens
+the model with Tessera under an eviction budget. Run it with:
+
+```bash
+mvn -q exec:java -Dexec.mainClass=com.example.tracker.editor.TrackerEditor \
+    -Dexec.args="target/tracker-demo 4"   # a store, made if missing, and the budget in partitions
+```
+
+It makes the changes the [adoption guide](../../docs/emf-edit-guide.md) describes for an EMF.Edit application under
+eviction: an eviction advisor for what it shows, `current` before each command, a lifecycle listener, a command stack
+that shows the commands that fail, and Tessera's save. It also compares the tree's elements by object ID, not by Java
+identity, so a dead copy and its live object are the same element. `EditorSmokeTest` drives it through its widgets;
+on Linux it needs a display, so run it under a virtual one (`xvfb-run mvn test`). Without one it is skipped.
+
+It is not a generated Eclipse editor: EMF.Edit UI, which connects item providers to JFace in such an editor, is
+published only to Eclipse's p2 update sites, not to Maven Central, which this sample builds from. `ItemProviders` is
+the small part of it the tree needs.
+
 ## What to copy for your own project
 
 1. **Depend on the artifact** — the single dependency in [`pom.xml`](pom.xml).
