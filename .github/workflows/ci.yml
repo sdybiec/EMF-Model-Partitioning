@@ -86,8 +86,9 @@ jobs:
       # The sample is deliberately NOT a module of this reactor (it is the view an external
       # developer gets), so the reactor build above does not touch it. Building it here is what
       # makes that independence tested rather than merely asserted.
+      # Under a virtual display, so the demo editor's smoke test (SWT) runs; without one it is skipped.
       - name: Build and test the standalone sample
-        run: mvn -B -ntp -f samples/project-tracker/pom.xml verify
+        run: xvfb-run -a mvn -B -ntp -f samples/project-tracker/pom.xml verify
 
       # The step above builds the sample against the framework this run just installed. This one
       # builds it the way its README says a user does: from Maven Central, in an empty local
