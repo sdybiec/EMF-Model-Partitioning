@@ -67,17 +67,23 @@ final class PendingDeleteGuard implements URIHandler {
 
     @Override
     public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
-        return next(uri).createOutputStream(uri, options);
+        return HandlerChain.pass(this, uri, next(uri), h -> h.createOutputStream(uri, options));
     }
 
     @Override
     public void delete(URI uri, Map<?, ?> options) throws IOException {
-        next(uri).delete(uri, options);
+        HandlerChain.pass(this, uri, next(uri), h -> {
+            h.delete(uri, options);
+            return null;
+        });
     }
 
     @Override
     public void setAttributes(URI uri, Map<String, ?> attributes, Map<?, ?> options) throws IOException {
-        next(uri).setAttributes(uri, attributes, options);
+        HandlerChain.pass(this, uri, next(uri), h -> {
+            h.setAttributes(uri, attributes, options);
+            return null;
+        });
     }
 
     private URIHandler next(URI uri) {

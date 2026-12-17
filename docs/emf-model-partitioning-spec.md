@@ -792,6 +792,11 @@ graph LR
 - `createInputStream` / `createOutputStream` / `exists` / `delete` — map to store get/put/exists/delete.
 - `getAttributes` / `setAttributes` — carry the store's **native concurrency token** (ETag / version), so the §10.2 version stamp maps directly to a store-native CAS — still no separate index.
 - Optional `Resource.Factory` swap to a binary/compressed serialization to cut wire size (XMI is verbose).
+- **Handlers beside Tessera's.** Tessera's save journal and pending-delete guard put themselves first among the
+  converter's handlers and pass what they don't serve to the first other handler that can. An application handler
+  that passes requests on must pass them to the handlers *after itself*; one that passes to the first handler other
+  than itself sends them back. Tessera stops that loop with an `IllegalStateException` naming the handler, rather
+  than a stack overflow (`HandlerChain`, from 2.5).
 
 ### 13.4 Backend options
 

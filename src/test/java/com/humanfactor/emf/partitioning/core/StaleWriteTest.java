@@ -3,6 +3,8 @@
 package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,6 +74,22 @@ class StaleWriteTest {
         evictAllBut(); // B's partition goes; b is a dead copy
         assertTrue(b.eIsProxy());
         assertThrows(StaleObjectException.class, () -> mm.setName(b, "lost"));
+    }
+
+    /**
+     * The exception names the dead copy and the feature written, so an application can say which element the lost
+     * change was for, and find its live copy.
+     */
+    @Test
+    void theRejectionNamesTheDeadCopyAndTheFeature() {
+        EObject b = bookOf(1);
+        evictAllBut();
+        StaleObjectException stale = assertThrows(StaleObjectException.class, () -> mm.setName(b, "lost"));
+        assertSame(b, stale.object());
+        assertEquals("name", stale.feature().getName());
+        EObject live = session.current(stale.object());
+        assertFalse(live.eIsProxy());
+        assertEquals("B", mm.getName(live));
     }
 
     @Test

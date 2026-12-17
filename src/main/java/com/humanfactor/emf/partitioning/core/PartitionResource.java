@@ -269,7 +269,8 @@ final class PartitionResource extends XMIResourceImpl {
             throw new StaleObjectException(dead.eClass().getName() + "." + ((EStructuralFeature) feature).getName()
                     + " was changed on a dead copy of " + dead.eProxyURI() + ": its partition was unloaded while this"
                     + " reference was kept, so the change would be lost. Re-navigate to the live object, or hold its"
-                    + " partition while you keep the object (DefaultPartitionManager.hold).");
+                    + " partition while you keep the object (DefaultPartitionManager.hold).", dead,
+                    (EStructuralFeature) feature);
         }
 
         @Override

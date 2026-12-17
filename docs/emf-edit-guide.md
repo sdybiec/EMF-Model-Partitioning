@@ -117,6 +117,10 @@ new BasicCommandStack() {
 };
 ```
 
+From 2.5 a `StaleObjectException` carries the dead copy written to, `object()`, and the feature, `feature()`, so the
+report can name the element: `manager.current(stale.object())` gives its live copy, for a label or to make the change
+again. Look for the exception in the cause chain: EMF.Edit may wrap it.
+
 ### Compare viewer elements by object ID
 
 A JFace viewer finds its elements by Java identity. After an eviction it holds dead copies, and the live object for
