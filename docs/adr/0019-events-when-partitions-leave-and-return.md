@@ -1,6 +1,6 @@
 # 0019 — Events when partitions leave memory and return
 
-**Status:** Accepted (2026-12-17), for 2.4.0 · **Spec:** §7.3 · **Proposal:**
+**Status:** Accepted (2026-12-17), for 2.5.0 · **Spec:** §7.3 · **Proposal:**
 [eviction events](../research/proposal-eviction-events.md)
 
 ## Context
@@ -57,4 +57,4 @@ eviction-manager clients can use too, and offers `runWithoutPasses`, a suspensio
 - **No change without registration.** With no listener and no advisor, passes evict what they did before; the added
   cost is a list of each pass's evictions and a count of nested loads per thread.
 - **Not yet in the sample.** The sample also builds against the jar on Maven Central, so its editor harness can use
-  these once 2.4.0 is there; until then the adaptations are tested in the framework's own tests.
+  these once 2.5.0 is there; until then the adaptations are tested in the framework's own tests.

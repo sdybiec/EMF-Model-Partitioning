@@ -22,7 +22,7 @@ import java.util.List;
  * <p>An evicted partition's objects are dead copies: proxies that keep their URI. {@link PartitionManager#current}
  * gives the live object that replaces one.
  *
- * @since 2.4.0
+ * @since 2.5.0
  */
 public interface PartitionLifecycleListener {
 

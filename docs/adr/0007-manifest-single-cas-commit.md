@@ -7,7 +7,7 @@
 > manager's save does not use it: `PartitionPersistence.saveAll` writes each changed partition on its own, with a
 > conditional write when a store is installed, then the sidecar shards, then the deletions. A save of several
 > partitions is therefore not atomic, and the consequences below do not hold of it. What a save does guarantee is in
-> [the partitions reference](../partitions.md#3-storage). From 2.4.0 the save commits through a journal instead
+> [the partitions reference](../partitions.md#3-storage). From 2.5.0 the save commits through a journal instead
 > ([ADR 0018](0018-a-save-commits-through-a-journal.md)).
 
 ## Context

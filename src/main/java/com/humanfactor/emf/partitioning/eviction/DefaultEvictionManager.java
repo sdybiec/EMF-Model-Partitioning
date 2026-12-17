@@ -142,7 +142,7 @@ public class DefaultEvictionManager implements EvictionManager {
      * Consult {@code advisor} on which partitions are in use, or none ({@code null}): a pass evicts those it reports
      * in use only when the others cannot bring the load down (ADR 0019).
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void setAdvisor(EvictionAdvisor advisor) {
         this.advisor = advisor;
@@ -153,7 +153,7 @@ public class DefaultEvictionManager implements EvictionManager {
      * suspended while listeners run. {@link com.humanfactor.emf.partitioning.core.DefaultPartitionManager} registers
      * one to tell its {@link com.humanfactor.emf.partitioning.core.PartitionLifecycleListener}s.
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void addEvictionListener(Consumer<List<Partition>> listener) {
         evictionListeners.add(Objects.requireNonNull(listener, "listener"));
@@ -162,7 +162,7 @@ public class DefaultEvictionManager implements EvictionManager {
     /**
      * Stop telling {@code listener}.
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void removeEvictionListener(Consumer<List<Partition>> listener) {
         evictionListeners.remove(listener);
@@ -710,7 +710,7 @@ public class DefaultEvictionManager implements EvictionManager {
      * listener that reads back what a pass evicted would otherwise have the closing pass evict it again, and be told
      * again, without end. A load it makes leaves the load above the budget until the next pass.
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void runWithoutPasses(Runnable action) {
         synchronized (lock) {

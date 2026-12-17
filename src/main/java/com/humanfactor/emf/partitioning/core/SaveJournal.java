@@ -178,7 +178,7 @@ final class SaveJournal implements URIHandler {
         this.store = store;
     }
 
-    /** Run before each journal is committed: marks the store as one only 2.4 and later open (ADR 0018). */
+    /** Run before each journal is committed: marks the store as one only 2.5 and later open (ADR 0018). */
     private Runnable beforeCommit = () -> { };
 
     /** Run {@code action} before each journal is committed; a failure fails the commit, so nothing is stored. */

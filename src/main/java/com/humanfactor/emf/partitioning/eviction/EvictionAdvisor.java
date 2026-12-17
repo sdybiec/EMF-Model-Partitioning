@@ -12,7 +12,7 @@ import com.humanfactor.emf.partitioning.core.Partition;
  * <p>Called once a pass for each partition the pass may evict, with the eviction manager's lock held: it must be
  * cheap, and must not call into the partition or eviction manager.
  *
- * @since 2.4.0
+ * @since 2.5.0
  */
 @FunctionalInterface
 public interface EvictionAdvisor {

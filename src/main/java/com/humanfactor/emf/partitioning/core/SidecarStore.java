@@ -40,12 +40,12 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
  * marker: it reads a migrated shard as empty, and a shard it writes into a marked store is not read, as the XMI file
  * is read first. A store written by 2.0 is for 2.0 and later (ADR 0017).
  *
- * <p><b>The journal (ADR 0018).</b> From 2.4 a save commits through a journal, which only 2.4 and later recover. So
+ * <p><b>The journal (ADR 0018).</b> From 2.5 a save commits through a journal, which only 2.5 and later recover. So
  * the marker names the format {@value #JOURNALED_XMI}, which 2.0 to 2.3 refuse to open, as they refuse any format
- * they do not know: none of them can miss a journal that a save left pending. A 2.4 session writes it before its
+ * they do not know: none of them can miss a journal that a save left pending. A 2.5 session writes it before its
  * first journal is committed, over a marker that names {@code xmi}, or where there is none ({@link #requireJournal}).
  * It is written straight to the store, never through the journal, so it is in place before any journal can be.
- * Like the migration to XMI, it is one way: a store a 2.4 session has saved is for 2.4 and later.
+ * Like the migration to XMI, it is one way: a store a 2.5 session has saved is for 2.5 and later.
  */
 final class SidecarStore {
 
@@ -53,8 +53,8 @@ final class SidecarStore {
     static final String MARKER = "sidecar-format.properties";
 
     /**
-     * The format a marker names from 2.4: shards in XMI, saves through a journal (ADR 0018). Not {@code xmi}, so that
-     * a version before 2.4 refuses the store rather than open it without recovering its journals.
+     * The format a marker names from 2.5: shards in XMI, saves through a journal (ADR 0018). Not {@code xmi}, so that
+     * a version before 2.5 refuses the store rather than open it without recovering its journals.
      */
     static final String JOURNALED_XMI = "xmi+journal";
 
@@ -65,7 +65,7 @@ final class SidecarStore {
     private boolean read;
     /** The marker's format, or {@code null} if the store has no marker. */
     private SidecarFormat marked;
-    /** Whether the marker names {@link #JOURNALED_XMI}: written by 2.4 or later. */
+    /** Whether the marker names {@link #JOURNALED_XMI}: written by 2.5 or later. */
     private boolean journaled;
     /** The clock {@link #tick} reads. */
     private long clock;
@@ -137,7 +137,7 @@ final class SidecarStore {
      * of the tests, is not marked.
      *
      * <p>Written straight to the store, not through a save's journal: it is in place before the journal is committed.
-     * A save that fails afterwards leaves it, which changes nothing a 2.4 session reads.
+     * A save that fails afterwards leaves it, which changes nothing a 2.5 session reads.
      *
      * @throws UncheckedIOException if the marker cannot be read or written
      */
