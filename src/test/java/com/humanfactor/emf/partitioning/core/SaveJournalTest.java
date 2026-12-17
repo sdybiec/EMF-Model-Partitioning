@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -175,6 +176,99 @@ class SaveJournalTest {
         assertTrue(partition.isDirty(), "and what the save was writing stays changed");
         assertEquals(stored, Files.readString(branch), "nothing stored has changed");
         session.save();
+        assertEquals("Edited", branchName(base, rootId), "the next save writes it");
+    }
+
+    private Properties marker() throws IOException {
+        Properties marker = new Properties();
+        try (var in = Files.newInputStream(tmp.resolve(SidecarStore.MARKER))) {
+            marker.load(in);
+        }
+        return marker;
+    }
+
+    /** A session whose writes fail when {@code which} says so, beneath the journal. */
+    private DefaultPartitionManager failing(URI base, java.util.function.Predicate<String> which) {
+        DefaultPartitionManager session = manager(base);
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+                if (which.test(uri.lastSegment())) {
+                    throw new IOException("disk full");
+                }
+                return super.createOutputStream(uri, options);
+            }
+        });
+        return session;
+    }
+
+    private void rename(DefaultPartitionManager session, String rootId, String name) {
+        EObject root = session.attachModel(rootId).root();
+        mm.setName((EObject) ((List<?>) root.eGet(mm.branches)).get(0), name);
+    }
+
+    @Test
+    void aSavedStoreIsMarkedSoThatVersionsBeforeTheJournalRefuseIt() throws IOException {
+        saved(URI.createFileURI(tmp.toString()));
+        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"),
+                "a format 2.0 to 2.3 do not know, so they cannot open the store and miss a journal");
+    }
+
+    @Test
+    void aStoreAnEarlierVersionMarkedIsMarkedAgainByItsFirstSave() throws IOException {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = saved(base);
+        Properties earlier = new Properties();
+        earlier.setProperty("format", "xmi");
+        earlier.setProperty("model", marker().getProperty("model"));
+        try (var out = Files.newOutputStream(tmp.resolve(SidecarStore.MARKER))) {
+            earlier.store(out, null);
+        }
+
+        DefaultPartitionManager session = manager(base);
+        rename(session, rootId, "Edited");
+        assertEquals("xmi", marker().getProperty("format"), "opening and editing change nothing");
+        session.save();
+        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"));
+        assertEquals("Edited", branchName(base, rootId));
+    }
+
+    @Test
+    void theMarkerIsInPlaceBeforeAJournalIsCommitted() throws IOException {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = saved(base);
+        Files.delete(tmp.resolve(SidecarStore.MARKER));
+        Path branch = branchFile(base, rootId);
+        String stored = Files.readString(branch);
+
+        DefaultPartitionManager session = failing(base, name -> name.endsWith(".journal"));
+        rename(session, rootId, "Edited");
+        assertThrows(UncheckedIOException.class, session::save, "the commit failed");
+        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"), "but the marker was written first");
+        assertEquals(stored, Files.readString(branch), "and nothing else is stored");
+    }
+
+    @Test
+    void aMarkerThatCannotBeWrittenFailsTheSaveBeforeItsCommit() throws IOException {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = saved(base);
+        Files.delete(tmp.resolve(SidecarStore.MARKER));
+        Path branch = branchFile(base, rootId);
+        String stored = Files.readString(branch);
+        boolean[] fail = {true};
+
+        DefaultPartitionManager session = failing(base, name -> fail[0] && name.equals(SidecarStore.MARKER));
+        rename(session, rootId, "Edited");
+        assertThrows(UncheckedIOException.class, session::save);
+        assertEquals(stored, Files.readString(branch), "nothing stored has changed");
+        assertFalse(Files.exists(tmp.resolve(SidecarStore.MARKER)));
+        try (Stream<Path> left = Files.list(journalDirectory())) {
+            assertEquals(List.of(), left.toList(), "no journal was committed, and what was staged is gone");
+        }
+
+        fail[0] = false;
+        session.save();
+        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"));
         assertEquals("Edited", branchName(base, rootId), "the next save writes it");
     }
 
