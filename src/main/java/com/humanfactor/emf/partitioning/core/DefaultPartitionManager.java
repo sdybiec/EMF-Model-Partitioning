@@ -1300,6 +1300,35 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
+     * As {@link PartitionManager#current}, for a dead copy found where the object is now: a merge or split since
+     * its partition was evicted may have moved it. {@code null}, not a failed read, when the partition that holds it
+     * now is deleted in this session or no longer stored (both found by the equivalence harness's editor operations:
+     * a book kept selected in a branch that was then removed, or merged into another partition).
+     */
+    @Override
+    public EObject current(EObject object) {
+        if (object == null || !object.eIsProxy()) {
+            return object;
+        }
+        URI proxy = ((InternalEObject) object).eProxyURI();
+        // Where the object is now: a merge or split since it was evicted may have moved it, and deleted the stored
+        // partition its proxy names (design review, section 9, lever 2).
+        URI now = proxy == null || locationIndex == null ? proxy : currentLocation(proxy);
+        URI file = now == null ? null : now.trimFragment();
+        String id = file == null ? null : partitionIdFromUri(file);
+        if (id != null) {
+            Partition partition = partitionById(id);
+            if (partition instanceof DefaultPartition known && known.state() == PartitionState.DELETED) {
+                return null; // deleted in this session: its stored copy, if any, is about to go
+            }
+            if (partition == null && !resourceSet.getURIConverter().exists(file, null)) {
+                return null; // stored no longer
+            }
+        }
+        return PartitionManager.super.current(object);
+    }
+
+    /**
      * The partitions stored in this manager's partition directory, loaded or not, as the URIs of their
      * resources, sorted: listed through the installed {@link PartitionStore}, or, with none and a
      * {@code file:} base URI, from the file system. Unlike {@link #partitions()}, which knows only what

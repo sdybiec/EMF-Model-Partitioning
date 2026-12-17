@@ -4,6 +4,7 @@ package com.humanfactor.emf.partitioning.eviction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -196,6 +197,31 @@ class EvictionEventsTest {
         assertEquals("Branch 0", mm.getName(live));
         assertTrue(loaded(manager, 0), "current loaded its partition");
         assertNull(manager.current(null));
+    }
+
+    @Test
+    void currentFindsAnObjectWhosePartitionWasMergedAway() {
+        DefaultPartitionManager setup = open(2, null);
+        EObject shelf = mm.create(mm.shelf);
+        mm.add(mm.many(root(setup), mm.branches).get(0), mm.shelves, shelf);
+        setup.save();
+
+        DefaultPartitionManager session = open(2, null);
+        EObject kept = mm.many(mm.many(root(session), mm.branches).get(0), mm.shelves).get(0);
+        read(session, 1);
+        read(session, 2); // evicts branch 0: the shelf the session kept is a dead copy
+        assertTrue(kept.eIsProxy());
+
+        EObject branch = mm.many(root(session), mm.branches).get(0);
+        session.inlinePartition(session.partitionOf(branch)); // branch 0 into the root's partition; its file goes
+        assertFalse(java.nio.file.Files.exists(tmp.resolve(file(branchIds.get(0)))),
+                "the partition the dead copy names is stored no longer");
+        assertTrue(kept.eIsProxy());
+
+        EObject live = session.current(kept);
+        assertNotNull(live, "the shelf moved; it was not deleted");
+        assertFalse(live.eIsProxy());
+        assertSame(branch, live.eContainer());
     }
 
     @Test
