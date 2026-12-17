@@ -31,19 +31,23 @@ A save records its writes and deletes instead of making them, then commits them 
 4. **Recover.** The first open (`attachModel`) or save of a manager over the store applies every committed journal
    from its staged files, and deletes what an uncommitted one left.
 
-A save that fails before its commit changes nothing stored, and what it wrote stays changed in the session. A save
-that fails while applying leaves its journal committed; until the next save or open applies it, what it wrote stays
-changed in the session, so nothing unloads it and reads the old copy back. If another session wrote a partition
-between this save's check and its apply, the save loses (ADR 0008): it applies the rest, drops the journal, and
-throws a `ConflictException`, and what it wrote stays changed against its old tokens until the session reloads.
+A save that fails before its commit is reported, changes nothing stored, and leaves what it wrote changed in the
+session, and its entries in the sidecars as they were. Once committed, a save has succeeded: a write that fails in
+place is not reported. The journal stays, and this session reads what the save wrote from it while the store still
+waits for it; the next save of the session, or the first open of any manager, finishes it. If another session wrote a
+partition between this save's check and its apply, the save loses (ADR 0008): it applies the rest, drops the journal,
+and throws a `ConflictException`, and what it wrote stays changed against its old tokens until the session reloads.
 
 ## Consequences
 
 - **Crash-consistent.** A save that stops at any point is either not there or, after the next open, all there. The
   crash check now runs with every crash point enforced, on files and on S3, and finds none torn.
 - **Not isolated.** A reader on another host that loads partitions while a save applies can still see some from
-  before and some from after. A reader that opens the store while another host's save is applying finishes that
-  save's journal for it, which is safe because applying is idempotent.
+  before and some from after, and a write that failed in place keeps it so until the journal is finished. A reader
+  that opens the store meanwhile finishes the journal for it, which is safe because applying is idempotent; the
+  journal names its targets relative to the store, so a copied or moved store finishes in place.
+- **A finished journal goes first.** If a journal cannot be deleted once its save is applied, the session's next save
+  deletes it before anything else, and fails if it cannot: an open would otherwise apply it again over newer saves.
 - **Cost.** Each written byte is written twice, staged and then in place, and each save writes and deletes one
   journal. Partition and shard reads are unchanged.
 - **Durability.** Neither the staged files nor the journal is forced to disk. A crash of the process is covered; a

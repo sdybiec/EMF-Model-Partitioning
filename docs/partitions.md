@@ -249,8 +249,10 @@ journal.
 - **A save is crash-consistent.** If the process stops before the journal is written, nothing the model reads has
   changed, and the next open discards what was staged. If it stops after, the next open of the store, by any
   manager, or the next save, finishes the save. Either way an object moved between two partitions is in exactly one.
-- **In one process, a failed save is retried.** A partition whose write fails, before or after the commit, stays
-  changed, so the next save writes it again.
+- **A failure before the commit is reported; one after it is not.** A save whose staging or journal write fails
+  throws, and what it was writing stays changed, so the next save writes it again. Once the journal is written the
+  save has succeeded: a write in place that fails is finished by the session's next save, or by the next open of the
+  store, and until then the session reads what it saved.
 - **A save is not isolated.** Another session that loads partitions while a save is being applied can see some from
   before it and some from after. Opening the store at that moment finishes the save for it.
 - **Two sessions do not overwrite each other's partitions.** A save that would overwrite a partition another session
