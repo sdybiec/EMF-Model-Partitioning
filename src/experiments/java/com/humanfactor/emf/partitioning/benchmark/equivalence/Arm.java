@@ -489,11 +489,17 @@ abstract class Arm {
         }
 
         private DefaultPartitionManager newManager(boolean faulted, EquivalenceRun.Access access) {
+            return managerOver(base, s3, faulted, access);
+        }
+
+        /** A manager over the storage at {@code over}, with {@code store} the object store there or {@code null}. */
+        private DefaultPartitionManager managerOver(URI over, InMemoryS3Api store, boolean faulted,
+                                                    EquivalenceRun.Access access) {
             DefaultPartitionManager m =
                     bookkeeping.construct(() -> sidecars.construct(
-                            () -> new DefaultPartitionManager(base, accessStrategy(access))));
-            if (s3 != null) {
-                m.installStore(new S3PartitionStore(faulted ? faults.s3(s3) : s3));
+                            () -> new DefaultPartitionManager(over, accessStrategy(access))));
+            if (store != null) {
+                m.installStore(new S3PartitionStore(faulted ? faults.s3(store) : store));
             } else if (faulted) {
                 m.resourceSet().getURIConverter().getURIHandlers().add(0, faults.fileHandler());
             }
@@ -735,6 +741,45 @@ abstract class Arm {
         List<String> storedDump() {
             DefaultPartitionManager fresh = newManager(false, EquivalenceRun.Access.PLAIN);
             return Dump.of(fresh.attachModel(rootId).root(), true);
+        }
+
+        /**
+         * The stored model as a process would read it after a crash now: a copy of the storage, opened by a fresh
+         * manager, which first recovers what an unfinished save left there. A copy, so the recovery leaves alone the
+         * storage this session is still writing.
+         */
+        List<String> storedDumpAfterCrash() {
+            if (s3 != null) {
+                return Dump.of(managerOver(base, s3.copy(), false, EquivalenceRun.Access.PLAIN)
+                        .attachModel(rootId).root(), true);
+            }
+            Path from = Path.of(base.toFileString());
+            Path copy;
+            try {
+                copy = Files.createTempDirectory(from.getParent(), "crash-");
+                try (var files = Files.walk(from)) {
+                    for (Path file : (Iterable<Path>) files::iterator) {
+                        Path to = copy.resolve(from.relativize(file).toString());
+                        if (Files.isDirectory(file)) {
+                            Files.createDirectories(to);
+                        } else {
+                            Files.copy(file, to);
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            try {
+                return Dump.of(managerOver(URI.createFileURI(copy.toString()), null, false,
+                        EquivalenceRun.Access.PLAIN).attachModel(rootId).root(), true);
+            } finally {
+                try (var files = Files.walk(copy)) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+                } catch (IOException e) {
+                    // a scratch copy under the run's directory, removed with it
+                }
+            }
         }
 
         DefaultPartitionManager manager() {

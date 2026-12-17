@@ -491,7 +491,7 @@ public final class EquivalenceRun implements AutoCloseable {
         midSave = new ArrayList<>();
         tessera.afterEachWrite(() -> {
             try {
-                midSave.add(new MidSave(tessera.storedDump(), null));
+                midSave.add(new MidSave(tessera.storedDumpAfterCrash(), null));
             } catch (RuntimeException e) {
                 midSave.add(new MidSave(null, e.toString()));
             }
