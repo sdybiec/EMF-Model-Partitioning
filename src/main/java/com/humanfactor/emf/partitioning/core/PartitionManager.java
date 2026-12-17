@@ -64,7 +64,7 @@ public interface PartitionManager {
      * evicted partition, which the application kept, is a dead copy, a proxy that keeps its URI, and this resolves it,
      * loading its partition if need be. {@code null} if the object is gone: deleted since, or {@code null} itself.
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     default EObject current(EObject object) {
         if (object == null || !object.eIsProxy()) {

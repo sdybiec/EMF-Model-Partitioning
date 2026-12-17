@@ -1782,7 +1782,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * Tell {@code listener} when partitions are evicted and reloaded (ADR 0019; {@link PartitionLifecycleListener}).
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void addLifecycleListener(PartitionLifecycleListener listener) {
         lifecycleListeners.add(Objects.requireNonNull(listener, "listener"));
@@ -1791,7 +1791,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     /**
      * Stop telling {@code listener}.
      *
-     * @since 2.4.0
+     * @since 2.5.0
      */
     public void removeLifecycleListener(PartitionLifecycleListener listener) {
         lifecycleListeners.remove(listener);

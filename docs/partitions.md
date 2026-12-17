@@ -169,7 +169,7 @@ and nothing else. Two things it is not told:
   is to a dead copy: reading it reads the old values, writing it throws `StaleObjectException`, and
   `EcoreUtil.resolve(object, manager.resourceSet())` returns the live object, loading its partition.
 
-From 2.4.0, Tessera tells it in its own terms ([ADR 0019](adr/0019-events-when-partitions-leave-and-return.md)):
+From 2.5.0, Tessera tells it in its own terms ([ADR 0019](adr/0019-events-when-partitions-leave-and-return.md)):
 
 - **`PartitionLifecycleListener`** (`manager.addLifecycleListener`): `evicted(partitions)` once after each pass that
   evicted something, `reloaded(partition)` once an evicted partition is loaded again. Listeners may read the model,
@@ -250,9 +250,9 @@ classDiagram
 <!-- end generated -->
 
 - **The marker,** `sidecar-format.properties`, names the format and the stored model's namespace. A later version
-  of that model is refused, not misread. From 2.4 it names `xmi+journal`, written before a save's first journal, so
+  of that model is refused, not misread. From 2.5 it names `xmi+journal`, written before a save's first journal, so
   that 2.0 to 2.3, which cannot recover a pending journal, refuse the store
-  ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)). A store 2.4 has saved to is for 2.4 and later.
+  ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)). A store 2.5 has saved to is for 2.5 and later.
 - **A store written by Tessera 1.x** has `.properties` shards. Each is read as it is, and rewritten as XMI the
   first time a save writes it, its old file then deleted. The migration is one way: 1.x does not read the XMI shards.
 - **Merged on write.** A save reads each shard it writes again from the store, replays this session's changes over
@@ -264,7 +264,7 @@ classDiagram
   [§1.9](configuration-guide.md)). What the shards cost, and how to tune them: [Sidecar shards](sidecars.md).
 
 **What a save guarantees.** A save writes each changed partition, then the sidecar shards it changed, then deletes
-the stored copies of the partitions it removed. From 2.4.0 it does all of this through a journal
+the stored copies of the partitions it removed. From 2.5.0 it does all of this through a journal
 ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)): it stages each write under `journal/` in the store,
 commits by writing one journal file that lists every write and delete, then makes them in place and deletes the
 journal.
@@ -291,7 +291,7 @@ journal.
 - **Nothing is forced to disk.** A crash of the process is covered; a power loss that loses or reorders a local
   disk's recent writes is not.
 - **Older versions do not see a journal.** Do not open a store with a pending journal, left by a save that stopped,
-  with a version before 2.4.0: open it with 2.4.0 or later first.
+  with a version before 2.5.0: open it with 2.5.0 or later first.
 
 `LocalManifestCommit` and `S3ManifestCommit` implement an atomic commit through one manifest
 ([ADR 0007](adr/0007-manifest-single-cas-commit.md)) as standalone utilities; the save does not use them.

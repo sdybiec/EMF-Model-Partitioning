@@ -169,7 +169,7 @@ class SidecarFormatTest {
         ShardedSidecar writing = sidecar(format);
         writing.put("p-1", ids("o-1", "o-2"));
         writing.save();
-        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"), "marked for 2.4 and later");
+        assertEquals(SidecarStore.JOURNALED_XMI, marker().getProperty("format"), "marked for 2.5 and later");
         assertEquals(SidecarPackage.eNS_URI, marker().getProperty("model"));
         assertEquals(List.of(writing.shardName("p-1")), files("." + format.extension()));
         assertEquals(List.of(), files(".properties").stream().filter(n -> !n.equals(SidecarStore.MARKER)).toList());
@@ -285,7 +285,7 @@ class SidecarFormatTest {
         assertEquals(List.of(SidecarStore.MARKER), files(".properties"));
     }
 
-    /** A store 2.0 to 2.3 marked is read as XMI, and marked again for 2.4 and later when it is first written. */
+    /** A store 2.0 to 2.3 marked is read as XMI, and marked again for 2.5 and later when it is first written. */
     @Test
     void aMarkerAnEarlierVersionWroteIsReadAndReplacedByTheFirstWrite() throws IOException {
         writeProperties(SidecarStore.MARKER, Map.of("format", "xmi", "model", SidecarPackage.eNS_URI));

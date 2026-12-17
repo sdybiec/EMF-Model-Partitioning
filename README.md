@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.4.0</version>
+  <version>2.5.0</version>
 </dependency>
 ```
 
@@ -80,12 +80,13 @@ and Equinox applications. It imports only EMF packages (common, ecore and ecore.
 Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; `internal`,
 `examples`, `demo`, `benchmark` and `workload` stay inside the bundle.
 
-**Upgrading to 2.4**: a store 2.4 has saved to is for 2.4 and later. Every save now commits
+**Upgrading to 2.5**: a store 2.5 has saved to is for 2.5 and later. Every save now commits
 through a journal ([ADR 0018](docs/adr/0018-a-save-commits-through-a-journal.md)), which versions
-before 2.4 cannot recover, so the store's `sidecar-format.properties` is marked `xmi+journal` on
-2.4's first save, and Tessera 2.0 to 2.3 refuse to open it. Opening and reading a store changes
-nothing. Upgrade every application that shares a store before any of them saves to it with 2.4.
+before 2.5 cannot recover, so the store's `sidecar-format.properties` is marked `xmi+journal` on
+2.5's first save, and Tessera 2.0 to 2.3 refuse to open it. Opening and reading a store changes
+nothing. Upgrade every application that shares a store before any of them saves to it with 2.5.
 The store also gains a `journal/` directory: back it up with the rest, and leave its files alone.
+There is no 2.4.0: the changes made for it were released in 2.5.0.
 
 **Upgrading to 2.0**: what an application may notice or need to change.
 
@@ -354,7 +355,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.4.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.5.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names
@@ -366,7 +367,7 @@ every component built and tested. What it does:
 - **Bounded memory.** Partitions load as they are navigated and leave memory under a budget, by
   count or bytes, with fair and weighted policies for many models in one process (§7.3). An
   application is told when partitions leave and return, can say which it is using, and can get
-  the live object for one it kept (2.4,
+  the live object for one it kept (2.5,
   [ADR 0019](docs/adr/0019-events-when-partitions-leave-and-return.md)). Changed
   partitions leave only between operations
   ([ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md)), a walk
@@ -394,6 +395,13 @@ every component built and tested. What it does:
   ([ADR 0016](docs/adr/0016-bookkeeping-is-an-emf-model.md)), and the catalog and indexes are
   stored as XMI ([ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md)). See
   [how Tessera manages partitions](docs/partitions.md).
+- **EMF.Edit applications.** Helpers for editors over a model with an eviction budget (2.5):
+  an editing domain whose commands act on live objects, undo after an eviction, an advisor for
+  what is shown, one refresh after evictions, viewer comparison by object ID, and
+  `TesseraEditorSupport`, which wires them into an editor; an eviction test kit that runs an
+  application's own script with and without Tessera and reports what differs; and EMF's editor
+  templates, changed so that a generated editor opens a Tessera store. See the
+  [EMF.Edit guide](docs/emf-edit-guide.md). EMF.Edit and JFace are optional dependencies.
 - **Around it.** A [tutorial](docs/tutorial.md) on a generated model, which fails fast, naming the
   feature and the fix, where a generated containment cannot hold a child in another partition;
   statistics and an advisory report (§12); a seeded workload harness with a verifier
@@ -401,7 +409,7 @@ every component built and tested. What it does:
   store without changing it, profiles how a model would split, writes statistical twins of a
   model at any size, and measures candidate partitionings on a workload bench.
 
-**How it is verified.** About 800 tests run in every build, 840 with EMF Transaction. They
+**How it is verified.** About 840 tests run in every build, 890 with EMF Transaction. They
 include an equivalence property that checks random sequences of edits, saves, reopens,
 evictions, splits, merges and a second session's commits against a monolith, every rule of
 `PartitionInvariants` after every operation, and every failure found so far replayed as a

@@ -31,7 +31,7 @@ import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
  * A save whose write fails in place, after its journal is committed (ADR 0018), stands: it returns, the session reads
- * what it saved, and the next save, or the next open, finishes the writes. Before 2.4.0 these failures were reported,
+ * what it saved, and the next save, or the next open, finishes the writes. Before 2.5.0 these failures were reported,
  * and the partitions kept dirty, which is what the tests asserted; a failure before the commit still is
  * ({@link SaveJournalTest}).
  *
