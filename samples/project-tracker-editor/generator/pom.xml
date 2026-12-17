@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+<!--
+  Regenerates the three plug-ins' code from ../tracker/model/tracker.genmodel with ModelForge, using Tessera's editor
+  templates (../../../templates/emf-editor). Run ../regenerate.sh rather than this POM directly: it moves the output
+  into each plug-in's src/ and keeps the plug-ins' hand-maintained build.properties.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>tracker-editor-generator</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- The repository root, mapped to platform:/resource/tessera/ so the genmodel's templateDirectory resolves. -->
+    <tessera.root>${project.basedir}/../../..</tessera.root>
+  </properties>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>com.humanfactor.modelforge</groupId>
+        <artifactId>modelforge-maven-plugin</artifactId>
+        <version>1.0.5</version>
+        <executions>
+          <execution>
+            <id>generate</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+            <configuration>
+              <genmodel>${project.basedir}/../tracker/model/tracker.genmodel</genmodel>
+              <projectTypes>
+                <projectType>MODEL</projectType>
+                <projectType>EDIT</projectType>
+                <projectType>EDITOR</projectType>
+              </projectTypes>
+              <outputDirectory>${project.build.directory}/tracker</outputDirectory>
+              <editOutputDirectory>${project.build.directory}/tracker.edit</editOutputDirectory>
+              <editorOutputDirectory>${project.build.directory}/tracker.editor</editorOutputDirectory>
+              <uriMappings>
+                <property>
+                  <name>platform:/resource/tessera/</name>
+                  <value>file:${tessera.root}/</value>
+                </property>
+              </uriMappings>
+              <addCompileSourceRoot>false</addCompileSourceRoot>
+              <checkStaleness>false</checkStaleness>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
