@@ -162,6 +162,7 @@ application that uses them depends on these already, and one that does not pulls
 | `ShownPartitions` | `...partitioning.edit` | writing an advisor and tracking what is shown |
 | `EvictionRefresher` | `...partitioning.edit` | a lifecycle listener that schedules a refresh |
 | `ObjectIdComparer` | `...partitioning.jface` | writing an element comparer |
+| `HoldingCommandStack` | `...partitioning.edit` | an undo that fails after an eviction |
 
 ### Commands that act on the live object
 
@@ -201,6 +202,25 @@ manager.installEviction(eviction);
 partitions leave, however many passes come before it runs. In SWT, give it `display::asyncExec`. The refresh may
 read the model, and loading what it reads may start another pass; refresh only what is shown, as a tree's refresh
 does, so that it ends.
+
+### Undo after an eviction
+
+`TesseraEditingDomain` gives a command live objects when it is created, but the command keeps them: undone after
+their partition was evicted, it writes to dead copies, and Tessera refuses. `HoldingCommandStack` keeps loaded the
+partitions of the objects each command in the history acts on, while the command can be undone or redone, and
+releases them when it leaves the history. So that the history cannot keep the whole model loaded, it holds at most a
+given number of partitions; past that, the oldest edits are dropped from the history, and the application is told:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/edit/HoldingCommandStackTest.java#holding-command-stack -->
+```java
+HoldingCommandStack stack = new HoldingCommandStack(manager, 8, // hold at most 8 partitions for undo
+        this::showError, dropped -> showNotice(dropped + " oldest edits can no longer be undone"));
+TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(), stack, manager);
+```
+
+It finds what a command acts on through EMF.Edit's basic commands (set, add, remove, move, replace), and through
+compound and wrapper commands; an application with commands of its own overrides `objectsOf`. The partitions it
+holds count beyond the eviction budget, so the limit adds to the memory the budget bounds.
 
 ## 5. Testing an application under eviction
 
