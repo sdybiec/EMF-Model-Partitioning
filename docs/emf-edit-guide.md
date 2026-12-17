@@ -142,6 +142,25 @@ opening a portfolio of eight projects, one partition each, unloaded 22 partition
 Labels stay right, since a dead copy keeps its values. To avoid the loads, show those children lazily (a placeholder
 until the node is expanded) or label them from data stored outside the partitions.
 
+When the tree shows more of those partitions than the budget holds, it can also stop settling. Each partition loaded
+back resolves its objects, and EMF sends a `Notification.RESOLVE` for each; EMF.Edit's
+`AdapterFactoryContentProvider` refreshes the viewer for it, and the refresh loads the other children, evicting the
+ones just loaded, which resolve again when next read. The generated editor did this, under a budget of three
+partitions and eight projects shown, until its content providers ignored `RESOLVE` notifications for a store:
+
+```java
+new AdapterFactoryContentProvider(adapterFactory) {
+    @Override
+    public void notifyChanged(Notification notification) {
+        if (notification.getEventType() != Notification.RESOLVE) {
+            super.notifyChanged(notification);
+        }
+    }
+};
+```
+
+A resolve changes no value the viewer shows; the views refresh after evictions instead (below).
+
 ### EMF's own notification
 
 Each eviction and reload also changes the partition resource's `isLoaded`, and EMF sends
@@ -201,8 +220,9 @@ manager.installEviction(eviction);
 
 `EvictionRefresher` is a lifecycle listener that runs one refresh of the views, on the executor it is given, after
 partitions leave, however many passes come before it runs. In SWT, give it `display::asyncExec`. The refresh may
-read the model, and loading what it reads may start another pass; refresh only what is shown, as a tree's refresh
-does, so that it ends.
+read the model, and loading what it reads may start another pass; the evictions that pass makes don't schedule
+another refresh, so a view that shows more partitions than the budget holds refreshes once, not for ever. What that
+refresh evicted stays shown as it was read, as a dead copy, until the next eviction schedules a refresh.
 
 ### Undo after an eviction
 
@@ -251,8 +271,48 @@ try (TesseraEditorSupport support = TesseraEditorSupport.open(descriptor, mm.pkg
 }
 ```
 
-The [generated-editor proposal](research/proposal-generated-editor.md) describes how the editor EMF generates is to
-call it.
+### The editor EMF generates
+
+Tessera's repository has two of EMF's editor templates, changed to call `TesseraEditorSupport`
+(`templates/emf-editor`, from `org.eclipse.emf.codegen.ecore` 2.43.0). An editor generated with them opens a
+`.tessera` descriptor through Tessera, and any other input as EMF's editor does. To use them:
+
+1. In the genmodel, set `dynamicTemplates="true"` and point `templateDirectory` at the templates; add `tessera` to the
+   package's `fileExtensions`, so the editor is registered for descriptors; and keep the compliance level at Java 8
+   or later.
+2. Mark the containments that make partitions as fragmenting, with the annotation
+   `http://humanfactor.com/emf/partitioning`, detail `fragments` = `true`: `TesseraEditorSupport.create` reads it.
+3. Regenerate the model, edit and editor code. The editor plug-in's manifest then requires
+   `com.humanfactor.emf.partitioning`; the target platform needs Tessera's bundle beside EMF's.
+
+In the sample (`samples/project-tracker-editor`), with ModelForge mapping `platform:/resource/tessera/` onto the
+repository:
+
+```xml
+<genmodel:GenModel ... dynamicTemplates="true"
+    templateDirectory="platform:/resource/tessera/templates/emf-editor">
+  <genPackages prefix="Tracker" basePackage="com.example" fileExtensions="tracker,tessera">
+```
+
+The editor it makes, at the points where EMF's differs:
+
+| Where | What it does for a store |
+|---|---|
+| `createModel` | Opens the descriptor with `TesseraEditorSupport.open`, and edits through its `TesseraEditingDomain` on a `HoldingCommandStack`, with command failures shown in a dialog and dropped undo history on the status line (`createTesseraModel`). |
+| Viewers | Show the root's resource; compare elements with `ObjectIdComparer`; use a content provider that ignores `RESOLVE` notifications (`createContentProvider`); tell the advisor what the selection viewer shows (`configureForTessera`, `showPartitions`). |
+| Refresh | An `EvictionRefresher` refreshes the current viewer and the property sheet after evictions. |
+| Resource change listener | Skips the files Tessera's own save writes (`isStoreFile`). |
+| `doSave` | Saves through Tessera. |
+| `dispose` | Closes the support, which releases the model. |
+
+The sample's UI test opens a store with a budget of three partitions in the generated editor, in a workbench, and
+checks that an edit is saved and that an edit undone after browsing evicted its partition is not.
+
+**An editor with hand edits.** A project that keeps hand-written changes in its generated editor can make the same
+changes by hand, marking each changed method `@generated NOT` so that regeneration keeps it: add the
+`tesseraSupport` field and the methods named in the table, and call them at the same points. The sample's
+generated `TrackerEditor` is the reference, and `diff` between EMF's `Editor.javajet` and Tessera's shows every
+change.
 
 ## 5. Testing an application under eviction
 
@@ -308,6 +368,7 @@ no cell differs. The kit needs no test framework, and no EMF.Edit unless the scr
    replace the selection from a lifecycle listener; refresh views when their partitions go.
 4. Report command failures from `handleError`.
 5. Size the budget above what the editor shows, by two partitions or more, if an advisor is what keeps it loaded.
+   Have content providers ignore `RESOLVE` notifications, so a view that shows more than the budget still settles.
 6. Give each viewer an element comparer that compares objects by ID.
 7. Run the application's own scripts through the eviction test kit, under the budgets it will use.
 
@@ -316,8 +377,7 @@ no cell differs. The kit needs no test framework, and no EMF.Edit unless the scr
 - **EMF Transaction.** The harness ran under plain access only: the sample builds against the released jar, which
   does not include Tessera's EMF Transaction access strategy. A transactional editor's command stack, and its undo
   history across evictions, are not checked here yet.
-- **The generated Eclipse editor.** The sample's demo editor (`com.example.tracker.editor.TrackerEditor`) is a small
-  SWT and JFace editor on the generated item providers, with a smoke test that drives its widgets under a virtual
-  display. It is not the editor EMF generates, which runs in the Eclipse workbench: EMF.Edit UI is published only to
-  Eclipse's p2 update sites, not to Maven Central, which the sample builds from. The workbench's own views, such as
-  the Properties view and the Outline, are not tested.
+- **The generated Eclipse editor, in part.** The generated editor is built with Tycho and tested in a workbench
+  (`samples/project-tracker-editor`), through its API on the UI thread: open, edit, save, undo after an eviction.
+  The workbench's own views, the Properties view and the Outline, are not tested, nor is an ordinary `.xmi` input
+  in that editor, nor driving its widgets (SWTBot).
