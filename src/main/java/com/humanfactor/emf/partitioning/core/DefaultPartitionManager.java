@@ -255,6 +255,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         // tolerates the store handler being registered after construction.
         // One store for the three, so one marker of their format (ADR 0017, step 2).
         SidecarStore sidecars = SidecarStore.fromSwitch(resourceSet.getURIConverter(), baseUri);
+        // Before a journal can be committed, the marker that 2.0 to 2.3 refuse (ADR 0018).
+        this.journal.beforeCommit(sidecars::requireJournal);
         this.referenceIndex = new ReverseReferenceIndex(sidecars);
         this.catalog = new PartitionCatalog(sidecars);
         this.locationIndex = new LocationIndex(sidecars);

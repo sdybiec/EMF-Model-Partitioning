@@ -11,6 +11,7 @@ import java.util.Properties;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.URIConverter;
+import org.eclipse.emf.ecore.resource.URIHandler;
 
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
 import com.humanfactor.emf.partitioning.internal.sidecar.SidecarPackage;
@@ -38,11 +39,24 @@ import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
  * <p><b>The migration is one way.</b> A Tessera before 2.0 reads only {@code .properties} shards and ignores the
  * marker: it reads a migrated shard as empty, and a shard it writes into a marked store is not read, as the XMI file
  * is read first. A store written by 2.0 is for 2.0 and later (ADR 0017).
+ *
+ * <p><b>The journal (ADR 0018).</b> From 2.4 a save commits through a journal, which only 2.4 and later recover. So
+ * the marker names the format {@value #JOURNALED_XMI}, which 2.0 to 2.3 refuse to open, as they refuse any format
+ * they do not know: none of them can miss a journal that a save left pending. A 2.4 session writes it before its
+ * first journal is committed, over a marker that names {@code xmi}, or where there is none ({@link #requireJournal}).
+ * It is written straight to the store, never through the journal, so it is in place before any journal can be.
+ * Like the migration to XMI, it is one way: a store a 2.4 session has saved is for 2.4 and later.
  */
 final class SidecarStore {
 
     /** The marker's file name, beside the shards. */
     static final String MARKER = "sidecar-format.properties";
+
+    /**
+     * The format a marker names from 2.4: shards in XMI, saves through a journal (ADR 0018). Not {@code xmi}, so that
+     * a version before 2.4 refuses the store rather than open it without recovering its journals.
+     */
+    static final String JOURNALED_XMI = "xmi+journal";
 
     private final URIConverter converter;
     private final URI directory;
@@ -51,6 +65,8 @@ final class SidecarStore {
     private boolean read;
     /** The marker's format, or {@code null} if the store has no marker. */
     private SidecarFormat marked;
+    /** Whether the marker names {@link #JOURNALED_XMI}: written by 2.4 or later. */
+    private boolean journaled;
     /** The clock {@link #tick} reads. */
     private long clock;
 
@@ -108,37 +124,51 @@ final class SidecarStore {
         return marked != null ? marked : setting;
     }
 
-    /**
-     * Before a shard is written: if the store is to be written in XMI and has no marker yet, write one, on condition
-     * that there is still none. If another session wrote one first, it names XMI too, the one format a marker names:
-     * this session reads it and goes on.
-     */
+    /** Before a shard is written: mark the store, if it is to be written in XMI ({@link #requireJournal}). */
     synchronized void beforeWrite() {
+        requireJournal();
+    }
+
+    /**
+     * Mark the store as one whose saves go through a journal, {@value #JOURNALED_XMI}, unless it is already: before a
+     * shard is written, and before a save's journal is committed ({@link SaveJournal#beforeCommit}). Over a marker
+     * that names {@code xmi}, or, where there is none, on condition that there is still none; if another session
+     * marked the store first, this reads its marker and goes on. A store in {@code .properties}, the internal format
+     * of the tests, is not marked.
+     *
+     * <p>Written straight to the store, not through a save's journal: it is in place before the journal is committed.
+     * A save that fails afterwards leaves it, which changes nothing a 2.4 session reads.
+     *
+     * @throws UncheckedIOException if the marker cannot be read or written
+     */
+    synchronized void requireJournal() {
         SidecarFormat format = format();
-        if (marked != null || format == SidecarFormat.PROPERTIES || !persistent()) {
+        if (journaled || format == SidecarFormat.PROPERTIES || !persistent()) {
             return;
         }
         URI file = directory.appendSegment(MARKER);
         Properties marker = new Properties();
-        marker.setProperty("format", format.id());
+        marker.setProperty("format", JOURNALED_XMI);
         marker.setProperty("model", SidecarPackage.eNS_URI);
-        Map<String, Object> options = converter.getURIHandler(file) instanceof PartitionStoreUriHandler
+        SaveJournal journal = SaveJournal.recordingOn(converter);
+        URIHandler handler = journal != null ? journal.direct(file) : converter.getURIHandler(file);
+        Map<String, Object> options = marked == null && handler instanceof PartitionStoreUriHandler
                 ? Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN, PartitionStoreUriHandler.ABSENT)
                 : Map.of();
-        try (OutputStream out = converter.createOutputStream(file, options)) {
-            marker.store(out, "Tessera's sidecar format (ADR 0017)");
+        try (OutputStream out = journal != null ? handler.createOutputStream(file, options)
+                : converter.createOutputStream(file, options)) {
+            marker.store(out, "Tessera's sidecar format (ADR 0017) and save journal (ADR 0018)");
         } catch (ConflictException e) {
             read = false; // another session marked the store first: follow its marker
-            format();
+            if (format() == SidecarFormat.XMI && !journaled) {
+                requireJournal(); // marked by 2.0 to 2.3: now there is a marker, it is replaced
+            }
             return;
         } catch (IOException e) {
             throw new UncheckedIOException("failed to write the sidecar format marker", e);
         }
         marked = format;
-        SaveJournal journal = SaveJournal.recordingOn(converter);
-        if (journal != null) {
-            journal.onFailed(() -> marked = null); // not stored after all: the next save writes it
-        }
+        journaled = true;
     }
 
     private void readMarker() {
@@ -159,7 +189,9 @@ final class SidecarStore {
                     throw new UncheckedIOException(new IOException("the store's sidecars are of the stored model "
                             + model + ", which this version cannot read: it reads " + SidecarPackage.eNS_URI));
                 }
-                marked = SidecarFormat.parse(marker.getProperty("format"), MARKER);
+                String id = marker.getProperty("format");
+                journaled = JOURNALED_XMI.equals(id);
+                marked = journaled ? SidecarFormat.XMI : SidecarFormat.parse(id, MARKER);
             }
         }
         read = true; // only once the marker is known: one whose read failed is read again

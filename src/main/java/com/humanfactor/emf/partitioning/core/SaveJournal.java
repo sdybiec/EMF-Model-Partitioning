@@ -178,6 +178,19 @@ final class SaveJournal implements URIHandler {
         this.store = store;
     }
 
+    /** Run before each journal is committed: marks the store as one only 2.4 and later open (ADR 0018). */
+    private Runnable beforeCommit = () -> { };
+
+    /** Run {@code action} before each journal is committed; a failure fails the commit, so nothing is stored. */
+    void beforeCommit(Runnable action) {
+        this.beforeCommit = Objects.requireNonNull(action, "action");
+    }
+
+    /** The handler that writes {@code uri} straight to the store, past this journal, while a save records. */
+    URIHandler direct(URI uri) {
+        return next(uri);
+    }
+
     /** The journal of the save running on {@code converter}'s resource set, if one is recording. */
     static SaveJournal recordingOn(URIConverter converter) {
         for (URIHandler handler : converter.getURIHandlers()) {
@@ -251,6 +264,7 @@ final class SaveJournal implements URIHandler {
             return;
         }
         try {
+            beforeCommit.run();
             writeJournal();
         } catch (IOException | RuntimeException e) {
             abandon();
