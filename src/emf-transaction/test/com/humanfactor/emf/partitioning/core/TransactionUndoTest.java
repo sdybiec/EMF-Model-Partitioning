@@ -434,7 +434,8 @@ class TransactionUndoTest {
                 new org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl() {
                     @Override
                     public java.io.OutputStream createOutputStream(URI uri, Map<?, ?> options) throws java.io.IOException {
-                        if (fail[0] && !uri.toString().contains("/partitions/")) { // a sidecar: after the partitions
+                        if (fail[0] && !uri.toString().contains("/partitions/")
+                                && !uri.toString().contains("/journal/")) { // a sidecar in place: after the partitions
                             fail[0] = false;
                             throw new java.io.IOException("disk full");
                         }
@@ -448,10 +449,10 @@ class TransactionUndoTest {
             mm.add(added[0], mm.shelves, mm.create(mm.shelf)); // a change to the branch itself, which the undo reverses
         });
         fail[0] = true;
-        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class, session::save);
+        session.save(); // committed (ADR 0018): the sidecar write that fails in place is made by the next save
         Partition made = session.partitionOf(added[0]);
         assertTrue(made != null && made.root() == added[0] && !made.isDirty(),
-                "the save made the branch a partition and wrote it, before it failed");
+                "the save made the branch a partition and wrote it, before a write in place failed");
         assertTrue(eviction.isHeld(made), "the undo history holds the new partition");
 
         eviction.setResidentBudget(1);

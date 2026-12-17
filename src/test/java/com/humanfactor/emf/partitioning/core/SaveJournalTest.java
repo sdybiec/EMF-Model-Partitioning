@@ -96,7 +96,7 @@ class SaveJournalTest {
         String stored = Files.readString(branch);
         String next = stored.replace("Original", "Saved");
         Files.createDirectories(journalDirectory());
-        Files.writeString(journalDirectory().resolve("s1.0.staged"), next);
+        Files.writeString(journalDirectory().resolve("s1.0." + branch.getFileName() + ".staged"), next);
         Files.writeString(journalDirectory().resolve("s1.journal"),
                 "W 0 u - " + URI.createFileURI(branch.toString()) + "\nEND 1\n", StandardCharsets.UTF_8);
 
@@ -114,7 +114,7 @@ class SaveJournalTest {
         Path branch = branchFile(base, rootId);
         String stored = Files.readString(branch);
         Files.createDirectories(journalDirectory());
-        Files.writeString(journalDirectory().resolve("s1.0.staged"), stored.replace("Original", "Never"));
+        Files.writeString(journalDirectory().resolve("s1.0." + branch.getFileName() + ".staged"), stored.replace("Original", "Never"));
         Files.writeString(journalDirectory().resolve("s1.journal"),
                 "W 0 u - " + URI.createFileURI(branch.toString()) + "\n", StandardCharsets.UTF_8); // no END line
 
@@ -132,7 +132,7 @@ class SaveJournalTest {
         Path branch = branchFile(base, rootId);
         String stored = Files.readString(branch);
         Files.createDirectories(journalDirectory());
-        Files.writeString(journalDirectory().resolve("s3.0.staged"), stored.replace("Original", "Lost"));
+        Files.writeString(journalDirectory().resolve("s3.0." + branch.getFileName() + ".staged"), stored.replace("Original", "Lost"));
         Files.writeString(journalDirectory().resolve("s3.journal"),
                 "W 0 c not-the-stored-token " + URI.createFileURI(branch.toString()) + "\nEND 1\n",
                 StandardCharsets.UTF_8);
