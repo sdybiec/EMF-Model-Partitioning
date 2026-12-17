@@ -210,6 +210,13 @@ python3 tools/research/confirmatory_report.py docs/research/results/raw/*-c6d3fa
     --out docs/research/results/derived/2026-12-11-c6d3fa2-confirmatory --readme README.md
 ```
 
+The [whitepaper](whitepaper.md)'s three figures are drawn from the same runs, with the report's readers and
+statistics, by `tools/research/whitepaper_figures.py` (standard library only):
+
+```bash
+python3 tools/research/whitepaper_figures.py docs/research/results/raw/*-c6d3fa2* --out docs/research/figures
+```
+
 The steps outside the primary outcomes are reported, deciding nothing, in the plan's [Exploratory
 steps](experiment-plan.md#exploratory-steps), from the report `tools/research/exploratory_report.py` generates into
 the same directory:
