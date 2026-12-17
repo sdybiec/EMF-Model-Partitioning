@@ -125,6 +125,7 @@ class ExhaustiveSequencesTest {
                 boolean offered = switch (type) {
                     case UNDO, REDO -> false; // not a transactional cell
                     case FAULT, FAULT_READ -> false; // every failure point is enumerated instead
+                    case SELECT, SET_SELECTED -> false; // drawn only by runs made withEditor()
                     default -> true;
                 };
                 assertEquals(offered, types.contains(type), type + " in " + candidates);
