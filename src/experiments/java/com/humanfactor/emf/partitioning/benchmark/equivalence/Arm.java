@@ -630,9 +630,11 @@ abstract class Arm {
             if (s3 == null) {
                 throw new IllegalStateException("another session needs the object store");
             }
-            java.util.Map<String, byte[]> before = contents();
             DefaultPartitionManager other = newManager(false);
             other.attachModel(rootId);
+            // After the open: an open finishes a save this session committed but could not finish writing in place
+            // (its journal, ADR 0018). Those writes are this session's, not the other session's edit.
+            java.util.Map<String, byte[]> before = contents();
             if (!edit.test(new OtherHost(mm, dir, other, base, rootId))) {
                 return null;
             }

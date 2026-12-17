@@ -1,0 +1,12 @@
+# Found by the equivalence gate on the save journal (twentieth round), shrunk by delta debugging.
+# The first fault fails the delete of a finished save's journal; the next save must delete it first, and the
+# second fault fails that too. The save threw an IOException that had lost its cause, so the harness could not tell
+# the injected failure from a bug.
+# Fixed: the failure keeps its cause (SaveJournal.dropLeftover).
+cell: seed 5, 2000 objects, SHARDED, B = 64, FAIR, XMI_SIDECARS
+FAULT 6
+SET_ATTRIBUTE o5-13s checkoutDate 1700000970627
+SET_ATTRIBUTE o5-ez checkoutDate 1700000012499
+SAVE
+FAULT 1
+SAVE
