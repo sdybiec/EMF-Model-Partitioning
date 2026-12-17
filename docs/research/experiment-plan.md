@@ -66,6 +66,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **The equivalence gate passes after 2.1.0's memory fixes** ([findings](#findings), eighteenth round; raw data in `results/raw/2026-12-14-a41a287/`): 20,000 sequences on `a41a287`, with #156, #157 and #158, every cell clean. |
 | 2026-12-14 | **What one shard read costs, and the catalog lookup measured** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-a41a287-shard-read-cost/`). A shard read costs 0.1 to 0.3 ms plus what its size adds: a 55 KB location-index shard 1.6 to 2.4 ms once compiled. The catalog lookup on a first load can safely take the holder's model (R4; both suites pass), but skipping it left read time within the noise. Corrects the read-latency row's "two thirds": that was of CPU samples in fresh JVMs; once compiled, the two shard reads are about 2 to 3 ms of an 8 ms load. |
 | 2026-12-14 | **T1 tested: more location-index shards** (exploratory; [follow-up](#follow-up-t1-more-location-index-shards), raw data in `results/raw/2026-12-14-42be5e4-t1-location-shards/`). 4,096 shards instead of 256 cut the read cell at 10⁶ objects by about 30% and halved the save's growth with N, but did not remove it, and slowed the read cell at 10⁴ (more, smaller shards mean more reads). T1 is partly supported; the cost is reads × (fixed cost + shard size). |
+| 2026-12-17 | **The equivalence gate passes on 2.4.0's code with the eviction events** ([findings](#findings), twenty-third round; raw data in `results/raw/2026-12-17-0d7f1a0/`): 20,000 sequences on `0d7f1a0`, the head of #187 (ADR 0019's events, and `current` following a moved object), every cell clean. It supersedes the twenty-second round as the round for 2.4.0. |
 | 2026-12-17 | **The equivalence gate passes on 2.4.0's code** ([findings](#findings), twenty-second round; raw data in `results/raw/2026-12-17-1a4523a/`): 20,000 sequences on `1a4523a`, the save journal with the format marker, every cell clean. `main` at the release, `810d603`, has the same source. |
 | 2026-12-17 | **The equivalence gate passes on the save journal, after one failed round** ([findings](#findings), twentieth and twenty-first rounds; raw data in `results/raw/2026-12-17-9a813c4/` and `results/raw/2026-12-17-433147c/`): the round on `9a813c4` diverged 37 times (a harness error, a recovery bug that deleted a committed journal it could not read, and an error that lost its cause); after the fixes, 20,000 sequences on `433147c`, every cell clean. |
 | 2026-12-17 | **The equivalence gate passes after the bookkeeping fix and the deferred-ID default** ([findings](#findings), nineteenth round; raw data in `results/raw/2026-12-17-e21cce7/`): 20,000 sequences on `e21cce7`, with #170, #171 and #172, every cell clean. |
@@ -1465,6 +1466,13 @@ conflicts, no divergence and no failed fork.
 release, `810d603`, differs from it only in the version it states. **Every cell clean**: 20,000 sequences, 1,845,693
 operations applied, 439,129 comparisons, 46,999 injected write faults and 7,482 read faults, 11,485 commits by another
 session and 1,426 conflicts, no divergence and no failed fork.
+
+**Twenty-third round, 2.4.0's code with the eviction events.** On `0d7f1a0`, the head of #187: the twenty-second
+round's code with ADR 0019's lifecycle listener, eviction advisor and `current`, and the fix that makes `current`
+follow an object a merge or split has moved, 2026-12-17 ([raw data](results/raw/2026-12-17-0d7f1a0/)). The merge of
+`main` into #187 afterwards, `4e15206`, has the same tree. **Every cell clean**: 20,000 sequences, 1,848,228
+operations applied, 438,498 comparisons, 46,996 injected write faults and 7,535 read faults, 11,423 commits by another
+session and 1,399 conflicts, no divergence and no failed fork. This is the round for 2.4.0.
 
 ## Confirmatory results
 
