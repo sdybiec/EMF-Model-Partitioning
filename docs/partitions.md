@@ -235,13 +235,28 @@ classDiagram
 - **Bounded in memory** between operations by `setSidecarMemoryBudget`, 16 MiB by default (configuration guide,
   [§1.9](configuration-guide.md)). What the shards cost, and how to tune them: [Sidecar shards](sidecars.md).
 
-**On an object store** (S3 or one like it), each partition is an object, and a save commits them together: it
-writes each new version under a key of its own, then replaces one manifest, which names the committed versions, by a
-conditional write. A reader sees a whole model version or the one before, never part of a save
-([ADR 0007](adr/0007-manifest-single-cas-commit.md)). Two sessions that change the same partition do not overwrite
-each other: the second's save fails with a `ConflictException`
-([ADR 0008](adr/0008-optimistic-cas-no-last-write-wins.md)). The sidecars are written beside the partitions, apart
-from the manifest.
+**What a save guarantees.** A save writes each changed partition on its own, then the sidecar shards it changed,
+then deletes the stored copies of the partitions it removed.
+
+- **Each write, with a store installed** (`installStore`: `LocalFileSystemStore` or an S3 store): conditional on the
+  version the session last saw, and whole. The local store writes a temporary file and renames it into place; S3
+  writes one object. The local store does not force the file to disk before the rename.
+- **Each write, with no store installed** (a `file:` base URI and no `installStore`, which is how a manager starts):
+  EMF overwrites the file in place, unconditionally. A write cut short can leave a partition or a shard truncated.
+- **In one process, a failed write is retried.** A partition whose write fails stays changed, so the next save writes
+  it again, and nothing stored is deleted until everything else is written.
+- **A save of several partitions is not atomic.** If the process stops between two writes, or another session reads
+  while the save runs, the store holds some partitions as saved and others as before, with the sidecars from before.
+  An object moved between two partitions can then be in both, or in neither. Nothing repairs this on the next open;
+  `workbench inspect` reports where the partition files and the sidecars disagree.
+- **Two sessions do not overwrite each other's partitions.** A save that would overwrite a partition another session
+  changed since this one read it fails with a `ConflictException`
+  ([ADR 0008](adr/0008-optimistic-cas-no-last-write-wins.md)); the partitions that save had already written stay
+  written.
+
+`LocalManifestCommit` and `S3ManifestCommit` implement an atomic commit of several partitions through one manifest
+([ADR 0007](adr/0007-manifest-single-cas-commit.md)), but the save does not use them. A
+[proposal](research/proposal-save-journal.md) compares ways to make a save crash-consistent.
 
 ## 4. Rules
 
