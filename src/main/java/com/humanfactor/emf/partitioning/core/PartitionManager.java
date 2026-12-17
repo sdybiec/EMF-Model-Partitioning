@@ -6,6 +6,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
 
@@ -57,6 +58,21 @@ public interface PartitionManager {
      * {@link ResourceSet}.
      */
     EObject resolve(URI proxyUri);
+
+    /**
+     * The live object {@code object} stands for (ADR 0019). An object of a loaded partition is itself; one of an
+     * evicted partition, which the application kept, is a dead copy, a proxy that keeps its URI, and this resolves it,
+     * loading its partition if need be. {@code null} if the object is gone: deleted since, or {@code null} itself.
+     *
+     * @since 2.4.0
+     */
+    default EObject current(EObject object) {
+        if (object == null || !object.eIsProxy()) {
+            return object;
+        }
+        EObject live = EcoreUtil.resolve(object, resourceSet());
+        return live == object || live.eIsProxy() ? null : live;
+    }
 
     /**
      * Enforce partitioning and persist at the commit boundary (spec §6.3

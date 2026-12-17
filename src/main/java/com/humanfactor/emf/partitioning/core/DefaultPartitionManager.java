@@ -17,9 +17,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -110,6 +112,13 @@ public final class DefaultPartitionManager implements PartitionManager {
 
     /** Optional (spec §7.3): when installed, the manager drives eviction on every load/access. */
     EvictionManager eviction;
+    /** Told when partitions are evicted and reloaded (ADR 0019). */
+    private final List<PartitionLifecycleListener> lifecycleListeners = new CopyOnWriteArrayList<>();
+    /** How the installed eviction manager tells this manager what a pass evicted: removed when it is replaced. */
+    private final Consumer<List<Partition>> evictionForwarder = this::tellEvicted;
+    /** Per thread: how deep partition loads are nested, and the reloads to tell when the outermost is done. */
+    private final ThreadLocal<int[]> loadDepth = ThreadLocal.withInitial(() -> new int[1]);
+    private final ThreadLocal<List<Partition>> reloadsToTell = ThreadLocal.withInitial(ArrayList::new);
 
     /** Optional (spec §13): when installed, partitions persist through the store with ETag CAS. */
     PartitionStore store;
@@ -379,6 +388,9 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public void installEviction(EvictionManager evictionManager) {
         locked(() -> {
+            if (this.eviction instanceof DefaultEvictionManager previous) {
+                previous.removeEvictionListener(evictionForwarder);
+            }
             this.eviction = evictionManager;
             if (evictionManager instanceof DefaultEvictionManager dem) {
                 // SAVE_THEN_EVICT saves changed partitions by saving the model, between operations, so eviction
@@ -388,6 +400,7 @@ public final class DefaultPartitionManager implements PartitionManager {
                 // An unload inside an open write transaction of a recording access strategy would be recorded with
                 // the application's command, and undone with it: put the pass off until the transaction closes.
                 dem.setEvictionGate(() -> !access.hasUndeliveredChanges());
+                dem.addEvictionListener(evictionForwarder); // for the lifecycle listeners (ADR 0019)
                 if (bookkeeping.evictionMarks() != null) {
                     dem.setMarks(bookkeeping.evictionMarks()); // its pins, holds and scopes in the bookkeeping
                 }
@@ -1666,6 +1679,7 @@ public final class DefaultPartitionManager implements PartitionManager {
         if (id == null || resource.getContents().isEmpty()) {
             return; // not a partition file, or nothing loaded
         }
+        DefaultPartition reloaded = null;
         structuralLock.lock();
         try {
             // Read what registering needs before changing anything: a sidecar read that fails then leaves the
@@ -1675,6 +1689,9 @@ public final class DefaultPartitionManager implements PartitionManager {
             locationIndex.readEntry(id);
             DefaultPartition partition = bookkeeping.byResource(resource);
             if (partition != null) {
+                if (partition.state() == PartitionState.EVICTED) {
+                    reloaded = partition; // told to the lifecycle listeners once the load is done
+                }
                 partition.moveTo(PartitionState.LOADED);
                 bookkeeping.rekeyRoot(partition); // the reload brought back a new root object
                 trackResident(partition); // reloaded after eviction — resident again
@@ -1705,6 +1722,68 @@ public final class DefaultPartitionManager implements PartitionManager {
             }
         } finally {
             structuralLock.unlock();
+        }
+        if (reloaded != null) {
+            reloadsToTell.get().add(reloaded); // told once the outermost load on this thread is done
+        }
+    }
+
+    /** A partition resource begins a load; loads nest when one resolves into another. */
+    void beginPartitionLoad() {
+        loadDepth.get()[0]++;
+    }
+
+    /**
+     * A partition resource's load is done. The outermost one on the thread tells the lifecycle listeners of the
+     * partitions it reloaded, so that none is told in the middle of a load.
+     */
+    void endPartitionLoad() {
+        if (--loadDepth.get()[0] > 0) {
+            return;
+        }
+        List<Partition> reloads = reloadsToTell.get();
+        if (reloads.isEmpty()) {
+            return;
+        }
+        List<Partition> told = List.copyOf(reloads);
+        reloads.clear();
+        told.forEach(this::tellReloaded);
+    }
+
+    /**
+     * Tell {@code listener} when partitions are evicted and reloaded (ADR 0019; {@link PartitionLifecycleListener}).
+     *
+     * @since 2.4.0
+     */
+    public void addLifecycleListener(PartitionLifecycleListener listener) {
+        lifecycleListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
+    /**
+     * Stop telling {@code listener}.
+     *
+     * @since 2.4.0
+     */
+    public void removeLifecycleListener(PartitionLifecycleListener listener) {
+        lifecycleListeners.remove(listener);
+    }
+
+    /** What an eviction pass evicted, as the installed eviction manager tells it, with eviction suspended. */
+    private void tellEvicted(List<Partition> partitions) {
+        for (PartitionLifecycleListener listener : lifecycleListeners) {
+            listener.evicted(partitions);
+        }
+    }
+
+    /** A partition loaded again after an eviction: told with eviction suspended, as {@link #tellEvicted} is. */
+    private void tellReloaded(Partition partition) {
+        if (lifecycleListeners.isEmpty()) {
+            return;
+        }
+        if (eviction instanceof DefaultEvictionManager dem) {
+            dem.runWithoutPasses(() -> lifecycleListeners.forEach(listener -> listener.reloaded(partition)));
+        } else {
+            lifecycleListeners.forEach(listener -> listener.reloaded(partition));
         }
     }
 

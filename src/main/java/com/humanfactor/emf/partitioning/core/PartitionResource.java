@@ -122,6 +122,7 @@ final class PartitionResource extends XMIResourceImpl {
         if (changeSource != null) {
             changeSource.suspend();
         }
+        manager.beginPartitionLoad();
         try {
             try {
                 IOException[] unread = new IOException[1];
@@ -154,6 +155,7 @@ final class PartitionResource extends XMIResourceImpl {
             if (changeSource != null) {
                 changeSource.resume();
             }
+            manager.endPartitionLoad(); // the outermost load tells the lifecycle listeners of its reloads (ADR 0019)
         }
     }
 
