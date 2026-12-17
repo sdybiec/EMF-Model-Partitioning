@@ -43,6 +43,11 @@ manager.setStrategy(PartitioningStrategy.newBuilder()
 manager.resourceSet().getURIConverter().getURIHandlers().add(0, myAuthUriHandler);
 ```
 
+A custom handler that passes requests on must pass them to the handlers *after itself* in `getURIHandlers()`, not to
+the first handler other than itself: during a save Tessera's journal goes first and passes on to the handlers after it,
+so the second idiom sends a request back, and Tessera fails it with an `IllegalStateException` naming the handler
+(spec §13.3).
+
 **Load options.** Every partition load takes the manager's resource set's load options, under any options passed to
 the load itself. By default they include `XMLResource.OPTION_DEFER_IDREF_RESOLUTION`: an ID reference in a partition
 is resolved once the partition's file is read, rather than by searching the partition for each reference met before

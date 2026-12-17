@@ -527,7 +527,7 @@ final class SaveJournal implements URIHandler {
     public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
         if (!recording) { // pending: a write outside a save supersedes the committed one
             overlay.remove(uri);
-            return next(uri).createOutputStream(uri, options);
+            return HandlerChain.pass(this, uri, next(uri), h -> h.createOutputStream(uri, options));
         }
         boolean conditional = options != null && options.containsKey(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN);
         Object expectedOption = conditional ? options.get(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN) : null;
@@ -575,7 +575,10 @@ final class SaveJournal implements URIHandler {
     public void delete(URI uri, Map<?, ?> options) throws IOException {
         if (!recording) { // pending: a delete outside a save supersedes the committed write
             overlay.remove(uri);
-            next(uri).delete(uri, options);
+            HandlerChain.pass(this, uri, next(uri), h -> {
+                h.delete(uri, options);
+                return null;
+            });
             return;
         }
         if (!deleted.add(uri)) {
@@ -590,7 +593,7 @@ final class SaveJournal implements URIHandler {
         if (overlay.containsKey(uri)) {
             return overlay.get(uri) != null;
         }
-        return reader(uri).exists(uri, options);
+        return HandlerChain.pass(this, uri, reader(uri), h -> h.exists(uri, options));
     }
 
     @Override
@@ -602,22 +605,25 @@ final class SaveJournal implements URIHandler {
             }
             return new ByteArrayInputStream(content);
         }
-        return reader(uri).createInputStream(uri, options);
+        return HandlerChain.pass(this, uri, reader(uri), h -> h.createInputStream(uri, options));
     }
 
     @Override
     public Map<String, ?> contentDescription(URI uri, Map<?, ?> options) throws IOException {
-        return reader(uri).contentDescription(uri, options);
+        return HandlerChain.pass(this, uri, reader(uri), h -> h.contentDescription(uri, options));
     }
 
     @Override
     public Map<String, ?> getAttributes(URI uri, Map<?, ?> options) {
-        return reader(uri).getAttributes(uri, options);
+        return HandlerChain.pass(this, uri, reader(uri), h -> h.getAttributes(uri, options));
     }
 
     @Override
     public void setAttributes(URI uri, Map<String, ?> attributes, Map<?, ?> options) throws IOException {
-        next(uri).setAttributes(uri, attributes, options);
+        HandlerChain.pass(this, uri, next(uri), h -> {
+            h.setAttributes(uri, attributes, options);
+            return null;
+        });
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
