@@ -86,11 +86,13 @@ unbounded.
 
 ## 6. Persist & commit — `store/`
 
-`saveAll()` (~L995) persists only dirty, loaded partitions and bumps their version stamps. Then read
-`store/PartitionStore` and `store/ManifestCommit`: the multi-partition commit stages new versions to
-side keys and flips a single manifest object with one CAS
-([ADR 0007](adr/0007-manifest-single-cas-commit.md)). `LocalFileSystemStore` and `S3PartitionStore`
-are the two backends; an `s3://` base URI plus `installStore` is the only change to run over S3.
+`PartitionPersistence.saveAll()` persists only dirty, loaded partitions, one write each, then the sidecar shards it
+changed, then the deletions. Then read `store/PartitionStore`: with a store installed, each partition is written
+conditionally on its token (`openConditionalOutput`). `LocalFileSystemStore` and `S3PartitionStore` are the two
+backends; an `s3://` base URI plus `installStore` is the only change to run over S3. `store/ManifestCommit` stages
+new versions and flips a single manifest with one CAS ([ADR 0007](adr/0007-manifest-single-cas-commit.md)), but the
+save does not use it: a save of several partitions is not atomic
+([what a save guarantees](partitions.md#3-storage)).
 
 Two invariants to internalize here (both in CONTRIBUTING): **never persist an unloaded partition**
 (eviction marks it modified; `saveAll` must skip `!isLoaded()`), and the membership scans this path
@@ -129,7 +131,7 @@ To watch a flow live rather than read it, put a breakpoint at:
 - **Lazy load:** the `load(...)` override (~L1118) → `onPartitionLoaded` — see register-on-load.
 - **Maintenance:** `NotificationDeltaSource.normalize` (delta in) and `reconcile` (enforcement out).
 - **Eviction:** `DefaultEvictionManager.onMemoryPressure` — watch the LRU loop pick victims.
-- **Commit:** `ManifestCommit.commit` — the single CAS that publishes a save.
+- **Save:** `PartitionPersistence.saveAll` — the writes a save makes, in order.
 
 Or run the narrated end-to-end walkthrough — `demo/TesseraDemo` — under the debugger; it exercises
 the whole lifecycle in one `main`.
