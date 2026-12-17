@@ -122,23 +122,14 @@ new BasicCommandStack() {
 A JFace viewer finds its elements by Java identity. After an eviction it holds dead copies, and the live object for
 the same element is another Java object, so the viewer cannot find it: setting the selection to the live object
 selects nothing, and revealing it fails. Give the viewer an `IElementComparer` that compares objects by the ID in
-their URI's fragment, which a dead copy keeps:
+their URI's fragment, which a dead copy keeps. From 2.5.0, Tessera has one (§4):
 
 ```java
-viewer.setComparer(new IElementComparer() {
-    public boolean equals(Object a, Object b) {
-        return a instanceof EObject x && b instanceof EObject y ? id(x).equals(id(y)) : Objects.equals(a, b);
-    }
-
-    public int hashCode(Object element) {
-        return element instanceof EObject object ? id(object).hashCode() : Objects.hashCode(element);
-    }
-
-    private String id(EObject object) {
-        return String.valueOf(EcoreUtil.getURI(object).fragment());
-    }
-});
+viewer.setComparer(new ObjectIdComparer());
 ```
+
+Before 2.5.0, the sample's demo editor (`com.example.tracker.editor.TrackerEditor`) has the same comparer, in a dozen
+lines. An object in no resource yet, newly created, has no ID: compare it by identity.
 
 The demo editor's smoke test failed every case before this, and passed every case after it.
 
@@ -158,7 +149,106 @@ Each eviction and reload also changes the partition resource's `isLoaded`, and E
 alike. Code that already listens to resources can use it, with an adapter on each resource in
 `manager.resourceSet()` and on each one added to it. The objects' own adapters are told nothing.
 
-## 4. Checklist
+## 4. Helpers in Tessera
+
+From 2.5.0, Tessera has the code most of these changes need, so an application uses it instead of writing its own.
+The helpers need EMF.Edit, or JFace for the comparer, which Tessera declares as optional dependencies: an
+application that uses them depends on these already, and one that does not pulls in nothing.
+
+| Helper | Package | Instead of |
+|---|---|---|
+| `TesseraEditingDomain` | `...partitioning.edit` | re-resolving with `current` before each command |
+| `ReportingCommandStack` | `...partitioning.edit` | overriding `handleError` |
+| `ShownPartitions` | `...partitioning.edit` | writing an advisor and tracking what is shown |
+| `EvictionRefresher` | `...partitioning.edit` | a lifecycle listener that schedules a refresh |
+| `ObjectIdComparer` | `...partitioning.jface` | writing an element comparer |
+
+### Commands that act on the live object
+
+`TesseraEditingDomain` is an `AdapterFactoryEditingDomain` over the manager's resource set. Every command EMF.Edit
+builds goes through its `createCommand`, where each dead copy among the command's owner, value and collection is
+replaced by its live object. An application keeps building commands as it always has:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/edit/EditHelpersTest.java#editing-domain -->
+```java
+TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(),
+        ReportingCommandStack.rethrowing(), manager);
+domain.getCommandStack().execute(SetCommand.create(domain, kept, library.name(kept), "Renamed"));
+```
+
+A command on an object deleted since, or whose partition was removed, is unexecutable. `ReportingCommandStack` hands
+each exception a command throws to the application (`rethrowing()` throws it on); a plain `BasicCommandStack` only
+logs it.
+
+### What is shown, as an advisor
+
+`ShownPartitions` is an advisor that reports the partitions of what the application shows. The application calls
+`show(elements)` whenever its selection or the expanded nodes change; it loads nothing, and the advisor only looks up
+a set, as an advisor must:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/edit/EditHelpersTest.java#shown-partitions -->
+```java
+ShownPartitions shown = new ShownPartitions(manager);
+DefaultEvictionManager eviction = new DefaultEvictionManager();
+eviction.setResidentBudget(4); // room beyond what is shown, as an advisor needs
+eviction.setAdvisor(shown);
+manager.installEviction(eviction);
+```
+
+### One refresh after evictions
+
+`EvictionRefresher` is a lifecycle listener that runs one refresh of the views, on the executor it is given, after
+partitions leave, however many passes come before it runs. In SWT, give it `display::asyncExec`. The refresh may
+read the model, and loading what it reads may start another pass; refresh only what is shown, as a tree's refresh
+does, so that it ends.
+
+## 5. Testing an application under eviction
+
+The eviction test kit (`com.humanfactor.emf.partitioning.testkit.EvictionTestKit`, 2.5.0) runs the application's
+own script of what it does with its model, on the model in one resource with no Tessera, and on the same model under
+Tessera, without eviction and under each budget given. It reports each step whose result differs from the
+one-resource cell, and each object of the stored model that does. The application gives it its model, built in
+memory, and its manager's configuration:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/testkit/EvictionTestKitTest.java#test-kit -->
+```java
+return EvictionTestKit.builder()
+        .model(() -> LibraryFixture.model(mm))
+        .manager(base -> LibraryManagers.branchFragmenting(base, mm))
+        .budgets(2, 8)
+        .directory(dir);
+```
+
+The script works on the model the session opened, records what the application would see with `observe` and
+`step`, and saves and reopens as the application does. An observation is compared by its text, so it should not show
+identities or hash codes:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/testkit/EvictionTestKitTest.java#test-kit-script -->
+```java
+return session -> {
+    AdapterFactoryEditingDomain domain = tesseraDomain && session.partitioned()
+            ? new TesseraEditingDomain(LibraryFixture.adapterFactory(), ReportingCommandStack.rethrowing(),
+                    session.manager())
+            : new AdapterFactoryEditingDomain(LibraryFixture.adapterFactory(),
+                    ReportingCommandStack.rethrowing(), session.resourceSet());
+    List<EObject> branches = mm.many(session.root(), mm.branches);
+    EObject selected = branches.get(0);
+    session.observe("selection shown", () -> mm.getName(selected));
+    session.step("browse", () -> branches.forEach(mm::getName));
+    session.step("rename", () -> domain.getCommandStack().execute(SetCommand.create(domain, selected,
+            selected.eClass().getEStructuralFeature("name"), "Renamed")));
+    session.save();
+    EObject reopened = session.reopen();
+    session.observe("after reopening", () -> mm.getName(mm.many(reopened, mm.branches).get(0)));
+};
+```
+
+`report.assertNoDifferences()` fails with a table of each cell's steps beside the one-resource cell's, the differing
+ones in bold, and the list of differences. With a plain editing domain, this script's rename throws
+`StaleObjectException` under a budget of two and the stored model keeps the old name; with `TesseraEditingDomain`,
+no cell differs. The kit needs no test framework, and no EMF.Edit unless the script uses it.
+
+## 6. Checklist
 
 1. Open the model with `manager.attachModel`; build the editing domain over `manager.resourceSet()`.
 2. Save with `manager.save()`, not each resource.
@@ -167,8 +257,9 @@ alike. Code that already listens to resources can use it, with an adapter on eac
 4. Report command failures from `handleError`.
 5. Size the budget above what the editor shows, by two partitions or more, if an advisor is what keeps it loaded.
 6. Give each viewer an element comparer that compares objects by ID.
+7. Run the application's own scripts through the eviction test kit, under the budgets it will use.
 
-## 5. Not covered yet
+## 7. Not covered yet
 
 - **EMF Transaction.** The harness ran under plain access only: the sample builds against the released jar, which
   does not include Tessera's EMF Transaction access strategy. A transactional editor's command stack, and its undo
