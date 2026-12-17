@@ -125,6 +125,52 @@ jobs:
           path: '**/target/surefire-reports/*.txt'
           if-no-files-found: ignore
 
+  # The tracker's EMF-generated editor, made with Tessera's editor templates (templates/emf-editor), built as
+  # Eclipse plug-ins with Tycho against the Eclipse release, and its UI test run in a workbench under Xvfb
+  # (samples/project-tracker-editor). JDK 21, as that release needs. It installs the framework first, since the
+  # editor uses helpers that may not be on Maven Central yet, and regenerates the plug-ins' code to check that
+  # what is checked in is what the templates make.
+  generated-editor:
+    name: generated editor (Tycho, JDK 21)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      # Holds the Eclipse release's bundles too: Tycho keeps them under ~/.m2/repository/p2.
+      - name: Cache the local Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-ci-${{ github.job }}-jdk21-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-ci-${{ github.job }}-jdk21-
+
+      - name: Install the framework
+        run: mvn -B -ntp install -DskipTests -Dmaven.javadoc.skip=true
+
+      - name: Check the generated code matches the templates
+        run: |
+          samples/project-tracker-editor/regenerate.sh
+          git status --porcelain samples/project-tracker-editor
+          git diff --exit-code -- samples/project-tracker-editor
+          test -z "$(git status --porcelain --untracked-files=all samples/project-tracker-editor | grep -v '/generator/target/')"
+
+      - name: Build the editor and run its UI test
+        run: xvfb-run -a mvn -B -ntp -f samples/project-tracker-editor/pom.xml verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: generated-editor-test-reports
+          path: samples/project-tracker-editor/**/target/surefire-reports/*
+          if-no-files-found: ignore
+
   # The EMF Transaction access strategy (spec §11) builds only with -Pemf-transaction, so the build
   # above never compiles it or runs its tests: the strategy's own, the manager under it, and its
   # eviction test. This runs the whole suite with the profile, where the equivalence property also
