@@ -29,7 +29,8 @@ A save records its writes and deletes instead of making them, then commits them 
 3. **Apply.** The save makes the writes and deletes in order, then deletes the journal, then the staged files.
    Applying is idempotent: a write whose target already holds its bytes is skipped.
 4. **Recover.** The first open (`attachModel`) or save of a manager over the store applies every committed journal
-   from its staged files, and deletes what an uncommitted one left.
+   from its staged files, and deletes what an uncommitted one left. A journal or staged file it cannot read fails the
+   open or save, and the next one recovers: a journal that cannot be read is never taken for an uncommitted one.
 
 A save that fails before its commit is reported, changes nothing stored, and leaves what it wrote changed in the
 session, and its entries in the sidecars as they were. Once committed, a save has succeeded: a write that fails in
