@@ -368,7 +368,6 @@ final class SaveJournal implements URIHandler {
      * no journal directory, or one this manager cannot list, has nothing to recover.
      */
     void recover() {
-        recovered = true;
         List<URI> files = list();
         if (files.isEmpty()) {
             return;
@@ -383,20 +382,33 @@ final class SaveJournal implements URIHandler {
         }
         for (var save : bySave.entrySet()) {
             URI journal = journalFile(save.getKey());
-            List<String> lines = read(journal);
-            if (lines != null && committed(lines)) {
-                try {
+            try {
+                // A journal that cannot be read is not taken for an uncommitted one: deleting it could lose a
+                // committed save. The open fails, and recovers on its next try.
+                List<String> lines = read(journal);
+                if (lines != null && committed(lines)) {
                     for (Op op : parse(lines, save.getKey())) {
                         try {
-                            apply(op, op.content() == null ? null : bytes(op.staged()), true);
+                            byte[] content = op.content() == null ? null : bytesOrThrow(op.staged());
+                            if (op.content() != null && content == null) {
+                                if (!exists(journal)) {
+                                    break; // another manager finished this journal meanwhile, and deleted its files
+                                }
+                                throw new FileNotFoundException("staged file missing: " + op.staged());
+                            }
+                            apply(op, content, true);
                         } catch (ConflictException e) {
                             // Another session wrote this partition after the save committed: the save lost it. Its
                             // writer, if it is still running, finds out on its next save.
                         }
                     }
-                } catch (IOException e) {
-                    throw new UncheckedIOException("failed to apply journal " + journal.lastSegment(), e);
                 }
+            } catch (IOException | RuntimeException e) {
+                if (e instanceof ConflictException conflict) {
+                    throw conflict;
+                }
+                throw new UncheckedIOException("failed to recover journal " + journal.lastSegment(),
+                        e instanceof IOException io ? io : new IOException(e));
             }
             if (deleteQuietly(journal)) {
                 for (URI file : save.getValue()) {
@@ -410,6 +422,7 @@ final class SaveJournal implements URIHandler {
     void recoverOnce() {
         if (!recovered) {
             recover();
+            recovered = true; // only once it succeeded: a failed recovery is tried again
         }
     }
 
@@ -455,7 +468,7 @@ final class SaveJournal implements URIHandler {
             return;
         }
         if (check) {
-            byte[] there = bytesOrNull(op.target());
+            byte[] there = bytesOrThrow(op.target());
             if (there != null && Arrays.equals(there, content)) {
                 return; // applied already
             }
@@ -644,17 +657,24 @@ final class SaveJournal implements URIHandler {
         return uris;
     }
 
-    private List<String> read(URI uri) {
-        byte[] content = bytesOrNull(uri);
+    private List<String> read(URI uri) throws IOException {
+        byte[] content = bytesOrThrow(uri);
         return content == null ? null : new String(content, StandardCharsets.UTF_8).lines().toList();
     }
 
-    private byte[] bytes(URI uri) throws IOException {
-        byte[] content = bytesOrNull(uri);
-        if (content == null) {
-            throw new FileNotFoundException("staged file missing: " + uri);
+    private boolean exists(URI uri) {
+        return next(uri).exists(uri, Map.of());
+    }
+
+    /** The bytes stored at {@code uri}, or {@code null} if nothing is; a failed read throws. */
+    private byte[] bytesOrThrow(URI uri) throws IOException {
+        URIHandler next = next(uri);
+        if (!next.exists(uri, Map.of())) {
+            return null;
         }
-        return content;
+        try (InputStream in = next.createInputStream(uri, Map.of())) {
+            return in.readAllBytes();
+        }
     }
 
     private byte[] bytesOrNull(URI uri) {
@@ -712,12 +732,18 @@ final class SaveJournal implements URIHandler {
         if (leftover == null) {
             return;
         }
-        if (!deleteQuietly(leftover.get(0))) {
+        try {
+            URIHandler next = next(leftover.get(0));
+            if (next.exists(leftover.get(0), Map.of())) {
+                next.delete(leftover.get(0), Map.of());
+            }
+        } catch (IOException | RuntimeException e) {
             if (!beforeSave) {
                 return;
             }
+            // The cause is kept: a caller tells a storage failure from a bug by it.
             throw new UncheckedIOException(new IOException("cannot delete the finished journal "
-                    + leftover.get(0).lastSegment() + "; nothing is saved until it is deleted"));
+                    + leftover.get(0).lastSegment() + "; nothing is saved until it is deleted", e));
         }
         for (URI staged : leftover.subList(1, leftover.size())) {
             deleteQuietly(staged);
