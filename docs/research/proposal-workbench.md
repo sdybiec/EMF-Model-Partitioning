@@ -427,6 +427,36 @@ not met; this test is reported beside it, under its own name.
 **Passed** when the original meets R1 to R4, the twin at scale 1 meets R1 to R3, and the twin at scale 10 meets R1
 and R2. The runner's ratios against the study's are reported beside, as before.
 
+#### Re-judging phase 2: the result, written after the run (2026-12-17)
+
+**The test is passed.** Both parts ran on `e21cce7`, `main` with #170, #171 and #172, with no failed fork
+([data](results/raw/2026-12-17-e21cce7-rejudge/README.md)). Medians at 10⁶ objects:
+
+| s = 10 / 89 / 1,000 | p95 read latency | Persist time |
+|---|---|---|
+| Study's runner, 10 forks | 11.45 / **8.52** / 16.35 ms | 13.20 / 6.79 / **5.97** s |
+| Bench, original, 5 forks | 12.45 / **8.11** / 15.99 ms | 13.60 / 7.04 / **6.11** s |
+| Bench, twin at scale 1 | 13.34 / **9.16** / 19.29 ms | 15.80 / 9.17 / **8.16** s |
+| Bench, twin at scale 10 of the 10⁵ model | 12.70 / **9.04** / 20.64 ms | 16.04 / 9.19 / **8.41** s |
+
+- **The original meets R1 to R4.** Each of its six medians is 0.95 to 1.09 times the runner's, and each ratio to
+  s = 89 is 0.99 to 1.14 times the runner's.
+- **The twin at scale 1 meets R1 to R3**, as required: its ratios are 0.89 to 1.10 times the runner's.
+- **The twin at scale 10 meets R1 and R2**, as required, and R3 as well (0.90 to 1.19).
+
+**What it shows.** On one commit and machine, the bench measures what the study's runner measures, to within 10%
+cell by cell, and twins rank the partition sizes as the original does. Twins do not reproduce absolute persist time:
+they partition 1.20 to 1.41 times slower than the runner, so a twin's absolute persist numbers should be read as
+indicative. Why is not measured here. R4 was required of the original only, and the twins' misses are reported in
+[the judgement](results/raw/2026-12-17-e21cce7-rejudge/bench/rejudge.md).
+
+**What it does not change.** Phase 2's done-criterion, judged against the study's own numbers from its workstation
+and 2.0.1, stays not met as written:
+[the bench's own judgement](results/raw/2026-12-17-e21cce7-rejudge/bench/result.md) finds every source reproducing
+the study's ranking, but not its ratios, because Tessera's persist at s = 10 is now
+far faster than the study measured (13.2 against 85.0 s, after the bookkeeping fix). The runner's ratios against
+the study's show the same.
+
 ## 8. Open questions
 
 1. **Where the workbench lives after phase 1:** a module of this repository, or a repository of its own.
