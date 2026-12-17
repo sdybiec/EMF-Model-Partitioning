@@ -31,6 +31,14 @@ into your local repository first: `(cd ../.. && mvn -q install -DskipTests)`.
 load — resolving a cross-project dependency pulls in just the two projects involved, not the whole
 model), and finally grows the model and saves just the new partition.
 
+## The editor harness
+
+`src/main/java/com/example/tracker/provider` holds the EMF.Edit item providers generated from the genmodel: what an
+editor built on EMF.Edit uses. `mvn -q -Pcodegen generate-sources` regenerates them with the model code.
+`EditorHarnessTest` drives them as the generated editor would, on a model in one resource and on the same model under
+Tessera, with and without an eviction budget, and writes what differs to `target/editor-harness/report.md`. What it
+has found is in the [eviction-events proposal](../../docs/research/proposal-eviction-events.md), §9.
+
 ## What to copy for your own project
 
 1. **Depend on the artifact** — the single dependency in [`pom.xml`](pom.xml).
