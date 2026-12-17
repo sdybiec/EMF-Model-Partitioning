@@ -224,7 +224,9 @@ classDiagram
 <!-- end generated -->
 
 - **The marker,** `sidecar-format.properties`, names the format and the stored model's namespace. A later version
-  of that model is refused, not misread.
+  of that model is refused, not misread. From 2.4 it names `xmi+journal`, written before a save's first journal, so
+  that 2.0 to 2.3, which cannot recover a pending journal, refuse the store
+  ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)). A store 2.4 has saved to is for 2.4 and later.
 - **A store written by Tessera 1.x** has `.properties` shards. Each is read as it is, and rewritten as XMI the
   first time a save writes it, its old file then deleted. The migration is one way: 1.x does not read the XMI shards.
 - **Merged on write.** A save reads each shard it writes again from the store, replays this session's changes over

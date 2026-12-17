@@ -688,6 +688,8 @@ URI writes through EMF directly: in place and unconditionally.
   `partition-catalog-<hh>.sxmi` (`partitionId → modelId`, for re-attach, §10.5) and `location-index-<hh>.sxmi`
   (which objects each partition holds), with `sidecar-format.properties`, the marker naming their format. A store
   written by Tessera 1.x has `.properties` shards instead, each rewritten as XMI the first time a save writes it.
+  From 2.4 the marker names `xmi+journal`, so a store 2.4 has saved to is refused by 2.0 to 2.3, which cannot
+  recover a save's pending journal (ADR 0018).
   Back these up with the partitions.
 - **Listing (2.1).** `PartitionStore.list(directory)` returns the resources directly in a directory, leaving out
   writes in progress; both backends implement it. `manager.storedPartitions()` uses it to return every partition

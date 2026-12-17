@@ -57,6 +57,14 @@ and throws a `ConflictException`, and what it wrote stays changed against its ol
   exploratory).
 - **Durability.** Neither the staged files nor the journal is forced to disk. A crash of the process is covered; a
   power loss on a local disk that reorders writes is not.
-- **Format.** A store that has a pending journal must not be opened by a version before 2.4.0, which would not see
-  it. Stores without one are read and written as before.
+- **Format, one way.** A version before 2.4 would open a store without seeing a pending journal, and read partitions
+  the journal has not replaced yet. So the store's marker, `sidecar-format.properties`, names the format
+  `xmi+journal` instead of `xmi`, which 2.0 to 2.3 refuse to open, as they refuse any format they do not know
+  ("sidecar-format.properties is 'xmi+journal': expected properties or xmi"). A 2.4 session writes it straight to
+  the store, not through the journal, before the first shard it writes and before it commits its first journal, so
+  it is in place before any journal is; a save that fails afterwards leaves it. Opening a store and reading it
+  changes nothing: a store 2.3 wrote stays readable by 2.3 until 2.4 saves to it. From then it is for 2.4 and later,
+  as a store 2.0 saved to is for 2.0 and later (ADR 0017). Checked against the 2.3.0 build, 2026-12-17: it refuses a
+  store 2.4 created or saved to, and opens a 2.3 store that 2.4 has only opened. Tessera 1.x ignores the marker, as
+  it ignored the move to XMI. The `.properties` format, internal to the tests, writes no marker.
 - `LocalManifestCommit` and `S3ManifestCommit` stay, as standalone utilities.
