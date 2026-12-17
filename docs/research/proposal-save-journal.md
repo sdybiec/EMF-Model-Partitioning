@@ -31,6 +31,12 @@ save writes it again, and deletions wait until everything else is written. The e
 in the nineteenth round, 46,260 injected write failures caused no divergence. What it does not test is a process
 that stops and never retries.
 
+**Measured (2026-12-17).** The harness now checks that case too (§4). In 8 random sequences of 30 operations, on
+files and on S3, 93 of 340 crash points inside saves, 27%, would leave a stored model that never was; none left one
+that could not be read ([data](results/raw/2026-12-17-crash-inside-saves/README.md)). In the simplest case, a book
+moved to another branch and saved: after 2 of the save's 7 writes, a writer's list of books names a book the stored
+model no longer has.
+
 ## 2. Goals
 
 - **G1, crash consistency.** After any stop, the next open of the store sees each save of a session either whole or
@@ -129,11 +135,13 @@ duplicate objects.
 - **ADR 0007:** if B is adopted, it should be superseded by a new ADR. `LocalManifestCommit` and `S3ManifestCommit`
   then stay as utilities, or are deprecated.
 
-**Test first, before any change.** A crash fault in the equivalence harness: stop a save after its k-th write, drop
-the session, open the store with a fresh manager, and compare that model with the monolith before the save and after
-it. Today this should diverge, which measures the gap this proposal is meant to close. With the journal, every
-reopened model should equal one of the two. This is the same pattern as the read and write faults the harness
-already injects.
+**Test first, before any change (built).** A crash check in the equivalence harness,
+`EquivalenceRun.checkCrashesInsideSaves`: after each of Tessera's writes and deletes, the stored model is read cold
+by a fresh manager, as after a crash there, and once the operation ends it must equal the model before the save or
+after it. `CrashInsideSaveTest` uses it, and found the gap measured in §1. With the journal, a journal written but not
+yet applied counts as the save done, since the next open applies it; the check then has to apply journals before it
+reads. `checkCrashesInsideSaves(true)` makes a torn crash point fail the run, for the equivalence property once the
+journal is in.
 
 **Then:**
 

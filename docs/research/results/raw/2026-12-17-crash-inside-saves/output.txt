@@ -1,0 +1,12 @@
+RANDOM FILE seed 1: points=36 torn=11 unreadable=0
+RANDOM FILE seed 2: points=42 torn=15 unreadable=0
+RANDOM FILE seed 3: points=50 torn=10 unreadable=0
+RANDOM FILE seed 4: points=35 torn=7 unreadable=0
+RANDOM S3 seed 1: points=35 torn=12 unreadable=0
+RANDOM S3 seed 2: points=41 torn=11 unreadable=0
+RANDOM S3 seed 3: points=30 torn=8 unreadable=0
+RANDOM S3 seed 4: points=71 torn=19 unreadable=0
+MOVE: points=7 torn=1 unreadable=0
+a crash after write 2 of 7 after operation 2 (SAVE ) would leave a stored model that was never the model (after the operation -, stored +):
+- o1-1l | Writer | in o1-0.writers[11] | name=Knuth, Grace | books->[o1-3]
++ o1-1l | Writer | in o1-0.writers[11] | name=Knuth, Grace | books->[!o1-3]
