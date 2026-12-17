@@ -175,6 +175,29 @@ class EditHelpersTest {
     }
 
     @Test
+    void aRefreshThatEvictsDoesNotScheduleAnother() {
+        // A view showing more partitions than the budget holds: its refresh loads them, which evicts others.
+        DefaultPartitionManager manager = library.open(2);
+        List<Runnable> scheduled = new ArrayList<>();
+        int[] refreshes = {0};
+        EObject root = library.root(manager);
+        manager.addLifecycleListener(new EvictionRefresher(scheduled::add, () -> {
+            refreshes[0]++;
+            for (int b = 0; b < LibraryFixture.BRANCHES; b++) {
+                library.read(root, b);
+            }
+        }));
+        deadBranch(manager);
+        assertEquals(1, scheduled.size());
+        scheduled.remove(0).run();
+        assertEquals(1, refreshes[0]);
+        assertTrue(scheduled.isEmpty(), "the refresh's own evictions schedule no other refresh");
+        library.read(root, 0);
+        library.read(root, 1);
+        assertEquals(1, scheduled.size(), "an eviction after it schedules the next");
+    }
+
+    @Test
     void theRefresherIsToldByTheManager() {
         DefaultPartitionManager manager = library.open(2);
         List<Runnable> scheduled = new ArrayList<>();

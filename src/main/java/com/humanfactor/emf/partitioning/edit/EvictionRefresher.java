@@ -16,8 +16,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>A listener is told inside Tessera's eviction pass and must not write the model; this one only schedules. The
  * refresh runs later, outside the pass, where it may read the model, and loading what it reads may start another
- * pass. That pass is told to this listener in turn, so a refresh should read only what is shown, as a tree's refresh
- * does, or it schedules another, and another.
+ * pass. Evictions and reloads that the refresh itself causes don't schedule another: a view that shows more
+ * partitions than the budget holds would otherwise refresh for ever, each refresh loading what it shows and evicting
+ * what the last one loaded. What that refresh evicted stays shown as it was read, as a dead copy, until the next
+ * refresh another eviction schedules.
  *
  * @since 2.5.0
  */
@@ -27,6 +29,7 @@ public final class EvictionRefresher implements PartitionLifecycleListener {
     private final Runnable refresh;
     private final boolean onReload;
     private final AtomicBoolean pending = new AtomicBoolean();
+    private final AtomicBoolean refreshing = new AtomicBoolean();
 
     /** Runs {@code refresh} on {@code executor} after partitions are evicted. */
     public EvictionRefresher(Executor executor, Runnable refresh) {
@@ -53,10 +56,18 @@ public final class EvictionRefresher implements PartitionLifecycleListener {
     }
 
     private void schedule() {
+        if (refreshing.get()) {
+            return; // caused by the refresh itself
+        }
         if (pending.compareAndSet(false, true)) {
             executor.execute(() -> {
                 pending.set(false);
-                refresh.run();
+                refreshing.set(true);
+                try {
+                    refresh.run();
+                } finally {
+                    refreshing.set(false);
+                }
             });
         }
     }
