@@ -5,7 +5,8 @@
 **Status:** a draft. Sections 3 and 4 were drafted first, from the [experiment plan](experiment-plan.md), which stays
 the authoritative, pre-registered record; where this text and the plan differ, the plan holds and the difference is a
 mistake here. Section 5 interprets the results and states theories that the runs suggest but did not test; each comes
-with the test that would confirm or break it. Related work (section 6) still needs its references. The hand-split
+with the test that would confirm or break it. Related work (section 6) has its references; how each system compares
+on memory and adoption cost is stated from its publications, not measured here. The hand-split
 comparisons are provisional until the baseline's external review ([open question
 4](experiment-plan.md#open-questions)).
 
@@ -19,11 +20,12 @@ two baselines: the whole model in one resource, and the same split written by ha
 partitioning cut retained heap from 320 MiB to 8.5 MiB (hand-split) and 11.1 MiB (Tessera), the minimum heap from
 490 MiB to at most 32 MiB, and the time to save one change from 1.6 s to 1.3 ms and 9.2 ms. Memory did not grow with
 the model's objects, but did grow with its partitions, so the strict hypothesis fails as predicted; save time tracked
-the partitions changed, while bytes written did not; partitions of about 100 objects were best. Against the
-hand-split, Tessera cost 1.1× to 7.9× as much, most at fine partitions and in saves. Follow-up profiling traced that
-overhead to lookups in its sidecar indexes, whose cost grows with the model, and found and fixed three ways memory
-escaped the budget. From these we derive a cost model and six testable theories about where a partitioning layer's
-costs come from.
+the partitions changed, while bytes written did not; partitions of 100 to 1,000 objects beat finer ones (Tessera
+read fastest at 89 objects a partition and persisted fastest at 1,000). Against the hand-split, Tessera cost 1.1× to
+7.9× as much, most at fine partitions and in saves. These pre-registered results are release 2.0.1's. Exploratory
+follow-ups on later code traced Tessera's overhead to lookups in its sidecar indexes, whose cost grows with the model,
+and found three ways memory escaped the budget, each fixed in release 2.2.0. From these we derive a cost model and six
+testable theories about where a partitioning layer's costs come from.
 
 ## 1. Introduction
 
@@ -57,7 +59,7 @@ The contributions are:
 
 ## 2. Tessera
 
-This section summarises the design as far as the results need it. The full description is in the
+This section summarizes the design as far as the results need it. The full description is in the
 [specification](../emf-model-partitioning-spec.md), [How Tessera manages partitions](../partitions.md) and the
 [decision records](../adr/README.md).
 
@@ -212,7 +214,7 @@ size for the split modes.
 | Cold random read | 200 reads over 64 hot branches, B = 16, uniform and Zipf | Reads that miss: loads, evictions and their latency |
 | Eviction budget | At N = 10⁵, reads over every branch at B = 1 to all | The memory–time trade-off a budget buys |
 | Update and save (`update-save`) | Change k partitions (k = 1, 4, 16, 64), then save; the save alone is timed | H2's primary outcome is k = 1, change kind A, cold open |
-| Partition-size sweep | The same model split at different s; persist, then read under a **byte** budget equal across s | H3. A budget counted in partitions would favour small partitions |
+| Partition-size sweep | The same model split at different s; persist, then read under a **byte** budget equal across s | H3. A budget counted in partitions would favor small partitions |
 | Fan-out and full traversal | Walk a shared writer's books; visit every object once | Exploratory: working sets that are not fixed |
 | Microbenchmarks (JMH) | One small update in a session that built the model; a reference hop into a cold partition | Exploratory: costs too small for the scenario runner |
 
@@ -252,7 +254,7 @@ one counting handler placed in front of every mode's `URIConverter`, which sees 
 **The heap breakdown** dumps the heap at three checkpoints (cold, after touching the working set, after evicting it)
 and assigns every live object to one term by a dominator tree, so nothing is counted twice: runtime, Tessera's
 metadata, resident partition objects and their stubs, objects only the application holds, and a residual. The
-analyser runs in the fork; each dump is deleted once classified, and the classified terms are kept.
+analyzer runs in the fork; each dump is deleted once classified, and the classified terms are kept.
 
 **Fork counts** come from a pilot on the same workstation: enough forks for a 95% interval of 5% of the median for
 times and 2% for memory, and at least 20 forks for cold timings, 10 for warm ones (each 5 warm-up and 20 measured
@@ -316,8 +318,8 @@ The plan names a hub policy for H1 (`SHARDED`) and none for H2 or H3, which are 
   its 0.10 tolerance.
 - The runs began before the hand-split's external review, on a written commitment to re-run every hand-split cell a
   change from the review can affect. The hand-split comparisons are provisional until then.
-- The heap dumps are classified by an analyser checked into the repository, run in each fork, rather than by Eclipse
-  MAT offline. The analyser is tested on dumps of known objects, and its shallow and retained sizes match MAT's
+- The heap dumps are classified by an analyzer checked into the repository, run in each fork, rather than by Eclipse
+  MAT offline. The analyzer is tested on dumps of known objects, and its shallow and retained sizes match MAT's
   exactly on the classes compared.
 - The plan's statistics section names a BCa bootstrap; the runner and the analysis implement a percentile bootstrap,
   as the runner's own design records. No verdict rests on the difference.
@@ -381,6 +383,10 @@ split modes):
 | Slope over N | 1.004 | 0.694 | 0.694 |
 | 10⁶ ÷ 10⁴ | 101× | 22.6× | 22.3× |
 
+![Retained heap against model size, log scale: the monolith rises in proportion to the model to 320 MiB at 10⁶ objects; Tessera and the hand-split rise together, more slowly, to 11.1 and 8.5 MiB.](figures/fig-heap-vs-size.svg)
+
+*Figure 1. Retained heap in the read mix at a fixed working set, against model size. Drawn by [`whitepaper_figures.py`](../../tools/research/whitepaper_figures.py) from the confirmatory runs.*
+
 At 10⁶ objects the split modes hold 1/29 (Tessera) and 1/38 (hand-split) of the monolith's heap. But neither is flat:
 both grow 22× over two decades of N, with the same slope, so the growth comes from partitioning, not from Tessera. By
 H1's rule (a slope whose interval lies above 0.10, or more than 1.5× from 10⁴ to 10⁶) H1 is against, as the fourth
@@ -412,7 +418,7 @@ working set reaches and stop at a budget, neither in proportion to N nor to P.
 about 520 is counted as resident objects (678 against 158 bytes a partition) and 94 is Tessera's own metadata. At the
 read mix's 10⁶ cell this makes Tessera's heap 1.30× the hand-split's under `SHARDED`, and 1.10× under `ROOT`. The
 exploratory follow-up found what the difference is: mostly sidecar shards, entries of the catalog and the location
-index for every partition whose shard the working set read, which the heap analyser counts as resident objects
+index for every partition whose shard the working set read, which the heap analyzer counts as resident objects
 because a shard is a loaded EMF resource; and a bookkeeping record of about 90 bytes for every partition. Since a fix
 after 2.1.0 the sidecar part stays within the sidecar budget (16 MiB) even when the working set is loaded outside an
 operation.
@@ -429,6 +435,10 @@ operation.
 | 10,027 | 15.04 ms | 1.46 ms | 4.94 ms | 9.6 KiB |
 | 99,994 | 136.62 ms | 1.41 ms | 5.82 ms | 9.6 KiB |
 | 1,000,051 | 1,605.28 ms | 1.30 ms | 9.17 ms | 9.6 KiB |
+
+![Save time against model size, log scale: the monolith's rises in proportion to the model to 1,605 ms at 10⁶ objects; the hand-split's stays near 1.3 ms; Tessera's rises slowly from 4.9 to 9.2 ms.](figures/fig-save-vs-size.svg)
+
+*Figure 2. Time to save one attribute edit, against model size. Drawn by [`whitepaper_figures.py`](../../tools/research/whitepaper_figures.py) from the confirmatory runs.*
 
 The monolith's save grows linearly (slope 1.02), as it rewrites the whole model. H2's primary outcome, Tessera's
 save-time slope for this edit, is 0.109 with an interval of [0.0995, 0.120] under `SHARDED`, and 0.0995 [0.092,
@@ -504,6 +514,10 @@ headline finding:
 | Save time, one change | 7.04 | 6.06 |
 | p95 read latency, 10 / 89 / 1,000 objects a partition | 6.47 / 2.10 / 1.13 | 7.87 / 2.21 / 1.48 |
 | Persist time, 10 / 89 / 1,000 objects a partition | 6.40 / 1.33 / 1.20 | 6.85 / 1.33 / 1.20 |
+
+![Tessera's cost divided by the hand-split's at 10⁶ objects, by partition size: p95 read latency 6.47×, 2.10× and 1.13× at 10, 89 and 1,000 objects a partition; persist time 6.40×, 1.33× and 1.20×.](figures/fig-overhead-by-size.svg)
+
+*Figure 3. Tessera against the hand-split by partition size, `SHARDED`. Drawn by [`whitepaper_figures.py`](../../tools/research/whitepaper_figures.py) from the confirmatory runs.*
 
 Partitioning itself buys one to three orders of magnitude over the monolith in memory, save time and time to open. On
 top of it, Tessera costs from 1.1× to 7.9× what a hand-written split costs for the same work, most at fine
@@ -627,18 +641,22 @@ access (0.699 and 0.691). Its problems were memory held for the length of a read
 
 The results fit a simple model of where a partitioning layer spends time:
 
-> time ≈ EMF's own cost + crossings × (fixed cost per load + lookup cost ∝ N / S)
+> time ≈ EMF's own cost + crossings × (fixed cost per load + shard reads × (fixed cost per read + c · N / S))
 
 where *crossings* are the partition boundaries an operation crosses (loads, and references written by a save), N the
-model's size and S the number of index shards (256). Measured on a cloud machine after 2.1.0
+model's size, S the number of index shards (256), and c the cost of a shard's entries per object it indexes. The
+shard reads per crossing are not a constant: a working set reads more distinct shards as S grows, so S trades the
+size of each read against the number of reads. This is the form T1's test arrived at (section 5.3); the lookup term
+was first stated as simply proportional to N / S. Measured on a cloud machine after 2.1.0
 ([raw data](results/raw/2026-12-14-a41a287-shard-read-cost/README.md)), a shard read costs 0.1 to 0.3 ms plus a part
 that grows with the shard: at 10⁶ objects in partitions of 10, about 0.4 ms for a catalog shard and 1.6 to 2.4 ms
 for a location-index shard. The save's growth with N in the 7× cell was all of one such lookup
 ([follow-up](experiment-plan.md#follow-up-tesseras-save-time-overhead)).
 
-The model makes two things plain. Sharding moved the constant, not the shape: at 10⁷ objects a location lookup would
-cost about ten times what it costs at 10⁶. And the overhead is paid per crossing, so it is largest exactly where
-crossings are most frequent: fine partitions, and saves of references into unloaded partitions.
+The model makes two things plain. Sharding moved the constant, not the shape: at a fixed S, the size-dependent part
+of a location lookup would cost about ten times as much at 10⁷ objects as at 10⁶, while the fixed part of each read
+stays the same. And the overhead is paid per crossing, so it is largest exactly where crossings are most frequent:
+fine partitions, and saves of references into unloaded partitions.
 
 ### 5.3 Theories
 
@@ -661,7 +679,7 @@ first. The fix the theory points to is a shard count chosen from the store's siz
 partition's size trades a fixed cost per load (opening the file, two index reads, registering it) against loading
 objects nobody asked for. The hand-split's reads were fastest at 10 objects a partition, Tessera's at 89: a larger
 fixed cost moves the optimum up. **Test:** sweep 10, 30, 89, 300 and 1,000 objects a partition in both modes, before
-and after T1's change; Tessera's optimum should move towards the hand-split's as its fixed cost falls.
+and after T1's change; Tessera's optimum should move toward the hand-split's as its fixed cost falls.
 
 **T3. At large models, the per-partition placeholders become the memory limit.** Heap ≈ constant + p·P + the
 resident working set + min(sidecar shards read, budget), with p about 570 bytes for Tessera and no per-object term for
@@ -706,20 +724,75 @@ phase of the same reads, or many more reads a run.
 
 ## 6. Related work
 
-*To be completed with references.* Tessera belongs to a family of approaches to EMF models that do not fit in memory,
-which differ in where the model lives and in what an application must change:
+The idea that a large model should be persisted in aggregate-sized fragments is not Tessera's. What Tessera adds is
+keeping such fragments correct as the model changes, on plain XMI files, with generated code unchanged. The approaches
+to EMF models that do not fit in memory differ in where the model lives, in the unit they load, and in what an
+application must change to adopt them.
 
-- **Fragmentation into many XMI resources,** as Tessera does, keeping EMF's own persistence and tools; the closest
-  prior work splits models along containment in the same spirit.
-- **Model repositories** that store models in a database and load objects on demand behind EMF's API, such as Eclipse
-  CDO.
-- **Persistence back ends on NoSQL or graph stores,** such as NeoEMF, which replace XMI with a store that loads
-  objects individually.
-- **Model indexers** that query a model without loading it, such as Hawk.
+**Fragmentation.** Scheidgen et al. [1] argued that most modeling tasks work with aggregates of objects, so that
+persisting a model whole loads too much and persisting it object by object makes too many accesses. They proposed
+fragments defined by the metamodel, gave an analytical framework for the time saved by loading models fragmented at
+different granularities, and found no generally optimal fragmentation. H3's result agrees with theirs: aggregate-sized
+partitions beat fine ones, and the best size depends on the workload and on the cost of a load (T2). Their framework,
+EMF-Fragments [2], marks a containment reference as fragmenting with a metamodel annotation, as Tessera's boundary
+strategy does, and stores fragments in key-value stores (MongoDB, HBase) or a distributed file system. Its documentation
+asks generated models to use its own base class (`FObjectImpl`) with reflective feature delegation. Tessera differs in
+keeping the fragments as XMI files that standard EMF tools can open, in needing only `containmentProxies="true"` of
+generated code, and in what it manages at run time: eviction to a budget, references kept valid as objects move,
+optimistic concurrency, crash-safe commits, and split and merge. EMF-Fragments' documentation was last revised in
+2013, and this study did not measure it.
 
-The comparison this paper owes is on two axes: how each bounds memory (by object, by fragment, or not at all), and
-what it costs an application to adopt (a new store, a new API, or neither). This study measured Tessera only against
-EMF itself, whole and split by hand.
+**Object-level persistence in a database.** Morsa [3] stores a model in a NoSQL database and loads objects on
+demand, behind EMF's API. NeoEMF [4] persists models object by object in key-value, graph and wide-column stores.
+Eclipse CDO [5] is a distributed shared model framework: objects live in a repository behind a server and load on
+demand, with transactions. These bound memory by object rather than by fragment, and move the model out of XMI files
+into a store an application must adopt and operate.
+
+**Indexing.** Hawk [6] indexes models kept in file-based version control into a graph database, so that whole-model
+queries run without loading the models. It is complementary to Tessera, whose costs are highest for exactly such
+queries (sections 4.9 and 5.4).
+
+**Modularity.** EMF Splitter [7] annotates a metamodel with modularity concepts (project, package, unit) so that
+models are edited as folders and files, a structure for modeling time rather than for run-time residency. Later work
+generalizes it as modularity services, including fragmentation strategies and model indexing [8].
+
+**Splitting by hand.** EMF's own cross-document containment and proxies [9] make a hand-written split possible for a
+fixed model shape. That split is this study's baseline, and section 4.6 measures what Tessera costs on top of it.
+
+| Approach | Unit loaded | Where the model lives | What an application changes |
+|---|---|---|---|
+| One XMI resource | The whole model | One XMI file | Nothing |
+| Hand-written split [9] | A resource | XMI files | Its own split, residency and save code, for a fixed shape |
+| EMF-Fragments [1, 2] | A fragment | Key-value store or distributed file system | Metamodel annotations; generated code on its base class |
+| Morsa, NeoEMF [3, 4] | An object | NoSQL or graph database | Its persistence back end |
+| Eclipse CDO [5] | An object | Repository behind a server | Its persistence and deployment |
+| Hawk [6] | Nothing (queries an index) | Index beside the models | Queries go to the index |
+| Tessera | A partition | XMI files and sidecar indexes | Boundary annotations or a strategy in code; `containmentProxies="true"` |
+
+The table is drawn from each system's publications. This study measured Tessera only against EMF itself, whole and
+split by hand; measuring it against the others on the same workloads is future work.
+
+### References
+
+1. M. Scheidgen, A. Zubow, J. Fischer, T. H. Kolbe. Automated and Transparent Model Fragmentation for Persisting
+   Large Models. MODELS 2012, LNCS 7590, Springer. [doi:10.1007/978-3-642-33666-9_8](https://doi.org/10.1007/978-3-642-33666-9_8)
+2. EMF-Fragments. [github.com/markus1978/emf-fragments](https://github.com/markus1978/emf-fragments/wiki)
+3. J. Espinazo-Pagán, J. Sánchez Cuadrado, J. García Molina. Morsa: A Scalable Approach for Persisting and Accessing
+   Large Models. MODELS 2011, LNCS 6981, pp. 77–92, Springer.
+   [doi:10.1007/978-3-642-24485-8_7](https://doi.org/10.1007/978-3-642-24485-8_7)
+4. G. Daniel, G. Sunyé, A. Benelallam, M. Tisi, Y. Vernageau, A. Gómez, J. Cabot. NeoEMF: A Multi-database Model
+   Persistence Framework for Very Large Models. Science of Computer Programming 149, pp. 9–14, 2017.
+   [hal-01589588](https://hal.archives-ouvertes.fr/hal-01589588)
+5. Eclipse CDO Model Repository. [projects.eclipse.org/projects/modeling.emf.cdo](https://projects.eclipse.org/projects/modeling.emf.cdo)
+6. K. Barmpis, D. S. Kolovos. Hawk: Towards a Scalable Model Indexing Architecture. BigMDE 2013, ACM, pp. 6:1–6:9.
+   [dblp](https://dblp.org/rec/conf/staf/BarmpisK13)
+7. A. Garmendia, E. Guerra, D. S. Kolovos, J. de Lara. EMF Splitter: A Structured Approach to EMF Modularity. XM 2014,
+   CEUR-WS 1239, pp. 22–31. [ceur-ws.org/Vol-1239](https://ceur-ws.org/Vol-1239/xm14_submission_3.pdf)
+8. A. Garmendia, E. Guerra, J. de Lara, A. García-Domínguez, D. Kolovos. Scaling-up Domain-Specific Modelling
+   Languages through Modularity Services. Information and Software Technology 115, pp. 97–118, 2019.
+   [doi:10.1016/j.infsof.2019.05.010](https://doi.org/10.1016/j.infsof.2019.05.010)
+9. D. Steinberg, F. Budinsky, M. Paternostro, E. Merks. EMF: Eclipse Modeling Framework, 2nd edition.
+   Addison-Wesley, 2008.
 
 ## 7. Conclusion
 

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440" width="720" height="440" role="img" aria-label="Partitioning cuts the heap 29–38× at 10⁶ objects, but it still grows with the model" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Partitioning cuts the heap 29–38× at 10⁶ objects, but it still grows with the model</title>
+<rect width="720" height="440" fill="#ffffff"/>
+<text x="24.0" y="32.0" font-size="16" fill="#191919" text-anchor="start" font-weight="600">Partitioning cuts the heap 29–38× at 10⁶ objects, but it still grows with the model</text>
+<text x="24.0" y="54.0" font-size="12.5" fill="#666666" text-anchor="start" font-weight="400">Retained heap in the read mix, 8 hot branches; split modes keep 64 partitions resident. Plain access, SHARDED.</text>
+<line x1="76.0" y1="372.6" x2="560.0" y2="372.6" stroke="#e6e6e6" stroke-width="1.0"/>
+<text x="68.0" y="376.6" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400">0.25 MiB</text>
+<line x1="76.0" y1="326.7" x2="560.0" y2="326.7" stroke="#e6e6e6" stroke-width="1.0"/>
+<text x="68.0" y="330.7" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400">1 MiB</text>
+<line x1="76.0" y1="250.5" x2="560.0" y2="250.5" stroke="#e6e6e6" stroke-width="1.0"/>
+<text x="68.0" y="254.5" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400">10 MiB</text>
+<line x1="76.0" y1="174.3" x2="560.0" y2="174.3" stroke="#e6e6e6" stroke-width="1.0"/>
+<text x="68.0" y="178.3" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400">100 MiB</text>
+<line x1="76.0" y1="98.0" x2="560.0" y2="98.0" stroke="#e6e6e6" stroke-width="1.0"/>
+<text x="68.0" y="102.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400">1000 MiB</text>
+<line x1="108.6" y1="380.0" x2="108.6" y2="385.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="108.6" y="400.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400">10,000</text>
+<line x1="318.9" y1="380.0" x2="318.9" y2="385.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="318.9" y="400.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400">100,000</text>
+<line x1="529.3" y1="380.0" x2="529.3" y2="385.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="529.3" y="400.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400">1,000,000</text>
+<line x1="76.0" y1="380.0" x2="560.0" y2="380.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="318.0" y="424.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">Objects in the model (log scale)</text>
+<text transform="translate(22 236.0) rotate(-90)" font-size="12" fill="#666666" text-anchor="middle">Retained heap (log scale)</text>
+<polyline points="108.8,349.8 208.9,338.2 318.9,313.9 419.3,283.9 529.3,247.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="108.8" cy="349.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="208.9" cy="338.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="318.9" cy="313.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="419.3" cy="283.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="529.3" cy="247.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="108.8,358.9 208.9,347.1 318.9,322.0 419.3,292.9 529.3,255.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="108.8" cy="358.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="208.9" cy="347.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="318.9" cy="322.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="419.3" cy="292.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="529.3" cy="255.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<polyline points="108.8,288.7 208.9,252.0 318.9,209.8 419.3,175.4 529.3,135.8" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="108.8" cy="288.7" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="208.9" cy="252.0" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="318.9" cy="209.8" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="419.3" cy="175.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="529.3" cy="135.8" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<text x="574.0" y="251.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600">Tessera  11.1 MiB</text>
+<line x1="566.0" y1="247.0" x2="571.0" y2="247.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="574.0" y="269.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600">Hand-split  8.5 MiB</text>
+<line x1="566.0" y1="255.8" x2="571.0" y2="265.0" stroke="#b3b3b3" stroke-width="1.0"/>
+<text x="574.0" y="139.8" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600">Monolith  320 MiB</text>
+<line x1="566.0" y1="135.8" x2="571.0" y2="135.8" stroke="#b3b3b3" stroke-width="1.0"/>
+</svg>
