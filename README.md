@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.2.0</version>
+  <version>2.3.0</version>
 </dependency>
 ```
 
@@ -347,7 +347,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.2.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.3.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names
@@ -381,10 +381,12 @@ every component built and tested. What it does:
   [how Tessera manages partitions](docs/partitions.md).
 - **Around it.** A [tutorial](docs/tutorial.md) on a generated model, which fails fast, naming the
   feature and the fix, where a generated containment cannot hold a child in another partition;
-  statistics and an advisory report (§12); and a seeded workload harness with a verifier
-  (`workload` package).
+  statistics and an advisory report (§12); a seeded workload harness with a verifier
+  (`workload` package); and the [Tessera Workbench](docs/workbench.md) (2.3), which inspects a
+  store without changing it, profiles how a model would split, writes statistical twins of a
+  model at any size, and measures candidate partitionings on a workload bench.
 
-**How it is verified.** About 700 tests run in every build, 740 with EMF Transaction. They
+**How it is verified.** About 780 tests run in every build, 820 with EMF Transaction. They
 include an equivalence property that checks random sequences of edits, saves, reopens,
 evictions, splits, merges and a second session's commits against a monolith, every rule of
 `PartitionInvariants` after every operation, and every failure found so far replayed as a
