@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.3.0</version>
+  <version>2.4.0</version>
 </dependency>
 ```
 
@@ -79,6 +79,13 @@ From 2.0.0 the jar is also an **OSGi bundle**, `com.humanfactor.emf.partitioning
 and Equinox applications. It imports only EMF packages (common, ecore and ecore.xmi, as in
 Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; `internal`,
 `examples`, `demo`, `benchmark` and `workload` stay inside the bundle.
+
+**Upgrading to 2.4**: a store 2.4 has saved to is for 2.4 and later. Every save now commits
+through a journal ([ADR 0018](docs/adr/0018-a-save-commits-through-a-journal.md)), which versions
+before 2.4 cannot recover, so the store's `sidecar-format.properties` is marked `xmi+journal` on
+2.4's first save, and Tessera 2.0 to 2.3 refuse to open it. Opening and reading a store changes
+nothing. Upgrade every application that shares a store before any of them saves to it with 2.4.
+The store also gains a `journal/` directory: back it up with the rest, and leave its files alone.
 
 **Upgrading to 2.0**: what an application may notice or need to change.
 
@@ -347,7 +354,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.3.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.4.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names
@@ -388,7 +395,7 @@ every component built and tested. What it does:
   store without changing it, profiles how a model would split, writes statistical twins of a
   model at any size, and measures candidate partitionings on a workload bench.
 
-**How it is verified.** About 780 tests run in every build, 820 with EMF Transaction. They
+**How it is verified.** About 800 tests run in every build, 840 with EMF Transaction. They
 include an equivalence property that checks random sequences of edits, saves, reopens,
 evictions, splits, merges and a second session's commits against a monolith, every rule of
 `PartitionInvariants` after every operation, and every failure found so far replayed as a
