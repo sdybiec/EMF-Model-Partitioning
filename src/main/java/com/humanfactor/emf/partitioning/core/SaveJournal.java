@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -63,17 +64,34 @@ final class SaveJournal implements URIHandler {
     /** One write ({@code content} non-null) or delete; a conditional write expects {@code expected} (null: absent). */
     private record Op(URI target, byte[] content, boolean conditional, String expected, URI staged) {
 
-        String line(int index) {
+        /** The op's journal line; its target relative to {@code root}, so a moved or copied store recovers in place. */
+        String line(int index, URI root) {
+            String where = relative(target, root);
             if (content == null) {
-                return "D " + target;
+                return "D " + where;
             }
             return "W " + index + " " + (conditional ? "c" : "u") + " " + (expected == null ? "-" : expected) + " "
-                    + target;
+                    + where;
         }
     }
 
     private final URIConverter converter;
     private final URI directory;
+    /**
+     * {@code target} relative to {@code root} if it is in the store, else as it is. By scheme and path: a file URI
+     * may or may not carry an empty authority ({@code file:/x} or {@code file:///x}) for the same file.
+     */
+    static String relative(URI target, URI root) {
+        String path = target.path();
+        if (path != null && Objects.equals(target.scheme(), root.scheme()) && path.startsWith(root.path())
+                && !target.hasQuery() && !target.hasFragment()) {
+            return path.substring(root.path().length());
+        }
+        return target.toString();
+    }
+
+    /** The store's base, as a directory: what the journal's targets are relative to. */
+    private final URI root;
     private final java.util.function.Supplier<PartitionStore> store;
 
     /** Whether a save is recording its writes now. */
@@ -88,18 +106,75 @@ final class SaveJournal implements URIHandler {
      * URI, and deleting it a second time would remove the new copy.
      */
     private final java.util.Set<URI> deleted = new java.util.HashSet<>();
-    private final List<Runnable> applied = new ArrayList<>();
+    /** What to run once the save is applied, each with the index of the last op recorded before it: the op it follows. */
+    private record AfterApply(int op, Runnable action) {
+    }
+
+    private final List<AfterApply> applied = new ArrayList<>();
+    private final List<Runnable> committed = new ArrayList<>();
     private final List<Runnable> failed = new ArrayList<>();
     /** A committed journal of this session's whose apply did not finish: the next save finishes it first. */
     private boolean pending;
+    /**
+     * The versions this session's late applies stored, by URI: what a save wrote after it returned, when its apply
+     * had failed. What the session captured of those partitions meanwhile, a queued delete's version, is older.
+     */
+    private final Map<URI, String> lateTokens = new HashMap<>();
+
+    /**
+     * Another manager's open finished this session's journal: its writes are all stored, and some may have been
+     * written over since by another session. Apply nothing again, which could undo those; take on the versions of the
+     * writes still there, and leave the others' partitions on their old versions, so this session's next save of one
+     * conflicts (ADR 0008).
+     */
+    private void finishedElsewhere() {
+        Set<Integer> superseded = new java.util.HashSet<>();
+        for (int i = done; i < ops.size(); i++) {
+            Op op = ops.get(i);
+            if (op.conditional()) {
+                if (Arrays.equals(bytesOrNull(op.target()), op.content())) {
+                    lateTokens.put(op.target(), token(op.target()));
+                } else {
+                    superseded.add(i);
+                }
+            }
+        }
+        done = ops.size();
+        pending = false;
+        if (!recording) {
+            converter.getURIHandlers().remove(this);
+        }
+        runApplied(superseded);
+        leftover = null; // the other manager deleted the journal and its staged files
+    }
+
+    /** Run what waits for the save to be applied, but what follows a write another session has since replaced. */
+    private void runApplied(Set<Integer> superseded) {
+        List<AfterApply> all = new ArrayList<>(applied);
+        applied.clear();
+        for (AfterApply after : all) {
+            if (!superseded.contains(after.op())) {
+                after.action().run();
+            }
+        }
+    }
+
+    /** Whether {@code now}, the stored version of {@code uri}, is one this session wrote late, not another session. */
+    boolean wroteLate(URI uri, String now) {
+        return now != null && now.equals(lateTokens.get(uri));
+    }
+
+    /** How many of {@link #ops} this session has applied, so a retry resumes after them without reading anything. */
+    private int done;
     /** Whether {@link #recover} has run for this manager. */
     private boolean recovered;
-    /** The committed save's actions for a failure, run if its apply fails. */
+    /** The committed save's actions for a failure, run if it loses a conflict while it is applied. */
     private List<Runnable> failedAfterCommit = new ArrayList<>();
 
     SaveJournal(URIConverter converter, URI base, java.util.function.Supplier<PartitionStore> store) {
         this.converter = converter;
         this.directory = base.appendSegment(DIRECTORY);
+        this.root = base.hasTrailingPathSeparator() ? base : base.appendSegment("");
         this.store = store;
     }
 
@@ -117,11 +192,14 @@ final class SaveJournal implements URIHandler {
 
     /** Start recording a save's writes. First finishes a journal of this session's that a failed apply left. */
     void begin() {
-        finishPending();
+        finishPending(true);
+        dropLeftover(true);
         ops.clear();
+        done = 0;
         overlay.clear();
         deleted.clear();
         applied.clear();
+        committed.clear();
         failed.clear();
         saveId = Long.toString(System.currentTimeMillis(), 36) + "-" + UUID.randomUUID().toString().substring(0, 8);
         var handlers = converter.getURIHandlers();
@@ -130,10 +208,22 @@ final class SaveJournal implements URIHandler {
         recording = true;
     }
 
+    /**
+     * Run {@code action} once the save commits: from then on it is stored, whatever its apply does. Without a save
+     * recording, at once.
+     */
+    void onCommitted(Runnable action) {
+        if (recording) {
+            committed.add(action);
+        } else {
+            action.run();
+        }
+    }
+
     /** Run {@code action} once the save's writes are in the store. Without a save recording, at once. */
     void onApplied(Runnable action) {
         if (recording) {
-            applied.add(action);
+            applied.add(new AfterApply(ops.size() - 1, action));
         } else {
             action.run();
         }
@@ -147,14 +237,17 @@ final class SaveJournal implements URIHandler {
     }
 
     /**
-     * The save made all its writes: commit and apply them. A failure to commit changes nothing stored, and undoes
-     * what the save marked as written; a failure to apply leaves the journal committed, for the next save or open.
+     * The save made all its writes: commit and apply them. A failure to commit changes nothing stored, undoes what the
+     * save marked as written, and is thrown. Once committed, the save has succeeded: a failure to apply leaves the
+     * journal for the next save or open to finish, and is not thrown. Until then this session reads what the save
+     * wrote from the journal, not the stored copies it has not replaced yet.
      */
     void commitAndApply() throws IOException {
         recording = false;
         converter.getURIHandlers().remove(this);
         if (ops.isEmpty()) {
-            runAll(applied);
+            runAll(committed);
+            runApplied(Set.of());
             return;
         }
         try {
@@ -163,18 +256,18 @@ final class SaveJournal implements URIHandler {
             abandon();
             throw e;
         }
+        runAll(committed);
         pending = true;
         failedAfterCommit = new ArrayList<>(failed);
         failed.clear();
         try {
-            finishPending();
+            finishPending(false);
         } catch (ConflictException e) {
             throw e; // finishPending settled it: the journal is gone and what the save wrote is changed again
         } catch (RuntimeException e) {
-            // Committed, so the next save or open finishes it. Until then the stored copies are the old ones: what the
-            // save wrote stays changed in this session, so nothing unloads it and reads the old copy back.
-            runAll(failedAfterCommit);
-            throw e;
+            // Committed, so the next save or open finishes it. Until then the stored copies are not all replaced: the
+            // session reads the save's writes from here, so nothing it unloads or refreshes reads an old copy back.
+            converter.getURIHandlers().add(0, this);
         }
     }
 
@@ -197,21 +290,37 @@ final class SaveJournal implements URIHandler {
         }
         deleteQuietly(journalFile(saveId));
         ops.clear();
+        done = 0;
         applied.clear();
+        committed.clear();
         failed.clear();
     }
 
     /** Apply this session's committed journal, from memory, then delete it and its staged files. */
-    private void finishPending() {
+    private void finishPending(boolean late) {
         if (!pending) {
+            return;
+        }
+        if (late && !next(journalFile(saveId)).exists(journalFile(saveId), Map.of())) {
+            finishedElsewhere();
             return;
         }
         try {
             ConflictException conflict = null;
-            for (Op op : ops) {
+            for (; done < ops.size(); done++) {
+                Op op = ops.get(done);
                 try {
-                    apply(op, op.content());
+                    apply(op, op.content(), false);
+                    if (late && op.conditional()) {
+                        lateTokens.put(op.target(), token(op.target()));
+                    }
                 } catch (ConflictException e) {
+                    if (Arrays.equals(bytesOrNull(op.target()), op.content())) {
+                        if (late) {
+                            lateTokens.put(op.target(), token(op.target()));
+                        }
+                        continue; // another manager's open finished this journal first: the write is there
+                    }
                     // Another session wrote this partition after the save checked it: the save loses (ADR 0008).
                     // Apply the rest and drop the journal, so no open replays a save that lost; what the save wrote
                     // stays changed here, against its old tokens, so its next save conflicts until it reloads.
@@ -219,25 +328,36 @@ final class SaveJournal implements URIHandler {
                 }
             }
             pending = false;
+            if (!recording) {
+                converter.getURIHandlers().remove(this); // the store holds what the session read from the journal
+            }
             if (conflict != null) {
-                runAll(failedAfterCommit);
-                deleteQuietly(journalFile(saveId));
-                for (Op op : ops) {
-                    if (op.staged() != null) {
-                        deleteQuietly(op.staged());
-                    }
-                }
+                runAll(failedAfterCommit); // the save lost: all of it is changed again
+                deleteFinished();
                 throw conflict;
             }
-            runAll(applied);
-            deleteQuietly(journalFile(saveId)); // first: a journal left behind with its staged files is applied again
-            for (Op op : ops) {
-                if (op.staged() != null) {
-                    deleteQuietly(op.staged());
+            runApplied(Set.of());
+            deleteFinished();
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof ConflictException) {
+                throw (ConflictException) e;
+            }
+            // What this apply did make is stored, but its versions reach the session only when the journal is
+            // finished: until then, what the session captures of those partitions, a queued delete's version, is
+            // older than the store's. Note them, as for a late apply.
+            for (int i = 0; i < done; i++) {
+                Op made = ops.get(i);
+                if (made.conditional()) {
+                    try {
+                        lateTokens.put(made.target(), token(made.target()));
+                    } catch (RuntimeException ignored) {
+                        // the store fails as the apply did: the next finish, late, notes it
+                    }
                 }
             }
-        } catch (IOException e) {
-            throw new UncheckedIOException("failed to apply the journal of a save; the next save or open applies it", e);
+            throw e instanceof IOException io
+                    ? new UncheckedIOException("failed to apply the journal of a save; the next save or open applies it", io)
+                    : (RuntimeException) e;
         }
     }
 
@@ -268,7 +388,7 @@ final class SaveJournal implements URIHandler {
                 try {
                     for (Op op : parse(lines, save.getKey())) {
                         try {
-                            apply(op, op.content() == null ? null : bytes(op.staged()));
+                            apply(op, op.content() == null ? null : bytes(op.staged()), true);
                         } catch (ConflictException e) {
                             // Another session wrote this partition after the save committed: the save lost it. Its
                             // writer, if it is still running, finds out on its next save.
@@ -278,9 +398,10 @@ final class SaveJournal implements URIHandler {
                     throw new UncheckedIOException("failed to apply journal " + journal.lastSegment(), e);
                 }
             }
-            deleteQuietly(journal);
-            for (URI file : save.getValue()) {
-                deleteQuietly(file);
+            if (deleteQuietly(journal)) {
+                for (URI file : save.getValue()) {
+                    deleteQuietly(file);
+                }
             }
         }
     }
@@ -308,10 +429,10 @@ final class SaveJournal implements URIHandler {
         for (String line : lines.subList(0, lines.size() - 1)) {
             String[] part = line.split(" ", 5);
             if (part[0].equals("D")) {
-                parsed.add(new Op(URI.createURI(line.substring(2)), null, false, null, null));
+                parsed.add(new Op(URI.createURI(line.substring(2)).resolve(root), null, false, null, null));
             } else {
                 int index = Integer.parseInt(part[1]);
-                parsed.add(new Op(URI.createURI(part[4]), new byte[0], part[2].equals("c"),
+                parsed.add(new Op(URI.createURI(part[4]).resolve(root), new byte[0], part[2].equals("c"),
                         part[3].equals("-") ? null : part[3], stagedFile(id, index)));
             }
         }
@@ -320,8 +441,12 @@ final class SaveJournal implements URIHandler {
 
     // ---- applying one op ----------------------------------------------------------------------------------------------
 
-    /** Make {@code op} in the store: idempotently, so a journal can be applied again from the start. */
-    private void apply(Op op, byte[] content) throws IOException {
+    /**
+     * Make {@code op} in the store. With {@code check}, idempotently, so a journal another manager may have applied in
+     * part can be applied again from the start: a write whose target already holds its bytes is skipped. The writer
+     * knows what it applied, and reads nothing.
+     */
+    private void apply(Op op, byte[] content, boolean check) throws IOException {
         if (op.content() == null) {
             URIHandler next = next(op.target());
             if (next.exists(op.target(), Map.of())) {
@@ -329,9 +454,11 @@ final class SaveJournal implements URIHandler {
             }
             return;
         }
-        byte[] there = bytesOrNull(op.target());
-        if (there != null && Arrays.equals(there, content)) {
-            return; // applied already
+        if (check) {
+            byte[] there = bytesOrNull(op.target());
+            if (there != null && Arrays.equals(there, content)) {
+                return; // applied already
+            }
         }
         Map<String, Object> options = op.conditional()
                 ? Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN,
@@ -346,11 +473,35 @@ final class SaveJournal implements URIHandler {
 
     @Override
     public boolean canHandle(URI uri) {
-        return recording;
+        return recording || pending && overlay.containsKey(uri) && stillPending(uri);
+    }
+
+    /**
+     * Whether the store still waits for this session's pending write or delete of {@code uri}: so far as the store can
+     * tell, nothing has replaced it there since. A conditional write waits while the store holds the version it
+     * expects; anything else, while the journal is still there. Once another manager's open has finished the journal,
+     * or another session has written the partition, the session reads the store.
+     */
+    private boolean stillPending(URI uri) {
+        for (int i = ops.size() - 1; i >= done; i--) {
+            Op op = ops.get(i);
+            if (op.target().equals(uri)) {
+                if (op.conditional()) {
+                    return Objects.equals(token(uri), op.expected());
+                }
+                break;
+            }
+        }
+        URIHandler next = next(journalFile(saveId));
+        return next.exists(journalFile(saveId), Map.of());
     }
 
     @Override
-    public OutputStream createOutputStream(URI uri, Map<?, ?> options) {
+    public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+        if (!recording) { // pending: a write outside a save supersedes the committed one
+            overlay.remove(uri);
+            return next(uri).createOutputStream(uri, options);
+        }
         boolean conditional = options != null && options.containsKey(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN);
         Object expectedOption = conditional ? options.get(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN) : null;
         String expected = expectedOption == PartitionStoreUriHandler.ABSENT ? null : (String) expectedOption;
@@ -394,7 +545,12 @@ final class SaveJournal implements URIHandler {
     }
 
     @Override
-    public void delete(URI uri, Map<?, ?> options) {
+    public void delete(URI uri, Map<?, ?> options) throws IOException {
+        if (!recording) { // pending: a delete outside a save supersedes the committed write
+            overlay.remove(uri);
+            next(uri).delete(uri, options);
+            return;
+        }
         if (!deleted.add(uri)) {
             return; // deleted earlier in this save: once is the delete the bookkeeping queued
         }
@@ -407,7 +563,7 @@ final class SaveJournal implements URIHandler {
         if (overlay.containsKey(uri)) {
             return overlay.get(uri) != null;
         }
-        return next(uri).exists(uri, options);
+        return reader(uri).exists(uri, options);
     }
 
     @Override
@@ -419,17 +575,17 @@ final class SaveJournal implements URIHandler {
             }
             return new ByteArrayInputStream(content);
         }
-        return next(uri).createInputStream(uri, options);
+        return reader(uri).createInputStream(uri, options);
     }
 
     @Override
     public Map<String, ?> contentDescription(URI uri, Map<?, ?> options) throws IOException {
-        return next(uri).contentDescription(uri, options);
+        return reader(uri).contentDescription(uri, options);
     }
 
     @Override
     public Map<String, ?> getAttributes(URI uri, Map<?, ?> options) {
-        return next(uri).getAttributes(uri, options);
+        return reader(uri).getAttributes(uri, options);
     }
 
     @Override
@@ -442,7 +598,7 @@ final class SaveJournal implements URIHandler {
     private void writeJournal() throws IOException {
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < ops.size(); i++) {
-            text.append(ops.get(i).line(i)).append('\n');
+            text.append(ops.get(i).line(i, root)).append('\n');
         }
         text.append(END).append(ops.size()).append('\n');
         URI journal = journalFile(saveId);
@@ -512,15 +668,60 @@ final class SaveJournal implements URIHandler {
         }
     }
 
-    private void deleteQuietly(URI uri) {
+    /** Delete {@code uri} if it is there; whether it is gone. A failure leaves it for the next recovery. */
+    private boolean deleteQuietly(URI uri) {
         try {
             URIHandler next = next(uri);
             if (next.exists(uri, Map.of())) {
                 next.delete(uri, Map.of());
             }
+            return true;
         } catch (IOException | RuntimeException e) {
-            // left for the next recovery
+            return false;
         }
+    }
+
+    /**
+     * Delete a finished save's journal, then its staged files. The staged files stay if the journal does: a committed
+     * journal whose staged files are gone could not be applied again.
+     */
+    private void deleteFinished() {
+        List<URI> files = new ArrayList<>();
+        files.add(journalFile(saveId));
+        for (Op op : ops) {
+            if (op.staged() != null) {
+                files.add(op.staged());
+            }
+        }
+        leftover = files;
+        dropLeftover(false); // the save is done either way: the next save tries again first
+    }
+
+    /**
+     * The files of a save that finished, whose journal could not be deleted: an open would apply that journal again,
+     * over whatever is saved after it. {@code null} when none.
+     */
+    private List<URI> leftover;
+
+    /**
+     * Delete a finished save's journal, then its staged files. Before another save: if the journal cannot be deleted,
+     * that save fails before it changes anything, so no open replays the finished one over it.
+     */
+    private void dropLeftover(boolean beforeSave) {
+        if (leftover == null) {
+            return;
+        }
+        if (!deleteQuietly(leftover.get(0))) {
+            if (!beforeSave) {
+                return;
+            }
+            throw new UncheckedIOException(new IOException("cannot delete the finished journal "
+                    + leftover.get(0).lastSegment() + "; nothing is saved until it is deleted"));
+        }
+        for (URI staged : leftover.subList(1, leftover.size())) {
+            deleteQuietly(staged);
+        }
+        leftover = null;
     }
 
     private static void runAll(List<Runnable> actions) {
@@ -529,7 +730,20 @@ final class SaveJournal implements URIHandler {
         copy.forEach(Runnable::run);
     }
 
-    /** The handler that would handle {@code uri} without this journal, and without the pending-delete guard. */
+    /**
+     * The handler that reads {@code uri} for the session while the save records: the pending-delete guard included, so
+     * the save does not see a deleted partition's stored copy any more than the session does.
+     */
+    private URIHandler reader(URI uri) {
+        for (URIHandler handler : converter.getURIHandlers()) {
+            if (handler != this && handler.canHandle(uri)) {
+                return handler;
+            }
+        }
+        throw new IllegalStateException("no URI handler for " + uri);
+    }
+
+    /** The handler that stores {@code uri}: past the pending-delete guard, which hides copies the save may delete. */
     private URIHandler next(URI uri) {
         for (URIHandler handler : converter.getURIHandlers()) {
             if (handler != this && !(handler instanceof PendingDeleteGuard) && handler.canHandle(uri)) {

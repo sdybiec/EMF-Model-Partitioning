@@ -57,9 +57,9 @@ final class PartitionPersistence {
                 // Read the sidecar entries this partition's save updates before writing it: a read that fails then
                 // stops the save with the partition still dirty, so the next save writes it and its entries. The
                 // sidecars keep the shards they read, so the updates below read nothing.
-                m.referenceIndex.targetsOf(partition.id());
-                m.catalog.modelIdOf(partition.id());
-                m.locationIndex.objectsOf(partition.id());
+                Set<String> targetsBefore = m.referenceIndex.targetsOf(partition.id());
+                String modelBefore = m.catalog.modelIdOf(partition.id());
+                Set<String> objectsBefore = new java.util.HashSet<>(m.locationIndex.objectsOf(partition.id()));
                 try {
                     if (m.store != null) {
                         saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
@@ -75,25 +75,39 @@ final class PartitionPersistence {
                     resource.setModified(true);
                     throw failed;
                 }
-                partition.moveTo(PartitionState.LOADED); // stored now, if it was new
-                // What it took in by a merge is stored with it: from here on a refresh or a release reads it there,
-                // and must not bring the merged partition back beside it, though the save may yet fail.
-                for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
-                    if (partition.id().equals(pending.mergedInto)) {
-                        m.bookkeeping.commitDelete(pending.uri);
+                // Stored once the save commits, if it was new; and what it took in by a merge is stored with it: from
+                // then on a refresh or a release reads it there, and must not bring the merged partition back beside
+                // it, though the save's writes in place may yet fail.
+                m.journal.onCommitted(() -> {
+                    partition.moveTo(PartitionState.LOADED);
+                    for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
+                        if (partition.id().equals(pending.mergedInto)) {
+                            m.bookkeeping.commitDelete(pending.uri);
+                        }
                     }
-                }
+                });
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
                 m.catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 m.locationIndex.setPartitionObjects(partition.id(), LocationIndex.objectIdsOf(resource)); // as written
+                m.journal.onFailed(() -> { // not written after all: the entries describe the stored copy again
+                    m.referenceIndex.setPartitionTargets(partition.id(), targetsBefore);
+                    if (modelBefore == null) {
+                        m.catalog.remove(partition.id());
+                    } else {
+                        m.catalog.put(partition.id(), modelBefore);
+                    }
+                    m.locationIndex.setPartitionObjects(partition.id(), objectsBefore);
+                });
                 m.statSaves.increment();
             }
             m.referenceIndex.save();
             m.catalog.save();
             m.locationIndex.save();
-            for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
-                m.bookkeeping.commitDelete(pending.uri); // nothing stored names them now
-            }
+            m.journal.onCommitted(() -> {
+                for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
+                    m.bookkeeping.commitDelete(pending.uri); // nothing stored names them now
+                }
+            });
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
             committed = true;
@@ -269,7 +283,7 @@ final class PartitionPersistence {
         }
         for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
             String now = pending.checked ? m.store.versionToken(pending.uri) : null;
-            if (pending.checked && !Objects.equals(now, pending.token)) {
+            if (pending.checked && !Objects.equals(now, pending.token) && !m.journal.wroteLate(pending.uri, now)) {
                 throw new ConflictException("partition " + pending.id + ", which this session deleted, changed in the"
                         + " store since it read it: expected " + pending.token + " but was " + now
                         + "; release the model and attach it again");
