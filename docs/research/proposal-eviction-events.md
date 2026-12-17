@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: eviction events, and a test application for EMF applications
 
-**Status:** proposed, 2026-12-17. Nothing here is built yet.
+**Status:** proposed, 2026-12-17. Step 1 of the plan is done: resource-level notifications reach an adapter on each
+partition resource, for every eviction and reload, under both access modes (§7).
 
 Tessera's eviction has been opt-in throughout 2.x. Lazy loading keeps opening a model cheap, and Tessera always does
 it. Eviction limits how many partitions stay in memory as an application keeps using the model, and only an
@@ -171,7 +172,9 @@ guesses. Each step has its own done-criterion.
 
 1. **Check resource-level notifications** (option 1). Done when a test shows an adapter on a partition resource
    seeing each eviction and reload, under both access modes, and the partitions reference says so; or shows they do
-   not arrive, and says why.
+   not arrive, and says why. *Done, 2026-12-17:* they arrive, for every eviction and reload and nothing else, under
+   plain access and in EMF Transaction read transactions (`EvictionNotificationTest`,
+   `TransactionEvictionNotificationTest`), and the partitions reference says so.
 2. **The edit code and the harness** (B). Done when every scripted step runs in every cell of §6.3, and each
    difference from the one-resource run is recorded as a finding, with a minimal script.
 3. **Eviction events** (options 2 to 4, revised by step 2's findings). An ADR, then the code, then the harness run
