@@ -235,28 +235,36 @@ classDiagram
 - **Bounded in memory** between operations by `setSidecarMemoryBudget`, 16 MiB by default (configuration guide,
   [§1.9](configuration-guide.md)). What the shards cost, and how to tune them: [Sidecar shards](sidecars.md).
 
-**What a save guarantees.** A save writes each changed partition on its own, then the sidecar shards it changed,
-then deletes the stored copies of the partitions it removed.
+**What a save guarantees.** A save writes each changed partition, then the sidecar shards it changed, then deletes
+the stored copies of the partitions it removed. From 2.4.0 it does all of this through a journal
+([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)): it stages each write under `journal/` in the store,
+commits by writing one journal file that lists every write and delete, then makes them in place and deletes the
+journal.
 
 - **Each write, with a store installed** (`installStore`: `LocalFileSystemStore` or an S3 store): conditional on the
   version the session last saw, and whole. The local store writes a temporary file and renames it into place; S3
   writes one object. The local store does not force the file to disk before the rename.
 - **Each write, with no store installed** (a `file:` base URI and no `installStore`, which is how a manager starts):
   EMF overwrites the file in place, unconditionally. A write cut short can leave a partition or a shard truncated.
-- **In one process, a failed write is retried.** A partition whose write fails stays changed, so the next save writes
-  it again, and nothing stored is deleted until everything else is written.
-- **A save of several partitions is not atomic.** If the process stops between two writes, or another session reads
-  while the save runs, the store holds some partitions as saved and others as before, with the sidecars from before.
-  An object moved between two partitions can then be in both, or in neither. Nothing repairs this on the next open;
-  `workbench inspect` reports where the partition files and the sidecars disagree.
+- **A save is crash-consistent.** If the process stops before the journal is written, nothing the model reads has
+  changed, and the next open discards what was staged. If it stops after, the next open of the store, by any
+  manager, or the next save, finishes the save. Either way an object moved between two partitions is in exactly one.
+- **In one process, a failed save is retried.** A partition whose write fails, before or after the commit, stays
+  changed, so the next save writes it again.
+- **A save is not isolated.** Another session that loads partitions while a save is being applied can see some from
+  before it and some from after. Opening the store at that moment finishes the save for it.
 - **Two sessions do not overwrite each other's partitions.** A save that would overwrite a partition another session
   changed since this one read it fails with a `ConflictException`
-  ([ADR 0008](adr/0008-optimistic-cas-no-last-write-wins.md)); the partitions that save had already written stay
-  written.
+  ([ADR 0008](adr/0008-optimistic-cas-no-last-write-wins.md)) before anything is changed in place. If the other
+  session's write lands between this save's check and its apply, this save still loses, but the rest of it is
+  applied; its session must reload.
+- **Nothing is forced to disk.** A crash of the process is covered; a power loss that loses or reorders a local
+  disk's recent writes is not.
+- **Older versions do not see a journal.** Do not open a store with a pending journal, left by a save that stopped,
+  with a version before 2.4.0: open it with 2.4.0 or later first.
 
-`LocalManifestCommit` and `S3ManifestCommit` implement an atomic commit of several partitions through one manifest
-([ADR 0007](adr/0007-manifest-single-cas-commit.md)), but the save does not use them. A
-[proposal](research/proposal-save-journal.md) compares ways to make a save crash-consistent.
+`LocalManifestCommit` and `S3ManifestCommit` implement an atomic commit through one manifest
+([ADR 0007](adr/0007-manifest-single-cas-commit.md)) as standalone utilities; the save does not use them.
 
 ## 4. Rules
 

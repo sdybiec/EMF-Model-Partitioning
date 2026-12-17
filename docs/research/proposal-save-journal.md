@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: a crash-consistent save
 
-**Status:** proposal, 2026-12-17. Nothing here is built.
+**Status:** option B built, 2026-12-17, for 2.4.0: [ADR 0018](../adr/0018-a-save-commits-through-a-journal.md).
+The text below is the proposal as written before it.
 
 A save writes each changed partition on its own, then the sidecar shards it changed, then deletes the stored copies of
 removed partitions (`PartitionPersistence.saveAll`). [ADR 0007](../adr/0007-manifest-single-cas-commit.md) decided
@@ -166,3 +167,17 @@ journal is in.
 5. **Version and compatibility.** A store with a journal still to be applied, opened by an older Tessera, would be
    read without it. That argues for a format marker, as for the sidecar formats
    ([ADR 0017](../adr/0017-sidecars-as-sharded-emf-resources.md)), and a minor release at the least.
+
+**How the build answered them (2026-12-17, written after the build).**
+
+1. **S3.** The apply re-PUTs the staged bytes from memory; no server-side copy is used. A save uploads its bytes
+   twice.
+2. **A conflict while applying.** The save loses (ADR 0008): the rest is applied, the journal is dropped, the
+   writer gets a `ConflictException`, and its session reloads. Nothing is rolled back, so the race leaves the save
+   part applied; the window is between the save's check and its apply.
+3. **Who replays.** Any manager, on its first open of the store (`attachModel`) or its first save. Two hosts can
+   apply one journal; applying is idempotent, and each deletes the journal before the staged files, so a reader
+   never finds a committed journal without its staged files.
+4. **The cost of looking.** One listing of `journal/` per manager, not per open.
+5. **Compatibility.** No format marker yet: the docs say not to open a store with a pending journal with a version
+   before 2.4.0. Whether to add a marker is still open.

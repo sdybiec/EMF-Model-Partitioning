@@ -32,7 +32,7 @@ one (and update the old record's Status).
 | [0004](0004-no-global-crossreference-adapter.md) | No global `ECrossReferenceAdapter`; a persisted reverse index instead | §9.4 |
 | [0005](0005-self-describing-proxy-uris.md) | Self-describing proxy URIs — no central resolution catalog | §9.2 |
 | [0006](0006-one-model-access-seam.md) | One `ModelAccessStrategy` seam feeding one normalized delta stream | §11 |
-| [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS (not used by the save; see its note) | §13.5 |
+| [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS (not used by the save; replaced by 0018) | §13.5 |
 | [0008](0008-optimistic-cas-no-last-write-wins.md) | Optimistic CAS with an explicit conflict; no silent last-write-wins | §10.2 |
 | [0009](0009-sharded-sidecars.md) | Sidecars sharded 256 ways, written only where they changed | §6.3, §9.4, §10.5, §13.6 |
 | [0010](0010-case-safe-partition-file-names.md) | Case-safe partition file names, legacy names found where they are | §9.1 |
@@ -43,6 +43,7 @@ one (and update the old record's Status).
 | [0015](0015-bookkeeping-as-an-emf-model.md) | Tessera's partition bookkeeping as an EMF model (proposed; superseded by 0016) | §6.4, §7.3, §9.4 |
 | [0016](0016-bookkeeping-is-an-emf-model.md) | Tessera's partition bookkeeping is an EMF model | §6.4, §7.3, §9.4 |
 | [0017](0017-sidecars-as-sharded-emf-resources.md) | The sidecars as sharded EMF resources, stored as XMI (2.0) | §6.3, §9.4, §10.5, §13.6 |
+| [0018](0018-a-save-commits-through-a-journal.md) | A save commits through a journal (2.4.0; replaces 0007 for the save) | §6.3, §13.5, §13.7 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

@@ -364,9 +364,10 @@ every component built and tested. What it does:
   sidecars' own memory has a budget of its own
   ([ADR 0017](docs/adr/0017-sidecars-as-sharded-emf-resources.md)).
 - **Storage.** A local file system or any S3-compatible object store, the latter through a
-  dependency-free client, with a compare-and-set write per partition. A save writes its partitions
-  one at a time, so a save of several is not atomic: see
-  [what a save guarantees](docs/partitions.md#3-storage). Two sessions on one store
+  dependency-free client, with a compare-and-set write per partition. A save commits through a journal,
+  so a save that stops part way is finished or discarded on the next open
+  ([ADR 0018](docs/adr/0018-a-save-commits-through-a-journal.md);
+  [what a save guarantees](docs/partitions.md#3-storage)). Two sessions on one store
   never overwrite each other: the second's save fails with a `ConflictException`, and
   `refresh` recovers ([ADR 0008](docs/adr/0008-optimistic-cas-no-last-write-wins.md)). Optional
   lease locks give pessimistic locking across hosts (§13.5). Either store lists what it holds, so

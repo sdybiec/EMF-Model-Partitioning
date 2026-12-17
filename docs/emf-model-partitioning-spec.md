@@ -381,7 +381,7 @@ sequenceDiagram
 - **Recompute phase:** keep the partition membership map consistent for the touched subtree. In transaction mode the model may be transiently inconsistent *within* a transaction — fine, since nothing persists before the boundary and invariants need only hold at commit (§6.4).
 - **Enforcement phase:** materialize new partition files, delete orphaned ones, rewrite affected proxies, and persist **only dirty partitions** via the Layer-2 atomic multi-file commit (§13.5).
 
-> **Implementation note (2026-12-17).** The Layer-2 commit is not implemented as one atomic step. The save writes each dirty partition on its own (conditionally, with a store installed), then the changed sidecar shards, then the deletions; a save of several partitions that stops part way leaves some written and some not. See [what a save guarantees](partitions.md#3-storage) and the [save journal proposal](research/proposal-save-journal.md).
+> **Implementation note (2026-12-17).** The Layer-2 commit is implemented as a save journal, not a manifest: the save stages every write, commits with one journal file listing them, then applies them in place, and an open finishes a committed journal left by a save that stopped. A save is crash-consistent but not isolated: a reader on another host can see a save half applied. See [ADR 0018](adr/0018-a-save-commits-through-a-journal.md) and [what a save guarantees](partitions.md#3-storage).
 
 ### 6.4 Invariants (must always hold at commit)
 
@@ -820,7 +820,7 @@ Target an **object store first**: cheapest path to the drivers, clean 1:1 partit
 
 ### 13.7 Reference implementation (object store)
 
-The object-store backend is implemented against the same `PartitionStore` / `ManifestCommit` interfaces as the local filesystem. The manager's save uses `PartitionStore`'s conditional write for each partition; it does not use `ManifestCommit` (see the note in §6.3):
+The object-store backend is implemented against the same `PartitionStore` / `ManifestCommit` interfaces as the local filesystem. The manager's save uses `PartitionStore`'s conditional write for each partition, through a save journal; it does not use `ManifestCommit` (see the note in §6.3):
 
 - **`S3PartitionStore`** — one S3 object per partition, addressed by an `s3://bucket/key` URI; the object **ETag** is the version token (§13.2) and a conditional PUT performs the compare-and-set (§13.5). It fails fast on a stale token (like the local store) and enforces the CAS atomically at PUT via `If-Match` / `If-None-Match`.
 - **`S3ManifestCommit`** — the §13.5 manifest commit: stage content-addressed objects, then publish atomically with a **single `If-Match` CAS on one manifest object**; a losing concurrent commit is rejected, never producing a partial state. The manifest doubles as the enumeration index (§13.5-4).
@@ -937,7 +937,7 @@ See the [configuration guide §2.1](configuration-guide.md) for the operational 
 - **Transparency** — clients use ordinary EMF APIs; partition layout is invisible except where explicitly queried.
 - **Correctness** — the §6.4 invariants hold after every commit.
 - **Determinism** — default URIs derive from stable IDs, giving reproducible layouts and enabling catalog-free resolution.
-- **Failure atomicity** — a save that fails validation or a concurrency check leaves prior persisted state intact (write to temp, atomic rename). As implemented, this holds for each partition written through an installed store, not for a save of several partitions as a whole (see the note in §6.3).
+- **Failure atomicity** — a save that fails validation or a concurrency check leaves prior persisted state intact (write to temp, atomic rename). As implemented, a save of several partitions commits through a journal: one that stops part way is finished or discarded on the next open (see the note in §6.3).
 - **Loud read failures** — a partition or sidecar shard that cannot be read is reported as a `PartitionReadException`, never hidden behind an unresolved proxy, which EMF's lazy loading would give back. A lazy load's failure is reported as the outermost operation closes (`operation()`), and a manager call's at once. Tessera reads everything a change needs before it changes anything (a registration, a save, a split or merge plan), so a failed read leaves its records as they were and the partition unloaded: the operation can be made again. Under EMF Transaction, the command in which a read failed rolls back ([design review §15](research/design-review.md#15-failed-reads-2026-12-04)).
 
 ---

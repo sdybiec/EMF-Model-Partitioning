@@ -678,7 +678,8 @@ URI writes through EMF directly: in place and unconditionally.
 
 - **Local filesystem.** `LocalFileSystemStore` (`manager.installStore(new LocalFileSystemStore())`), with
   content-hash CAS tokens; each write is a temporary file renamed into place (§13).
-- **A save is not atomic across partitions** with either backend: it writes each changed partition on its own. See
+- **A save is crash-consistent, not isolated,** with either backend or none: it commits through a journal under
+  `journal/` in the store ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)). See
   [what a save guarantees](partitions.md#3-storage). `LocalManifestCommit` and `S3ManifestCommit` implement an
   atomic multi-partition commit as standalone utilities; the save does not use them.
 - **Layout.** Partitions live under `{base}/partitions/{id}.xmi`, the id written case-safely (`A` as `~a`, `~` as

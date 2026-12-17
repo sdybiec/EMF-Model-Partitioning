@@ -87,12 +87,13 @@ unbounded.
 ## 6. Persist & commit — `store/`
 
 `PartitionPersistence.saveAll()` persists only dirty, loaded partitions, one write each, then the sidecar shards it
-changed, then the deletions. Then read `store/PartitionStore`: with a store installed, each partition is written
-conditionally on its token (`openConditionalOutput`). `LocalFileSystemStore` and `S3PartitionStore` are the two
-backends; an `s3://` base URI plus `installStore` is the only change to run over S3. `store/ManifestCommit` stages
-new versions and flips a single manifest with one CAS ([ADR 0007](adr/0007-manifest-single-cas-commit.md)), but the
-save does not use it: a save of several partitions is not atomic
-([what a save guarantees](partitions.md#3-storage)).
+changed, then the deletions, all recorded by `core/SaveJournal`, which commits them with one journal file and then
+applies them ([ADR 0018](adr/0018-a-save-commits-through-a-journal.md)). Then read `store/PartitionStore`: with a
+store installed, each partition is written conditionally on its token (`openConditionalOutput`).
+`LocalFileSystemStore` and `S3PartitionStore` are the two backends; an `s3://` base URI plus `installStore` is the
+only change to run over S3. `store/ManifestCommit` stages new versions and flips a single manifest with one CAS ([ADR
+0007](adr/0007-manifest-single-cas-commit.md)), but the save does not use it ([what a save
+guarantees](partitions.md#3-storage)).
 
 Two invariants to internalize here (both in CONTRIBUTING): **never persist an unloaded partition**
 (eviction marks it modified; `saveAll` must skip `!isLoaded()`), and the membership scans this path
