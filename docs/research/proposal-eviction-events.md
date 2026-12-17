@@ -238,6 +238,12 @@ when a partition goes. For E1 an application can also, today, hold the partition
 (`manager.hold`), or give its command stack a `handleError` that reports the failure. These go into the adoption
 guide (step 4).
 
+**Step 3 (2026-12-17).** [ADR 0019](../adr/0019-events-when-partitions-leave-and-return.md) adds a lifecycle
+listener, an eviction advisor and `current`, as §4 sketched, in 2.4.0. `EditorAdaptationTest` reproduces E1 and E2
+with EMF.Edit's reflective item providers over the library test model, and closes both with each of the three. The
+advisor yields when a pass has nothing else to evict, so it needs headroom in the budget. The sample's harness can use
+them once 2.4.0 is on Maven Central, as its build against Central needs; until then they are tested in the framework.
+
 **Not yet run.** The EMF Transaction cells: the sample depends on the released jar, which does not include Tessera's
 EMF Transaction access strategy (it is built only under the framework's `emf-transaction` profile). They need either
 that strategy in the jar, or the harness run from the framework's own EMF Transaction tests.

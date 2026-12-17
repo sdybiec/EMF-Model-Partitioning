@@ -364,7 +364,10 @@ every component built and tested. What it does:
   [ADR 0012](docs/adr/0012-split-and-merge-save.md)). Stable IDs and a persisted reverse-reference
   index keep every reference valid as objects move, in partitions that are not loaded too.
 - **Bounded memory.** Partitions load as they are navigated and leave memory under a budget, by
-  count or bytes, with fair and weighted policies for many models in one process (§7.3). Changed
+  count or bytes, with fair and weighted policies for many models in one process (§7.3). An
+  application is told when partitions leave and return, can say which it is using, and can get
+  the live object for one it kept (2.4,
+  [ADR 0019](docs/adr/0019-events-when-partitions-leave-and-return.md)). Changed
   partitions leave only between operations
   ([ADR 0011](docs/adr/0011-changed-partitions-leave-memory-between-operations.md)), a walk
   evicts behind itself ([ADR 0014](docs/adr/0014-a-walk-that-evicts-behind-itself.md)), and the

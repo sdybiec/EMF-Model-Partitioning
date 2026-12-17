@@ -44,6 +44,7 @@ one (and update the old record's Status).
 | [0016](0016-bookkeeping-is-an-emf-model.md) | Tessera's partition bookkeeping is an EMF model | §6.4, §7.3, §9.4 |
 | [0017](0017-sidecars-as-sharded-emf-resources.md) | The sidecars as sharded EMF resources, stored as XMI (2.0) | §6.3, §9.4, §10.5, §13.6 |
 | [0018](0018-a-save-commits-through-a-journal.md) | A save commits through a journal (2.4.0; replaces 0007 for the save) | §6.3, §13.5, §13.7 |
+| [0019](0019-events-when-partitions-leave-and-return.md) | Events when partitions leave memory and return (2.4.0) | §7.3 |
 
 New to the code? Start with the [guided code tour](../code-tour.md) and the
 [architecture guide](../architecture.md) (sequence diagrams of the core flows), then read these as

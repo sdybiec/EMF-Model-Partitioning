@@ -169,7 +169,14 @@ and nothing else. Two things it is not told:
   is to a dead copy: reading it reads the old values, writing it throws `StaleObjectException`, and
   `EcoreUtil.resolve(object, manager.resourceSet())` returns the live object, loading its partition.
 
-Richer events are proposed in [the eviction-events proposal](research/proposal-eviction-events.md).
+From 2.4.0, Tessera tells it in its own terms ([ADR 0019](adr/0019-events-when-partitions-leave-and-return.md)):
+
+- **`PartitionLifecycleListener`** (`manager.addLifecycleListener`): `evicted(partitions)` once after each pass that
+  evicted something, `reloaded(partition)` once an evicted partition is loaded again. Listeners may read the model,
+  with eviction suspended while they run, but not write it.
+- **`EvictionAdvisor`** (`DefaultEvictionManager.setAdvisor`): partitions it reports in use are evicted only when
+  nothing else can go. Advice, not a veto, so it needs a budget with room beyond what is in use.
+- **`manager.current(object)`**: the live object for a dead copy, loading its partition; `null` if it was deleted.
 
 ## 3. Storage
 
