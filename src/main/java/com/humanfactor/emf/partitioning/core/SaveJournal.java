@@ -433,7 +433,7 @@ final class SaveJournal implements URIHandler {
             } else {
                 int index = Integer.parseInt(part[1]);
                 parsed.add(new Op(URI.createURI(part[4]).resolve(root), new byte[0], part[2].equals("c"),
-                        part[3].equals("-") ? null : part[3], stagedFile(id, index)));
+                        part[3].equals("-") ? null : part[3], stagedFile(id, index, URI.createURI(part[4]))));
             }
         }
         return parsed;
@@ -536,7 +536,7 @@ final class SaveJournal implements URIHandler {
                         + expected + " but was " + now);
             }
         }
-        URI staged = stagedFile(saveId, ops.size());
+        URI staged = stagedFile(saveId, ops.size(), uri);
         try (OutputStream out = next(staged).createOutputStream(staged, Map.of())) {
             out.write(content);
         }
@@ -611,8 +611,9 @@ final class SaveJournal implements URIHandler {
         return directory.appendSegment(id + JOURNAL);
     }
 
-    private URI stagedFile(String id, int index) {
-        return directory.appendSegment(id + "." + index + STAGED);
+    /** Where op {@code index} of save {@code id} stages its bytes: named after its target, for whoever looks. */
+    private URI stagedFile(String id, int index, URI target) {
+        return directory.appendSegment(id + "." + index + "." + target.lastSegment() + STAGED);
     }
 
     /** The store's token for {@code uri}, or {@code null} if it holds nothing there; on plain files, always null. */
