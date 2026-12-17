@@ -4,12 +4,15 @@ package com.humanfactor.emf.partitioning.eviction;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
 
 import org.eclipse.emf.common.util.URI;
@@ -69,6 +72,12 @@ public class DefaultEvictionManager implements EvictionManager {
     private volatile ToLongFunction<Partition> sizeEstimator = partition -> 1L; // count budget by default
     private volatile java.util.function.BooleanSupplier saver = this::saveResidentDirty;
     private volatile boolean protectRoots = true; // hold an in-use model's root resident (§7.3)
+    /** What the application says it is using: evicted last (ADR 0019). */
+    private volatile EvictionAdvisor advisor;
+    /** Told of what each pass evicted, after the pass (ADR 0019). */
+    private final List<Consumer<List<Partition>>> evictionListeners = new CopyOnWriteArrayList<>();
+    /** What the pass running now has evicted, for its listeners. */
+    private final List<Partition> evictedThisPass = new ArrayList<>();
     /** The last partition admitted: the next admission's pass spares it, with its ancestors. */
     private volatile Partition lastAdmitted;
     /** Whether the last admission's pass was put off until its partition was linked to its container. */
@@ -127,6 +136,36 @@ public class DefaultEvictionManager implements EvictionManager {
      */
     public void setProtectRoots(boolean protectRoots) {
         this.protectRoots = protectRoots;
+    }
+
+    /**
+     * Consult {@code advisor} on which partitions are in use, or none ({@code null}): a pass evicts those it reports
+     * in use only when the others cannot bring the load down (ADR 0019).
+     *
+     * @since 2.4.0
+     */
+    public void setAdvisor(EvictionAdvisor advisor) {
+        this.advisor = advisor;
+    }
+
+    /**
+     * Tell {@code listener} of the partitions each pass evicts, once a pass, after it (ADR 0019). Eviction is
+     * suspended while listeners run. {@link com.humanfactor.emf.partitioning.core.DefaultPartitionManager} registers
+     * one to tell its {@link com.humanfactor.emf.partitioning.core.PartitionLifecycleListener}s.
+     *
+     * @since 2.4.0
+     */
+    public void addEvictionListener(Consumer<List<Partition>> listener) {
+        evictionListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
+    /**
+     * Stop telling {@code listener}.
+     *
+     * @since 2.4.0
+     */
+    public void removeEvictionListener(Consumer<List<Partition>> listener) {
+        evictionListeners.remove(listener);
     }
 
     /**
@@ -610,6 +649,14 @@ public class DefaultEvictionManager implements EvictionManager {
      * partitions alone cannot bring the load down, and then evicting what it saved.
      */
     private void evictToTarget(Set<Partition> spared, boolean betweenOperations) {
+        try {
+            passToTarget(spared, betweenOperations);
+        } finally {
+            tellEvicted();
+        }
+    }
+
+    private void passToTarget(Set<Partition> spared, boolean betweenOperations) {
         synchronized (lock) {
             if (marks.suspensions() > 0 || !evictionGate.getAsBoolean()) {
                 return; // a whole-model pass is running (suspend()), or not now (setEvictionGate)
@@ -631,6 +678,49 @@ public class DefaultEvictionManager implements EvictionManager {
         if (saved) {
             synchronized (lock) {
                 evictDownToTarget(spared, true); // what the save left unchanged
+            }
+        }
+    }
+
+    /**
+     * Tell the eviction listeners what the pass evicted, if anything, outside the lock and with eviction suspended, so
+     * that a listener that reads, and so loads, starts no pass of its own.
+     */
+    private void tellEvicted() {
+        List<Partition> evicted;
+        synchronized (lock) {
+            if (evictedThisPass.isEmpty()) {
+                return;
+            }
+            evicted = List.copyOf(evictedThisPass);
+            evictedThisPass.clear();
+        }
+        if (evictionListeners.isEmpty()) {
+            return;
+        }
+        runWithoutPasses(() -> {
+            for (Consumer<List<Partition>> listener : evictionListeners) {
+                listener.accept(evicted);
+            }
+        });
+    }
+
+    /**
+     * Run {@code action} with eviction suspended, and run no pass when it ends, as {@link Suspension#close} would: a
+     * listener that reads back what a pass evicted would otherwise have the closing pass evict it again, and be told
+     * again, without end. A load it makes leaves the load above the budget until the next pass.
+     *
+     * @since 2.4.0
+     */
+    public void runWithoutPasses(Runnable action) {
+        synchronized (lock) {
+            marks.setSuspensions(marks.suspensions() + 1);
+        }
+        try {
+            action.run();
+        } finally {
+            synchronized (lock) {
+                marks.setSuspensions(marks.suspensions() - 1);
             }
         }
     }
@@ -686,9 +776,24 @@ public class DefaultEvictionManager implements EvictionManager {
      * when {@code discardChanges}: the pass between operations under {@link DirtyPolicy#FORCE}.
      */
     private Partition firstEvictable(Set<Partition> exclude, boolean discardChanges) {
+        EvictionAdvisor advice = advisor;
+        if (advice != null) {
+            Partition notInUse = firstEvictable(exclude, discardChanges, advice);
+            if (notInUse != null) {
+                return notInUse;
+            }
+        }
+        return firstEvictable(exclude, discardChanges, null);
+    }
+
+    /** {@link #firstEvictable(Set, boolean)}, passing over what {@code advice} reports in use, if any. */
+    private Partition firstEvictable(Set<Partition> exclude, boolean discardChanges, EvictionAdvisor advice) {
         for (Partition partition : resident) {
             if (exclude.contains(partition) || !isEvictable(partition)) {
                 continue;
+            }
+            if (advice != null && advice.inUse(partition)) {
+                continue; // in use: evicted only if nothing else can go
             }
             if (partition.isDirty() && (!discardChanges || !partition.isStored())) {
                 // Changes leave memory only through a save, or under FORCE between operations, and never for a
@@ -770,6 +875,7 @@ public class DefaultEvictionManager implements EvictionManager {
         if (partition.isLoaded()) {
             // Not if already unloaded (by a caller's own resource().unload(), or a refresh): nothing to free.
             partition.resource().unload(); // objects become proxies; re-access re-resolves (§7.3)
+            evictedThisPass.add(partition); // for the listeners, after the pass
         }
         resident.remove(partition);
     }
