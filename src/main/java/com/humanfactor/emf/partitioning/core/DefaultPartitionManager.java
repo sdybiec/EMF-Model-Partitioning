@@ -137,6 +137,8 @@ public final class DefaultPartitionManager implements PartitionManager {
     private final ReentrantLock structuralLock = new ReentrantLock();
 
     /** What a write to a dead copy does (item 5 of docs/research/design-review.md). */
+    /** Makes each save crash-consistent (docs/research/proposal-save-journal.md). */
+    final SaveJournal journal;
     private volatile StaleWritePolicy staleWritePolicy = StaleWritePolicy.REJECT;
 
     // Cheap, load-safe statistics counters (spec §12).
@@ -231,6 +233,8 @@ public final class DefaultPartitionManager implements PartitionManager {
         // plain EMF proxy resolution, a reload, or re-access after release — is
         // re-registered under management (§10.5), not left unmanaged.
         installUuidXmiFactory(this.resourceSet);
+        this.journal = new SaveJournal(this.resourceSet.getURIConverter(), Objects.requireNonNull(baseUri, "baseUri"),
+                () -> this.store);
         // An ID reference in a partition is resolved once the partition's file is read. Without this, EMF searches
         // the partition for every reference it meets before its target, a cost that grows with the partition: at
         // 1,000 objects a partition it doubled a read. Only a default: an application can set the option itself.
@@ -1356,6 +1360,7 @@ public final class DefaultPartitionManager implements PartitionManager {
      */
     public Partition attachModel(String rootId) {
         return locked(() -> {
+            journal.recoverOnce(); // a save that stopped after its commit is finished before anything is read
             Resource rootResource = resourceSet.getResource(resolver.partitionResourceUri(rootId), true);
             startMaintenance(); // observe edits to the re-attached model
             return bookkeeping.byResource(rootResource);

@@ -258,6 +258,15 @@ final class ShardedSidecar {
             written++; // a delete is a write to the store as much as a store is
             changes.remove(name);
             dirty.remove(name);
+            SaveJournal journal = SaveJournal.recordingOn(converter);
+            if (journal != null) {
+                // Not stored after all if the save fails before its commit: this session's copy is then the one to
+                // write, whole, as after a failed write.
+                journal.onFailed(() -> {
+                    dirty.add(name);
+                    unknown.add(name);
+                });
+            }
         }
         // The legacy single file is superseded only once the shards are on the store, so a crash
         // mid-migration leaves the old file to be read again rather than a store with neither.

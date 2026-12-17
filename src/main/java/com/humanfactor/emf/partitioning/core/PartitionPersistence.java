@@ -16,6 +16,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 
 /**
  * How {@link DefaultPartitionManager} writes partitions and deletes them (spec §6.3, §7.3, §13.5): the save, a store's
@@ -34,6 +35,9 @@ final class PartitionPersistence {
 
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2), then delete what was deleted. */
     void saveAll() {
+        m.journal.recoverOnce();
+        m.journal.begin(); // every write and delete from here is journaled: the save is crash-consistent
+        boolean committed = false;
         try {
             checkPendingUnchanged(); // before anything is written or deleted
             // A partition made again since its delete (a split of the same object) is written next, and a store
@@ -63,6 +67,7 @@ final class PartitionPersistence {
                         resource.save(Collections.emptyMap()); // tracking resets isModified to false
                         partition.setVersion(m.concurrency.verifyAndBump(partition, partition.version()));
                     }
+                    m.journal.onFailed(() -> resource.setModified(true)); // not stored after all: still changed
                 } catch (IOException | RuntimeException failed) {
                     // EMF marks a resource saved once it has serialized it, before its output stream is closed or
                     // its bytes reach the store: a write that fails after that would leave it looking saved, so the
@@ -91,8 +96,14 @@ final class PartitionPersistence {
             }
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
+            committed = true;
+            m.journal.commitAndApply(); // a failure to commit undoes what the save marked written; to apply, is retried
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
+        } finally {
+            if (!committed) {
+                m.journal.abort(); // nothing stored changed: undo what the save marked written
+            }
         }
     }
 
@@ -107,10 +118,15 @@ final class PartitionPersistence {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         resource.save(bytes, Collections.emptyMap()); // XMI serialize + reset isModified
         URI uri = resource.getURI();
-        try (var out = m.store.openConditionalOutput(uri, partition.storeToken())) {
+        String token = partition.storeToken();
+        // Through the resource set's handlers, where the save's journal takes it: on condition of the token, as the
+        // store's own conditional write (PartitionStoreUriHandler), checked as the journal records it.
+        try (var out = m.resourceSet.getURIConverter().createOutputStream(uri,
+                java.util.Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN,
+                        token == null ? PartitionStoreUriHandler.ABSENT : token))) {
             out.write(bytes.toByteArray()); // a conflict, or any failure, leaves it dirty: see saveAll
         }
-        partition.setStoreToken(m.store.versionToken(uri));   // the new ETag is the next expected token
+        m.journal.onApplied(() -> partition.setStoreToken(m.store.versionToken(uri))); // the next expected token
         partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
     }
 
@@ -273,7 +289,8 @@ final class PartitionPersistence {
             }
             try {
                 m.resourceSet.getURIConverter().delete(pending.uri, Collections.emptyMap()); // through the guard
-                m.bookkeeping.dequeueDelete(pending.uri);
+                URI uri = pending.uri;
+                m.journal.onApplied(() -> m.bookkeeping.dequeueDelete(uri)); // once it is gone from the store
             } catch (IOException | RuntimeException e) {
                 IOException io = e instanceof IOException x ? x
                         : new IOException("failed to delete " + pending.uri, e);

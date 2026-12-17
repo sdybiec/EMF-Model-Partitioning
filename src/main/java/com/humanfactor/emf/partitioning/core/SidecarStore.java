@@ -135,6 +135,10 @@ final class SidecarStore {
             throw new UncheckedIOException("failed to write the sidecar format marker", e);
         }
         marked = format;
+        SaveJournal journal = SaveJournal.recordingOn(converter);
+        if (journal != null) {
+            journal.onFailed(() -> marked = null); // not stored after all: the next save writes it
+        }
     }
 
     private void readMarker() {

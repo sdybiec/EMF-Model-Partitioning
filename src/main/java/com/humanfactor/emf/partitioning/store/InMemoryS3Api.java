@@ -32,6 +32,18 @@ public final class InMemoryS3Api implements S3Api {
         return bucket;
     }
 
+    /**
+     * A new store holding the same objects as this one does now, independent of it from here: what a test reads as
+     * the store after a crash, without touching the store a session is still writing.
+     *
+     * @since 2.4.0
+     */
+    public InMemoryS3Api copy() {
+        InMemoryS3Api copy = new InMemoryS3Api(bucket);
+        objects.forEach((key, content) -> copy.objects.put(key, content.clone()));
+        return copy;
+    }
+
     @Override
     public Optional<String> head(String key) {
         byte[] content = objects.get(key);
