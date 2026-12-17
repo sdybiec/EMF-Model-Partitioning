@@ -155,6 +155,22 @@ is not evicted while any of these holds:
 A partition changed outside any operation stays loaded until a save. An operation is a thread's exclusive use of
 the manager ([ADR 0013](adr/0013-one-thread-at-a-time.md)).
 
+**What an application is told of an eviction.** Each eviction and each reload changes the partition's resource's
+`isLoaded`, and EMF sends `Resource.RESOURCE__IS_LOADED` to that resource's own adapters, under plain access and in
+an EMF Transaction read transaction alike. An application that needs to know, to drop a cache or refresh a view,
+puts an adapter on each resource in `manager.resourceSet()`, and on each one added to it
+(`ResourceSet.RESOURCE_SET__RESOURCES`), as partition resources are made when a partition is first loaded.
+`EvictionNotificationTest` and `TransactionEvictionNotificationTest` check that every eviction and reload is told,
+and nothing else. Two things it is not told:
+
+- **Nothing reaches the objects' own adapters.** An evicted partition's objects become proxies with their adapters
+  cleared, and the unload sends them no notification; an adapter on a model object is simply gone.
+- **Nothing says which objects the application still holds.** A reference it kept to an object of an evicted partition
+  is to a dead copy: reading it reads the old values, writing it throws `StaleObjectException`, and
+  `EcoreUtil.resolve(object, manager.resourceSet())` returns the live object, loading its partition.
+
+Richer events are proposed in [the eviction-events proposal](research/proposal-eviction-events.md).
+
 ## 3. Storage
 
 **On a local file system**, a model's store is a directory:
