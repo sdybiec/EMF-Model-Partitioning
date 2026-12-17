@@ -149,7 +149,10 @@ that the generated code compiles and that the workbench pieces work.
    now ignore resolve notifications for a store, and `EvictionRefresher` no longer schedules a refresh for evictions
    its own refresh causes (with a test). This is the lazy-tree-content question of §8 showing up as a hang rather
    than a cost.
-5. **The guide:** a section on the generated editor, and the recipe for projects that keep hand edits.
+5. **The guide:** a section on the generated editor, and the recipe for projects that keep hand edits. Done: the
+   [EMF.Edit guide](../emf-edit-guide.md) says how to generate an editor with the templates, what it does at each
+   point where EMF's differs, and how a project with hand edits makes the same changes; it describes the resolve
+   livelock and the content provider that avoids it, adds it to the checklist, and narrows what is not covered yet.
 
 ## 8. Open questions
 
