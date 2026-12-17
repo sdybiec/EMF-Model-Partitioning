@@ -673,10 +673,14 @@ partitions to split, tiny cold ones to merge). Hints are advisory — the admini
 
 ## 7. Storage backend
 
-The store is an interface (`PartitionStore` + `ManifestCommit`); two backends ship.
+The store is an interface, `PartitionStore`; two backends ship. With none installed, a manager over a `file:` base
+URI writes through EMF directly: in place and unconditionally.
 
-- **Local filesystem (default).** `LocalFileSystemStore` with content-hash CAS tokens and an
-  all-or-nothing `LocalManifestCommit` for atomic multi-partition writes (§13).
+- **Local filesystem.** `LocalFileSystemStore` (`manager.installStore(new LocalFileSystemStore())`), with
+  content-hash CAS tokens; each write is a temporary file renamed into place (§13).
+- **A save is not atomic across partitions** with either backend: it writes each changed partition on its own. See
+  [what a save guarantees](partitions.md#3-storage). `LocalManifestCommit` and `S3ManifestCommit` implement an
+  atomic multi-partition commit as standalone utilities; the save does not use them.
 - **Layout.** Partitions live under `{base}/partitions/{id}.xmi`, the id written case-safely (`A` as `~a`, `~` as
   `~~`, so ids that differ only in case stay two files on Windows and macOS; spec §9.1). Three sidecars sit next to
   them, each in 256 shards stored as XMI: `xref-index-<hh>.sxmi` (unloaded-referrer index, §9.4),
@@ -693,10 +697,11 @@ The store is an interface (`PartitionStore` + `ManifestCommit`); two backends sh
 
 ### 7.1 Object store (S3)
 
-`S3PartitionStore` + `S3ManifestCommit` back Tessera with any S3-compatible object store
-(§13.7) — one object per partition, ETag as the version stamp, and an `If-Match` CAS on a
-single manifest object for atomic multi-partition commit. The client is dependency-free (JDK
-HTTP + SigV4), so no AWS SDK is pulled in.
+`S3PartitionStore` backs Tessera with any S3-compatible object store (§13.7) — one object per
+partition, the ETag as the version stamp, and an `If-Match` conditional write on each. The
+client is dependency-free (JDK HTTP + SigV4), so no AWS SDK is pulled in. `S3ManifestCommit`,
+shown below, commits several objects atomically through one manifest; the manager's save
+does not use it.
 
 <!-- snippet: ../src/main/java/com/humanfactor/emf/partitioning/examples/tutorial/ConfigurationGuideExamples.java#s3-client -->
 ```java

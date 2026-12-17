@@ -24,7 +24,7 @@ are collaborators it owns or is given.
 | **Maintenance** | `DefaultMaintenanceCore` | accumulates pending membership changes |
 | **Eviction** | `EvictionManager` | bounds resident memory (LRU, opt-in) |
 | **Concurrency** | `ConcurrencyController` | version stamps + locks ([ADR 0008](adr/0008-optimistic-cas-no-last-write-wins.md)) |
-| **Store** | `PartitionStore` / `ManifestCommit` | persistence + atomic commit ([ADR 0007](adr/0007-manifest-single-cas-commit.md)) |
+| **Store** | `PartitionStore` | persistence, a conditional write per partition ([what a save guarantees](partitions.md#3-storage)) |
 | **ReverseIndex** | `ReverseReferenceIndex` | persisted inbound-reference map ([ADR 0004](adr/0004-no-global-crossreference-adapter.md)) |
 | **ResourceSet** | EMF `ResourceSet` | the object graph + XMI (de)serialization |
 
@@ -55,7 +55,7 @@ graph TD
     Manager --> Maintenance
     Manager --> Eviction["EvictionManager<br/>(LRU, opt-in)"]
     Manager --> Concurrency["ConcurrencyController<br/>(CAS + locks)"]
-    Manager --> Store["PartitionStore + ManifestCommit"]
+    Manager --> Store["PartitionStore"]
     Manager --> ReverseIndex["ReverseReferenceIndex"]
     Manager --> ResourceSet["EMF ResourceSet<br/>(graph + XMI)"]
     Store -.-> Backend[("Local FS / S3")]
@@ -344,8 +344,8 @@ referrers through the reverse index rather than a whole-model scan
 ## Two threads that run through every flow
 
 **The two CAS layers must agree.** Optimistic concurrency lives at two levels: the in-memory version
-stamp (`ConcurrencyController.verifyAndBump`) and the store ETag (`If-Match` conditional write /
-manifest CAS). `onPartitionLoaded` refreshes the store token on every load, and release/`forget`
+stamp (`ConcurrencyController.verifyAndBump`) and the store ETag (`If-Match` conditional write per
+partition). `onPartitionLoaded` refreshes the store token on every load, and release/`forget`
 resets the version stamp, so a re-attach starts a fresh optimistic epoch. A change to one layer that
 forgets the other produces spurious conflicts or missed ones.
 

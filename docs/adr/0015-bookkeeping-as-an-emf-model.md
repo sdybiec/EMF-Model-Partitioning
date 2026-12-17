@@ -76,7 +76,8 @@ ModelForge (`-Pcodegen`).
     What it would gain is memory bounded by the working set. Today a sidecar keeps every shard it has read, which is
     why Tessera's metadata grows with the model once warm (workstream 4). Loaded and evicted under a budget, the
     bookkeeping would be held only as far as it is used. The bookkeeping would also be stored as the partitions are:
-    the same store, the same conditional writes, and the same manifest commit ([ADR 0007](0007-manifest-single-cas-commit.md)).
+    the same store and the same conditional writes (the save does not use the manifest commit of
+    [ADR 0007](0007-manifest-single-cas-commit.md); noted 2026-12-17).
     The measurements of option 3 are the costs of the inner manager's shards. What it needs worked out:
 
     - the inner manager's loads must not re-enter the outer manager;

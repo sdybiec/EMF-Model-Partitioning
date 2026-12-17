@@ -32,7 +32,7 @@ one (and update the old record's Status).
 | [0004](0004-no-global-crossreference-adapter.md) | No global `ECrossReferenceAdapter`; a persisted reverse index instead | §9.4 |
 | [0005](0005-self-describing-proxy-uris.md) | Self-describing proxy URIs — no central resolution catalog | §9.2 |
 | [0006](0006-one-model-access-seam.md) | One `ModelAccessStrategy` seam feeding one normalized delta stream | §11 |
-| [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS | §13.5 |
+| [0007](0007-manifest-single-cas-commit.md) | Atomic multi-partition commit via a single manifest CAS (not used by the save; see its note) | §13.5 |
 | [0008](0008-optimistic-cas-no-last-write-wins.md) | Optimistic CAS with an explicit conflict; no silent last-write-wins | §10.2 |
 | [0009](0009-sharded-sidecars.md) | Sidecars sharded 256 ways, written only where they changed | §6.3, §9.4, §10.5, §13.6 |
 | [0010](0010-case-safe-partition-file-names.md) | Case-safe partition file names, legacy names found where they are | §9.1 |
