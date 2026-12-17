@@ -231,8 +231,9 @@ nothing else changed them.
 **What they ask of the plan.** Both come from the editor holding an object across an eviction. The options of §3 meet
 them: an advisor (option 3) keeps the selection's partition loaded; `current` (option 4) lets the editor re-resolve
 its selection before it builds a command; a lifecycle listener (option 2) lets it refresh its selection and views
-when a partition goes. For E1 an application can also, today, hold the partitions of what it shows (`manager.hold`), or give
-its command stack a `handleError` that reports the failure. These go into the adoption guide (step 4).
+when a partition goes. For E1 an application can also, today, hold the partitions of what it shows
+(`manager.hold`), or give its command stack a `handleError` that reports the failure. These go into the adoption
+guide (step 4).
 
 **Not yet run.** The EMF Transaction cells: the sample depends on the released jar, which does not include Tessera's
 EMF Transaction access strategy (it is built only under the framework's `emf-transaction` profile). They need either
