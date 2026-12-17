@@ -66,6 +66,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **The equivalence gate passes after 2.1.0's memory fixes** ([findings](#findings), eighteenth round; raw data in `results/raw/2026-12-14-a41a287/`): 20,000 sequences on `a41a287`, with #156, #157 and #158, every cell clean. |
 | 2026-12-14 | **What one shard read costs, and the catalog lookup measured** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-a41a287-shard-read-cost/`). A shard read costs 0.1 to 0.3 ms plus what its size adds: a 55 KB location-index shard 1.6 to 2.4 ms once compiled. The catalog lookup on a first load can safely take the holder's model (R4; both suites pass), but skipping it left read time within the noise. Corrects the read-latency row's "two thirds": that was of CPU samples in fresh JVMs; once compiled, the two shard reads are about 2 to 3 ms of an 8 ms load. |
 | 2026-12-14 | **T1 tested: more location-index shards** (exploratory; [follow-up](#follow-up-t1-more-location-index-shards), raw data in `results/raw/2026-12-14-42be5e4-t1-location-shards/`). 4,096 shards instead of 256 cut the read cell at 10⁶ objects by about 30% and halved the save's growth with N, but did not remove it, and slowed the read cell at 10⁴ (more, smaller shards mean more reads). T1 is partly supported; the cost is reads × (fixed cost + shard size). |
+| 2026-12-17 | **The equivalence gate passes on the save journal, after one failed round** ([findings](#findings), twentieth and twenty-first rounds; raw data in `results/raw/2026-12-17-9a813c4/` and `results/raw/2026-12-17-433147c/`): the round on `9a813c4` diverged 37 times (a harness error, a recovery bug that deleted a committed journal it could not read, and an error that lost its cause); after the fixes, 20,000 sequences on `433147c`, every cell clean. |
 | 2026-12-17 | **The equivalence gate passes after the bookkeeping fix and the deferred-ID default** ([findings](#findings), nineteenth round; raw data in `results/raw/2026-12-17-e21cce7/`): 20,000 sequences on `e21cce7`, with #170, #171 and #172, every cell clean. |
 | 2026-12-16 | **Registering a partition was quadratic in the EMF bookkeeping** (exploratory; raw data in `results/raw/2026-12-16-c22e688-emf-register`). Profiling the workbench bench found three quarters of partitioning a 10⁶-object model into 88,000 partitions spent in `EmfBookkeeping.register`: its `registered` list is generated unique, so each registration scanned the whole list. Fixed by appending a record that holds no partition without the scan (a record is listed exactly while it holds one). The H3 reference cells (Tessera, `SHARDED`, medium, plain, 10⁶, `--bookkeeping emf --sidecars xmi`) on a cloud machine, before (`9d17baf`) and after (`c22e688`): persist at s = 10 58.54 s → 13.32 s, at s = 89 7.77 → 7.33, at s = 1,000 6.32 → 6.11; p95 reads unchanged (11.08 → 10.81, 8.61 → 7.94, 14.80 → 14.86 ms). The confirmatory run measured 2.0.1 with this cost in it: its persist time at s = 10 (84.97 s) includes it. |
 | 2026-12-16 | **Tessera defers ID references by default** (exploratory; raw data in `results/raw/2026-12-16-defer-idrefs-default`). Tessera's resource set loaded partitions with EMF's default, which resolves an ID reference met before its target by searching the partition; the study's runner set `OPTION_DEFER_IDREF_RESOLUTION` for every mode, so the study measured Tessera with an option it did not ship with. The manager now sets it by default, and every partition load takes the resource set's load options. The workbench bench at 10⁶ objects, with no option of its own, before and after: p50 read at s = 1,000 11.12 → 5.00 ms, p95 23.71 → 13.89 ms; s = 10 and 89 and persist times about unchanged. |
@@ -1433,6 +1434,30 @@ with #170 (registering a partition no longer scans every registered one), #172 (
 deferred by default) and #171 (the workbench bench's method), 2026-12-17
 ([raw data](results/raw/2026-12-17-e21cce7/)). **Every cell clean**: 20,000 sequences, 1,847,881 operations applied,
 440,244 comparisons, 46,260 injected write faults and 7,530 read faults, no divergence and no failed fork.
+
+**Twentieth round, the save journal's first gate: failed.** On `9a813c4`, the `claude/save-journal` branch
+(ADR 0018: every save stages its writes, commits one journal, then applies it), 2026-12-17
+([raw data](results/raw/2026-12-17-9a813c4/)). 17,027 sequences, 1,569,941 operations applied, no failed fork, but
+**37 divergences**: plain access 10, 8, 10 and 5 (`root` and `sharded`, B = 4 and 64), and one in each EMF
+Transaction cell. Replaying the minimal sequences found three causes:
+
+1. **A harness error (31).** When a save's journal was committed but its writes in place failed, another session's
+   open finished the journal; the harness counted those writes as the other session's edit. It now takes the other
+   session's "before" snapshot after that session's open.
+2. **A recovery bug (4, EMF Transaction).** Recovery that failed to read a committed journal took it for an
+   uncommitted one and deleted it with its staged files, losing a committed save; and it marked itself done before
+   running, so the open reported nothing and never retried. A failed read now fails the open or save, and the next
+   one recovers.
+3. **A lost cause (2).** A save that could not delete a leftover journal threw without the underlying failure, so the
+   harness could not tell its injected fault from a bug. The error now keeps its cause.
+
+Each cause has a regression case in `src/test/resources/equivalence/regressions/`. All 37 sequences replay clean on
+the fixed code.
+
+**Twenty-first round, the save journal after the fixes.** On `433147c`, 2026-12-17
+([raw data](results/raw/2026-12-17-433147c/)). **Every cell clean**: 20,000 sequences, 1,845,445 operations applied,
+438,463 comparisons, 46,529 injected write faults and 7,515 read faults, 11,525 commits by another session and 1,442
+conflicts, no divergence and no failed fork.
 
 ## Confirmatory results
 
