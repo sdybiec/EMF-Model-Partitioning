@@ -16,6 +16,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 
 import com.humanfactor.emf.partitioning.concurrency.ConflictException;
+import com.humanfactor.emf.partitioning.store.PartitionStoreUriHandler;
 
 /**
  * How {@link DefaultPartitionManager} writes partitions and deletes them (spec §6.3, §7.3, §13.5): the save, a store's
@@ -34,6 +35,9 @@ final class PartitionPersistence {
 
     /** Persist only dirty partitions and bump their version stamps (§6.3, §10.2), then delete what was deleted. */
     void saveAll() {
+        m.journal.recoverOnce();
+        m.journal.begin(); // every write and delete from here is journaled: the save is crash-consistent
+        boolean committed = false;
         try {
             checkPendingUnchanged(); // before anything is written or deleted
             // A partition made again since its delete (a split of the same object) is written next, and a store
@@ -53,9 +57,9 @@ final class PartitionPersistence {
                 // Read the sidecar entries this partition's save updates before writing it: a read that fails then
                 // stops the save with the partition still dirty, so the next save writes it and its entries. The
                 // sidecars keep the shards they read, so the updates below read nothing.
-                m.referenceIndex.targetsOf(partition.id());
-                m.catalog.modelIdOf(partition.id());
-                m.locationIndex.objectsOf(partition.id());
+                Set<String> targetsBefore = m.referenceIndex.targetsOf(partition.id());
+                String modelBefore = m.catalog.modelIdOf(partition.id());
+                Set<String> objectsBefore = new java.util.HashSet<>(m.locationIndex.objectsOf(partition.id()));
                 try {
                     if (m.store != null) {
                         saveToStore(resource, partition); // conditional write: store ETag CAS (§13.5)
@@ -63,6 +67,7 @@ final class PartitionPersistence {
                         resource.save(Collections.emptyMap()); // tracking resets isModified to false
                         partition.setVersion(m.concurrency.verifyAndBump(partition, partition.version()));
                     }
+                    m.journal.onFailed(() -> resource.setModified(true)); // not stored after all: still changed
                 } catch (IOException | RuntimeException failed) {
                     // EMF marks a resource saved once it has serialized it, before its output stream is closed or
                     // its bytes reach the store: a write that fails after that would leave it looking saved, so the
@@ -70,29 +75,49 @@ final class PartitionPersistence {
                     resource.setModified(true);
                     throw failed;
                 }
-                partition.moveTo(PartitionState.LOADED); // stored now, if it was new
-                // What it took in by a merge is stored with it: from here on a refresh or a release reads it there,
-                // and must not bring the merged partition back beside it, though the save may yet fail.
-                for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
-                    if (partition.id().equals(pending.mergedInto)) {
-                        m.bookkeeping.commitDelete(pending.uri);
+                // Stored once the save commits, if it was new; and what it took in by a merge is stored with it: from
+                // then on a refresh or a release reads it there, and must not bring the merged partition back beside
+                // it, though the save's writes in place may yet fail.
+                m.journal.onCommitted(() -> {
+                    partition.moveTo(PartitionState.LOADED);
+                    for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
+                        if (partition.id().equals(pending.mergedInto)) {
+                            m.bookkeeping.commitDelete(pending.uri);
+                        }
                     }
-                }
+                });
                 m.referenceIndex.setPartitionTargets(partition.id(), m.crossReferences.interPartitionTargets(resource));
                 m.catalog.put(partition.id(), partition.modelId()); // so it can be re-attached on load
                 m.locationIndex.setPartitionObjects(partition.id(), LocationIndex.objectIdsOf(resource)); // as written
+                m.journal.onFailed(() -> { // not written after all: the entries describe the stored copy again
+                    m.referenceIndex.setPartitionTargets(partition.id(), targetsBefore);
+                    if (modelBefore == null) {
+                        m.catalog.remove(partition.id());
+                    } else {
+                        m.catalog.put(partition.id(), modelBefore);
+                    }
+                    m.locationIndex.setPartitionObjects(partition.id(), objectsBefore);
+                });
                 m.statSaves.increment();
             }
             m.referenceIndex.save();
             m.catalog.save();
             m.locationIndex.save();
-            for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
-                m.bookkeeping.commitDelete(pending.uri); // nothing stored names them now
-            }
+            m.journal.onCommitted(() -> {
+                for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
+                    m.bookkeeping.commitDelete(pending.uri); // nothing stored names them now
+                }
+            });
             // Last: nothing stored names these copies any more.
             deletePending(pending -> true);
+            committed = true;
+            m.journal.commitAndApply(); // a failure to commit undoes what the save marked written; to apply, is retried
         } catch (IOException e) {
             throw new UncheckedIOException("failed to persist partitions", e);
+        } finally {
+            if (!committed) {
+                m.journal.abort(); // nothing stored changed: undo what the save marked written
+            }
         }
     }
 
@@ -107,10 +132,15 @@ final class PartitionPersistence {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         resource.save(bytes, Collections.emptyMap()); // XMI serialize + reset isModified
         URI uri = resource.getURI();
-        try (var out = m.store.openConditionalOutput(uri, partition.storeToken())) {
+        String token = partition.storeToken();
+        // Through the resource set's handlers, where the save's journal takes it: on condition of the token, as the
+        // store's own conditional write (PartitionStoreUriHandler), checked as the journal records it.
+        try (var out = m.resourceSet.getURIConverter().createOutputStream(uri,
+                java.util.Map.of(PartitionStoreUriHandler.OPTION_EXPECTED_TOKEN,
+                        token == null ? PartitionStoreUriHandler.ABSENT : token))) {
             out.write(bytes.toByteArray()); // a conflict, or any failure, leaves it dirty: see saveAll
         }
-        partition.setStoreToken(m.store.versionToken(uri));   // the new ETag is the next expected token
+        m.journal.onApplied(() -> partition.setStoreToken(m.store.versionToken(uri))); // the next expected token
         partition.setVersion(partition.version() + 1);      // observability; the store token is authoritative
     }
 
@@ -253,7 +283,7 @@ final class PartitionPersistence {
         }
         for (QueuedDelete pending : m.bookkeeping.queuedDeletes()) {
             String now = pending.checked ? m.store.versionToken(pending.uri) : null;
-            if (pending.checked && !Objects.equals(now, pending.token)) {
+            if (pending.checked && !Objects.equals(now, pending.token) && !m.journal.wroteLate(pending.uri, now)) {
                 throw new ConflictException("partition " + pending.id + ", which this session deleted, changed in the"
                         + " store since it read it: expected " + pending.token + " but was " + now
                         + "; release the model and attach it again");
@@ -273,7 +303,8 @@ final class PartitionPersistence {
             }
             try {
                 m.resourceSet.getURIConverter().delete(pending.uri, Collections.emptyMap()); // through the guard
-                m.bookkeeping.dequeueDelete(pending.uri);
+                URI uri = pending.uri;
+                m.journal.onApplied(() -> m.bookkeeping.dequeueDelete(uri)); // once it is gone from the store
             } catch (IOException | RuntimeException e) {
                 IOException io = e instanceof IOException x ? x
                         : new IOException("failed to delete " + pending.uri, e);

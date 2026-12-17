@@ -6,11 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -118,7 +116,7 @@ class UnsavedMergeUndoTest {
         Partition a = session.partitionOf(book(root, 0));
         Path aFile = fileOf(a);
         session.inlineUnsaved(a);
-        assertThrows(UncheckedIOException.class, session::save, "the save wrote everything, then failed to delete");
+        session.save(); // committed (ADR 0018): the delete that fails in place is made by the next save
 
         session.releaseModel(session.partitionById(rootId));
         session.save();

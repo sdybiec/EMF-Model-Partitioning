@@ -169,12 +169,16 @@ class SplitMergeSaveTest {
         assertTrue(b.isDirty(), "nothing saved");
     }
 
-    /** A file handler whose write of the file named in {@code fail} fails once, writing nothing. */
+    /**
+     * A file handler whose write of the file named in {@code fail} fails once, writing nothing: the first write of its
+     * bytes, which since the save journal (ADR 0018) is the save staging them, before it commits.
+     */
     private static FileURIHandlerImpl failing(String[] fail) {
         return new FileURIHandlerImpl() {
             @Override
             public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
-                if (uri.lastSegment().equals(fail[0])) {
+                String name = uri.lastSegment();
+                if (fail[0] != null && (name.equals(fail[0]) || name.endsWith("." + fail[0] + ".staged"))) {
                     fail[0] = null;
                     throw new IOException("disk full");
                 }

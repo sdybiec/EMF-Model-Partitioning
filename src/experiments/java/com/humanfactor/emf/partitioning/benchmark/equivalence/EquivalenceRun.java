@@ -491,7 +491,7 @@ public final class EquivalenceRun implements AutoCloseable {
         midSave = new ArrayList<>();
         tessera.afterEachWrite(() -> {
             try {
-                midSave.add(new MidSave(tessera.storedDump(), null));
+                midSave.add(new MidSave(tessera.storedDumpAfterCrash(), null));
             } catch (RuntimeException e) {
                 midSave.add(new MidSave(null, e.toString()));
             }
@@ -701,6 +701,7 @@ public final class EquivalenceRun implements AutoCloseable {
         boolean failed = false; // an injected storage failure interrupted Tessera's operation
         long readsBefore = tessera.storageReads();
         long readFailuresBefore = tessera.readsFailed();
+        long writeFailuresBefore = tessera.writesFailed();
         if (fault == null || !fault.test(tessera, op)) {
             Runnable attempt = () -> {
                 if (Op.EDITS.contains(op.type())) {
@@ -778,6 +779,11 @@ public final class EquivalenceRun implements AutoCloseable {
                         }
                     }
                 }
+            }
+            if (!failed && tessera.writesFailed() > writeFailuresBefore) {
+                // A write failed after the save committed, as it applied the journal (ADR 0018): the save stands,
+                // and the next save or open finishes it. Nothing was reported, as nothing was lost.
+                Totals.FAULTS.incrementAndGet();
             }
             if (!retried && tessera.readsFailed() > readFailuresBefore) {
                 // A read failed that nothing reported yet: the application's own navigation met it, as an unresolved

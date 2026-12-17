@@ -489,11 +489,17 @@ abstract class Arm {
         }
 
         private DefaultPartitionManager newManager(boolean faulted, EquivalenceRun.Access access) {
+            return managerOver(base, s3, faulted, access);
+        }
+
+        /** A manager over the storage at {@code over}, with {@code store} the object store there or {@code null}. */
+        private DefaultPartitionManager managerOver(URI over, InMemoryS3Api store, boolean faulted,
+                                                    EquivalenceRun.Access access) {
             DefaultPartitionManager m =
                     bookkeeping.construct(() -> sidecars.construct(
-                            () -> new DefaultPartitionManager(base, accessStrategy(access))));
-            if (s3 != null) {
-                m.installStore(new S3PartitionStore(faulted ? faults.s3(s3) : s3));
+                            () -> new DefaultPartitionManager(over, accessStrategy(access))));
+            if (store != null) {
+                m.installStore(new S3PartitionStore(faulted ? faults.s3(store) : store));
             } else if (faulted) {
                 m.resourceSet().getURIConverter().getURIHandlers().add(0, faults.fileHandler());
             }
@@ -624,9 +630,11 @@ abstract class Arm {
             if (s3 == null) {
                 throw new IllegalStateException("another session needs the object store");
             }
-            java.util.Map<String, byte[]> before = contents();
             DefaultPartitionManager other = newManager(false);
             other.attachModel(rootId);
+            // After the open: an open finishes a save this session committed but could not finish writing in place
+            // (its journal, ADR 0018). Those writes are this session's, not the other session's edit.
+            java.util.Map<String, byte[]> before = contents();
             if (!edit.test(new OtherHost(mm, dir, other, base, rootId))) {
                 return null;
             }
@@ -713,6 +721,10 @@ abstract class Arm {
         }
 
         /** The injected read failures that have fired in this arm's sessions so far. */
+        long writesFailed() {
+            return faults.writesFailed();
+        }
+
         long readsFailed() {
             return faults.readsFailed();
         }
@@ -737,6 +749,76 @@ abstract class Arm {
             return Dump.of(fresh.attachModel(rootId).root(), true);
         }
 
+        /**
+         * The stored model as a process would read it after a crash now: a copy of the storage, opened by a fresh
+         * manager, which first recovers what an unfinished save left there. A copy, so the recovery leaves alone the
+         * storage this session is still writing.
+         */
+        List<String> storedDumpAfterCrash() {
+            return overRecoveredCopy(copy -> Dump.of(copy.manager().attachModel(rootId).root(), true));
+        }
+
+        /** A copy of the storage, opened by {@code manager} over {@code base}; its stored partition IDs on demand. */
+        record Copy(DefaultPartitionManager manager, URI base, java.util.function.Supplier<java.util.Set<String>> stored) {
+        }
+
+        /** Whether a save of this session's left a journal to finish: committed, not yet applied in place. */
+        boolean journalPending() {
+            if (s3 != null) {
+                return s3.list(S3_PREFIX + "/journal/").stream().anyMatch(key -> key.endsWith(".journal"));
+            }
+            Path journal = Path.of(base.toFileString()).resolve("journal");
+            if (!Files.isDirectory(journal)) {
+                return false;
+            }
+            try (var files = Files.list(journal)) {
+                return files.anyMatch(file -> file.toString().endsWith(".journal"));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        /**
+         * Run {@code body} over a copy of the storage as a fresh process opens it: a fresh manager, which recovers
+         * what a save left unfinished, given with the copy's stored partition IDs once that recovery has run. A copy,
+         * so the recovery leaves alone the storage this session is still writing.
+         */
+        <T> T overRecoveredCopy(java.util.function.Function<Copy, T> body) {
+            if (s3 != null) {
+                InMemoryS3Api copy = s3.copy();
+                DefaultPartitionManager fresh = managerOver(base, copy, false, EquivalenceRun.Access.PLAIN);
+                return body.apply(new Copy(fresh, base, () -> storedPartitionIds(copy, base)));
+            }
+            Path from = Path.of(base.toFileString());
+            Path copy;
+            try {
+                copy = Files.createTempDirectory(from.getParent(), "crash-");
+                try (var files = Files.walk(from)) {
+                    for (Path file : (Iterable<Path>) files::iterator) {
+                        Path to = copy.resolve(from.relativize(file).toString());
+                        if (Files.isDirectory(file)) {
+                            Files.createDirectories(to);
+                        } else {
+                            Files.copy(file, to);
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            try {
+                URI over = URI.createFileURI(copy.toString());
+                DefaultPartitionManager fresh = managerOver(over, null, false, EquivalenceRun.Access.PLAIN);
+                return body.apply(new Copy(fresh, over, () -> storedPartitionIds(null, over)));
+            } finally {
+                try (var files = Files.walk(copy)) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+                } catch (IOException e) {
+                    // a scratch copy under the run's directory, removed with it
+                }
+            }
+        }
+
         DefaultPartitionManager manager() {
             return manager;
         }
@@ -759,6 +841,11 @@ abstract class Arm {
 
         /** The partitions the storage holds, by ID: partition files, or partition objects in the store. */
         java.util.Set<String> storedPartitionIds() {
+            return storedPartitionIds(s3, base);
+        }
+
+        /** The partitions stored over {@code base}, in {@code s3} if not {@code null}, else in files. */
+        private java.util.Set<String> storedPartitionIds(InMemoryS3Api s3, URI base) {
             DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
             java.util.Set<String> ids = new java.util.TreeSet<>();
             if (s3 != null) {

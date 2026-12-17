@@ -1,0 +1,12 @@
+# Found by the equivalence gate on the save journal (twentieth round), shrunk by delta debugging.
+# The write fault leaves a committed save's journal pending; the reopen's recovery then fails to read it. Recovery
+# took a journal it could not read for an uncommitted one and deleted it with its staged files, losing the save,
+# and marked itself done, so the open reported nothing.
+# Fixed: a failed read in recovery fails the open, and the next open recovers (SaveJournal.recover, recoverOnce).
+cell: seed 856, 2000 objects, SHARDED, B = 4, EMF_TRANSACTION, FAIR
+FAULT 5
+SET_ATTRIBUTE ons-15h pages 1622
+MERGE ons-1fp
+SET_LOAN_ITEM ons-pb ons-zj
+FAULT_READ 6
+REOPEN

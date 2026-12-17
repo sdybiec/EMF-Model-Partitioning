@@ -4,7 +4,6 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -31,7 +30,12 @@ import com.humanfactor.emf.partitioning.testutil.LibraryManagers;
 import com.humanfactor.emf.partitioning.testutil.LibraryMetamodel;
 
 /**
- * A save whose write fails leaves the partition dirty (spec §6.3, §13.5). EMF marks a resource saved once it has
+ * A save whose write fails in place, after its journal is committed (ADR 0018), stands: it returns, the session reads
+ * what it saved, and the next save, or the next open, finishes the writes. Before 2.4.0 these failures were reported,
+ * and the partitions kept dirty, which is what the tests asserted; a failure before the commit still is
+ * ({@link SaveJournalTest}).
+ *
+ * <p>Before the journal: a save whose write fails leaves the partition dirty (spec §6.3, §13.5). EMF marks a resource saved once it has
  * serialized it, before its output stream is closed or its bytes reach the store, so a write that failed after
  * that looked saved: the next save skipped the partition, eviction could unload it, and its changes were lost, or
  * a half-written file read back. The equivalence property's injected storage failures found it.
@@ -80,12 +84,11 @@ class FailedSaveTest {
         mm.setName(book(root, 0), "edited");
         Partition a = session.partitionOf(book(root, 0));
 
-        assertThrows(UncheckedIOException.class, session::save);
-        assertTrue(a.isDirty(), "the partition whose write failed is still dirty");
-
-        session.save();
+        session.save(); // committed: the torn write in place is finished later
+        assertFalse(a.isDirty(), "the save stands");
         assertEquals("edited", mm.getName(book(LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root(), 0)),
-                "the next save wrote it whole");
+                "an open finishes the save, and reads it whole");
+        session.save();
     }
 
     /**
@@ -125,8 +128,8 @@ class FailedSaveTest {
         Partition made = session.promoteUnsaved(book(root, 0));
         Path madeFile = Path.of(made.resource().getURI().toFileString());
         tear[0] = made.resource().getURI().lastSegment();
-        assertThrows(UncheckedIOException.class, session::save);
-        assertTrue(Files.exists(madeFile), "the failed save left a torn file");
+        session.save(); // committed: the torn write in place is finished by the next save
+        assertTrue(Files.exists(madeFile), "the failed write left a torn file");
 
         session.inlineUnsaved(made);
         session.save();
@@ -186,11 +189,10 @@ class FailedSaveTest {
         Partition a = session.partitionOf(book(root, 0));
 
         fail[0] = true;
-        assertThrows(UncheckedIOException.class, session::save);
-        assertTrue(a.isDirty(), "the partition whose PUT failed is still dirty");
+        session.save(); // committed: the failed PUT is made by the next save
         eviction.setResidentBudget(1);
         eviction.onMemoryPressure();
-        assertTrue(a.isLoaded(), "so eviction keeps it, with its change");
+        assertEquals("edited", mm.getName(book(root, 0)), "evicted or not, the session reads what it saved");
 
         session.save();
         assertEquals("edited", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
@@ -216,11 +218,9 @@ class FailedSaveTest {
 
         session.inlineUnsaved(a);
         assertEquals(null, session.partitionById(a.id()), "the merged partition is gone from the model");
-        assertThrows(UncheckedIOException.class, session::save, "the failed delete is reported");
+        session.save(); // committed: the failed delete is made by the next save
         assertTrue(java.nio.file.Files.exists(file), "its stored copy is still there");
         assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
-        EObject meanwhile = LibraryManagers.branchFragmenting(base, mm).attachModel(rootId).root();
-        assertEquals("A", mm.getName(book(meanwhile, 0)), "the save wrote the content where it is now");
 
         session.save();
         assertTrue(!java.nio.file.Files.exists(file), "the next save deleted it");
@@ -247,7 +247,7 @@ class FailedSaveTest {
         mm.many(root, mm.branches).remove(branch);
 
         fail[0] = true;
-        assertThrows(UncheckedIOException.class, session::save);
+        session.save(); // committed: the failed delete is made by the next save
         assertEquals(null, session.partitionById(a.id()), "branch A's partition is gone from the model");
         assertEquals(null, session.partitionById(book.id()), "and so is the book's, deleted after the failure");
         assertEquals(List.of(), PartitionInvariants.atRest(session, 5));
@@ -276,7 +276,7 @@ class FailedSaveTest {
         session.inlineUnsaved(a); // empties A's catalog shard; the save deletes it, and A's partition file
 
         fail[0] = true;
-        assertThrows(UncheckedIOException.class, session::save, "the failed shard delete is reported");
+        session.save(); // committed: the failed shard delete is made by the next save
         session.save();
 
         PartitionCatalog catalog = new PartitionCatalog(
@@ -341,9 +341,9 @@ class FailedSaveTest {
         assertEquals(a.id(), again.id(), "the same partition, made again");
 
         fail[0] = true;
-        assertThrows(UncheckedIOException.class, session::save, "the stale copy's failed delete is reported");
+        session.save(); // committed: the failed delete, and the writes after it, are made by the next save or open
         assertEquals("A", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
-                "before anything was written: the stored model is still the last saved one");
+                "an open finishes the save, and reads the model whole");
         session.save();
         assertEquals("A", mm.getName(book(overStore(base, s3).attachModel(rootId).root(), 0)),
                 "the model reads back whole");

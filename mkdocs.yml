@@ -98,6 +98,7 @@ nav:
           - adr/0015-bookkeeping-as-an-emf-model.md
           - adr/0016-bookkeeping-is-an-emf-model.md
           - adr/0017-sidecars-as-sharded-emf-resources.md
+          - adr/0018-a-save-commits-through-a-journal.md
       - API reference (Javadoc): api/index.html
   - Research:
       - Experiment plan: research/experiment-plan.md

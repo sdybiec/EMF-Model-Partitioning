@@ -1,0 +1,10 @@
+# Found by the equivalence gate on the save journal (twentieth round), shrunk by delta debugging.
+# The fault fails a write in place after the save's journal is committed; the save stands, its journal pending.
+# Another session then opens the store, and its open finishes that journal. The harness took those writes, and
+# the journal's staged files, for the other session's edit.
+# Fixed in the harness: the other session's commit is what changed after its open (Arm.Tessera.otherSession).
+cell: seed 247895, 2000 objects, ROOT, B = 64, S3, WEIGHTED
+SET_ATTRIBUTE o5b9z-lt returned true
+FAULT 5
+SPLIT o5b9z-1gm
+OTHER REORDER o5b9z-1 books 9 3

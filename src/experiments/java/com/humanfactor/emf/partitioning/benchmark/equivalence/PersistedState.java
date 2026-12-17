@@ -47,8 +47,21 @@ final class PersistedState {
 
     /** The violations, at most {@code limit} of them; empty if none. */
     static List<String> violations(Arm.Tessera tessera, int limit) {
-        URIConverter converter = tessera.manager().resourceSet().getURIConverter();
-        URI base = tessera.base();
+        if (tessera.journalPending()) {
+            // A save committed and has not finished writing in place: the store is what a fresh open makes of it,
+            // which finishes the save first. Judge that, on a copy.
+            return tessera.overRecoveredCopy(copy -> {
+                copy.manager().attachModel(tessera.rootId()); // the open that finishes the save
+                return violations(tessera, copy.manager().resourceSet().getURIConverter(), copy.base(), copy.stored(),
+                        limit);
+            });
+        }
+        return violations(tessera, tessera.manager().resourceSet().getURIConverter(), tessera.base(),
+                tessera::storedPartitionIds, limit);
+    }
+
+    private static List<String> violations(Arm.Tessera tessera, URIConverter converter, URI base,
+            java.util.function.Supplier<Set<String>> storedIds, int limit) {
         DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
         ResourceSet plain = UuidXmi.resourceSet(tessera.mm.pkg);
         plain.setURIConverter(converter);
@@ -95,7 +108,7 @@ final class PersistedState {
             referenced.put(id, targets);
         }
 
-        Set<String> stored = tessera.storedPartitionIds();
+        Set<String> stored = storedIds.get();
         for (String orphan : difference(stored, reached)) {
             add(found, limit, "partition " + orphan + " is stored but not in the model (an orphan)");
         }
