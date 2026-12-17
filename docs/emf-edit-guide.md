@@ -163,6 +163,7 @@ application that uses them depends on these already, and one that does not pulls
 | `EvictionRefresher` | `...partitioning.edit` | a lifecycle listener that schedules a refresh |
 | `ObjectIdComparer` | `...partitioning.jface` | writing an element comparer |
 | `HoldingCommandStack` | `...partitioning.edit` | an undo that fails after an eviction |
+| `TesseraEditorSupport`, `StoreDescriptor` | `...partitioning.edit` | wiring all of the above into an editor |
 
 ### Commands that act on the live object
 
@@ -221,6 +222,37 @@ TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFac
 It finds what a command acts on through EMF.Edit's basic commands (set, add, remove, move, replace), and through
 compound and wrapper commands; an application with commands of its own overrides `objectsOf`. The partitions it
 holds count beyond the eviction budget, so the limit adds to the memory the budget bounds.
+
+### All of it, for an editor
+
+`TesseraEditorSupport` wires the helpers into what an editor does: it opens a store, builds the editing domain on a
+`HoldingCommandStack` with the advisor installed, saves through Tessera and tells the command stack, recognises the
+files Tessera's own save writes (for the editor's resource change listener), validates the whole model, and closes.
+A store is a directory, so an editor opens a small **store descriptor** (`StoreDescriptor`, a `.tessera` properties
+file) that names it, the model's root partition, the eviction budget and the undo history's limit. A new-model
+wizard creates both, with the partitioning strategy read from the packages' fragmenting annotations:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/edit/TesseraEditorSupportTest.java#create -->
+```java
+return TesseraEditorSupport.create(descriptor, "library-store", LibraryFixture.model(mm), budget, mm.pkg);
+```
+
+and an editor opens, edits and saves:
+
+<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/edit/TesseraEditorSupportTest.java#open-edit-save -->
+```java
+try (TesseraEditorSupport support = TesseraEditorSupport.open(descriptor, mm.pkg)) {
+    TesseraEditingDomain domain = support.editingDomain(LibraryFixture.adapterFactory(),
+            errors::add, dropped -> { }); // show failures; tell the user when old edits drop off
+    EObject branch = mm.many(support.root(), mm.branches).get(2);
+    domain.getCommandStack().execute(SetCommand.create(domain, branch,
+            branch.eClass().getEStructuralFeature("name"), "Renamed"));
+    support.save();
+}
+```
+
+The [generated-editor proposal](research/proposal-generated-editor.md) describes how the editor EMF generates is to
+call it.
 
 ## 5. Testing an application under eviction
 

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: an EMF-generated editor that works with Tessera
 
-**Status:** proposed, 2026-12-17. Steps 1 and 2 of the plan, the bundle manifest and undo across an eviction, are
-done; nothing else is built yet.
+**Status:** proposed, 2026-12-17. Steps 1 to 3 of the plan are done: the bundle manifest, undo across an eviction,
+and `TesseraEditorSupport` with the store descriptor. The template overrides and the guide's section are not built
+yet.
 
 EMF generates an editor for a model from its genmodel: a tree, a properties view, an outline, undo and redo, copy
 and paste, validation and save. Most EMF applications start from that editor. The
@@ -129,7 +130,10 @@ that the generated code compiles and that the workbench pieces work.
    `HoldingCommandStackTest` undoes and redoes a rename after its branch's partition would have been evicted, and
    the stored model follows; past the limit, the oldest edit is dropped, its partition released, and the
    application told.
-3. **`TesseraEditorSupport`**, with the store descriptor, tested headless.
+3. **`TesseraEditorSupport`**, with the store descriptor, tested headless. Done: `TesseraEditorSupportTest` creates
+   a store and its descriptor from a model, partitioned along the package's annotations; opens it, edits, saves and
+   finds the edit stored; undoes an edit after an eviction under the descriptor's budget; recognises the store's own
+   files; validates; and closes.
 4. **The template overrides**, and the Tycho build with its SWTBot test.
 5. **The guide:** a section on the generated editor, and the recipe for projects that keep hand edits.
 
