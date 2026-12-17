@@ -367,7 +367,10 @@ every component built and tested. What it does:
   dependency-free client, with a compare-and-set write per partition. A save commits through a journal,
   so a save that stops part way is finished or discarded on the next open
   ([ADR 0018](docs/adr/0018-a-save-commits-through-a-journal.md);
-  [what a save guarantees](docs/partitions.md#3-storage)). Two sessions on one store
+  [what a save guarantees](docs/partitions.md#3-storage)). A save is not isolated:
+  another session that loads partitions while one is being applied can see some from
+  before it and some from after. Nor is it forced to disk: a crash of the process is
+  covered, but a power loss on a local disk can lose or reorder its writes. Two sessions on one store
   never overwrite each other: the second's save fails with a `ConflictException`, and
   `refresh` recovers ([ADR 0008](docs/adr/0008-optimistic-cas-no-last-write-wins.md)). Optional
   lease locks give pessimistic locking across hosts (§13.5). Either store lists what it holds, so
