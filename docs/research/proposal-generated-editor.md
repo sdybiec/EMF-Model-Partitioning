@@ -134,7 +134,21 @@ that the generated code compiles and that the workbench pieces work.
    a store and its descriptor from a model, partitioned along the package's annotations; opens it, edits, saves and
    finds the edit stored; undoes an edit after an eviction under the descriptor's budget; recognises the store's own
    files; validates; and closes.
-4. **The template overrides**, and the Tycho build with its SWTBot test.
+4. **The template overrides**, and the Tycho build with its UI test. Done: `templates/emf-editor` overrides
+   `Editor.javajet` and `manifest.mfjet`; `samples/project-tracker-editor` generates the tracker's plug-ins with them
+   (ModelForge), builds them with Tycho against Eclipse 2026-09, and runs `TrackerEditorTest` in a workbench under
+   Xvfb: a `.tessera` store under a budget of 3 opens in the generated editor, an edit is saved, an edit is undone
+   after browsing evicted its partition, and the stored model has the one and not the other. A CI job of its own
+   runs it, after checking that the checked-in code is what the templates make. The test is a plain JUnit test on
+   the UI thread rather than SWTBot: it drives the editor's API, which was enough to find the bug below. The `.xmi`
+   input case is not tested yet.
+
+   **What it found:** under a budget smaller than the number of partitions a tree shows, the editor livelocked.
+   Reloading a partition resolves its objects; EMF.Edit's content provider refreshes the tree for each resolve; the
+   refresh loads the other partitions, evicting the ones just loaded, and so on. The templates' content providers
+   now ignore resolve notifications for a store, and `EvictionRefresher` no longer schedules a refresh for evictions
+   its own refresh causes (with a test). This is the lazy-tree-content question of §8 showing up as a hang rather
+   than a cost.
 5. **The guide:** a section on the generated editor, and the recipe for projects that keep hand edits.
 
 ## 8. Open questions
