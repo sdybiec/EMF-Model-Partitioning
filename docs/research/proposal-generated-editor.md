@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: an EMF-generated editor that works with Tessera
 
-**Status:** proposed, 2026-12-17. Nothing here is built yet.
+**Status:** proposed, 2026-12-17. Step 1 of the plan, the bundle manifest, is done; nothing else is built yet.
 
 EMF generates an editor for a model from its genmodel: a tree, a properties view, an outline, undo and redo, copy
 and paste, validation and save. Most EMF applications start from that editor. The
@@ -103,7 +103,8 @@ helpers need two changes to that manifest first, found while writing this propos
 - bnd computes imports from the bytecode, so EMF.Edit and JFace became **required** imports. They must be
   `resolution:=optional`, or Tessera's bundle will not resolve where they are not installed.
 
-Both are fixed on the 2.5.0 branch before it is pushed, with a test that reads the manifest.
+Both are fixed on the 2.5.0 branch: the three packages are exported, the EMF.Edit and JFace packages are imported with
+`resolution:=optional`, and `BundleManifestTest` reads the manifest bnd writes and checks both.
 
 ## 6. How to test it
 
@@ -121,8 +122,8 @@ that the generated code compiles and that the workbench pieces work.
 
 ## 7. Plan
 
-1. **The manifest fix** (§5), on the 2.5.0 branch. Done when the bundle exports the three packages and imports
-   EMF.Edit and JFace optionally, and a test checks it.
+1. **The manifest fix** (§5), on the 2.5.0 branch. Done: the bundle exports the three packages and imports EMF.Edit
+   and JFace optionally, and `BundleManifestTest` checks it.
 2. **Undo across an eviction** (§3, U4): `HoldingCommandStack`, with a test of the case above and of the limit. Done
    when an undo after an eviction changes the stored model, and the history's holds stay within the limit.
 3. **`TesseraEditorSupport`**, with the store descriptor, tested headless.
