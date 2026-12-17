@@ -153,12 +153,9 @@ jobs:
       - name: Install the framework
         run: mvn -B -ntp install -DskipTests -Dmaven.javadoc.skip=true
 
+      # Whitespace aside: the code formatter can lay out a line differently here than where the code was generated.
       - name: Check the generated code matches the templates
-        run: |
-          samples/project-tracker-editor/regenerate.sh
-          git status --porcelain samples/project-tracker-editor
-          git diff --exit-code -- samples/project-tracker-editor
-          test -z "$(git status --porcelain --untracked-files=all samples/project-tracker-editor | grep -v '/generator/target/')"
+        run: samples/project-tracker-editor/regenerate.sh --check
 
       - name: Build the editor and run its UI test
         run: xvfb-run -a mvn -B -ntp -f samples/project-tracker-editor/pom.xml verify
