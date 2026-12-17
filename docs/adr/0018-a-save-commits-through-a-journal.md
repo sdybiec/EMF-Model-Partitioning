@@ -49,7 +49,11 @@ and throws a `ConflictException`, and what it wrote stays changed against its ol
 - **A finished journal goes first.** If a journal cannot be deleted once its save is applied, the session's next save
   deletes it before anything else, and fails if it cannot: an open would otherwise apply it again over newer saves.
 - **Cost.** Each written byte is written twice, staged and then in place, and each save writes and deletes one
-  journal. Partition and shard reads are unchanged.
+  journal. Partition and shard reads are unchanged. On the H2 primary cell, a one-change save took 1.11 times as
+  long at 10⁴ objects (4.65 against 4.19 ms, medians) and 1.07 times at 10⁶ (6.85 against 6.40 ms), and wrote
+  19,651 bytes in 3 files instead of 9,808 in 1
+  ([measurements](../research/results/raw/2026-12-17-9a813c4-save-journal-cost/README.md); a cloud machine,
+  exploratory).
 - **Durability.** Neither the staged files nor the journal is forced to disk. A crash of the process is covered; a
   power loss on a local disk that reorders writes is not.
 - **Format.** A store that has a pending journal must not be opened by a version before 2.4.0, which would not see
