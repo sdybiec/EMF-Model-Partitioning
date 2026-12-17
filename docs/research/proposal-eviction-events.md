@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: eviction events, and a test application for EMF applications
 
-**Status:** proposed, 2026-12-17. Step 1 of the plan is done: resource-level notifications reach an adapter on each
-partition resource, for every eviction and reload, under both access modes (§7).
+**Status:** proposed, 2026-12-17. Steps 1, 2, 3 and 5 of the plan are done, and step 4 is drafted (§7, §9).
 
 Tessera's eviction has been opt-in throughout 2.x. Lazy loading keeps opening a model cheap, and Tessera always does
 it. Eviction limits how many partitions stay in memory as an application keeps using the model, and only an
@@ -244,6 +243,27 @@ with EMF.Edit's reflective item providers over the library test model, and close
 advisor yields when a pass has nothing else to evict, so it needs headroom in the budget. The sample's harness can use
 them once 2.4.0 is on Maven Central, as its build against Central needs; until then they are tested in the framework.
 
-**Not yet run.** The EMF Transaction cells: the sample depends on the released jar, which does not include Tessera's
-EMF Transaction access strategy (it is built only under the framework's `emf-transaction` profile). They need either
-that strategy in the jar, or the harness run from the framework's own EMF Transaction tests.
+**Step 5 (2026-12-17).** The equivalence harness has two editor operations, drawn only by runs made
+`withEditor()`, so existing seeds draw the same sequences:
+
+- `SELECT` keeps a book as an editor's selection. A `REOPEN` clears it.
+- `SET_SELECTED` sets the selected book's title with an EMF.Edit `SetCommand` on a `BasicCommandStack` whose
+  `handleError` rethrows, after re-resolving the selection with `current`.
+
+`EditorEquivalenceTest` runs them in eight cells (hubs `ROOT` and `SHARDED`, budgets 4 and 64, each storage) under
+plain access, comparing the stored model with the same operations on a model in one resource. It found two things:
+
+1. **A bug in `current`, fixed in 2.4.0.** It resolved a dead copy through the partition its proxy names. When a merge
+   or split had since moved the object, and a save deleted that partition's file, it threw a failed read instead of
+   finding the object; when the partition had been removed, it threw instead of returning `null`. It now follows the
+   object to where it is now, as proxy resolution does, and returns `null` only when that partition is deleted or no
+   longer stored. `EvictionEventsTest` has a case for each.
+2. **A harness rule.** An injected read failure can interrupt a `SELECT`, since selecting loads the book's partition.
+   An editor's user would select again, so the harness retries it once.
+
+With both, 192 sequences (24 a cell) ran with no divergence. The EMF Transaction cells are not run yet: the harness's
+editing domain is a plain one, and a transactional one needs its own command stack.
+
+**Not yet run (step 2).** The EMF Transaction cells: the sample depends on the released jar, which does not include
+Tessera's EMF Transaction access strategy (it is built only under the framework's `emf-transaction` profile). They
+need either that strategy in the jar, or the harness run from the framework's own EMF Transaction tests.

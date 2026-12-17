@@ -544,12 +544,24 @@ public final class EquivalenceRun implements AutoCloseable {
         return tessera.unloads();
     }
 
+    /** Whether {@link #generate} draws the editor's operations too ({@link Op#EDITOR}). */
+    private boolean editor;
+
+    /**
+     * Draw the editor's operations too: a kept selection, and edits to it through EMF.Edit's command stack after
+     * {@code current} (ADR 0019). Off by default, so that other runs draw what they drew before.
+     */
+    public EquivalenceRun withEditor() {
+        editor = true;
+        return this;
+    }
+
     /** A random operation valid against the current model; a save if none can be drawn. */
     public Op generate(Random random) {
         Set<String> local = tessera.librariesInRootPartition();
         for (int attempt = 0; attempt < 50; attempt++) {
             Op op = Op.generate(monolith, random, local, idPrefix + ops.size() + "x" + attempt,
-                    cell.access() == Access.EMF_TRANSACTION, otherSessions());
+                    cell.access() == Access.EMF_TRANSACTION, otherSessions(), editor);
             if (op != null) {
                 return op;
             }
@@ -730,6 +742,24 @@ public final class EquivalenceRun implements AutoCloseable {
                     retried = true;
                     if (retryAfterReadFailure(op, attempt)) {
                         // The retry's save failed on a write fault that had not fired yet: a failed save, as below.
+                        failed = true;
+                        storeInconsistent = "an injected failure interrupted " + describe(op);
+                        Totals.FAULTS.incrementAndGet();
+                    }
+                } else if (readFailed && op.type() == Op.Type.SELECT) {
+                    // Selecting loaded the book's partition, and that read failed: the editor shows the failure, and
+                    // the user selects again. Nothing was written. The retry may fail on a write fault armed and not
+                    // yet reached (the save that eviction makes as the selection ends): a failed save, as below.
+                    retried = true;
+                    Totals.READ_FAULTS.incrementAndGet();
+                    checkInvariants(false, "right after an injected read failure interrupted " + describe(op));
+                    heldReport();
+                    try {
+                        attempt.run();
+                    } catch (RuntimeException again) {
+                        if (!FaultInjector.causedBy(again) || FaultInjector.causedByRead(again)) {
+                            throw mismatch("Tessera threw retrying " + describe(op) + ": " + again, again);
+                        }
                         failed = true;
                         storeInconsistent = "an injected failure interrupted " + describe(op);
                         Totals.FAULTS.incrementAndGet();

@@ -9,12 +9,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.emf.common.command.BasicCommandStack;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.xmi.XMLResource;
+import org.eclipse.emf.edit.command.SetCommand;
+import org.eclipse.emf.edit.domain.AdapterFactoryEditingDomain;
+import org.eclipse.emf.edit.provider.ComposedAdapterFactory;
+import org.eclipse.emf.edit.provider.ReflectiveItemProviderAdapterFactory;
 
 import com.humanfactor.emf.partitioning.benchmark.LoadCounter;
 import com.humanfactor.emf.partitioning.benchmark.UuidXmi;
@@ -52,6 +57,50 @@ abstract class Arm {
         this.name = name;
         this.mm = mm;
         this.dir = dir;
+    }
+
+    /** The book an editor keeps selected ({@link Op.Type#SELECT}), or {@code null}. */
+    private EObject selection;
+    /** The editing domain the editor's commands run in, over the resource set it was made for. */
+    private AdapterFactoryEditingDomain editing;
+
+    /** Keep {@code object}, as an editor keeps its selection; {@code null} clears it. */
+    void select(EObject object) {
+        selection = object;
+    }
+
+    /** The kept selection, as it was kept: on Tessera, possibly a dead copy. */
+    EObject selection() {
+        return selection;
+    }
+
+    /** The live object {@code object} stands for: on the monolith, itself; on Tessera, {@code manager.current}. */
+    EObject current(EObject object) {
+        return object;
+    }
+
+    /**
+     * Set the kept book's title through EMF.Edit's command stack, as an editor adapted to Tessera does (ADR 0019): the
+     * live object first, then a {@code SetCommand}. Nothing if there is no selection, or it was deleted. The command
+     * stack reports a failure rather than logging it, as the adoption guide asks, so Tessera's throwing is seen.
+     */
+    void setSelectedTitle(String title) {
+        EObject live = current(selection);
+        if (live == null) {
+            return;
+        }
+        ResourceSet resourceSet = live.eResource() == null ? null : live.eResource().getResourceSet();
+        if (editing == null || editing.getResourceSet() != resourceSet) {
+            BasicCommandStack stack = new BasicCommandStack() {
+                @Override
+                protected void handleError(Exception exception) {
+                    throw exception instanceof RuntimeException runtime ? runtime : new IllegalStateException(exception);
+                }
+            };
+            editing = new AdapterFactoryEditingDomain(
+                    new ComposedAdapterFactory(new ReflectiveItemProviderAdapterFactory()), stack, resourceSet);
+        }
+        editing.getCommandStack().execute(SetCommand.create(editing, live, mm.bookTitle, title));
     }
 
     /** The model's root, looked up afresh. */
@@ -821,6 +870,11 @@ abstract class Arm {
 
         DefaultPartitionManager manager() {
             return manager;
+        }
+
+        @Override
+        EObject current(EObject object) {
+            return manager.current(object);
         }
 
         DefaultEvictionManager eviction() {
