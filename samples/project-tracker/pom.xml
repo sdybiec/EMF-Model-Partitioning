@@ -46,6 +46,46 @@
       <version>2.4.0</version>
     </dependency>
 
+    <!-- EMF.Edit, for the item providers generated from the genmodel (com.example.tracker.provider): what an
+         editor built on EMF.Edit uses. Plain Java; it needs no SWT or Eclipse workbench. -->
+    <dependency>
+      <groupId>org.eclipse.emf</groupId>
+      <artifactId>org.eclipse.emf.edit</artifactId>
+      <version>2.23.0</version>
+    </dependency>
+    <!-- Compile only: the generated TrackerEditPlugin has an inner class for running inside Eclipse, which extends
+         org.eclipse.core.runtime.Plugin. Outside Eclipse that class is never loaded, so nothing of it is needed at
+         run time. -->
+    <dependency>
+      <groupId>org.eclipse.platform</groupId>
+      <artifactId>org.eclipse.core.runtime</artifactId>
+      <version>3.34.200</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.platform</groupId>
+      <artifactId>org.eclipse.osgi</artifactId>
+      <version>3.23.100</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.platform</groupId>
+      <artifactId>org.eclipse.equinox.common</artifactId>
+      <version>3.20.400</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -119,6 +159,68 @@
                   <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
                   <addCompileSourceRoot>false</addCompileSourceRoot>
                   <checkStaleness>false</checkStaleness>
+                </configuration>
+              </execution>
+              <execution>
+                <!-- The edit code (com.example.tracker.provider): the item providers an EMF.Edit editor uses. Written
+                     apart, then copied below: its Java to src/main/java, its plugin.properties and icons, which
+                     TrackerEditPlugin reads from the classpath, to src/main/resources. -->
+                <id>generate-tracker-edit</id>
+                <goals>
+                  <goal>generate</goal>
+                </goals>
+                <configuration>
+                  <genmodel>${project.basedir}/model/tracker.genmodel</genmodel>
+                  <projectTypes>
+                    <projectType>EDIT</projectType>
+                  </projectTypes>
+                  <editOutputDirectory>${project.build.directory}/generated-edit</editOutputDirectory>
+                  <addCompileSourceRoot>false</addCompileSourceRoot>
+                  <checkStaleness>false</checkStaleness>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>copy-edit-sources</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>copy-resources</goal>
+                </goals>
+                <configuration>
+                  <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
+                  <resources>
+                    <resource>
+                      <directory>${project.build.directory}/generated-edit</directory>
+                      <includes>
+                        <include>**/*.java</include>
+                      </includes>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
+              <execution>
+                <id>copy-edit-resources</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>copy-resources</goal>
+                </goals>
+                <configuration>
+                  <outputDirectory>${project.basedir}/src/main/resources</outputDirectory>
+                  <resources>
+                    <resource>
+                      <directory>${project.build.directory}/generated-edit</directory>
+                      <includes>
+                        <include>plugin.properties</include>
+                        <include>icons/**</include>
+                      </includes>
+                    </resource>
+                  </resources>
                 </configuration>
               </execution>
             </executions>
