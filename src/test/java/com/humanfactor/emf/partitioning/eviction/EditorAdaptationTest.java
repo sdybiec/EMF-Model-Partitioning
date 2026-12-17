@@ -175,7 +175,9 @@ class EditorAdaptationTest {
     @Test
     void anAdvisorKeepsTheSelectionLoaded() {
         List<String> seen = script(4, (editor, browse) -> {
+            // snippet:start advisor
             editor.eviction.setAdvisor(partition -> partition.id().equals(editor.selectedPartition));
+            // snippet:end advisor
             browse.run();
         });
         assertEquals(List.of("dead copy false", "shown Branch 0", "can undo true", "stored Renamed"), seen);
@@ -186,7 +188,9 @@ class EditorAdaptationTest {
         List<String> seen = script(2, (editor, browse) -> {
             browse.run();
             assertTrue(editor.selection.eIsProxy(), "evicted, as unadapted");
+            // snippet:start current
             editor.selection = editor.manager.current(editor.selection); // before building the command
+            // snippet:end current
         });
         assertEquals(List.of("dead copy false", "shown Branch 0", "can undo true", "stored Renamed"), seen);
     }
@@ -195,6 +199,7 @@ class EditorAdaptationTest {
     void aListenerReplacesTheSelectionWhenItsPartitionGoes() {
         int[] replaced = {0};
         List<String> seen = script(2, (editor, browse) -> {
+            // snippet:start listener
             editor.manager.addLifecycleListener(new PartitionLifecycleListener() {
                 @Override
                 public void evicted(List<Partition> partitions) {
@@ -204,6 +209,7 @@ class EditorAdaptationTest {
                     }
                 }
             });
+            // snippet:end listener
             browse.run();
         });
         assertFalse(replaced[0] == 0, "the listener was told the selection's partition went");

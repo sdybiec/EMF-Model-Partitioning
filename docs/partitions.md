@@ -178,6 +178,9 @@ From 2.4.0, Tessera tells it in its own terms ([ADR 0019](adr/0019-events-when-p
   nothing else can go. Advice, not a veto, so it needs a budget with room beyond what is in use.
 - **`manager.current(object)`**: the live object for a dead copy, loading its partition; `null` if it was deleted.
 
+What an editor built on EMF.Edit changes to use them is in [Adopting Tessera in an EMF.Edit
+application](emf-edit-guide.md).
+
 ## 3. Storage
 
 **On a local file system**, a model's store is a directory:
