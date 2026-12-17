@@ -4,20 +4,26 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.FileURIHandlerImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
 
 import com.humanfactor.emf.partitioning.store.LocalFileSystemStore;
 import com.humanfactor.emf.partitioning.strategy.PartitioningStrategy;
@@ -139,6 +145,37 @@ class SaveJournalTest {
         try (Stream<Path> left = Files.list(journalDirectory())) {
             assertEquals(List.of(), left.toList(), "the lost save's journal is dropped, not replayed on every open");
         }
+    }
+
+    @Test
+    void aSaveThatFailsBeforeItsCommitIsReportedAndChangesNothingStored() throws IOException {
+        URI base = URI.createFileURI(tmp.toString());
+        String rootId = saved(base);
+        Path branch = branchFile(base, rootId);
+        String stored = Files.readString(branch);
+
+        DefaultPartitionManager session = manager(base);
+        boolean[] fail = {true};
+        session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
+            @Override
+            public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
+                if (fail[0] && uri.toString().contains("/" + SaveJournal.DIRECTORY + "/")) {
+                    fail[0] = false;
+                    throw new IOException("disk full"); // the first write the save stages
+                }
+                return super.createOutputStream(uri, options);
+            }
+        });
+        EObject root = session.attachModel(rootId).root();
+        EObject first = (EObject) ((List<?>) root.eGet(mm.branches)).get(0);
+        mm.setName(first, "Edited");
+        Partition partition = session.partitionOf(first);
+
+        assertThrows(UncheckedIOException.class, session::save, "a failure before the commit is reported");
+        assertTrue(partition.isDirty(), "and what the save was writing stays changed");
+        assertEquals(stored, Files.readString(branch), "nothing stored has changed");
+        session.save();
+        assertEquals("Edited", branchName(base, rootId), "the next save writes it");
     }
 
     @Test

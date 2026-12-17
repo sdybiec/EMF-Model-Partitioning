@@ -719,6 +719,10 @@ abstract class Arm {
         }
 
         /** The injected read failures that have fired in this arm's sessions so far. */
+        long writesFailed() {
+            return faults.writesFailed();
+        }
+
         long readsFailed() {
             return faults.readsFailed();
         }
@@ -749,9 +753,39 @@ abstract class Arm {
          * storage this session is still writing.
          */
         List<String> storedDumpAfterCrash() {
+            return overRecoveredCopy(copy -> Dump.of(copy.manager().attachModel(rootId).root(), true));
+        }
+
+        /** A copy of the storage, opened by {@code manager} over {@code base}; its stored partition IDs on demand. */
+        record Copy(DefaultPartitionManager manager, URI base, java.util.function.Supplier<java.util.Set<String>> stored) {
+        }
+
+        /** Whether a save of this session's left a journal to finish: committed, not yet applied in place. */
+        boolean journalPending() {
             if (s3 != null) {
-                return Dump.of(managerOver(base, s3.copy(), false, EquivalenceRun.Access.PLAIN)
-                        .attachModel(rootId).root(), true);
+                return s3.list(S3_PREFIX + "/journal/").stream().anyMatch(key -> key.endsWith(".journal"));
+            }
+            Path journal = Path.of(base.toFileString()).resolve("journal");
+            if (!Files.isDirectory(journal)) {
+                return false;
+            }
+            try (var files = Files.list(journal)) {
+                return files.anyMatch(file -> file.toString().endsWith(".journal"));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        /**
+         * Run {@code body} over a copy of the storage as a fresh process opens it: a fresh manager, which recovers
+         * what a save left unfinished, given with the copy's stored partition IDs once that recovery has run. A copy,
+         * so the recovery leaves alone the storage this session is still writing.
+         */
+        <T> T overRecoveredCopy(java.util.function.Function<Copy, T> body) {
+            if (s3 != null) {
+                InMemoryS3Api copy = s3.copy();
+                DefaultPartitionManager fresh = managerOver(base, copy, false, EquivalenceRun.Access.PLAIN);
+                return body.apply(new Copy(fresh, base, () -> storedPartitionIds(copy, base)));
             }
             Path from = Path.of(base.toFileString());
             Path copy;
@@ -771,8 +805,9 @@ abstract class Arm {
                 throw new UncheckedIOException(e);
             }
             try {
-                return Dump.of(managerOver(URI.createFileURI(copy.toString()), null, false,
-                        EquivalenceRun.Access.PLAIN).attachModel(rootId).root(), true);
+                URI over = URI.createFileURI(copy.toString());
+                DefaultPartitionManager fresh = managerOver(over, null, false, EquivalenceRun.Access.PLAIN);
+                return body.apply(new Copy(fresh, over, () -> storedPartitionIds(null, over)));
             } finally {
                 try (var files = Files.walk(copy)) {
                     files.sorted(java.util.Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
@@ -804,6 +839,11 @@ abstract class Arm {
 
         /** The partitions the storage holds, by ID: partition files, or partition objects in the store. */
         java.util.Set<String> storedPartitionIds() {
+            return storedPartitionIds(s3, base);
+        }
+
+        /** The partitions stored over {@code base}, in {@code s3} if not {@code null}, else in files. */
+        private java.util.Set<String> storedPartitionIds(InMemoryS3Api s3, URI base) {
             DefaultPartitionUriResolver resolver = new DefaultPartitionUriResolver(base);
             java.util.Set<String> ids = new java.util.TreeSet<>();
             if (s3 != null) {

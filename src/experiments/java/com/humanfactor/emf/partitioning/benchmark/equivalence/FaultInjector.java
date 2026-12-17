@@ -64,6 +64,7 @@ final class FaultInjector {
     private boolean observing;
     private long readsSeen;
     private long readsFailed;
+    private long writesFailed;
 
     /** Run after each of Tessera's writes and deletes that succeeds ({@link #afterEachWrite}); {@code null}: none. */
     private Runnable afterWrite;
@@ -154,6 +155,11 @@ final class FaultInjector {
         return readsFailed;
     }
 
+    /** The writes and deletes failed so far. */
+    long writesFailed() {
+        return writesFailed;
+    }
+
     /** Every write and delete so far, armed or not: how many storage operations something made. */
     long seen() {
         return seen;
@@ -169,7 +175,11 @@ final class FaultInjector {
             return false;
         }
         countdown--;
-        return countdown == 0;
+        if (countdown == 0) {
+            writesFailed++;
+            return true;
+        }
+        return false;
     }
 
     /** Whether {@code thrown}, or anything that caused it, is an injected read failure. */

@@ -4,13 +4,13 @@ package com.humanfactor.emf.partitioning.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -149,9 +149,9 @@ class RefreshAfterRepartitionTest {
         session.resourceSet().getURIConverter().getURIHandlers().add(0, new FileURIHandlerImpl() {
             @Override
             public OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException {
-                if (fail[0] && !uri.toString().contains("/partitions/")) {
+                if (fail[0] && !uri.toString().contains("/partitions/") && !uri.toString().contains("/journal/")) {
                     fail[0] = false;
-                    throw new IOException("disk full"); // the first sidecar write, after the partitions'
+                    throw new IOException("disk full"); // the first sidecar write in place, after the partitions'
                 }
                 return super.createOutputStream(uri, options);
             }
@@ -162,7 +162,7 @@ class RefreshAfterRepartitionTest {
         Path aFile = Path.of(a.resource().getURI().toFileString());
         session.inlineUnsaved(a);
         fail[0] = true;
-        assertThrows(UncheckedIOException.class, session::save);
+        session.save(); // committed (ADR 0018): the write that fails in place is finished later
 
         EObject fresh = session.refresh(session.partitionById(rootId));
         assertEquals("A", mm.getName(book(fresh, 0)), "the root's stored copy holds A's content");
@@ -289,13 +289,13 @@ class RefreshAfterRepartitionTest {
     }
 
     /**
-     * B's book becomes a partition. The save writes A, whose book refers to it, naming the book's new partition, and
-     * then fails writing B: neither B's copy nor the book's partition is stored as the split left them. A is evicted,
-     * and B is refreshed, which undoes the split. A is not loaded, so only the reverse-reference index finds it: it
-     * must be rewritten all the same, or its stored reference names a file never written.
+     * B's book becomes a partition. The save commits, then writes A, whose book refers to it, naming the book's new
+     * partition, and fails writing B in place. The save is committed (ADR 0018): a refresh of B reads B as the save
+     * left it, so the split stays, and the next save finishes writing it. A, evicted meanwhile, keeps a stored reference
+     * that resolves.
      */
     @Test
-    void anEvictedReferrerAFailedSaveStoredIsRewrittenWhenARefreshUndoesTheSplit() {
+    void aRefreshAfterASaveThatFailedWhileApplyingKeepsTheCommittedSplit() {
         URI base = URI.createFileURI(tmp.toString());
         String rootId = persist(base);
         DefaultPartitionManager session = LibraryManagers.branchFragmenting(base, mm);
@@ -316,12 +316,12 @@ class RefreshAfterRepartitionTest {
         mm.many(book(root, 0), mm.relatedBooks).get(0); // A's reference to B's book, resolved
         Partition made = session.promoteUnsaved(book(root, 1));
         fail[0] = b.resource().getURI().lastSegment(); // A is registered before B: written first
-        assertThrows(UncheckedIOException.class, session::save);
+        session.save(); // committed (ADR 0018): the write that fails in place is finished later
         assertFalse(a.isDirty(), "A was written, naming the book's partition");
         a.resource().unload(); // evicted
 
         session.refresh(b);
-        assertNull(session.partitionById(made.id()), "B's stored copy holds the book: the split is undone");
+        assertNotNull(session.partitionById(made.id()), "the save committed the split: a refresh does not undo it");
         session.save();
         assertEquals(List.of(), PartitionInvariants.saved(session, 5));
 
