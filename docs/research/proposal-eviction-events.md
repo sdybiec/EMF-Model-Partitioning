@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: EPL-2.0 -->
 # Proposal: eviction events, and a test application for EMF applications
 
-**Status:** proposed, 2026-12-17. Steps 1, 2, 3 and 5 of the plan are done, and step 4 is drafted (§7, §9).
+**Status:** proposed, 2026-12-17. Steps 1, 2, 3, 5 and 6 of the plan are done, and step 4 is drafted (§7, §9).
 
 Tessera's eviction has been opt-in throughout 2.x. Lazy loading keeps opening a model cheap, and Tessera always does
 it. Eviction limits how many partitions stay in memory as an application keeps using the model, and only an
@@ -263,6 +263,23 @@ plain access, comparing the stored model with the same operations on a model in 
 
 With both, 192 sequences (24 a cell) ran with no divergence. The EMF Transaction cells are not run yet: the harness's
 editing domain is a plain one, and a transactional one needs its own command stack.
+
+**Step 6 (2026-12-17).** The sample has a demo editor, `com.example.tracker.editor.TrackerEditor`, on SWT and JFace
+over the generated item providers, with Tessera under an eviction budget and the adaptations of the guide. It is not
+the editor EMF generates: EMF.Edit UI, which connects item providers to the workbench's viewers, is published only to
+Eclipse's p2 update sites, not to Maven Central, which the sample builds from. Generating and building that editor
+needs a Tycho build against p2. `EditorSmokeTest` drives the demo through its widgets under a virtual display, and CI
+runs it under `xvfb-run`. It found three things the harness without a UI could not:
+
+1. **A viewer cannot find a live object by a dead copy.** JFace finds elements by Java identity; after an eviction the
+   tree holds dead copies, so selecting or revealing the live object did nothing, and every case failed. An element
+   comparer that compares by object ID fixes it; the guide now says so.
+2. **The advisor needs two partitions of headroom, not one.** With the selection's project in use and the user
+   expanding the others in turn, the selection's project went under a budget of three and stayed under four: a pass
+   also spares the partitions loaded just before the one it makes room for.
+3. **A tree that shows a containment across partitions loads all of it.** To label a portfolio's projects, the item
+   providers resolve each one: opening a portfolio of eight projects unloaded 22 partitions before the user did
+   anything. Labels stay right, since dead copies keep their values; the guide describes the ways to avoid the loads.
 
 **Not yet run (step 2).** The EMF Transaction cells: the sample depends on the released jar, which does not include
 Tessera's EMF Transaction access strategy (it is built only under the framework's `emf-transaction` profile). They
