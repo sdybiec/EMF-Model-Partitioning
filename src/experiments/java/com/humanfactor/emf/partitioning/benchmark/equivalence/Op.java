@@ -65,8 +65,22 @@ record Op(Type type, List<String> args) {
          * Another session on the same object store makes an edit and commits it ({@code Arm.Tessera#otherSession}):
          * its arguments are the edit, as an operation. Only on object-store cells with plain access.
          */
-        OTHER
+        OTHER,
+        /**
+         * Keep a reference to a book, as an editor keeps its selection while the user browses elsewhere: its argument
+         * is the book. Drawn only by a run with editor operations ({@link EquivalenceRun#withEditor}).
+         */
+        SELECT,
+        /**
+         * Set the kept book's title through EMF.Edit's command stack, as an editor adapted to Tessera does: it first
+         * asks for the live object ({@code PartitionManager.current}), so a book whose partition was evicted, split,
+         * merged or reloaded since it was selected is edited all the same (ADR 0019). Its argument is the title.
+         */
+        SET_SELECTED
     }
+
+    /** The operations only a run with editor operations draws. */
+    static final Set<Type> EDITOR = EnumSet.of(Type.SELECT, Type.SET_SELECTED);
 
     /** The operations only an EMF Transaction cell has. */
     static final Set<Type> UNDO_REDO = EnumSet.of(Type.UNDO, Type.REDO);
@@ -77,7 +91,7 @@ record Op(Type type, List<String> args) {
 
     /** The operations that edit the model, as an application does, rather than call the partition manager. */
     static final Set<Type> EDITS = EnumSet.complementOf(EnumSet.of(Type.SAVE, Type.EVICT_NOW, Type.REOPEN, Type.SPLIT,
-            Type.MERGE, Type.REFRESH, Type.UNDO, Type.REDO, Type.FAULT, Type.FAULT_READ, Type.OTHER));
+            Type.MERGE, Type.REFRESH, Type.UNDO, Type.REDO, Type.FAULT, Type.FAULT_READ, Type.OTHER, Type.SELECT));
 
     /**
      * The edits another session makes ({@code OTHER}): ones that change a partition's content alone, so neither
@@ -97,7 +111,8 @@ record Op(Type type, List<String> args) {
             Map.entry(Type.SAVE, 6), Map.entry(Type.EVICT_NOW, 6), Map.entry(Type.REOPEN, 2),
             Map.entry(Type.SPLIT, 3), Map.entry(Type.MERGE, 3), Map.entry(Type.REFRESH, 3),
             Map.entry(Type.UNDO, 5), Map.entry(Type.REDO, 3),
-            Map.entry(Type.FAULT, 3), Map.entry(Type.FAULT_READ, 3), Map.entry(Type.OTHER, 4));
+            Map.entry(Type.FAULT, 3), Map.entry(Type.FAULT_READ, 3), Map.entry(Type.OTHER, 4),
+            Map.entry(Type.SELECT, 4), Map.entry(Type.SET_SELECTED, 8));
 
     static final String REGION = "Writer region";
 
@@ -133,7 +148,20 @@ record Op(Type type, List<String> args) {
     /** As {@link #generate(Arm.Monolith, Random, Set, String, boolean)}, and {@code OTHER} too if {@code other}. */
     static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId, boolean undo,
                        boolean other) {
+        return generate(monolith, random, local, newId, undo, other, false);
+    }
+
+    /**
+     * As {@link #generate(Arm.Monolith, Random, Set, String, boolean, boolean)}, and the editor's operations too if
+     * {@code editor}. Without it, what is drawn is what it was before they were added: a type left out adds nothing
+     * to the weights, so the same seed draws the same sequence.
+     */
+    static Op generate(Arm.Monolith monolith, Random random, Set<String> local, String newId, boolean undo,
+                       boolean other, boolean editor) {
         Set<Type> allowed = EnumSet.allOf(Type.class);
+        if (!editor) {
+            allowed.removeAll(EDITOR);
+        }
         if (!undo) {
             allowed.removeAll(UNDO_REDO);
         }
@@ -214,6 +242,8 @@ record Op(Type type, List<String> args) {
             case REFRESH -> random.nextInt(3) == 0
                     ? orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book))) // a split book's
                     : op(type, id(branch));
+            case SELECT -> orNull(pick(mm.many(branch, mm.books), random), book -> op(type, id(book)));
+            case SET_SELECTED -> monolith.selection() == null ? null : op(type, "Title-" + newId);
         };
     }
 
@@ -326,7 +356,8 @@ record Op(Type type, List<String> args) {
             case ADD_LOAN -> List.of(args.get(0), args.get(2), args.get(3));
             case MOVE_BOOK, SET_AUTHOR, SET_LOAN_ITEM -> List.of(args.get(0), args.get(1));
             case REORDER -> List.of(args.get(0));
-            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT, FAULT_READ -> List.of();
+            case SELECT -> List.of(args.get(0));
+            case ADD_BRANCH, SAVE, EVICT_NOW, REOPEN, UNDO, REDO, FAULT, FAULT_READ, SET_SELECTED -> List.of();
             case OTHER -> inner().operands();
         };
     }
@@ -504,7 +535,12 @@ record Op(Type type, List<String> args) {
                 case REDO -> arm.redo();
                 case SAVE -> arm.save();
                 case EVICT_NOW -> arm.evictNow();
-                case REOPEN -> arm.reopen();
+                case REOPEN -> {
+                    arm.reopen();
+                    arm.select(null); // an editor that reopens the model starts with no selection
+                }
+                case SELECT -> arm.select(at.get(args.get(0)));
+                case SET_SELECTED -> arm.setSelectedTitle(args.get(0));
                 case SPLIT -> arm.split(at.get(args.get(0)));
                 case MERGE -> arm.merge(at.get(args.get(0)));
                 case REFRESH -> arm.refresh(at.get(args.get(0)));
