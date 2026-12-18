@@ -179,9 +179,12 @@ Eviction can only reach the budget if what it cannot evict fits under it:
   narrowly and `unpin` promptly; keep `Σ(pinned sizes)` well under budget.
 - **Holds — keep references live across evictions.** Eviction unloads a partition with EMF's
   `unload()`, which turns its objects into proxies in place. A reference your code keeps across an
-  eviction is then stale: it reads its attributes as last loaded, a write through it throws
-  `StaleObjectException` rather than be lost (`setStaleWritePolicy(StaleWritePolicy.IGNORE)` lets it be
-  lost silently, as EMF does), it is no longer `==` to the object navigation returns, and adapters
+  eviction is then stale: it reads its attributes as last loaded, a write through it to an attribute,
+  a containment or a one-way reference throws `StaleObjectException` rather than be lost
+  (`setStaleWritePolicy(StaleWritePolicy.IGNORE)` lets it be lost silently, as EMF does; a write to a
+  two-way reference cannot be told from EMF keeping the other end consistent, and is not detected; a
+  write to a one-way reference was not detected up to 2.5.0), it is no longer `==` to the object
+  navigation returns, and adapters
   attached to it are gone (an
   `EContentAdapter` on the resource set attaches itself to the reloaded objects). Re-navigate from a
   resident root to get the live object, or hold the objects you keep, which keeps their partitions

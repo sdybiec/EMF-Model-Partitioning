@@ -108,7 +108,9 @@ There is no 2.4.0: the changes made for it were released in 2.5.0.
 - **A write to an object of an evicted partition throws `StaleObjectException`.** Eviction unloads
   a partition by turning its objects into proxies in place, and a reference your code kept across
   the eviction is a dead copy. In 1.x a write to an attribute or a containment through it changed
-  the dead copy and was silently lost; now it throws. Re-navigate from a live object to get the
+  the dead copy and was silently lost; now it throws, and after 2.5.0 so does a write to a one-way
+  reference. A write to a two-way reference is not detected, since EMF itself writes there to keep
+  the other end consistent. Re-navigate from a live object to get the
   reloaded one, or keep the partition loaded with `manager.hold(...)`.
   `manager.setStaleWritePolicy(StaleWritePolicy.IGNORE)` restores the 1.x behaviour. See the
   [configuration guide](docs/configuration-guide.md) on holds.
