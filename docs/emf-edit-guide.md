@@ -320,49 +320,16 @@ change.
 
 ## 5. Testing an application under eviction
 
-The eviction test kit (`com.humanfactor.emf.partitioning.testkit.EvictionTestKit`, 2.5.0) runs the application's
-own script of what it does with its model, on the model in one resource with no Tessera, and on the same model under
-Tessera, without eviction and under each budget given. It reports each step whose result differs from the
-one-resource cell, and each object of the stored model that does. The application gives it its model, built in
-memory, and its manager's configuration:
+The [eviction test kit](eviction-test-kit.md) (`EvictionTestKit`, in Tessera's jar from 2.5.0) runs the
+application's own script of what it does with its model on the model in one resource with no Tessera, and on the
+same model under Tessera, without eviction and under each budget given. It reports each step whose result differs
+from the one-resource cell, and each object of the stored model that does.
 
-<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/testkit/EvictionTestKitTest.java#test-kit -->
-```java
-return EvictionTestKit.builder()
-        .model(() -> LibraryFixture.model(mm))
-        .manager(base -> LibraryManagers.branchFragmenting(base, mm))
-        .budgets(2, 8)
-        .directory(dir);
-```
-
-The script works on the model the session opened, records what the application would see with `observe` and
-`step`, and saves and reopens as the application does. An observation is compared by its text, so it should not show
-identities or hash codes:
-
-<!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/testkit/EvictionTestKitTest.java#test-kit-script -->
-```java
-return session -> {
-    AdapterFactoryEditingDomain domain = tesseraDomain && session.partitioned()
-            ? new TesseraEditingDomain(LibraryFixture.adapterFactory(), ReportingCommandStack.rethrowing(),
-                    session.manager())
-            : new AdapterFactoryEditingDomain(LibraryFixture.adapterFactory(),
-                    ReportingCommandStack.rethrowing(), session.resourceSet());
-    List<EObject> branches = mm.many(session.root(), mm.branches);
-    EObject selected = branches.get(0);
-    session.observe("selection shown", () -> mm.getName(selected));
-    session.step("browse", () -> branches.forEach(mm::getName));
-    session.step("rename", () -> domain.getCommandStack().execute(SetCommand.create(domain, selected,
-            selected.eClass().getEStructuralFeature("name"), "Renamed")));
-    session.save();
-    EObject reopened = session.reopen();
-    session.observe("after reopening", () -> mm.getName(mm.many(reopened, mm.branches).get(0)));
-};
-```
-
-`report.assertNoDifferences()` fails with a table of each cell's steps beside the one-resource cell's, the differing
-ones in bold, and the list of differences. With a plain editing domain, this script's rename throws
-`StaleObjectException` under a budget of two and the stored model keeps the old name; with `TesseraEditingDomain`,
-no cell differs. The kit needs no test framework, and no EMF.Edit unless the script uses it.
+For an editor, the script builds the editing domain over the session's resource set, holds a selection, browses
+elsewhere, and edits the selection through the command stack, as the user would. With a plain
+`AdapterFactoryEditingDomain`, that edit throws `StaleObjectException` under a budget of 2 and the stored model
+keeps the old value; with `TesseraEditingDomain`, no cell differs. The
+[test kit page](eviction-test-kit.md#writing-the-script) has that script and the report it gives.
 
 ## 6. Checklist
 
@@ -374,7 +341,8 @@ no cell differs. The kit needs no test framework, and no EMF.Edit unless the scr
 5. Size the budget above what the editor shows, by two partitions or more, if an advisor is what keeps it loaded.
    Have content providers ignore `RESOLVE` notifications, so a view that shows more than the budget still settles.
 6. Give each viewer an element comparer that compares objects by ID.
-7. Run the application's own scripts through the eviction test kit, under the budgets it will use.
+7. Run the application's own scripts through the [eviction test kit](eviction-test-kit.md), under the budgets it
+   will use.
 
 ## 7. Not covered yet
 
