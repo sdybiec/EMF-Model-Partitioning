@@ -313,10 +313,8 @@ The sample's UI test opens a store with a budget of three partitions in the gene
 checks that an edit is saved and that an edit undone after browsing evicted its partition is not.
 
 **An editor with hand edits.** A project that keeps hand-written changes in its generated editor can make the same
-changes by hand, marking each changed method `@generated NOT` so that regeneration keeps it: add the
-`tesseraSupport` field and the methods named in the table, and call them at the same points. The sample's
-generated `TrackerEditor` is the reference, and `diff` between EMF's `Editor.javajet` and Tessera's shows every
-change.
+changes by hand, marking each changed method `@generated NOT` so that regeneration keeps it.
+[Adapting a generated editor by hand](generated-editor-recipe.md) gives every change, with its code, in order.
 
 ## 5. Testing an application under eviction
 
