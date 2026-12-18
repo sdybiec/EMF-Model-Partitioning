@@ -172,8 +172,9 @@ and nothing else. Two things it is not told:
 From 2.5.0, Tessera tells it in its own terms ([ADR 0019](adr/0019-events-when-partitions-leave-and-return.md)):
 
 - **`PartitionLifecycleListener`** (`manager.addLifecycleListener`): `evicted(partitions)` once after each pass that
-  evicted something, `reloaded(partition)` once an evicted partition is loaded again. Listeners may read the model,
-  with eviction suspended while they run, but not write it.
+  evicted something, `reloaded(partition)` once an evicted partition is loaded again, and, from 2.6.0, `saved()`
+  after each save, before the budget is enforced. Listeners may read the model, with eviction suspended while they
+  run, but not write it.
 - **`EvictionAdvisor`** (`DefaultEvictionManager.setAdvisor`): partitions it reports in use are evicted only when
   nothing else can go. Advice, not a veto, so it needs a budget with room beyond what is in use.
 - **`manager.current(object)`**: the live object for a dead copy, loading its partition; `null` if it was deleted.
