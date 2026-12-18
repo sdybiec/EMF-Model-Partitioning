@@ -67,12 +67,14 @@ stays the tag's, clean. Keep it outside the repository: a file at the top of the
 ## All the commands, in order
 
 The steps below explain each command; this is the same sequence to copy and paste, from a terminal on the
-workstation (over SSH if you can). `REPO` is where the clone is; change it if yours is elsewhere.
+workstation (over SSH if you can). `REPO` is where the clone is; change it if yours is elsewhere. A clone made
+before the repository was renamed to Tessera is in a folder named `EMF-Model-Partitioning`: use that path, or rename
+the folder.
 
 **1. Check out the release and compile it (once).**
 
 ```bash
-REPO=~/tessera-whitepaper-tests/EMF-Model-Partitioning
+REPO=~/tessera-whitepaper-tests/Tessera
 cd "$REPO"
 git fetch origin
 git fetch origin tag v2.1.0
@@ -107,7 +109,7 @@ tmux new -s confirmatory
 Inside the `tmux` session:
 
 ```bash
-cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+cd ~/tessera-whitepaper-tests/Tessera
 mkdir -p target/confirmatory
 ~/confirmatory.sh run 2>&1 | tee -a target/confirmatory/run.out
 ```
@@ -117,7 +119,7 @@ Detach with `Ctrl-b` then `d`; reattach later with `tmux attach -t confirmatory`
 Or, without `tmux`:
 
 ```bash
-cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+cd ~/tessera-whitepaper-tests/Tessera
 mkdir -p target/confirmatory
 setsid nohup ~/confirmatory.sh run > target/confirmatory/run.out 2>&1 < /dev/null &
 echo "started, PID $!"
@@ -126,7 +128,7 @@ echo "started, PID $!"
 **5. Follow progress**, from any shell.
 
 ```bash
-cd ~/tessera-whitepaper-tests/EMF-Model-Partitioning
+cd ~/tessera-whitepaper-tests/Tessera
 ~/confirmatory.sh list       # which steps are done
 ~/confirmatory.sh status     # each step: exit status, failed forks, run directory, times
 tail -f target/confirmatory/run.out       # the whole run
