@@ -318,6 +318,113 @@ changes by hand, marking each changed method `@generated NOT` so that regenerati
 generated `TrackerEditor` is the reference, and `diff` between EMF's `Editor.javajet` and Tessera's shows every
 change.
 
+### An editor on EMF Transaction
+
+An editor whose editing domain is EMF Transaction's uses Tessera's EMF Transaction access strategy
+(`EmfTransactionModelAccessStrategy`), not `TesseraEditingDomain` or `HoldingCommandStack`. The strategy creates
+the transactional editing domain over the manager's resource set, and its command stack, a `HistoryCommandStack`,
+keeps the partitions its undo history changed loaded, as `HoldingCommandStack` does on a plain domain. The strategy is
+compiled only under the `emf-transaction` Maven profile, since EMF Transaction comes from Eclipse's p2 sites, so it
+is not in the jar on Maven Central: an application builds it from `src/emf-transaction`. The examples here are
+`TransactionalEditorExampleTest`, run in that profile.
+
+The editor opens the model with the strategy, takes its editing domain, adds its item providers, and installs
+eviction with an advisor for what it shows, as on a plain domain:
+
+<!-- snippet: ../src/emf-transaction/test/com/humanfactor/emf/partitioning/edit/TransactionalEditorExampleTest.java#transactional-editor-open -->
+```java
+DefaultPartitionManager manager = LibraryManagers.branchFragmenting(base, mm,
+        EmfTransactionModelAccessStrategy::over);
+TransactionalEditingDomain domain =
+        ((EmfTransactionModelAccessStrategy) manager.accessStrategy()).editingDomain();
+((ComposedAdapterFactory) ((AdapterFactoryEditingDomain) domain).getAdapterFactory())
+        .addAdapterFactory(LibraryFixture.adapterFactory()); // the editor's item providers
+
+DefaultEvictionManager eviction = new DefaultEvictionManager();
+eviction.setResidentBudget(budget);
+ShownPartitions shown = new ShownPartitions(manager);
+eviction.setAdvisor(shown);
+manager.installEviction(eviction);
+```
+
+A command on a dead copy fails differently here. EMF.Edit still reports that it can execute, but the write
+transaction it runs in is rolled back: `execute` throws a `RollbackException` whose status carries Tessera's
+dead-copy message, nothing goes on the undo stack, and the model keeps the old value. So the editor re-resolves the
+selection with `current` before it builds the command, and tells the user when a command is rolled back:
+
+<!-- snippet: ../src/emf-transaction/test/com/humanfactor/emf/partitioning/edit/TransactionalEditorExampleTest.java#transactional-editor-execute -->
+```java
+/** Sets a feature of what the editor has selected, as its Properties view would. */
+static boolean set(Editor editor, EObject selected, String feature, Object value) {
+    EObject live = editor.manager().current(selected); // the selection may be a dead copy
+    if (live == null) {
+        editor.errors().add("the selection was deleted");
+        return false;
+    }
+    Command command = SetCommand.create(editor.domain(), live, live.eClass().getEStructuralFeature(feature),
+            value);
+    return execute(editor.domain(), command, editor.errors());
+}
+
+/** Runs a command in a write transaction; a rollback means the edit was not made, so the user is told. */
+static boolean execute(TransactionalEditingDomain domain, Command command, List<String> errors) {
+    try {
+        ((TransactionalCommandStack) domain.getCommandStack()).execute(command, OPTIONS);
+        return true;
+    } catch (RollbackException e) {
+        errors.add(e.getStatus().getMessage());
+        return false;
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+    }
+}
+```
+
+`OPTIONS` turns off EMF Validation's checks at commit (`Transaction.OPTION_NO_VALIDATION`), only because EMF
+Validation is not on the test's class path. An Eclipse application has it and leaves the option out.
+
+Undo needs nothing more: after browsing has evicted the edited partition, an undo still reaches the stored model,
+because the history kept that partition loaded:
+
+<!-- snippet: ../src/emf-transaction/test/com/humanfactor/emf/partitioning/edit/TransactionalEditorExampleTest.java#transactional-editor-undo -->
+```java
+editor.domain().getCommandStack().undo(); // HistoryCommandStack kept the edited partition loaded
+editor.manager().save();
+```
+
+The [eviction test kit](eviction-test-kit.md) checks such an editor too. The manager factory gives it the EMF
+Transaction strategy, and the one-resource cell runs the same commands on EMF Transaction's own editing domain over
+the plain resource set:
+
+<!-- snippet: ../src/emf-transaction/test/com/humanfactor/emf/partitioning/edit/TransactionalEditorExampleTest.java#transactional-editor-kit -->
+```java
+EvictionTestKit.Report report = EvictionTestKit.builder()
+        .model(() -> LibraryFixture.model(mm))
+        .manager(store -> LibraryManagers.branchFragmenting(store, mm,
+                EmfTransactionModelAccessStrategy::over))
+        .budgets(2, 8)
+        .directory(kitDir)
+        .run(session -> {
+            TransactionalEditingDomain domain = domain(session);
+            Editor editor = new Editor(session.manager(), domain, null, new ArrayList<>());
+            List<EObject> branches = mm.many(session.root(), mm.branches);
+            EObject selected = branches.get(0);
+            session.step("browse", () -> branches.forEach(mm::getName));
+            session.observe("rename", () -> session.partitioned()
+                    ? set(editor, selected, "name", "Renamed")
+                    : execute(domain, SetCommand.create(domain, selected,
+                            selected.eClass().getEStructuralFeature("name"), "Renamed"), editor.errors()));
+            session.step("browse again", () -> branches.forEach(mm::getName));
+            session.step("undo", () -> domain.getCommandStack().undo());
+            session.save();
+        });
+```
+
+No cell differs. Without the call to `current`, the rename under a budget of 2 is rolled back, and the kit reports
+it. In 2.5.0 the kit cannot create the store for a manager on EMF Transaction, since it added the model to a
+transactional resource set outside a write transaction; that is fixed for the next release.
+
 ## 5. Testing an application under eviction
 
 The [eviction test kit](eviction-test-kit.md) (`EvictionTestKit`, in Tessera's jar from 2.5.0) runs the
@@ -346,9 +453,10 @@ keeps the old value; with `TesseraEditingDomain`, no cell differs. The
 
 ## 7. Not covered yet
 
-- **EMF Transaction.** The harness ran under plain access only: the sample builds against the released jar, which
-  does not include Tessera's EMF Transaction access strategy. A transactional editor's command stack, and its undo
-  history across evictions, are not checked here yet.
+- **EMF Transaction, in part.** A transactional editor's commands, its undo after an eviction, the advisor and the
+  test kit are checked by `TransactionalEditorExampleTest`, in the `emf-transaction` profile. The sample and the
+  generated editor run under plain access only, since they build against the released jar, which does not include
+  the EMF Transaction access strategy; nor is `EvictionRefresher` tested on a transactional domain.
 - **The generated Eclipse editor, in part.** The generated editor is built with Tycho and tested in a workbench
   (`samples/project-tracker-editor`), through its API on the UI thread: open, edit, save, undo after an eviction.
   The workbench's own views, the Properties view and the Outline, are not tested, nor is an ordinary `.xmi` input

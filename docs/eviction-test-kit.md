@@ -165,7 +165,9 @@ A budget large enough to hold the whole test model checks partitioning alone, li
 
 - **One session at a time.** Each cell runs the script in one session. Two applications sharing a store, and saves
   that conflict, are not exercised.
-- **Plain access.** The kit opens no transactions. It has been tested under plain access only: with a manager
-  configured for EMF Transaction, the script would have to run its own writes in transactions, and that is untested.
+- **Transactions are the script's.** The kit opens none: with a manager on EMF Transaction, the script runs its
+  writes in transactions, as the application does, through the editing domain's command stack. The
+  [EMF.Edit guide](emf-edit-guide.md#an-editor-on-emf-transaction) has such a script. In 2.5.0 the kit cannot create
+  the store for a manager on EMF Transaction; that is fixed for the next release.
 - **The script's coverage.** The kit checks what the script does, and only that. A script that walks the model once
   and saves finds little; one that does what users do, in the order they do it, finds what eviction changes for them.
