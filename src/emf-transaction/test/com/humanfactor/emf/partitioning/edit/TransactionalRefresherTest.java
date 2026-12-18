@@ -28,9 +28,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * {@link EvictionRefresher} under EMF Transaction, as an editor on a transactional editing domain uses it: told of the
- * evictions browsing causes, once; not told after a command whose changed partitions the history keeps for undo, as
- * nothing is evicted; and a refresh that reads the whole model, plainly or in a read transaction, neither fails nor
- * schedules itself again. The library has six branches, a partition each, under a budget of 2. Compiled
+ * evictions browsing causes, once; told once, after the commit, of the evictions a command's reads cause, since no
+ * eviction runs while a write transaction is open, while the history keeps what the command changed for its undo; and
+ * a refresh that reads the whole model, plainly or in a read transaction, neither fails nor schedules itself again. The library has six branches, a partition each, under a budget of 2. Compiled
  * and run only under the {@code emf-transaction} Maven profile.
  */
 class TransactionalRefresherTest {
@@ -86,6 +86,35 @@ class TransactionalRefresherTest {
         readEveryBranch();
 
         assertEquals(1, scheduled.size(), "one refresh, however many partitions browsing evicted");
+    }
+
+    /**
+     * A command that reads every branch and renames one: its reads load partitions past the budget, but nothing is
+     * evicted while its write transaction is open. When it commits, the pass that ends it evicts what it only read,
+     * and the refresher is told once. The branch it changed stays loaded: the history command stack keeps it for
+     * the command's undo.
+     */
+    @Test
+    void aCommandsEvictionsAreReportedOnceAfterItCommits() {
+        int[] scheduledInside = {-1};
+        manager.addLifecycleListener(new EvictionRefresher(scheduled::add, () -> { }));
+        RecordingCommand renameTheFirstAfterReadingAll = new RecordingCommand(domain, "read all, rename one") {
+            @Override
+            protected void doExecute() {
+                readEveryBranch();
+                mm.setName(branches().get(0), "Renamed");
+                scheduledInside[0] = scheduled.size();
+            }
+        };
+
+        execute(renameTheFirstAfterReadingAll);
+
+        assertEquals(0, scheduledInside[0], "nothing is evicted while the write transaction is open");
+        assertEquals(1, scheduled.size(), "once it commits, its evictions schedule one refresh");
+        assertTrue(loaded() <= 3, "the budget, and the renamed branch held for undo: " + loaded());
+        assertTrue(manager.partitionOf(branches().get(0)).isLoaded(), "the renamed branch is kept for its undo");
+        domain.getCommandStack().undo();
+        assertEquals("Branch 0", mm.getName(branches().get(0)));
     }
 
     /**
