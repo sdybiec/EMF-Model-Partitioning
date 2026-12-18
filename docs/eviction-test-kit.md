@@ -134,6 +134,13 @@ Under a budget of 2, browsing the other branches evicted the selected branch's p
 dead copy: Tessera refused it with `StaleObjectException`, and the stored model kept the old name. With a budget of 8
 the whole library stays loaded, and with `TesseraEditingDomain`, whose commands act on live objects, no cell differs.
 
+From 2.6.0, a write to a one-way reference on a dead copy, such as adding to a book's `relatedBooks`, is refused the
+same way and shows as `threw StaleObjectException` on its step. In 2.5.0 Tessera let that write through and it was
+lost, so the report showed only a stored-model difference. The same script can therefore report a step difference
+under 2.6.0 where 2.5.0 had none: the cause is the same, only reported earlier. A write to a two-way reference on a
+dead copy is still not refused, since EMF itself writes there to keep the other end consistent; if it is lost, it
+shows only in the stored model.
+
 **The stored model** is compared one line per object. Each line has the object's containment path from the root, its
 class, its stored attribute values, and its references, each by its target's path. IDs, resources and partitions
 don't appear, so the same logical model gives the same lines in every cell. Transient, derived and volatile features
@@ -167,6 +174,9 @@ A budget large enough to hold the whole test model checks partitioning alone, li
 - **Transactions are the script's.** The kit opens none: with a manager on EMF Transaction, the script runs its
   writes in transactions, as the application does, through the editing domain's command stack. The
   [EMF.Edit guide](emf-edit-guide.md#an-editor-on-emf-transaction) has such a script. In 2.5.0 the kit could not
-  create the store for a manager on EMF Transaction; that is fixed in 2.6.0.
+  create the store for a manager on EMF Transaction; that is fixed in 2.6.0. Also from 2.6.0, the undo history
+  holds only the partitions a command edited, not every partition it loaded, so a small budget now evicts what a
+  script's commands only read, as it does with a plain editing domain. A script that passed under 2.5.0 on EMF
+  Transaction can then report differences it hid before.
 - **The script's coverage.** The kit checks what the script does, and only that. A script that walks the model once
   and saves finds little; one that does what users do, in the order they do it, finds what eviction changes for them.
