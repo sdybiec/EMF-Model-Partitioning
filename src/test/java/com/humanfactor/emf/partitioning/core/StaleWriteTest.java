@@ -100,6 +100,29 @@ class StaleWriteTest {
     }
 
     /**
+     * A one-way reference has no other end for EMF to keep consistent, so a write to it on a dead copy is always the
+     * application's, and was lost without a sign. A batch import found it, linking each batch's books from a book
+     * whose partition had been evicted between batches: only the first batch's links were stored.
+     */
+    @Test
+    void aWriteToAOneWayReferenceOfADeadCopyIsRejected() {
+        EObject b = bookOf(1);
+        EObject c = bookOf(2);
+        evictAllBut();
+        StaleObjectException stale = assertThrows(StaleObjectException.class, () -> mm.add(b, mm.relatedBooks, c));
+        assertEquals("relatedBooks", stale.feature().getName());
+        assertEquals(0, mm.many(bookOf(1), mm.relatedBooks).size(), "and nothing was linked");
+    }
+
+    @Test
+    void aOneWayReferenceStaysWritableOnALiveObject() {
+        EObject b = bookOf(1);
+        mm.add(b, mm.relatedBooks, bookOf(2));
+        session.save();
+        assertEquals(1, mm.many(bookOf(1), mm.relatedBooks).size());
+    }
+
+    /**
      * A's citation of B is a two-way reference. Removing it from A, a live object, makes EMF update B's end too,
      * on B's dead copy if B's partition was evicted: that is EMF keeping the reference consistent, not the
      * application writing to a dead copy, and it passes.
