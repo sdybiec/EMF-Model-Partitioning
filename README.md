@@ -71,7 +71,7 @@ needs only the dependency, with no repository entry and no token:
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.5.0</version>
+  <version>2.6.0</version>
 </dependency>
 ```
 
@@ -79,6 +79,11 @@ From 2.0.0 the jar is also an **OSGi bundle**, `com.humanfactor.emf.partitioning
 and Equinox applications. It imports only EMF packages (common, ecore and ecore.xmi, as in
 Eclipse 2025-09 or later) and needs Java 17. It exports the framework packages; `internal`,
 `examples`, `demo`, `benchmark` and `workload` stay inside the bundle.
+
+**Upgrading to 2.6**: nothing to change in the store, which 2.5 and 2.6 share. A write to a one-way
+reference on a dead copy now throws `StaleObjectException`, as writes to attributes and containments already did;
+in 2.5 it was lost with no error. Under EMF Transaction, `HistoryCommandStack` holds for undo only the partitions
+a command changed, so those it only read can leave memory again.
 
 **Upgrading to 2.5**: a store 2.5 has saved to is for 2.5 and later. Every save now commits
 through a journal ([ADR 0018](docs/adr/0018-a-save-commits-through-a-journal.md)), which versions
@@ -108,7 +113,7 @@ There is no 2.4.0: the changes made for it were released in 2.5.0.
 - **A write to an object of an evicted partition throws `StaleObjectException`.** Eviction unloads
   a partition by turning its objects into proxies in place, and a reference your code kept across
   the eviction is a dead copy. In 1.x a write to an attribute or a containment through it changed
-  the dead copy and was silently lost; now it throws, and after 2.5.0 so does a write to a one-way
+  the dead copy and was silently lost; now it throws, and from 2.6.0 so does a write to a one-way
   reference. A write to a two-way reference is not detected, since EMF itself writes there to keep
   the other end consistent. Re-navigate from a live object to get the
   reloaded one, or keep the partition loaded with `manager.hold(...)`.
@@ -357,7 +362,7 @@ String report = StatisticsReport.text(stats);                      // summary + 
 
 ## Status
 
-**2.5.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
+**2.6.0** implements the [specification](docs/emf-model-partitioning-spec.md) end to end, with
 every component built and tested. What it does:
 
 - **Partitioning.** A model is split into partition files at the boundaries a strategy names

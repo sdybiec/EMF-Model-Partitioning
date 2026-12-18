@@ -443,8 +443,8 @@ EvictionTestKit.Report report = EvictionTestKit.builder()
 ```
 
 No cell differs. Without the call to `current`, the rename under a budget of 2 is rolled back, and the kit reports
-it. In 2.5.0 the kit cannot create the store for a manager on EMF Transaction, since it added the model to a
-transactional resource set outside a write transaction; that is fixed for the next release.
+it. In 2.5.0 the kit could not create the store for a manager on EMF Transaction, since it added the model to a
+transactional resource set outside a write transaction; that is fixed in 2.6.0.
 
 ## 5. Testing an application under eviction
 
