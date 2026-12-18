@@ -1276,6 +1276,7 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void saveAsOperation() {
         locked(() -> {
             saveCut();
+            tellSaved(); // before the eviction below: a listener may hold the partitions the save created
             enforceMemoryBudget(); // reconcile may have materialized or loaded partitions (§7.3)
         });
     }
@@ -1325,7 +1326,57 @@ public final class DefaultPartitionManager implements PartitionManager {
                 return null; // stored no longer
             }
         }
-        return PartitionManager.super.current(object);
+        EObject live = PartitionManager.super.current(object);
+        return live == null ? null : inContainer(live);
+    }
+
+    /**
+     * {@code live}, put in its container if it is a partition's root that loading the partition on its own left out
+     * of it: EMF links such a root to its container only when the container's reference is next read, and until then
+     * {@code eContainer()} is {@code null}, while EMF.Edit finds an object's parent, and the commands to add
+     * siblings, through its container (found by Bindery's generated editor: a section selected, unloaded and resolved
+     * again). The proxy in the containing partition's list is resolved, as navigation would. Done only when the
+     * containing partition is resident: nothing else is loaded.
+     */
+    private EObject inContainer(EObject live) {
+        if (live.eContainer() != null || live.eResource() == null) {
+            return live;
+        }
+        DefaultPartition partition = locked(() -> bookkeeping.byResource(live.eResource()));
+        if (partition == null || partition.root() != live) {
+            return live;
+        }
+        DefaultPartition parent = locked(() -> containingPartitionOf(partition));
+        if (parent == null) {
+            return live;
+        }
+        URI uri = EcoreUtil.getURI(live);
+        for (var it = EcoreUtil.getAllProperContents(parent.resource(), false); it.hasNext(); ) {
+            EObject candidate = (EObject) it.next();
+            for (EReference reference : candidate.eClass().getEAllContainments()) {
+                if (!reference.isResolveProxies()) {
+                    continue;
+                }
+                if (reference.isMany()) {
+                    @SuppressWarnings("unchecked")
+                    InternalEList<EObject> list = (InternalEList<EObject>) candidate.eGet(reference, false);
+                    for (int index = 0; index < list.size(); index++) {
+                        EObject held = list.basicGet(index);
+                        if (held == live || held.eIsProxy() && uri.equals(((InternalEObject) held).eProxyURI())) {
+                            list.get(index); // resolves the proxy and links the root to its container
+                            return live;
+                        }
+                    }
+                } else {
+                    Object held = candidate.eGet(reference, false);
+                    if (held instanceof InternalEObject proxy && proxy.eIsProxy() && uri.equals(proxy.eProxyURI())) {
+                        candidate.eGet(reference, true);
+                        return live;
+                    }
+                }
+            }
+        }
+        return live;
     }
 
     /**
@@ -1780,7 +1831,8 @@ public final class DefaultPartitionManager implements PartitionManager {
     }
 
     /**
-     * Tell {@code listener} when partitions are evicted and reloaded (ADR 0019; {@link PartitionLifecycleListener}).
+     * Tell {@code listener} when partitions are evicted and reloaded, and when the model is saved (ADR 0019;
+     * {@link PartitionLifecycleListener}).
      *
      * @since 2.5.0
      */
@@ -1801,6 +1853,18 @@ public final class DefaultPartitionManager implements PartitionManager {
     private void tellEvicted(List<Partition> partitions) {
         for (PartitionLifecycleListener listener : lifecycleListeners) {
             listener.evicted(partitions);
+        }
+    }
+
+    /** A save: told with eviction suspended, as {@link #tellEvicted} is, before the save's own eviction. */
+    private void tellSaved() {
+        if (lifecycleListeners.isEmpty()) {
+            return;
+        }
+        if (eviction instanceof DefaultEvictionManager dem) {
+            dem.runWithoutPasses(() -> lifecycleListeners.forEach(PartitionLifecycleListener::saved));
+        } else {
+            lifecycleListeners.forEach(PartitionLifecycleListener::saved);
         }
     }
 

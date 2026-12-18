@@ -13,6 +13,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.edit.command.AddCommand;
+import org.eclipse.emf.edit.command.DeleteCommand;
+import org.eclipse.emf.edit.command.RemoveCommand;
 import org.eclipse.emf.edit.command.SetCommand;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -155,5 +158,77 @@ class HoldingCommandStackTest {
         stack.execute(org.eclipse.emf.common.command.UnexecutableCommand.INSTANCE);
         assertFalse(stack.canUndo());
         assertTrue(stack.heldPartitionIds().isEmpty());
+    }
+
+    /**
+     * EMF's RemoveCommand finds what it removes by walking the owner's list, which loads every partition in it. Under a
+     * small budget that walk evicted the object being removed, so it was not found, and the command failed.
+     */
+    @Test
+    void aRemoveFindsItsObjectWhileItsListLoadsTheOthers() {
+        DefaultPartitionManager manager = library.open(2);
+        EObject root = library.root(manager);
+        HoldingCommandStack stack = new HoldingCommandStack(manager, 8, errors::add, dropped -> { });
+        TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(), stack, manager);
+        EObject removed = library.branch(root, 3);
+
+        stack.execute(RemoveCommand.create(domain, root, library.mm.branches, removed));
+
+        assertTrue(errors.isEmpty(), errors.toString());
+        assertEquals(LibraryFixture.BRANCHES - 1, library.mm.many(root, library.mm.branches).size());
+        manager.save();
+        assertEquals(LibraryFixture.BRANCHES - 1, library.mm.many(library.root(library.open(0)), library.mm.branches)
+                .size(), "stored without it");
+    }
+
+    /** Undoing a Delete after Save puts back the deleted branch, whose partition Save removed, once eviction ran. */
+    @Test
+    void anUndoOfADeleteAfterSaveAndEvictionPutsTheBranchBack() {
+        DefaultPartitionManager manager = library.open(2);
+        EObject root = library.root(manager);
+        HoldingCommandStack stack = new HoldingCommandStack(manager, 8, errors::add, dropped -> { });
+        TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(), stack, manager);
+        stack.execute(DeleteCommand.create(domain, library.branch(root, 1)));
+        manager.save();
+        for (int b = 1; b < LibraryFixture.BRANCHES - 1; b++) {
+            library.read(root, b); // the branches left after it, which evicts the rest
+        }
+
+        stack.undo();
+        assertEquals("Branch 1", library.read(root, 1), "back in memory");
+        manager.save();
+
+        assertTrue(errors.isEmpty(), errors.toString());
+        EObject stored = library.root(library.open(0));
+        assertEquals(LibraryFixture.BRANCHES, library.mm.many(stored, library.mm.branches).size());
+        assertEquals("Branch 1", library.read(stored, 1), "and stored again");
+        assertEquals("Book 1", library.mm.getName(library.mm.many(library.mm.many(library.branch(stored, 1),
+                library.mm.shelves).get(0), library.mm.books).get(0)), "with what it contained");
+    }
+
+    @Test
+    void aRedoOfAnAddUndoneAndSavedPutsTheBranchBack() {
+        DefaultPartitionManager manager = library.open(1); // the root's partition or the added branch's, not both
+        EObject root = library.root(manager);
+        HoldingCommandStack stack = new HoldingCommandStack(manager, 8, errors::add, dropped -> { });
+        TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(), stack, manager);
+        EObject added = library.mm.create(library.mm.branch);
+        library.mm.setName(added, "Added");
+        stack.execute(AddCommand.create(domain, root, library.mm.branches, added, 0));
+        manager.save(); // the added branch gets its partition
+        stack.undo();
+        manager.save(); // which is deleted again
+        for (int b = 0; b < LibraryFixture.BRANCHES - 1; b++) {
+            library.read(root, b); // the other branches, which evicts the rest
+        }
+
+        stack.redo();
+        assertEquals("Added", library.read(root, 0), "back in memory");
+        manager.save();
+
+        assertTrue(errors.isEmpty(), errors.toString());
+        EObject stored = library.root(library.open(0));
+        assertEquals(LibraryFixture.BRANCHES + 1, library.mm.many(stored, library.mm.branches).size());
+        assertEquals("Added", library.read(stored, 0), "and stored again");
     }
 }

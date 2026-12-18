@@ -10,8 +10,8 @@ import java.util.List;
  *
  * <ul>
  *   <li><b>When:</b> {@link #evicted} after each eviction pass that evicted something, once for the pass;
- *       {@link #reloaded} after a partition evicted before has been loaded again. Never in the middle of an unload or
- *       a load.</li>
+ *       {@link #reloaded} after a partition evicted before has been loaded again; {@link #saved} after each save,
+ *       before the eviction it brings. Never in the middle of an unload or a load.</li>
  *   <li><b>Where:</b> on the thread whose access or operation set the pass or the load off, inside the manager's
  *       call. An application with a UI thread hands the event over itself.</li>
  *   <li><b>What a listener may do:</b> read the model. Eviction is suspended while listeners run, so a read that
@@ -32,5 +32,18 @@ public interface PartitionLifecycleListener {
 
     /** {@code partition}, evicted before, has been loaded again: its objects are new. */
     default void reloaded(Partition partition) {
+    }
+
+    /**
+     * The model was saved: a save gives a new fragment root its own partition, and deletes the partition of one
+     * removed from the model. Told before any eviction the save brings about, so that a listener that holds the
+     * partitions of objects it keeps ({@link DefaultPartitionManager#hold}) can hold the new ones before they can be
+     * evicted. Found by Bindery's equivalence suite: an undo history that held a command's partitions as they were
+     * when it ran held nothing for a branch it had added, whose partition the next save created and the budget then
+     * evicted, so Undo and Redo acted on a dead copy.
+     *
+     * @since 2.6.0
+     */
+    default void saved() {
     }
 }
