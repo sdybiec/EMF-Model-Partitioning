@@ -237,11 +237,12 @@ final class PartitionResource extends XMIResourceImpl {
     }
 
     /**
-     * Rejects a write to a dead copy ({@link StaleWritePolicy#REJECT}): a change to an attribute or a containment of
-     * an object unloaded with its partition. Two changes EMF makes to a dead copy itself pass: to a non-containment
-     * reference, when a live object changes the other end of a two-way reference that holds it; and removing a live
-     * child from its containment, when {@code eContainer()} resolves the dead copy a child of another partition still
-     * names as its container, and moves the child to the live one.
+     * Rejects a write to a dead copy ({@link StaleWritePolicy#REJECT}): a change to an attribute, a containment or a
+     * one-way reference of an object unloaded with its partition. Two changes EMF makes to a dead copy itself pass:
+     * to a two-way reference, when a live object changes the other end; and removing a live child from its
+     * containment, when {@code eContainer()} resolves the dead copy a child of another partition still names as its
+     * container, and moves the child to the live one. A one-way reference has no other end, so EMF never writes to
+     * it on its own: a write to one is the application's.
      */
     private static final class StaleWriteGuard extends AdapterImpl {
 
@@ -256,7 +257,8 @@ final class PartitionResource extends XMIResourceImpl {
             }
             Object feature = notification.getFeature();
             boolean ownState = feature instanceof EAttribute
-                    || feature instanceof EReference reference && reference.isContainment();
+                    || feature instanceof EReference reference && (reference.isContainment()
+                            || !reference.isContainer() && reference.getEOpposite() == null);
             if (!ownState || !(notification.getNotifier() instanceof InternalEObject dead)) {
                 return;
             }
