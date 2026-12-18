@@ -417,7 +417,7 @@ every component built and tested. What it does:
   store without changing it, profiles how a model would split, writes statistical twins of a
   model at any size, and measures candidate partitionings on a workload bench.
 
-**How it is verified.** About 840 tests run in every build, 890 with EMF Transaction. They
+**How it is verified.** About 860 tests run in every build, 910 with EMF Transaction. They
 include an equivalence property that checks random sequences of edits, saves, reopens,
 evictions, splits, merges and a second session's commits against a monolith, every rule of
 `PartitionInvariants` after every operation, and every failure found so far replayed as a
