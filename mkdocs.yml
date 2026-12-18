@@ -75,6 +75,7 @@ nav:
       - Sidecar shards: sidecars.md
       - Workbench: workbench.md
       - EMF.Edit applications: emf-edit-guide.md
+      - Adapting a generated editor: generated-editor-recipe.md
       - Testing under eviction: eviction-test-kit.md
       - Code tour: code-tour.md
   - Reference:

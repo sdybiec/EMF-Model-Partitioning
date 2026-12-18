@@ -31,3 +31,7 @@ itself, map a `platform:/resource/...` URI onto it:
 
 The changes need the genmodel's compliance level at Java 8 or later (they use lambdas). Every other template is
 EMF's own, so the overrides only need checking against a new EMF release where it changes these two files.
+
+An editor that has hand edits, and so cannot be regenerated, can take the same changes by hand:
+[Adapting a generated editor by hand](../../docs/generated-editor-recipe.md) lists them, with the code. A change to
+these templates changes that page too.

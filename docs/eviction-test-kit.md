@@ -6,9 +6,8 @@ longer live. The eviction test kit, new in 2.5.0, finds where that changes what 
 application's own script of what it does with its model, with and without Tessera, and reports every step and every
 stored object that differs.
 
-The kit is `com.humanfactor.emf.partitioning.testkit.EvictionTestKit`
-([Javadoc](api/com/humanfactor/emf/partitioning/testkit/EvictionTestKit.html)). For what to change when it finds
-something in an EMF.Edit application, see the [EMF.Edit guide](emf-edit-guide.md).
+The kit is `com.humanfactor.emf.partitioning.testkit.EvictionTestKit`, in the [API reference](api/index.html). For
+what to change when it finds something in an EMF.Edit application, see the [EMF.Edit guide](emf-edit-guide.md).
 
 ## What it needs
 
