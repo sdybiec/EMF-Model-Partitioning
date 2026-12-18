@@ -803,3 +803,37 @@ references kept current, concurrency and crash-safe commits) costs 1.1Ã— to 7.9Ã
 work that uses none of it. That overhead is index lookups whose cost grows with the model, and the study points to
 where it can be cut. Its most useful finding may be about budgets: a memory budget held only once every path from
 live data to released data was cut, and three such paths were found only by measuring.
+
+## 8. Data and code availability
+
+Tessera, the study's harness, its data and this paper are in one public repository,
+[github.com/sdybiec/Tessera][repo], under the Eclipse Public License 2.0. The repository was named
+`EMF-Model-Partitioning` until December 2026; GitHub redirects links that use the old name.
+
+- **The code measured** is release 2.0.1, tag [`v2.0.1`][v201] (commit `c6d3fa2`), also published on Maven Central
+  as `com.humanfactor.emf:partitioning:2.0.1`. The follow-ups in sections 4.9 and 5 ran on the code that became
+  release 2.2.0, tag [`v2.2.0`][v220].
+- **The pre-registration** is the [experiment plan][plan]: its hypotheses, primary outcomes and decision rules were
+  committed before the confirmatory runs, as its history shows. Every later change is in the [deviations log][dev].
+- **The raw data** of the 20 confirmatory runs is in [`docs/research/results/raw/`][raw], one directory per run, from
+  `2026-12-08-c6d3fa2` to `2026-12-11-c6d3fa2-8`, each with its measurements, environment record, failures and SHA-256
+  checksums.
+- **The analysis** is scripted: [`confirmatory_report.py`][conf] produces the pre-registered results,
+  [`exploratory_report.py`][expl] the exploratory ones, and [`whitepaper_figures.py`][figs] the figures. Their output
+  is in [`docs/research/results/derived/`][derived], under `2026-12-11-c6d3fa2-confirmatory/`.
+- **To run the study again**, the [runbook][runbook] gives the commands, and [`confirmatory.sh`][script] runs the 20
+  steps and packs their results.
+- **Documentation** for Tessera is at [sdybiec.github.io/Tessera](https://sdybiec.github.io/Tessera/).
+
+[repo]: https://github.com/sdybiec/Tessera
+[v201]: https://github.com/sdybiec/Tessera/tree/v2.0.1
+[v220]: https://github.com/sdybiec/Tessera/tree/v2.2.0
+[plan]: https://github.com/sdybiec/Tessera/blob/main/docs/research/experiment-plan.md
+[dev]: https://github.com/sdybiec/Tessera/blob/main/docs/research/deviations.md
+[raw]: https://github.com/sdybiec/Tessera/tree/main/docs/research/results/raw
+[conf]: https://github.com/sdybiec/Tessera/blob/main/tools/research/confirmatory_report.py
+[expl]: https://github.com/sdybiec/Tessera/blob/main/tools/research/exploratory_report.py
+[figs]: https://github.com/sdybiec/Tessera/blob/main/tools/research/whitepaper_figures.py
+[derived]: https://github.com/sdybiec/Tessera/tree/main/docs/research/results/derived
+[runbook]: https://github.com/sdybiec/Tessera/blob/main/docs/research/confirmatory-runs.md
+[script]: https://github.com/sdybiec/Tessera/blob/main/tools/research/confirmatory.sh
