@@ -24,7 +24,7 @@ itself, map a `platform:/resource/...` URI onto it:
 <uriMappings>
   <property>
     <name>platform:/resource/tessera/</name>
-    <value>file:/path/to/EMF-Model-Partitioning/</value>
+    <value>file:/path/to/Tessera/</value>
   </property>
 </uriMappings>
 ```
