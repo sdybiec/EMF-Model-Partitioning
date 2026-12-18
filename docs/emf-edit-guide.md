@@ -80,10 +80,16 @@ editor.selection = editor.manager.current(editor.selection); // before building 
 the object has been deleted since. A selection provider that re-resolves its selection when asked for it covers every
 action at once.
 
+A dead copy of a partition's root resolves to a root in its container, as navigation would give it, when the partition
+that contains it is loaded: EMF.Edit finds an object's parent, and the commands to add siblings, through
+`eContainer()`, which a partition loaded on its own leaves `null` until the container's reference is read. With the
+containing partition evicted too, `current` loads nothing more, and the root's container stays unknown until the
+model is navigated to it.
+
 ### React when partitions go
 
-A `PartitionLifecycleListener` is told once after each eviction pass, with the partitions it evicted, and once when an
-evicted partition is loaded again. Replace what the editor holds of an evicted partition, and refresh the views that
+A `PartitionLifecycleListener` is told once after each eviction pass, with the partitions it evicted, once when an
+evicted partition is loaded again, and once after each save, before the eviction the save brings. Replace what the editor holds of an evicted partition, and refresh the views that
 show it:
 
 <!-- snippet: ../src/test/java/com/humanfactor/emf/partitioning/eviction/EditorAdaptationTest.java#listener -->
@@ -201,6 +207,10 @@ TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFac
 domain.getCommandStack().execute(SetCommand.create(domain, kept, library.name(kept), "Renamed"));
 ```
 
+The domain registers itself on the resource set, as EMF.Edit's own domains do, unless another domain already is. A
+property sheet finds the domain from the object it shows, and with none found it changes the object directly: no
+command, no undo, and nothing on the command stack to say the model changed.
+
 A command on an object deleted since, or whose partition was removed, is unexecutable. `ReportingCommandStack` hands
 each exception a command throws to the application (`rethrowing()` throws it on); a plain `BasicCommandStack` only
 logs it.
@@ -243,9 +253,22 @@ HoldingCommandStack stack = new HoldingCommandStack(manager, 8, // hold at most 
 TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(), stack, manager);
 ```
 
-It finds what a command acts on through EMF.Edit's basic commands (set, add, remove, move, replace), and through
-compound and wrapper commands; an application with commands of its own overrides `objectsOf`. The partitions it
-holds count beyond the eviction budget, so the limit adds to the memory the budget bounds.
+It finds what a command acts on through EMF.Edit's basic commands (set, add, remove, move, replace), what they add,
+remove, move or set, what a delete deletes, and through compound and wrapper commands; an application with commands
+of its own overrides `objectsOf`. The partitions it holds count beyond the eviction budget, so the limit adds to the
+memory the budget bounds.
+
+The holds start before a command runs. Running a command can load other partitions, and EMF.Edit's
+remove does: it finds what it removes by walking its owner's list, which loads every partition in it. Without a hold
+from the start, that walk could evict the object being removed, and the remove failed; or evict a deleted object's
+partition while the delete ran, so that undoing the delete put back an unloaded copy. A command that does not join
+the history, because it cannot execute or fails, releases its holds when it returns.
+
+After each save the stack holds the partitions of its history again. An object a command created, such as a branch it
+added, has no partition until the next save gives it one; holding only what the command touched when it ran, the
+history held nothing for it, the budget evicted it after the save, and Undo then removed a dead copy, or Redo put one
+back. The stack hears the save as a `PartitionLifecycleListener` (`saved`), which a save tells before the eviction it
+brings.
 
 ### All of it, for an editor
 

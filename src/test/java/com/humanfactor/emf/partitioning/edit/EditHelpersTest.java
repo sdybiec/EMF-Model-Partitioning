@@ -77,6 +77,32 @@ class EditHelpersTest {
     }
 
     @Test
+    void theLiveObjectOfADeadFragmentRootIsInItsContainer() {
+        DefaultPartitionManager manager = library.open(2);
+        EObject root = library.root(manager);
+        EObject kept = deadBranch(manager);
+        EObject live = manager.current(kept);
+        assertFalse(live.eIsProxy());
+        // EMF.Edit finds an object's parent, and the commands to add siblings, through its container.
+        assertSame(root, live.eContainer(), "contained where it was");
+        assertSame(live, library.branch(root, 0), "the one navigation returns");
+    }
+
+    @Test
+    void emfEditFindsTesserasEditingDomainFromTheModel() {
+        DefaultPartitionManager manager = library.open(2);
+        TesseraEditingDomain domain = new TesseraEditingDomain(LibraryFixture.adapterFactory(),
+                ReportingCommandStack.rethrowing(), manager);
+        EObject branch = library.branch(library.root(manager), 0);
+        // How a property sheet finds the domain to run its change as a command.
+        assertSame(domain, AdapterFactoryEditingDomain.getEditingDomainFor(branch));
+        TesseraEditingDomain second = new TesseraEditingDomain(LibraryFixture.adapterFactory(),
+                ReportingCommandStack.rethrowing(), manager);
+        assertSame(domain, AdapterFactoryEditingDomain.getEditingDomainFor(branch), "the first one registered stays");
+        assertSame(manager, second.manager());
+    }
+
+    @Test
     void aCommandOnAnObjectDeletedSinceIsUnexecutable() {
         DefaultPartitionManager session = library.open(2);
         EObject root = library.root(session);

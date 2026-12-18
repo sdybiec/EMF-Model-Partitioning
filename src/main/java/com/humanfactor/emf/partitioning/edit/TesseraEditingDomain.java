@@ -13,7 +13,9 @@ import org.eclipse.emf.common.command.UnexecutableCommand;
 import org.eclipse.emf.common.notify.AdapterFactory;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.edit.command.CommandParameter;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.edit.domain.AdapterFactoryEditingDomain;
+import org.eclipse.emf.edit.domain.IEditingDomainProvider;
 
 /**
  * An {@link AdapterFactoryEditingDomain} over a {@link PartitionManager}'s resource set, whose commands act on the
@@ -33,10 +35,18 @@ public class TesseraEditingDomain extends AdapterFactoryEditingDomain {
 
     private final PartitionManager manager;
 
-    /** An editing domain over {@code manager}'s resource set, with {@code adapterFactory} and {@code commandStack}. */
+    /**
+     * An editing domain over {@code manager}'s resource set, with {@code adapterFactory} and {@code commandStack}.
+     * It registers itself on the resource set, unless a domain already is, so that EMF.Edit finds it from the model's
+     * objects ({@link AdapterFactoryEditingDomain#getEditingDomainFor(EObject)}): a property sheet that finds no domain
+     * changes an object directly, with no command to undo and no change on the command stack.
+     */
     public TesseraEditingDomain(AdapterFactory adapterFactory, CommandStack commandStack, PartitionManager manager) {
         super(adapterFactory, commandStack, manager.resourceSet());
         this.manager = manager;
+        if (EcoreUtil.getExistingAdapter(resourceSet, IEditingDomainProvider.class) == null) {
+            resourceSet.eAdapters().add(new EditingDomainProvider(this));
+        }
     }
 
     /** The manager whose model this domain edits. */
