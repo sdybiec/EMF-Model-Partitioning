@@ -20,13 +20,17 @@ CI checks that what is checked in is what it makes.
 ## Building
 
 Tycho builds the plug-ins against the Eclipse 2026-09 release, which needs Java 21. Tessera's bundle comes from
-Maven: install it from the repository root first, as the editor may use helpers not yet on Maven Central.
+Maven: the version `tessera.version` names in `pom.xml`, 2.5.0, which Maven resolves from Maven Central, so the
+sample builds as is:
 
 ```bash
-mvn -B install -DskipTests                     # in the repository root
 cd samples/project-tracker-editor
 xvfb-run -a mvn -B verify                      # or plain `mvn -B verify` on a desktop
 ```
+
+The pinned version moves with every release bump, so between the bump and the release it names a version Central
+does not have yet. To build against the framework in this checkout, as CI does, install it into your local
+repository first: `(cd ../.. && mvn -B install -DskipTests)`.
 
 ## What it found
 
