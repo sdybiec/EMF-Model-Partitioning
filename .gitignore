@@ -39,3 +39,6 @@ Thumbs.db
 
 # tools/exhaustive.py: its runs and worktrees
 .exhaustive/
+
+# Eclipse workspace metadata (e.g. from Eclipse MAT runs)
+workspace/
