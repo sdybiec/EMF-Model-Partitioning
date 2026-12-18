@@ -358,7 +358,8 @@ public final class EvictionTestKit {
         public void create(EObject root) {
             DefaultPartitionManager builder = factory.apply(base);
             Resource monolith = builder.resourceSet().createResource(base.appendSegment("model.xmi"));
-            monolith.getContents().add(root);
+            // through the access strategy: a transactional resource set takes contents only in a write transaction
+            builder.accessStrategy().write(() -> monolith.getContents().add(root));
             rootId = builder.partition(monolith).id();
             builder.save();
         }
