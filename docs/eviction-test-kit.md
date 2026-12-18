@@ -17,7 +17,7 @@ The kit is in Tessera's own jar, from 2.5.0, so an application that depends on T
 <dependency>
   <groupId>com.humanfactor.emf</groupId>
   <artifactId>partitioning</artifactId>
-  <version>2.5.0</version>
+  <version>2.6.0</version>
 </dependency>
 ```
 
@@ -166,7 +166,7 @@ A budget large enough to hold the whole test model checks partitioning alone, li
   that conflict, are not exercised.
 - **Transactions are the script's.** The kit opens none: with a manager on EMF Transaction, the script runs its
   writes in transactions, as the application does, through the editing domain's command stack. The
-  [EMF.Edit guide](emf-edit-guide.md#an-editor-on-emf-transaction) has such a script. In 2.5.0 the kit cannot create
-  the store for a manager on EMF Transaction; that is fixed for the next release.
+  [EMF.Edit guide](emf-edit-guide.md#an-editor-on-emf-transaction) has such a script. In 2.5.0 the kit could not
+  create the store for a manager on EMF Transaction; that is fixed in 2.6.0.
 - **The script's coverage.** The kit checks what the script does, and only that. A script that walks the model once
   and saves finds little; one that does what users do, in the order they do it, finds what eviction changes for them.

@@ -58,7 +58,7 @@ root's resource until the save makes the partitions. The operations alone do not
 lets that branch go between batches, and `index` becomes a dead copy. Tessera rejects a write to a dead copy with
 `StaleObjectException`, so the import would fail at the first batch after the eviction. In 2.5.0 a write to a one-way
 reference such as `relatedBooks` was not detected, and was lost: without the hold, this import stored the links of its
-first batch only, with no error. After 2.5.0 that write throws too. Either way, hold what the job keeps across
+first batch only, with no error. From 2.6.0 that write throws too. Either way, hold what the job keeps across
 operations, or navigate to it again in each one.
 
 ## A transformation
