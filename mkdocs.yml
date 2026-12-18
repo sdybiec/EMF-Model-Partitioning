@@ -74,6 +74,7 @@ nav:
       - Configuration & operations: configuration-guide.md
       - Sidecar shards: sidecars.md
       - Workbench: workbench.md
+      - Batch jobs: batch-jobs.md
       - EMF.Edit applications: emf-edit-guide.md
       - Adapting a generated editor: generated-editor-recipe.md
       - Testing under eviction: eviction-test-kit.md

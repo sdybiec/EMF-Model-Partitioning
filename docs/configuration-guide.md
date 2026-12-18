@@ -214,6 +214,7 @@ Eviction can only reach the budget if what it cannot evict fits under it:
 - **Edits outside any operation stay loaded until a save** (since 2.0; before, a load's pass saved and
   evicted them, one partition at a time). Bracket edits that touch many partitions, or `save()` at your
   own transaction boundaries, or the resident set grows past budget by the partitions they changed.
+  [Batch jobs](batch-jobs.md) shows an import and a transformation sized this way.
 - **Dirty policy** — `SAVE_THEN_EVICT` (the default) saves the model between operations when it must.
   `REFUSE_DIRTY` never evicts a changed partition, so a burst of edits holds memory above budget until
   you save. `FORCE` discards unsaved changes between operations, but never a partition made since the
