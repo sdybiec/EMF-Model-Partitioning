@@ -477,7 +477,8 @@ keeps the old value; with `TesseraEditingDomain`, no cell differs. The
 - **EMF Transaction, in part.** A transactional editor's commands, its undo after an eviction, the advisor and the
   test kit are checked by `TransactionalEditorExampleTest`, in the `emf-transaction` profile. The sample and the
   generated editor run under plain access only, since they build against the released jar, which does not include
-  the EMF Transaction access strategy; nor is `EvictionRefresher` tested on a transactional domain.
+  the EMF Transaction access strategy. `EvictionRefresher` on a transactional domain is checked by
+  `TransactionalRefresherTest`.
 - **The generated Eclipse editor, in part.** The generated editor is built with Tycho and tested in a workbench
   (`samples/project-tracker-editor`), through its API on the UI thread: open, edit, save, undo after an eviction.
   The workbench's own views, the Properties view and the Outline, are not tested, nor is an ordinary `.xmi` input

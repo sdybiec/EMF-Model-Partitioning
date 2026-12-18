@@ -112,6 +112,33 @@ class UndoHistoryHoldsTest {
         assertEquals(List.of("B"), coldNames(B));
     }
 
+    /**
+     * A command that reads A and C and renames B changed only B, so the history holds only B. Loading a partition
+     * sends notifications too (the resource's contents and loaded state, the proxies it resolves), and the history
+     * held every partition they came from: a command that read past the budget kept all it read loaded, for an undo
+     * that needs none of it.
+     */
+    @Test
+    void aCommandHoldsOnlyThePartitionsItChanged() {
+        DefaultEvictionManager eviction = new DefaultEvictionManager();
+        session.installEviction(eviction);
+        command("rename after reading", () -> {
+            mm.getName(book(A));
+            mm.getName(book(C));
+            mm.setName(book(B), "renamed");
+        });
+        assertEquals(java.util.Set.of(branchIds[B]),
+                ((com.humanfactor.emf.partitioning.access.HistoryCommandStack) stack).heldPartitionIds(),
+                "only the branch it renamed");
+        eviction.setResidentBudget(1);
+        eviction.onMemoryPressure();
+        assertFalse(session.partitionById(branchIds[A]).isLoaded(), "A, only read, can be evicted");
+        assertFalse(session.partitionById(branchIds[C]).isLoaded(), "and C");
+
+        stack.undo();
+        assertEquals("B", mm.getName(book(B)), "the undo still reaches the live book");
+    }
+
     /** A move changes two partitions, the one it left and the one it went to: both stay resident for its undo. */
     @Test
     void anEvictionPassKeepsBothEndsOfAMove() {
@@ -143,12 +170,14 @@ class UndoHistoryHoldsTest {
         DefaultEvictionManager eviction = new DefaultEvictionManager();
         session.installEviction(eviction);
         eviction.setResidentBudget(2); // the root and one branch
+        boolean[] loadedInside = new boolean[1];
         command("rename after reading", () -> {
             assertEquals("A", mm.getName(book(A)));
             assertEquals("C", mm.getName(book(C))); // so that A is no longer the partition loaded last
             mm.setName(book(B), "renamed"); // loading B would evict A, inside the command
+            loadedInside[0] = session.partitionById(branchIds[A]).isLoaded();
         });
-        assertTrue(session.partitionById(branchIds[A]).isLoaded(), "A was not evicted inside the command");
+        assertTrue(loadedInside[0], "A was not evicted inside the command"); // the pass ending it may evict A
 
         stack.undo();
         assertEquals("A", mm.getName(book(A)), "A reads whole after the undo");

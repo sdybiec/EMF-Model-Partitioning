@@ -66,6 +66,7 @@ primary metrics, thresholds and analysis are fixed by it, and any later change i
 | 2026-12-14 | **The equivalence gate passes after 2.1.0's memory fixes** ([findings](#findings), eighteenth round; raw data in `results/raw/2026-12-14-a41a287/`): 20,000 sequences on `a41a287`, with #156, #157 and #158, every cell clean. |
 | 2026-12-14 | **What one shard read costs, and the catalog lookup measured** (exploratory; [follow-up](#follow-up-read-latency-and-heap-at-small-partitions), raw data in `results/raw/2026-12-14-a41a287-shard-read-cost/`). A shard read costs 0.1 to 0.3 ms plus what its size adds: a 55 KB location-index shard 1.6 to 2.4 ms once compiled. The catalog lookup on a first load can safely take the holder's model (R4; both suites pass), but skipping it left read time within the noise. Corrects the read-latency row's "two thirds": that was of CPU samples in fresh JVMs; once compiled, the two shard reads are about 2 to 3 ms of an 8 ms load. |
 | 2026-12-14 | **T1 tested: more location-index shards** (exploratory; [follow-up](#follow-up-t1-more-location-index-shards), raw data in `results/raw/2026-12-14-42be5e4-t1-location-shards/`). 4,096 shards instead of 256 cut the read cell at 10⁶ objects by about 30% and halved the save's growth with N, but did not remove it, and slowed the read cell at 10⁴ (more, smaller shards mean more reads). T1 is partly supported; the cost is reads × (fixed cost + shard size). |
+| 2026-12-18 | **The equivalence gate passes with the undo history holding only what a command changed** ([findings](#findings), twenty-sixth round; raw data in `results/raw/2026-12-18-0e99be4/`): 20,000 sequences on `0e99be4`, the head of `claude/history-holds-edits` (#204), every cell clean. Under EMF Transaction a command no longer keeps the partitions it only read loaded for its undo. |
 | 2026-12-18 | **The equivalence gate passes with the stale-write guard covering one-way references** ([findings](#findings), twenty-fifth round; raw data in `results/raw/2026-12-18-f0a4988/`): 20,000 sequences on `f0a4988`, the head of `claude/stale-write-one-way` (#203), every cell clean. A write to a one-way reference of a dead copy now throws `StaleObjectException`, and nothing the harness compares changed. |
 | 2026-12-17 | **The equivalence gate passes on the 2.5.0 release commit** ([findings](#findings), twenty-fourth round; raw data in `results/raw/2026-12-17-3da706e/`): 20,000 sequences on `3da706e`, the head of `claude/release-2.5.0` (2.4.0's code, which was never released, with the EMF.Edit helpers and Bindery's fixes from #196), every cell clean. It supersedes the twenty-third round as the round for 2.5.0. |
 | 2026-12-17 | **The equivalence gate passes on 2.4.0's code with the eviction events** ([findings](#findings), twenty-third round; raw data in `results/raw/2026-12-17-0d7f1a0/`): 20,000 sequences on `0d7f1a0`, the head of #187 (ADR 0019's events, and `current` following a moved object), every cell clean. It supersedes the twenty-second round as the round for 2.4.0. |
@@ -1490,6 +1491,15 @@ of a dead copy, which it had let through and lost (found writing the batch jobs 
 ([raw data](results/raw/2026-12-18-f0a4988/)). **Every cell clean**: 20,000 sequences, 1,849,945 operations applied,
 438,787 comparisons, 46,761 injected write faults and 7,542 read faults, 11,276 commits by another session and 1,397
 conflicts, no divergence and no failed fork: the stricter guard changes nothing the harness's operations observe.
+
+**Twenty-sixth round, the undo history holding only what a command changed.** On `0e99be4`, the head of
+`claude/history-holds-edits` (#204): 2.5.0's code, with Bindery's command holds (#201), and `HistoryCommandStack`
+holding the partitions of a command's edits only, not every partition the command read (found testing
+`EvictionRefresher` on a transactional domain), 2026-12-18 ([raw data](results/raw/2026-12-18-0e99be4/)). **Every
+cell clean**: 20,000 sequences, 1,844,724 operations applied, 439,089 comparisons, 46,234 injected write faults and
+7,456 read faults, 11,230 commits by another session and 1,490 conflicts, no divergence and no failed fork. The
+EMF Transaction cells include undos after evictions, so a partition the history wrongly let go would show as a
+divergence.
 
 ## Confirmatory results
 

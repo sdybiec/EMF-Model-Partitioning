@@ -467,10 +467,22 @@ public class HistoryCommandStack extends TransactionalCommandStackImpl {
                 return;
             }
             for (Notification notification : event.getNotifications()) {
-                if (notification.getNotifier() != null) {
+                if (isEdit(notification)) {
                     notifiers.add(notification.getNotifier());
                 }
             }
+        }
+
+        /**
+         * Whether a notification is an edit of a model object, whose partition the command's undo needs. Loading a
+         * partition inside a command notifies too: its resource gains contents and becomes loaded, the resource set
+         * gains the resource, and proxies resolve. Those are no edits, and holding their partitions kept everything a
+         * command read loaded for an undo that needs none of it.
+         */
+        private static boolean isEdit(Notification notification) {
+            return notification.getNotifier() instanceof EObject && !notification.isTouch()
+                    && notification.getEventType() != Notification.RESOLVE
+                    && notification.getEventType() != Notification.REMOVING_ADAPTER;
         }
     }
 }
