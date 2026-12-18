@@ -22,10 +22,13 @@ partitions so that:
 - **Applications don't change** — partition layout is transparent to ordinary EMF code.
 
 **Documentation:** browse the docs site at
-**[sdybiec.github.io/EMF-Model-Partitioning](https://sdybiec.github.io/EMF-Model-Partitioning/)**:
+**[sdybiec.github.io/Tessera](https://sdybiec.github.io/Tessera/)**:
 the tutorial, the configuration guide, the architecture and specification, and the
-[API reference](https://sdybiec.github.io/EMF-Model-Partitioning/api/) (Javadoc). Every code example
+[API reference](https://sdybiec.github.io/Tessera/api/) (Javadoc). Every code example
 on it is generated from tested code.
+
+The repository was named `EMF-Model-Partitioning` until December 2026. GitHub redirects its old links, except the
+docs site's: use the address above.
 
 ## Specification
 
