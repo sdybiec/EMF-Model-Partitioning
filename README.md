@@ -401,7 +401,8 @@ every component built and tested. What it does:
   `TesseraEditorSupport`, which wires them into an editor; an eviction test kit that runs an
   application's own script with and without Tessera and reports what differs; and EMF's editor
   templates, changed so that a generated editor opens a Tessera store. See the
-  [EMF.Edit guide](docs/emf-edit-guide.md). EMF.Edit and JFace are optional dependencies.
+  [EMF.Edit guide](docs/emf-edit-guide.md) and [testing under eviction](docs/eviction-test-kit.md). EMF.Edit and
+  JFace are optional dependencies.
 - **Around it.** A [tutorial](docs/tutorial.md) on a generated model, which fails fast, naming the
   feature and the fix, where a generated containment cannot hold a child in another partition;
   statistics and an advisory report (§12); a seeded workload harness with a verifier
